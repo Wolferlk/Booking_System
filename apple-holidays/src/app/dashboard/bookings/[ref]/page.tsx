@@ -1794,6 +1794,14 @@ Wishing you a wonderful trip! ✈️
                   hasCustomerReview={hasGuestFeedback}
                 />
                 {hotelOnly && <HotelOnlyChip />}
+                {/* Agent-portal flight order (lib/b2b-flight-only.ts): no auto WhatsApp / AI calls. */}
+                {(booking as any).b2bFlightOnly && (
+                  <span
+                    title="Special B2B flight-only booking (agent portal) — no automatic WhatsApp messages or AI calls"
+                    className="inline-flex items-center gap-1 rounded-full border border-sky-200 bg-gradient-to-r from-sky-50 to-indigo-50 px-2.5 py-0.5 text-xs font-semibold text-sky-700">
+                    <Plane className="w-3 h-3" /> B2B Flight only
+                  </span>
+                )}
                 {/* Sold inside D-4. Renders nothing on a normally-booked file,
                     and needs no query — the rule is `createdAt` vs `arrivalDate`
                     and both are already here. See `lib/last-minute-shared.ts`. */}

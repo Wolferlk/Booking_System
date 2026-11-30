@@ -24,6 +24,7 @@ import { getGuestAutoSwitches, getEngageJourney, SETTING_ENGAGE_ON_ASSIGN } from
 import { autoEngageGuest, setGuestAutomation, MAX_REMINDERS } from '@/lib/guest-automation'
 import { GUEST_AUTOMATION_ROLES, guestAutomationKinds, guestAutomationTarget } from '@/lib/guest-automation-access'
 import { guestActivity } from '@/lib/guest-autopilot-activity'
+import { getFlightOnlyMark } from '@/lib/b2b-flight-only'
 import type { UserRole } from '@prisma/client'
 
 export const dynamic = 'force-dynamic'
@@ -52,12 +53,13 @@ type GateBooking = { bookingRef: string; operationCountry: string | null; contac
 async function snapshot(b: GateBooking) {
   const bookingRef = b.bookingRef
   const whatsapp = b.contactWhatsapp
-  const [switches, journey, svc, onAssign, activity] = await Promise.all([
+  const [switches, journey, svc, onAssign, activity, flightOnly] = await Promise.all([
     getGuestAutoSwitches(bookingRef),
     getEngageJourney(bookingRef),
     prisma.tbl_te_service.findUnique({ where: { booking_ref: bookingRef }, select: { status: true, call_phone: true } }).catch(() => null),
     prisma.systemSetting.findUnique({ where: { key: SETTING_ENGAGE_ON_ASSIGN } }),
     guestActivity(b).catch(() => null),
+    getFlightOnlyMark(bookingRef).catch(() => null),
   ])
   const ledger = whatsapp ? await getApprovalEntry(whatsapp).catch(() => null) : null
   return {
@@ -69,6 +71,10 @@ async function snapshot(b: GateBooking) {
     engageOnAssign: onAssign?.value !== 'false',
     allowedAt: ledger?.approvedAt ? new Date(ledger.approvedAt as string | Date).toISOString() : (journey?.approval.allowedAt ?? null),
     activity,
+    // Special B2B flight-only booking (agent-portal flight order) — see lib/b2b-flight-only.ts.
+    flightOnly: flightOnly?.flightOnly
+      ? { b2bUserId: flightOnly.b2bUserId, checkedAt: flightOnly.checkedAt, switchedOffAt: flightOnly.switchedOff?.at ?? null }
+      : null,
   }
 }
 

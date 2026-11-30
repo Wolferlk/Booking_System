@@ -27,6 +27,7 @@ import { markApproved, recordApprovalRequest } from './te/call-approvals'
 import { getVersionLinks } from './b2c-version-links'
 import { isGuestAutoOff, trackApprovalRequest } from './guest-auto-switches'
 import { isTestBookingForGuestMessages } from './test-bookings'
+import { FLIGHT_ONLY_SKIP, isB2bFlightOnly } from './b2b-flight-only'
 
 export const ENGAGE_ENABLED = 'auto_b2c_guest_engage_enabled'
 /** One row per booking, written once the booking has been handled. */
@@ -94,6 +95,7 @@ export async function engageB2cGuest(params: {
 
   if (await isGuestAutoOff(bookingRef, 'calls')) return skip('AI calls turned off for this booking')
   if (await isTestBookingForGuestMessages(bookingRef)) return skip('test booking — no WhatsApp to the guest')
+  if (await isB2bFlightOnly(bookingRef)) return skip(FLIGHT_ONLY_SKIP)
 
   const phone = internationalDigits(booking.contactWhatsapp)
   if (!phone) return skip('no WhatsApp number with a country code')

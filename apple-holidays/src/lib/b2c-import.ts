@@ -41,6 +41,7 @@ import { loadOrderTravellers, repairB2cLeadName } from './b2c-lead-name'
 import type { LeadNameRepair } from './b2c-lead-name'
 import { repairB2cGuestContact } from './b2c-guest-contact'
 import { engageB2cGuests } from './b2c-guest-engage'
+import { markB2bFlightOnly, sweepB2bFlightOnly } from './b2b-flight-only-apply'
 import { fetchOrderChainFacts, isLaterDay, type B2cOrderFact } from './b2c-order-chain'
 import { handleAmendment, sweepRecentAmendments, type AmendmentOutcome } from './b2c-amendment-sweep'
 import { syncRecentVersionLinks } from './b2c-version-links'
@@ -129,6 +130,11 @@ export interface B2cImportSummary {
   /** Bookings put on AI calls + sent the call-permission request this run. */
   guestsEngaged?: { bookingRef: string; status: string; approval?: string }[]
   /**
+   * Special B2B flight-only bookings (agent-portal flight orders) found this run:
+   * auto WhatsApp + AI calls switched off, never engaged. See b2b-flight-only.ts.
+   */
+  flightOnlyMarked?: string[]
+  /**
    * Store orders that are a NEW VERSION of a booking (b2c-order-chain). Never a
    * second booking: filed as a notice on the original, applied by Update Booking.
    * `imported` = the original was never in ops, so the booking was created
@@ -191,7 +197,7 @@ export async function runB2cImport(opts: RunB2cImportOptions = {}): Promise<B2cI
     mode, bookedFrom, upcomingFrom,
     candidates: 0, created: [], alreadyImported: [],
     conflicts: [], skipped: [], failed: [],
-    leadNamesFixed: [], guestContactsFixed: [], guestsEngaged: [], amendments: [], warnings: [],
+    leadNamesFixed: [], guestContactsFixed: [], guestsEngaged: [], flightOnlyMarked: [], amendments: [], warnings: [],
     startedAt, finishedAt: startedAt,
   }
 
@@ -289,6 +295,13 @@ export async function runB2cImport(opts: RunB2cImportOptions = {}): Promise<B2cI
     // Link bookings of the same store chain (old version → active booking).
     // Throttled inside; never throws.
     if (!dryRun) await syncRecentVersionLinks(30)
+    // Upcoming B2C bookings not yet checked for "special B2B flight-only"
+    // (imported before the check existed): switch their guest automation off.
+    // Throttled to every 30 min inside; never throws.
+    if (!dryRun) {
+      const swept = await sweepB2bFlightOnly({ apply: true })
+      if (swept) summary.flightOnlyMarked!.push(...swept.newlyMarked.map((m) => m.bookingRef))
+    }
   }
 
   if (headers.length === 0) {
@@ -415,9 +428,25 @@ export async function runB2cImport(opts: RunB2cImportOptions = {}): Promise<B2cI
 
   await sweepAmendments()
 
+  // Special B2B flight-only bookings (agent-portal flight orders) never get the
+  // guest automations: mark them and switch both off BEFORE anything engages.
+  // A booking the check could not answer is held back this run (fail closed) —
+  // the next run asks again.
+  let toEngage = engageCandidates
+  try {
+    const fo = await markB2bFlightOnly(engageCandidates.map((c) => c.bookingRef), { apply: !dryRun })
+    const hold = new Set([...fo.flightOnly, ...fo.unknown])
+    toEngage = engageCandidates.filter((c) => !hold.has(c.bookingRef.trim().toUpperCase()))
+    summary.flightOnlyMarked!.push(...fo.newlyMarked.map((m) => m.bookingRef))
+    if (fo.error) summary.warnings!.push(`B2B flight-only check: ${fo.error}`)
+  } catch (err) {
+    toEngage = []
+    summary.warnings!.push(`B2B flight-only check failed, AI call registration held back: ${err instanceof Error ? err.message : String(err)}`)
+  }
+
   // After every order is in place, so a failure here can never cost an import.
   try {
-    const engaged = await engageB2cGuests(engageCandidates, { apply: !dryRun, actor: 'auto (B2C import)' })
+    const engaged = await engageB2cGuests(toEngage, { apply: !dryRun, actor: 'auto (B2C import)' })
     for (const r of engaged) {
       if (r.status !== 'skipped') summary.guestsEngaged!.push({ bookingRef: r.bookingRef, status: r.status, approval: r.approval })
       else if (r.reason?.startsWith('failed')) summary.warnings!.push(`${r.bookingRef}: AI call registration ${r.reason}`)

@@ -30,6 +30,7 @@ import { deliverToGuest } from '@/lib/customer-whatsapp-automation'
 import { normalisePhone } from '@/lib/whatsapp'
 import { checkPhone } from '@/lib/phone-intl'
 import { isTestBookingForGuestMessages } from '@/lib/test-bookings'
+import { FLIGHT_ONLY_SKIP, isB2bFlightOnly } from '@/lib/b2b-flight-only'
 import {
   SETTING_ENGAGE_ON_ASSIGN, getGuestAutoSwitches, writeGuestAutoSwitches, getEngageJourney,
   writeEngageJourney, openEngageJourneys,
@@ -104,6 +105,9 @@ export async function autoEngageGuest(p: {
   const switches = await getGuestAutoSwitches(p.bookingRef)
   if (!switches.calls) return skip('AI calls are turned off for this booking')
   if (await isTestBookingForGuestMessages(p.bookingRef)) return skip('test booking — no WhatsApp to the guest')
+  // Special B2B flight-only booking: never engaged automatically. Staff can
+  // still start it by hand (Send Allow request / turning AI calls back on).
+  if (p.trigger === 'number-assigned' && await isB2bFlightOnly(p.bookingRef)) return skip(FLIGHT_ONLY_SKIP)
 
   const b = await prisma.booking.findUnique({
     where: { bookingRef: p.bookingRef },

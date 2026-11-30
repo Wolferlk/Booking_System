@@ -801,6 +801,43 @@ export async function fetchFlightBookings(orderIds: number[]): Promise<B2cFlight
   )
 }
 
+/** One store order seen through its `aahaas_flight_bookingsv2` rows (see below). */
+export interface B2cB2bFlightFact extends mysql.RowDataPacket {
+  order_id: number
+  /** Flight rows booked through the B2B agent portal (`platform = 'b2b'`). */
+  b2b_rows: number
+  b2b_user_id: number | null
+  /** Live order lines that are NOT flights (hotel, lifestyle, transport…). */
+  other_lines: number
+}
+
+/**
+ * B2B-portal flight facts for the given orders — the "special flight-only"
+ * test (b2b-flight-only.ts). An order is listed only when it has at least one
+ * flight row with `platform = 'b2b'`; `other_lines` counts the order's live,
+ * non-deleted lines outside category 6, so a flight sold together with a hotel
+ * or tour is never mistaken for a flight-only file.
+ */
+export async function fetchB2bFlightFacts(orderIds: number[]): Promise<B2cB2bFlightFact[]> {
+  if (orderIds.length === 0) return []
+  const ids = sanitizeIds(orderIds)
+  const removed = (await hasLineVersionColumn()) ? 'AND c.removed_in_version IS NULL' : ''
+  return b2cQuery<B2cB2bFlightFact>(
+    `SELECT f.order_id,
+            COUNT(*)           AS b2b_rows,
+            MAX(f.b2b_user_id) AS b2b_user_id,
+            (SELECT COUNT(*) FROM tbl_checkouts c
+              WHERE c.checkout_id = f.order_id
+                AND c.main_category_id <> ${FLIGHT_CATEGORY_ID}
+                AND c.deleted_at IS NULL
+                ${removed}) AS other_lines
+       FROM aahaas_flight_bookingsv2 f
+      WHERE f.platform = 'b2b'
+        AND f.order_id IN (${ids})
+      GROUP BY f.order_id`,
+  )
+}
+
 /**
  * Like {@link fetchFlightBookings}, but carries only what {@link flightDateSpan}
  * reads: `searchData.routes` and `data.fetchPnr.flights`, extracted server-side

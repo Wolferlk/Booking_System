@@ -3,6 +3,7 @@ import { getServerSession } from 'next-auth'
 import { authOptions } from '@/lib/auth'
 import { prisma } from '@/lib/prisma'
 import { isB2cOrigin } from '@/lib/booking-source'
+import { getFlightOnlyMark } from '@/lib/b2b-flight-only'
 import { buildApiError, buildApiSuccess, computePNLTotals } from '@/lib/utils'
 import { hasPermission, canSeeAllCountries } from '@/lib/rbac'
 import { isClientPortalUnlocked } from '@/lib/utils'
@@ -147,6 +148,11 @@ export async function GET(
     pnlData: booking.pnl?.isPnlData,
     statusNotes: booking.statusEvents.map((e) => e.note),
   })
+  // Special B2B flight-only booking (agent-portal flight order) — header badge.
+  // One indexed key read, B2C only; the mark is written by the B2C import.
+  responseData.b2bFlightOnly = responseData.isB2c
+    ? (await getFlightOnlyMark(params.ref).catch(() => null))?.flightOnly === true
+    : false
 
   // Which package/notes fields were edited by hand, and whether a sync is
   // waiting on a replace/skip decision for any of them. Staff-only — a client

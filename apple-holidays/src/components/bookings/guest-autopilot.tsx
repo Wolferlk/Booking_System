@@ -13,7 +13,7 @@ import { toast } from 'sonner'
 import {
   Zap, MessageCircle, Bot, Lock, ShieldCheck, Check, Send, Bell, PhoneCall, Hourglass,
   XCircle, RotateCw, Loader2, UserPlus, CheckCheck, AlertTriangle, PhoneIncoming, PhoneMissed, Clock,
-  Smile, Meh, Frown, Quote, Sparkles, CalendarDays,
+  Smile, Meh, Frown, Quote, Sparkles, CalendarDays, Plane,
 } from 'lucide-react'
 import VerificationModal, { type VerificationCredentials } from '@/components/security/verification-modal'
 import type { GuestActivity } from '@/lib/guest-autopilot-activity'
@@ -43,6 +43,8 @@ export interface Snapshot {
   engageOnAssign: boolean
   allowedAt?: string | null
   activity?: GuestActivity | null
+  /** Special B2B flight-only booking (agent-portal flight order): automations switched off. */
+  flightOnly?: { b2bUserId: number | null; checkedAt: string; switchedOffAt: string | null } | null
 }
 
 const DAY = 86_400_000
@@ -135,6 +137,22 @@ export default function GuestAutopilot({ bookingRef, hasWhatsapp, canEdit, reloa
             onToggle={() => (switches.calls ? setOffKind('calls') : turnOn('calls'))} />
         </div>
       </div>
+
+      {snap.flightOnly && (
+        <div className="mt-2.5 flex items-start gap-2.5 rounded-xl border border-sky-200 bg-gradient-to-r from-sky-50 via-indigo-50/60 to-white px-3 py-2">
+          <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-gradient-to-br from-sky-500 to-indigo-500 text-white shadow-sm">
+            <Plane className="h-3.5 w-3.5" />
+          </span>
+          <div className="min-w-0">
+            <p className="text-[12.5px] font-semibold text-sky-900">Special flight-only booking · B2B agent portal</p>
+            <p className="text-[11px] text-sky-800/80">
+              No automatic WhatsApp messages or AI calls for this booking — the number on file is usually the agent&apos;s.
+              {(switches.messages || switches.calls) ? ' Staff turned some automation back on by hand.' : ' Turn a switch on only if the traveller should get them.'}
+              {snap.flightOnly.b2bUserId != null && <span className="opacity-70"> · agent #{snap.flightOnly.b2bUserId}</span>}
+            </p>
+          </div>
+        </div>
+      )}
 
       {(!switches.messages || !switches.calls) && switches.changedBy && (
         <p className="mt-1.5 text-[11px] text-red-600/90 flex items-center gap-1">
