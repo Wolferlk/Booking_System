@@ -24,6 +24,17 @@ const initials = (name: string | null, phone: string) => {
 };
 const SHOW_MS = 6000;
 
+/**
+ * Where the banner is drawn. An open bottom sheet is a Modal — its own native
+ * window above the app — so a banner drawn at the root ends up behind it (QA
+ * OD0057). Each open sheet registers here and draws its own banner; only the
+ * newest host shows an alert.
+ */
+const hosts: string[] = [];
+export function pushBannerHost(id: string) { if (!hosts.includes(id)) hosts.push(id); }
+export function popBannerHost(id: string) { const i = hosts.indexOf(id); if (i >= 0) hosts.splice(i, 1); }
+const topHost = () => hosts[hosts.length - 1] ?? 'root';
+
 function Bell({ tone }: { tone: string }) {
   const r = useSharedValue(0);
   useEffect(() => {
@@ -40,7 +51,7 @@ function Pulse({ tone }: { tone: string }) {
   return <Animated.View pointerEvents="none" style={[{ position: 'absolute', width: 46, height: 46, borderRadius: 23, borderWidth: 2, borderColor: tone }, st]} />;
 }
 
-export function WaBanner() {
+export function WaBanner({ host = 'root', beforeOpen }: { host?: string; beforeOpen?: () => void } = {}) {
   const insets = useSafeAreaInsets();
   const [e, setE] = useState<WaBannerEvent | null>(null);
   const y = useSharedValue(-220);
@@ -54,6 +65,7 @@ export function WaBanner() {
   }, [y, clear]);
 
   useEffect(() => onWaBanner(ev => {
+    if (topHost() !== host) return;
     setE(ev);
     y.value = -220;
     y.value = withSpring(0, { damping: 17, stiffness: 190 });
@@ -61,7 +73,7 @@ export function WaBanner() {
     progress.value = withTiming(0, { duration: SHOW_MS, easing: Easing.linear });
     if (hideTimer.current) clearTimeout(hideTimer.current);
     hideTimer.current = setTimeout(hide, SHOW_MS);
-  }), [y, progress, hide]);
+  }), [y, progress, hide, host]);
 
   const pan = Gesture.Pan()
     .onUpdate(g => { y.value = g.translationY < 0 ? g.translationY : g.translationY * 0.15; })
@@ -86,6 +98,7 @@ export function WaBanner() {
     Haptics.selectionAsync();
     hide();
     if (e.kind === 'test') return;
+    beforeOpen?.(); // close the sheet first, or the chat would open underneath it
     if (one) router.push({ pathname: '/wa/[phone]', params: { phone: one.conv.phone, name: one.conv.displayName ?? '' } });
     else router.push({ pathname: '/chats', params: { tab: 'wa' } });
   };

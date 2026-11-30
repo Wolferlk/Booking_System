@@ -8,10 +8,11 @@
  * No money here by design, same as the web board.
  * Roles: AC_USER, GT_VN_USER, SUPER_ADMIN, ULTRA_SUPER_ADMIN (the API decides).
  */
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as Haptics from 'expo-haptics';
 import { router } from 'expo-router';
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { FlatList, Pressable, RefreshControl, ScrollView, Share, Switch, Text, TextInput, View } from 'react-native';
+import { ActivityIndicator, Alert, FlatList, Pressable, RefreshControl, ScrollView, Share, Text, TextInput, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import Svg, { Circle } from 'react-native-svg';
 import { Sheet } from '@/components/sheet';
@@ -20,7 +21,7 @@ import { useAuth } from '@/lib/auth';
 import { fmtDay } from '@/lib/format';
 import { FLAG } from '@/lib/status';
 import { C, R, S, shadow } from '@/lib/theme';
-import { web } from '@/lib/web';
+import { openWebFile, web } from '@/lib/web';
 
 type State = 'DONE' | 'PARTIAL' | 'PENDING' | 'NA';
 interface Check { state: State; short: string; detail: string; done: number; required: number }
@@ -73,6 +74,9 @@ const TONE: Record<State, { fg: string; bg: string; label: string }> = {
 const CHECK_ICON: Record<string, IconName> = { reconfirm: 'call', driver: 'car', tickets: 'ticket', qc: 'shield-checkmark', calls: 'chatbubble-ellipses' };
 
 type Tab = 'onground' | 'arrivals' | 'departures';
+/** Board options. `only` = list nothing else (QA OD0065); show/hide is applied by the server like the web. */
+type Incl = 'hide' | 'show' | 'only';
+const OPTS_KEY = 'ops-board.options.v2';
 type Chase = 'all' | 'notready' | 'driver' | 'tickets' | 'qc' | 'reconfirm' | 'late' | 'cancel';
 const CHASES: { key: Chase; label: string; icon: IconName }[] = [
   { key: 'all', label: 'Everyone', icon: 'people' },
@@ -119,8 +123,14 @@ export default function OpsBoard() {
   const [from, setFrom] = useState(today);
   const [days, setDays] = useState(1);
   const [country, setCountry] = useState('ALL');
-  const [cancelled, setCancelled] = useState(true);
-  const [tests, setTests] = useState(false);
+  // Same defaults as the web board (ops-board:include-cancelled / include-test, both on).
+  // The app used to hide test files by default, so its "on ground" read 2 lower
+  // than the website (QA OD0058, and the pax gap in OD0066).
+  const [cancelled, setCancelled] = useState<Incl>('show');
+  const [tests, setTests] = useState<Incl>('show');
+  const [optsReady, setOptsReady] = useState(false);
+  const [exporting, setExporting] = useState<'xlsx' | 'pdf' | null>(null);
+  const [shareOpen, setShareOpen] = useState(false);
   const [board, setBoard] = useState<Board | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -131,38 +141,92 @@ export default function OpsBoard() {
   const [settings, setSettings] = useState(false);
   const to = addDays(from, days - 1);
 
+  useEffect(() => {
+    AsyncStorage.getItem(OPTS_KEY).then(raw => {
+      if (!raw) return;
+      const o = JSON.parse(raw) as { cancelled?: Incl; tests?: Incl };
+      if (o.cancelled) setCancelled(o.cancelled);
+      if (o.tests) setTests(o.tests);
+    }).catch(() => {}).finally(() => setOptsReady(true));
+  }, []);
+  useEffect(() => { if (optsReady) AsyncStorage.setItem(OPTS_KEY, JSON.stringify({ cancelled, tests })).catch(() => {}); }, [cancelled, tests, optsReady]);
+
+  const boardQuery = useCallback(() => {
+    const qs = new URLSearchParams(days === 1 ? { date: from } : { from, to });
+    if (allCountries && country !== 'ALL') qs.set('country', country);
+    if (cancelled === 'hide') qs.set('cancelled', 'exclude');
+    if (tests === 'hide') qs.set('test', 'exclude');
+    return qs;
+  }, [from, to, days, country, allCountries, cancelled, tests]);
+
   const load = useCallback(async () => {
+    if (!optsReady) return;
     setLoading(true);
     try {
-      const qs = new URLSearchParams(days === 1 ? { date: from } : { from, to });
-      if (allCountries && country !== 'ALL') qs.set('country', country);
-      if (!cancelled) qs.set('cancelled', 'exclude');
-      if (!tests) qs.set('test', 'exclude');
-      setBoard(await web<Board>(`accounts/report/ops?${qs}`));
+      setBoard(await web<Board>(`accounts/report/ops?${boardQuery()}`));
       setError(null);
     } catch (e) {
       const m = (e as Error).message;
       setError(/forbidden/i.test(m) ? 'The Ops Board is open to Accounts, the Vietnam ground desk and admins.' : /not available in the app/i.test(m) ? 'The server has not enabled the Ops Board for the app yet. It needs the latest ops.aahaas.com release.' : m);
     } finally { setLoading(false); }
-  }, [from, to, days, country, allCountries, cancelled, tests]);
+  }, [boardQuery, optsReady]);
   useEffect(() => { load(); }, [load]);
 
-  const s = board?.summary;
+  // "Only cancelled" / "Only test files" narrow the whole board, counts included.
+  const only = cancelled === 'only' || tests === 'only';
+  const base = useMemo(() => (board?.rows ?? []).filter(r =>
+    (cancelled !== 'only' || r.cancelled || r.cancelPending) && (tests !== 'only' || !!r.testFile)), [board, cancelled, tests]);
+  // Same formula as the server summary (ops-day-data.ts): cancelled files are listed, never counted.
+  const s = useMemo(() => {
+    if (!board) return null;
+    if (!only) return board.summary;
+    const live = base.filter(r => !r.cancelled);
+    const arr = live.filter(r => r.isArrival), dep = live.filter(r => r.isDeparture);
+    const sum = (x: Row_[]) => x.reduce((n, r) => n + r.pax, 0);
+    return { ...board.summary, onGround: live.length, arrivals: arr.length, departures: dep.length, paxOnGround: sum(live), paxArriving: sum(arr), paxDeparting: sum(dep), ready: live.filter(r => r.ready).length };
+  }, [board, base, only]);
+  const inTab = useCallback((r: Row_) => tab === 'onground' || (tab === 'arrivals' ? r.isArrival : r.isDeparture), [tab]);
   const rows = useMemo(() => {
     const needle = q.trim().toLowerCase();
-    return (board?.rows ?? [])
-      .filter(r => tab === 'onground' || (tab === 'arrivals' ? r.isArrival : r.isDeparture))
+    return base
+      .filter(inTab)
       .filter(r => chase(r, focus))
       .filter(r => !needle || [r.bookingRef, r.leadPassenger, r.agent, r.fileHandler, r.destination].some(v => v?.toLowerCase().includes(needle)))
       .sort((a, b) => Number(a.cancelled) - Number(b.cancelled) || Number(a.ready) - Number(b.ready) || a.arrivalDate.localeCompare(b.arrivalDate));
-  }, [board, tab, focus, q]);
-  const chaseCount = (k: Chase) => (board?.rows ?? []).filter(r => (tab === 'onground' || (tab === 'arrivals' ? r.isArrival : r.isDeparture)) && chase(r, k)).length;
-  const readyPct = s && s.onGround ? s.ready / s.onGround : 0;
+  }, [base, inTab, focus, q]);
+  const chaseCount = (k: Chase) => base.filter(r => inTab(r) && chase(r, k)).length;
+  // "X of Y fully ready" exactly as the web strip works it out: the rows on the
+  // current tab, cancelled files left out (QA OD0066).
+  const tabLive = base.filter(r => inTab(r) && !r.cancelled);
+  const readyRows = tabLive.filter(r => r.ready);
+  const readyPct = tabLive.length ? readyRows.length / tabLive.length : 0;
+  const readyPax = readyRows.reduce((n, r) => n + r.pax, 0);
+  const tabPax = tabLive.reduce((n, r) => n + r.pax, 0);
 
-  function share() {
+  function shareText() {
     if (!board || !s) return;
     const lines = rows.filter(r => !r.ready && !r.cancelled).map(r => `• ${r.bookingRef} ${r.leadPassenger ?? ''} (D${r.dayNo}/${r.totalDays}) — ${r.outstanding.join(', ') || 'check'}`);
-    Share.share({ message: `Ops Board · ${board.label}\nOn ground ${s.onGround} (${s.paxOnGround} pax) · ✈︎ ${s.arrivals} in · ${s.departures} out\nReady ${s.ready}/${s.onGround}${s.reconfirmDelay.unexplained ? ` · ⚠️ ${s.reconfirmDelay.unexplained} D-10 breaches unexplained` : ''}\n\n${lines.length ? `Still to chase:\n${lines.join('\n')}` : 'Every tour is ready ✅'}` });
+    Share.share({ message: `Ops Board · ${board.label}\nOn ground ${s.onGround} (${s.paxOnGround} pax) · ✈︎ ${s.arrivals} in · ${s.departures} out\nReady ${readyRows.length}/${tabLive.length}${s.reconfirmDelay.unexplained ? ` · ⚠️ ${s.reconfirmDelay.unexplained} D-10 breaches unexplained` : ''}\n\n${lines.length ? `Still to chase:\n${lines.join('\n')}` : 'Every tour is ready ✅'}` });
+  }
+
+  /** Excel / PDF built on the server from the same board (QA OD0064). */
+  async function exportFile(format: 'xlsx' | 'pdf') {
+    if (!board) return;
+    setShareOpen(false);
+    setExporting(format);
+    try {
+      const qs = boardQuery();
+      qs.set('format', format);
+      qs.set('view', tab);
+      const narrowed = focus !== 'all' || !!q.trim() || only;
+      if (narrowed) {
+        qs.set('refs', rows.map(r => r.bookingRef).join(','));
+        qs.set('viewLabel', [CHASES.find(c => c.key === focus && c.key !== 'all')?.label, q.trim() && `"${q.trim()}"`, cancelled === 'only' && 'Only cancelled', tests === 'only' && 'Only test files'].filter(Boolean).join(' · '));
+      }
+      await openWebFile(`accounts/report/ops/export?${qs}`, `ops-board-${board.from}${board.from === board.to ? '' : `_to_${board.to}`}.${format}`);
+    } catch (e) {
+      Alert.alert('Could not export', (e as Error).message);
+    } finally { setExporting(null); }
   }
 
   const header = (
@@ -175,7 +239,7 @@ export default function OpsBoard() {
         </View>
         <Row gap={S.sm}>
           <IconButton icon="options" onPress={() => setSettings(true)} />
-          <IconButton icon="share-outline" onPress={share} />
+          {exporting ? <ActivityIndicator color={C.red} style={{ width: 44 }} /> : <IconButton icon="share-outline" label="Share or download" onPress={() => { if (board) setShareOpen(true); }} />}
         </Row>
       </Row>
 
@@ -213,6 +277,23 @@ export default function OpsBoard() {
 
       {error && <ErrorBox message={error} onRetry={load} />}
 
+      {/* Loader (QA OD0055): first load shows a spinner; a reload keeps the old board under a "Loading…" line. */}
+      {loading && !board && (
+        <View style={{ alignItems: 'center', paddingVertical: S.xxl, gap: S.sm }}>
+          <ActivityIndicator color={C.red} size="large" />
+          <Text style={{ color: C.sub, fontSize: 13 }}>Loading the board…</Text>
+        </View>
+      )}
+      {loading && !!board && (
+        <Row gap={6} style={{ justifyContent: 'center' }}>
+          <ActivityIndicator color={C.red} size="small" />
+          <Text style={{ color: C.sub, fontSize: 12, fontWeight: '700' }}>Loading…</Text>
+        </Row>
+      )}
+      {only && board && (
+        <Alert_ icon="funnel" color={C.blue} text={`Showing only ${[cancelled === 'only' && 'cancelled files', tests === 'only' && 'test files'].filter(Boolean).join(' that are also ')} · ${base.length} files`} onPress={() => setSettings(true)} />
+      )}
+
       {s && (
         <>
           {/* readiness hero */}
@@ -225,7 +306,8 @@ export default function OpsBoard() {
               </View>
             </View>
             <View style={{ flex: 1, gap: 8 }}>
-              <Text style={{ color: '#FFFFFF', fontSize: 15, fontWeight: '800' }}>{s.ready} of {s.onGround} tours fully ready</Text>
+              <Text style={{ color: '#FFFFFF', fontSize: 15, fontWeight: '800' }}>{readyRows.length} of {tabLive.length} fully ready</Text>
+              <Text style={{ color: '#FFFFFF99', fontSize: 12, marginTop: -6 }}>{readyPax} of {tabPax} pax{tab !== 'onground' ? ` · ${tab === 'arrivals' ? 'arrivals' : 'departures'} tab` : ''}</Text>
               {([['people', 'On ground', s.onGround, s.paxOnGround], ['airplane', 'Arriving', s.arrivals, s.paxArriving], ['exit', 'Departing', s.departures, s.paxDeparting]] as [IconName, string, number, number][]).map(([icon, k, n, p]) => (
                 <Row key={k} gap={6}>
                   <Ionicons name={icon} size={14} color="#FFFFFFB3" />
@@ -356,11 +438,43 @@ export default function OpsBoard() {
       </Sheet>
 
       <Sheet open={settings} onClose={() => setSettings(false)} title="Board options">
-        <Row gap={S.md}><View style={{ flex: 1 }}><Text style={{ color: C.text, fontWeight: '700' }}>Show cancelled files</Text><Text style={{ color: C.sub, fontSize: 12 }}>Listed but never counted</Text></View><Switch value={cancelled} onValueChange={setCancelled} trackColor={{ true: C.red, false: C.line }} /></Row>
-        <Row gap={S.md}><View style={{ flex: 1 }}><Text style={{ color: C.text, fontWeight: '700' }}>Show test files</Text><Text style={{ color: C.sub, fontSize: 12 }}>Bookings marked “test” in notes or names</Text></View><Switch value={tests} onValueChange={setTests} trackColor={{ true: C.red, false: C.line }} /></Row>
+        <InclRow title="Cancelled files" hint="Cancelled, or waiting on Accounts to approve a cancellation. Listed but never counted." value={cancelled} onChange={setCancelled} />
+        <InclRow title="Test files" hint="Bookings marked as test in notes or names. Shown by default, the same as the website." value={tests} onChange={setTests} />
         <Button title="Done" onPress={() => setSettings(false)} />
       </Sheet>
+
+      <Sheet open={shareOpen} onClose={() => setShareOpen(false)} title="Share the board">
+        <ShareRow icon="grid" color={C.green} title="Excel (.xlsx)" hint="Same workbook as the website Export: overview, every file, your view" onPress={() => exportFile('xlsx')} />
+        <ShareRow icon="document-text" color={C.red} title="PDF" hint="One table of the files on screen, ready to send" onPress={() => exportFile('pdf')} />
+        <ShareRow icon="chatbubble-ellipses" color={C.blue} title="Text summary" hint="What is still to chase, as a message" onPress={() => { setShareOpen(false); shareText(); }} />
+      </Sheet>
     </SafeAreaView>
+  );
+}
+
+function InclRow({ title, hint, value, onChange }: { title: string; hint: string; value: Incl; onChange: (v: Incl) => void }) {
+  return (
+    <View style={{ gap: 6 }}>
+      <Text style={{ color: C.text, fontWeight: '700' }}>{title}</Text>
+      <Text style={{ color: C.sub, fontSize: 12 }}>{hint}</Text>
+      <View style={{ flexDirection: 'row', backgroundColor: C.cardHi, borderRadius: R.sm + 2, padding: 3 }}>
+        {([['hide', 'Hide'], ['show', 'Show'], ['only', 'Only these']] as [Incl, string][]).map(([k, label]) => (
+          <Pressable key={k} onPress={() => { Haptics.selectionAsync(); onChange(k); }} style={{ flex: 1, alignItems: 'center', paddingVertical: 8, borderRadius: R.sm, backgroundColor: value === k ? C.card : 'transparent', ...(value === k ? shadow : null) }}>
+            <Text style={{ color: value === k ? C.text : C.sub, fontWeight: value === k ? '800' : '600', fontSize: 13 }}>{label}</Text>
+          </Pressable>
+        ))}
+      </View>
+    </View>
+  );
+}
+
+function ShareRow({ icon, color, title, hint, onPress }: { icon: IconName; color: string; title: string; hint: string; onPress: () => void }) {
+  return (
+    <Pressable onPress={onPress} style={({ pressed }) => ({ flexDirection: 'row', alignItems: 'center', gap: S.md, paddingVertical: S.sm, opacity: pressed ? 0.6 : 1 })}>
+      <View style={{ width: 40, height: 40, borderRadius: 12, backgroundColor: `${color}18`, alignItems: 'center', justifyContent: 'center' }}><Ionicons name={icon} size={20} color={color} /></View>
+      <View style={{ flex: 1 }}><Text style={{ color: C.text, fontWeight: '800' }}>{title}</Text><Text style={{ color: C.sub, fontSize: 12 }}>{hint}</Text></View>
+      <Ionicons name="download-outline" size={20} color={C.dim} />
+    </Pressable>
   );
 }
 

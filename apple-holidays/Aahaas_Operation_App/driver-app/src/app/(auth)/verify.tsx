@@ -11,7 +11,7 @@ import { router, useLocalSearchParams } from 'expo-router';
 import { useEffect, useRef, useState } from 'react';
 import { KeyboardAvoidingView, Pressable, ScrollView, Text, TextInput, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { Button, Card, ErrorBox, H1, IconButton, Input, Ionicons, P, Row } from '@/components/ui';
+import { Button, Card, ErrorBox, H1, IconButton, Input, Ionicons, P, PasswordInput, Row } from '@/components/ui';
 import { api, ApiError } from '@/lib/api';
 import { useAuth, type Actor } from '@/lib/auth';
 import { C, S } from '@/lib/theme';
@@ -182,13 +182,7 @@ export default function Verify() {
               <H1>Choose a password</H1>
               <P>Next time you sign in with your phone number and this password.</P>
             </View>
-            <View>
-              <Input icon="lock-closed-outline" placeholder="New password (6+ characters)" value={password} onChangeText={setPassword}
-                secureTextEntry={!showPw} textContentType="newPassword" autoCapitalize="none" autoCorrect={false} style={{ paddingRight: 36 }} />
-              <Pressable onPress={() => setShowPw(s => !s)} hitSlop={10} style={{ position: 'absolute', right: 16, top: 18 }} accessibilityLabel={showPw ? 'Hide password' : 'Show password'}>
-                <Ionicons name={showPw ? 'eye-off-outline' : 'eye-outline'} size={20} color={C.sub} />
-              </Pressable>
-            </View>
+            <PasswordInput icon="lock-closed-outline" placeholder="New password (6+ characters)" value={password} onChangeText={setPassword} textContentType="newPassword" show={showPw} onToggle={() => setShowPw(s => !s)} />
             <Input icon="lock-closed-outline" placeholder="Type it again" value={password2} onChangeText={setPassword2}
               secureTextEntry={!showPw} textContentType="newPassword" autoCapitalize="none" autoCorrect={false} />
             {error && <ErrorBox message={error} />}

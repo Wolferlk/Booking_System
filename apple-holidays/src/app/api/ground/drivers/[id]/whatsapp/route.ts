@@ -3,7 +3,7 @@ import { getServerSession } from 'next-auth'
 import { authOptions } from '@/lib/auth'
 import { prisma } from '@/lib/prisma'
 import { buildApiError, buildApiSuccess } from '@/lib/utils'
-import { sendWhatsAppText, normalisePhone } from '@/lib/whatsapp'
+import { sendViaMetaApi, sendViaMetaTemplate, sendViaNotifyProxy, normalisePhone, isWithin24hWindow } from '@/lib/whatsapp'
 
 export const dynamic = 'force-dynamic'
 export async function GET(
@@ -46,19 +46,62 @@ export async function POST(
   const { message, bookingRef } = await req.json() as { message: string; bookingRef?: string }
   if (!message?.trim()) return buildApiError('Message is required')
 
-  const sent = await sendWhatsAppText(driver.phone, message, driver.name, { audience: 'internal' })
-  if (!sent) return buildApiError('Failed to send WhatsApp message', 500)
+  const phone = normalisePhone(driver.phone)
+  if (!phone) return buildApiError('This driver has no phone number', 422)
+  const text = message.trim()
+  const base = {
+    bookingRef: bookingRef ?? 'MANUAL',
+    phone,
+    direction:  'outbound',
+    body:       text,
+    senderName: `[DRIVER] ${driver.name}`,
+  }
 
-  const log = await prisma.whatsAppMessage.create({
-    data: {
-      bookingRef:  bookingRef ?? 'MANUAL',
-      phone:       normalisePhone(driver.phone),
-      direction:   'outbound',
-      body:        message,
-      status:      'sent',
-      senderName:  `[DRIVER] ${driver.name}`,
-    },
-  })
+  // WhatsApp accepts plain text to a number that has not written to us in the
+  // last 24 h and then silently drops it (receipt 131047). This route used to
+  // send it anyway and log "sent" — the desk saw a sent message the driver never
+  // got (QA OD0043). Same rule as the global inbox (/api/whatsapp/send): outside
+  // the window the text rides the re-engagement template, or is refused with a
+  // reason instead of pretending.
+  if (!(await isWithin24hWindow(phone))) {
+    const reengage = process.env.WHATSAPP_REENGAGE_TEMPLATE?.trim()
+    if (!reengage) {
+      return buildApiError(
+        `Not sent: ${driver.name} has not written to our WhatsApp in the last 24 hours, so WhatsApp would drop a plain message. ` +
+        'Call the driver, or ask them to send us any WhatsApp message first, then try again.',
+        422,
+      )
+    }
+    try {
+      const r = await sendViaMetaTemplate({
+        to: phone, templateName: reengage,
+        lang: process.env.WHATSAPP_REENGAGE_TEMPLATE_LANG?.trim() || 'en',
+        bodyParams: [text], audience: 'internal',
+      })
+      if (!r) return buildApiError('No WhatsApp credentials configured', 500)
+      const log = await prisma.whatsAppMessage.create({
+        data: { ...base, status: 'sent', waMessageId: (r.template as { messages?: Array<{ id?: string }> })?.messages?.[0]?.id ?? null },
+      })
+      return buildApiSuccess(log, 'Sent via approved template (driver is outside the 24h window)')
+    } catch (err) {
+      return buildApiError(err instanceof Error ? err.message : String(err), 422)
+    }
+  }
+
+  let waMessageId: string | null = null
+  try {
+    const meta = await sendViaMetaApi({ to: phone, message: text, audience: 'internal' })
+    if (meta) {
+      // Kept so the delivery receipts (delivered / read / failed) land on this row.
+      waMessageId = (meta.text as { messages?: Array<{ id?: string }> })?.messages?.[0]?.id ?? null
+    } else if (!(await sendViaNotifyProxy({ to: phone, message: text, name: driver.name, audience: 'internal' }))) {
+      return buildApiError('No WhatsApp credentials configured', 500)
+    }
+  } catch (err) {
+    return buildApiError(err instanceof Error ? err.message : 'Failed to send WhatsApp message', 502)
+  }
+
+  const log = await prisma.whatsAppMessage.create({ data: { ...base, status: 'sent', waMessageId } })
 
   return buildApiSuccess(log, 'Message sent')
 }

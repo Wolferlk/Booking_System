@@ -75,13 +75,31 @@ export function Button({ title, onPress, icon, kind = 'primary', loading, disabl
   );
 }
 
-export function Input(props: TextInputProps & { icon?: IconName }) {
-  const { icon, style, ...rest } = props;
+export function Input(props: TextInputProps & { icon?: IconName; right?: ReactNode }) {
+  const { icon, style, right, ...rest } = props;
   return (
     <View style={styles.input}>
       {icon && <Ionicons name={icon} size={20} color={C.sub} />}
-      <TextInput placeholderTextColor={C.dim} style={[{ flex: 1, color: C.text, fontSize: 18, paddingVertical: 14 }, style]} {...rest} />
+      {/* minWidth 0 lets a long value scroll inside the box instead of pushing past `right` */}
+      <TextInput placeholderTextColor={C.dim} style={[{ flex: 1, minWidth: 0, color: C.text, fontSize: 18, paddingVertical: 14 }, style]} {...rest} />
+      {right}
     </View>
+  );
+}
+
+/**
+ * Password box with the show / hide eye. The eye is part of the row, so typed
+ * characters stop before it — it used to float on top of the text box, and a
+ * long password ran underneath it (QA OD0040).
+ */
+export function PasswordInput({ show, onToggle, ...props }: TextInputProps & { icon?: IconName; show: boolean; onToggle: () => void }) {
+  return (
+    <Input {...props} secureTextEntry={!show} autoCapitalize="none" autoCorrect={false}
+      right={(
+        <Pressable onPress={onToggle} hitSlop={10} accessibilityRole="button" accessibilityLabel={show ? 'Hide password' : 'Show password'} style={{ paddingLeft: 4, paddingVertical: 8 }}>
+          <Ionicons name={show ? 'eye-off-outline' : 'eye-outline'} size={20} color={C.sub} />
+        </Pressable>
+      )} />
   );
 }
 

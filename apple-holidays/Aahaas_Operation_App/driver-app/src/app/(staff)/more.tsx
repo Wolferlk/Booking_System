@@ -42,7 +42,7 @@ export default function More() {
         <Item icon="speedometer" label="Ops Board" hint="Who is on the ground and is every tour ready" tone={C.blue} onPress={() => router.push('/ops-board')} />
         <Item icon="map" label="Live drivers" hint="Who is on the road, km today" tone={C.green} onPress={() => router.push('/live')} />
         <Item icon="file-tray-full" label="Driver requests" hint="Help calls, driver changes, vehicle photos" tone={C.amber} onPress={() => router.push('/inbox')} />
-        <Item icon="car-sport" label="Drivers & vehicles" tone={C.blue} onPress={() => router.push('/drivers')} />
+        <Item icon="car-sport" label="Drivers & vehicles" hint="Independent drivers, vendor drivers, every vehicle" tone={C.blue} onPress={() => router.push('/drivers')} />
       </Card>
 
       <Label>Communication</Label>
@@ -56,7 +56,9 @@ export default function More() {
       <Card style={{ paddingVertical: S.xs }}>
         <Item icon="globe-outline" label="Open ops.aahaas.com" hint="Full web system" tone={C.sub} onPress={() => Linking.openURL(API_URL)} />
         <Item icon="shield-checkmark-outline" label="Privacy policy" tone={C.sub} onPress={() => WebBrowser.openBrowserAsync(PRIVACY_URL)} />
-        <Item icon="trash-outline" label="Delete account" hint="Company logins are closed by your admin" tone={C.sub} onPress={() => router.push('/delete-account')} />
+        {/* No "Delete account" here (QA OD0047): company logins are ops.aahaas.com
+            users, created and closed by an admin — nothing to delete from the app.
+            Driver and vendor accounts keep it (app-store rule for self-registered accounts). */}
         <Item icon="log-out-outline" label="Sign out" tone={C.red} onPress={() => Alert.alert('Sign out', 'Sign out of this phone?', [
           { text: 'Cancel', style: 'cancel' }, { text: 'Sign out', style: 'destructive', onPress: () => { signOut(); router.replace('/welcome'); } },
         ])} />

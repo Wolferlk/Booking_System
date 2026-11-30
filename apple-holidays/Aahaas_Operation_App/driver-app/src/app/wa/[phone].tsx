@@ -54,6 +54,8 @@ const AVATARS = ['#00A884', '#2563EB', '#7C3AED', '#E11D48', '#D97706', '#0891B2
 const isApi = (u: string) => u.startsWith('/api/');
 const dayKey = (iso: string) => new Date(iso).toDateString();
 const hhmm = (iso: string) => new Date(iso).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+/** The server refused because the 24h customer-service window is closed. */
+const isWindowError = (e?: string) => !!e && /24\s?h|24 hours|window/i.test(e);
 const sig = (d: Data) => `${d.windowOpen}|${d.booking?.status}|${d.messages.map(m => `${m.id}:${m.status}`).join(',')}`;
 
 function dayLabel(iso: string) {
@@ -184,8 +186,18 @@ export default function WaThread() {
   };
 
   function retry(p: Pending) {
+    const discard = () => setPending(ps => ps.filter(x => x.tempId !== p.tempId));
+    // Outside the 24h window a retry can never work — offer the template instead.
+    if (p.kind !== 'template' && isWindowError(p.error)) {
+      Alert.alert('Not sent', p.error!, [
+        { text: 'Discard', style: 'destructive', onPress: discard },
+        { text: 'Cancel', style: 'cancel' },
+        { text: 'Send a template', onPress: () => { discard(); setTemplatesOpen(true); } },
+      ]);
+      return;
+    }
     Alert.alert('Not sent', p.error ?? 'The message did not go through.', [
-      { text: 'Discard', style: 'destructive', onPress: () => setPending(ps => ps.filter(x => x.tempId !== p.tempId)) },
+      { text: 'Discard', style: 'destructive', onPress: discard },
       { text: 'Cancel', style: 'cancel' },
       { text: 'Try again', onPress: () => run(p) },
     ]);
@@ -228,10 +240,12 @@ export default function WaThread() {
             {p.kind === 'template' ? <TemplateTag /> : null}
             {p.text ? <WaText text={p.text} style={{ color: INK, fontSize: 15.5, lineHeight: 21 }} /> : null}
             <Row gap={4} style={{ alignSelf: 'flex-end' }}>
-              <Text style={{ color: failed ? C.red : META, fontSize: 11 }}>{failed ? 'Not sent · tap to retry' : 'Sending…'}</Text>
+              <Text style={{ color: failed ? C.red : META, fontSize: 11 }}>{failed ? (isWindowError(p.error) && p.kind !== 'template' ? 'Not sent · tap for options' : 'Not sent · tap to retry') : 'Sending…'}</Text>
               <Ionicons name={failed ? 'alert-circle' : 'time-outline'} size={14} color={failed ? C.red : META} />
             </Row>
           </View>
+          {/* Say why right under the bubble — "tap to retry" alone hid the reason (QA OD0042). */}
+          {failed && p.error ? <Text style={{ color: C.red, fontSize: 12, maxWidth: '80%', textAlign: 'right', marginTop: 3 }}>{p.error}</Text> : null}
         </Pressable>
       );
     }
@@ -355,7 +369,7 @@ export default function WaThread() {
         {data && !windowOpen && (
           <Pressable onPress={() => setTemplatesOpen(true)} style={{ flexDirection: 'row', gap: S.sm, alignItems: 'center', backgroundColor: C.goldSoft, paddingHorizontal: S.md, paddingVertical: 10 }}>
             <Ionicons name="time" size={16} color={C.gold} />
-            <Text style={{ color: C.text, fontSize: 12, flex: 1 }}>Outside the 24h window. Typed messages go out as the approved re-engagement template. <Text style={{ fontWeight: '800', color: C.gold }}>Pick another template →</Text></Text>
+            <Text style={{ color: C.text, fontSize: 12, flex: 1 }}>Outside the 24h window — WhatsApp only delivers approved templates until they write to us. <Text style={{ fontWeight: '800', color: C.gold }}>Send a template →</Text></Text>
           </Pressable>
         )}
         {data && (

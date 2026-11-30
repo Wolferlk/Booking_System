@@ -15,7 +15,8 @@ import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { ActivityIndicator, FlatList, Pressable, RefreshControl, ScrollView, SectionList, Text, TextInput, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { ErrorBox, H1, IconButton, Ionicons, Row, type IconName } from '@/components/ui';
+import { Sheet } from '@/components/sheet';
+import { Button, ErrorBox, H1, IconButton, Ionicons, Row, type IconName } from '@/components/ui';
 import { ago } from '@/lib/format';
 import { STATUS_LABELS } from '@/lib/status';
 import { C, R, S } from '@/lib/theme';
@@ -155,6 +156,7 @@ export default function Chats() {
   const [team, setTeam] = useState<TeamConv[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [newOpen, setNewOpen] = useState(false);
   const alerts = useWaAlertSettings();
 
   useEffect(() => { if (params.tab) setTab(params.tab); }, [params.tab]);
@@ -261,7 +263,11 @@ export default function Chats() {
               : `${teamRows.length} conversations${teamUnread ? ` · ${teamUnread} unread` : ''}`}
           </Text>
         </View>
-        <IconButton icon={alerts.enabled ? 'notifications' : 'notifications-off'} color={alerts.enabled ? WA_GREEN : C.dim} onPress={() => router.push('/wa-alerts')} />
+        <Row gap={S.sm}>
+          {/* New chat (QA OD0056): WhatsApp to any number, or a team chat with a colleague. */}
+          <IconButton icon="create-outline" label="New chat" color={tab === 'wa' ? WA_GREEN : C.blue} onPress={() => setNewOpen(true)} />
+          <IconButton icon={alerts.enabled ? 'notifications' : 'notifications-off'} color={alerts.enabled ? WA_GREEN : C.dim} onPress={() => router.push('/wa-alerts')} />
+        </Row>
       </Row>
 
       <View style={{ flexDirection: 'row', backgroundColor: C.cardHi, borderRadius: R.md, padding: 4 }}>
@@ -370,7 +376,12 @@ export default function Chats() {
               ))}
             </View>
           ) : null}
-          ListEmptyComponent={wa && !files.length ? (
+          ListEmptyComponent={!wa ? (
+            <View style={{ alignItems: 'center', padding: S.xxl, gap: S.sm }}>
+              <ActivityIndicator color={WA_GREEN} size="large" />
+              <Text style={{ color: C.sub }}>Loading chats…</Text>
+            </View>
+          ) : wa && !files.length ? (
             <View style={{ alignItems: 'center', padding: S.xxl, gap: S.sm }}>
               <Ionicons name={needle ? 'search' : 'chatbubbles-outline'} size={40} color={C.dim} />
               <Text style={{ color: C.text, fontWeight: '800', fontSize: 16 }}>{needle ? 'No chats match' : 'All caught up'}</Text>
@@ -443,7 +454,19 @@ export default function Chats() {
         />
       ) : (
         <FlatList data={teamRows} keyExtractor={c => String(c.id)} contentContainerStyle={{ paddingBottom: 120, paddingTop: S.sm }}
-          refreshControl={<RefreshControl refreshing={loading} onRefresh={load} tintColor={C.sub} />}
+          refreshControl={<RefreshControl refreshing={loading && team.length > 0} onRefresh={load} tintColor={C.sub} />}
+          ListEmptyComponent={loading ? (
+            <View style={{ alignItems: 'center', padding: S.xxl, gap: S.sm }}>
+              <ActivityIndicator color={C.blue} size="large" />
+              <Text style={{ color: C.sub }}>Loading team chats…</Text>
+            </View>
+          ) : (
+            <View style={{ alignItems: 'center', padding: S.xxl, gap: S.sm }}>
+              <Ionicons name="people-outline" size={40} color={C.dim} />
+              <Text style={{ color: C.text, fontWeight: '800', fontSize: 16 }}>{needle ? 'No chats match' : 'No team chats yet'}</Text>
+              <Pressable onPress={() => setNewOpen(true)}><Text style={{ color: C.blue, fontWeight: '800' }}>Start one</Text></Pressable>
+            </View>
+          )}
           ItemSeparatorComponent={() => <View style={{ height: 1, backgroundColor: C.line, marginLeft: 82 }} />}
           renderItem={({ item: c }) => (
             <Pressable onPress={() => router.push({ pathname: '/chat/[id]', params: { id: String(c.id), title: c.title } })}
@@ -462,6 +485,123 @@ export default function Chats() {
             </Pressable>
           )} />
       )}
+      <NewChatSheet open={newOpen} onClose={() => setNewOpen(false)} tab={tab} />
     </SafeAreaView>
   );
+}
+
+interface Person { system: string; user_ref: string; name: string; email: string | null; initials: string; role_label: string; system_short: string; accent: string; is_online: boolean }
+const CODES = [['94', '🇱🇰'], ['84', '🇻🇳'], ['65', '🇸🇬'], ['60', '🇲🇾'], ['91', '🇮🇳']] as const;
+
+/** "077 123 4567" + 94 → "94771234567"; "+84 90…" / "0084 90…" kept as written. */
+function toWaNumber(raw: string, code: string) {
+  const t = raw.trim();
+  let d = t.replace(/\D/g, '');
+  if (d.startsWith('00')) return d.slice(2);
+  if (t.startsWith('+')) return d;
+  if (d.startsWith('0')) d = d.slice(1);
+  return d.startsWith(code) && d.length > 10 ? d : code + d;
+}
+
+function NewChatSheet({ open, onClose, tab }: { open: boolean; onClose: () => void; tab: 'wa' | 'team' }) {
+  const [mode, setMode] = useState<'wa' | 'team'>(tab);
+  const [phone, setPhone] = useState('');
+  const [name, setName] = useState('');
+  const [code, setCode] = useState<string>('94');
+  const [pq, setPq] = useState('');
+  const [people, setPeople] = useState<Person[] | null>(null);
+  const [busy, setBusy] = useState<string | null>(null);
+  const [err, setErr] = useState<string | null>(null);
+
+  useEffect(() => { if (open) { setMode(tab); setErr(null); } }, [open, tab]);
+  useEffect(() => {
+    if (!open || mode !== 'team') return;
+    let live = true;
+    const t = setTimeout(() => {
+      web<{ people: Person[] }>(`chat/people${pq.trim() ? `?q=${encodeURIComponent(pq.trim())}` : ''}`)
+        .then(r => { if (live) setPeople(r.people); }).catch(e => { if (live) { setPeople([]); setErr((e as Error).message); } });
+    }, pq ? 300 : 0);
+    return () => { live = false; clearTimeout(t); };
+  }, [open, mode, pq]);
+
+  const number = toWaNumber(phone, code);
+  const validPhone = number.length >= 9 && number.length <= 15;
+
+  function openWa() {
+    onClose();
+    router.push({ pathname: '/wa/[phone]', params: { phone: number, name: name.trim() } });
+    setPhone(''); setName('');
+  }
+
+  async function openTeam(p: Person) {
+    setBusy(p.user_ref); setErr(null);
+    try {
+      const token = await getDirect(p);
+      onClose();
+      router.push({ pathname: '/chat/[id]', params: { id: String(token), title: p.name } });
+    } catch (e) { setErr((e as Error).message); }
+    finally { setBusy(null); }
+  }
+
+  return (
+    <Sheet open={open} onClose={onClose} title="New chat">
+      <View style={{ flexDirection: 'row', backgroundColor: C.cardHi, borderRadius: R.md, padding: 4 }}>
+        {([['wa', 'WhatsApp', 'logo-whatsapp'], ['team', 'Team chat', 'people']] as const).map(([k, label, icon]) => (
+          <Pressable key={k} onPress={() => { Haptics.selectionAsync(); setMode(k); }} style={{ flex: 1, flexDirection: 'row', gap: 6, justifyContent: 'center', alignItems: 'center', paddingVertical: 9, borderRadius: R.sm + 2, backgroundColor: mode === k ? C.card : 'transparent' }}>
+            <Ionicons name={icon} size={16} color={mode === k ? (k === 'wa' ? WA_GREEN : C.blue) : C.sub} />
+            <Text style={{ color: mode === k ? C.text : C.sub, fontWeight: '800' }}>{label}</Text>
+          </Pressable>
+        ))}
+      </View>
+
+      {mode === 'wa' ? (
+        <>
+          <Text style={{ color: C.sub, fontSize: 13 }}>Any guest, agent or driver number. A first message to someone who has not written in 24 hours goes as an approved template.</Text>
+          <Row gap={6} style={{ flexWrap: 'wrap' }}>
+            {CODES.map(([c, flag]) => (
+              <Pressable key={c} onPress={() => setCode(c)} style={{ flexDirection: 'row', alignItems: 'center', gap: 4, paddingHorizontal: 10, paddingVertical: 6, borderRadius: 99, borderWidth: 1, borderColor: code === c ? WA_GREEN : C.line, backgroundColor: code === c ? C.greenSoft : C.card }}>
+                <Text>{flag}</Text><Text style={{ color: C.text, fontWeight: '800', fontSize: 13 }}>+{c}</Text>
+              </Pressable>
+            ))}
+          </Row>
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: S.sm, backgroundColor: C.cardHi, borderRadius: R.md, paddingHorizontal: S.md }}>
+            <Ionicons name="call-outline" size={18} color={C.sub} />
+            <TextInput value={phone} onChangeText={setPhone} placeholder="Phone number" placeholderTextColor={C.dim} keyboardType="phone-pad" autoFocus
+              style={{ flex: 1, color: C.text, fontSize: 17, paddingVertical: 12 }} />
+            {!!phone && <Ionicons name="close-circle" size={18} color={C.dim} onPress={() => setPhone('')} />}
+          </View>
+          <TextInput value={name} onChangeText={setName} placeholder="Name (optional)" placeholderTextColor={C.dim}
+            style={{ color: C.text, fontSize: 15, paddingVertical: 11, paddingHorizontal: S.md, backgroundColor: C.cardHi, borderRadius: R.md }} />
+          {!!phone && <Text style={{ color: validPhone ? C.sub : C.red, fontSize: 12 }}>{validPhone ? `Opens +${number}` : 'Enter the full number'}</Text>}
+          <Button title="Open chat" icon="logo-whatsapp" disabled={!validPhone} onPress={openWa} />
+        </>
+      ) : (
+        <>
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: S.sm, backgroundColor: C.cardHi, borderRadius: R.md, paddingHorizontal: S.md }}>
+            <Ionicons name="search" size={18} color={C.sub} />
+            <TextInput value={pq} onChangeText={setPq} placeholder="Search colleagues by name or e-mail" placeholderTextColor={C.dim} autoCorrect={false} autoCapitalize="none"
+              style={{ flex: 1, color: C.text, fontSize: 15, paddingVertical: 11 }} />
+            {!!pq && <Ionicons name="close-circle" size={18} color={C.dim} onPress={() => setPq('')} />}
+          </View>
+          {err && <ErrorBox message={err} />}
+          {people === null ? <ActivityIndicator color={C.blue} style={{ marginVertical: S.lg }} /> : people.length === 0 ? <Text style={{ color: C.sub }}>Nobody matches.</Text> : people.slice(0, 60).map(p => (
+            <Pressable key={`${p.system}:${p.user_ref}`} disabled={!!busy} onPress={() => openTeam(p)} style={({ pressed }) => ({ flexDirection: 'row', alignItems: 'center', gap: S.md, paddingVertical: 6, opacity: pressed ? 0.6 : 1 })}>
+              <Avatar text={p.initials} color={p.accent || C.blue} online={p.is_online} />
+              <View style={{ flex: 1 }}>
+                <Text style={{ color: C.text, fontWeight: '800' }} numberOfLines={1}>{p.name}</Text>
+                <Text style={{ color: C.sub, fontSize: 12 }} numberOfLines={1}>{[p.role_label, p.system_short].filter(Boolean).join(' · ')}</Text>
+              </View>
+              {busy === p.user_ref ? <ActivityIndicator color={C.blue} /> : <Ionicons name="chatbubble-ellipses-outline" size={20} color={C.blue} />}
+            </Pressable>
+          ))}
+        </>
+      )}
+    </Sheet>
+  );
+}
+
+/** Open (or create) the direct thread — the web's own endpoint, deduplicated on the server. */
+async function getDirect(p: Person): Promise<number> {
+  const r = await web<{ conversation_id: number }>('chat/conversations/direct', { method: 'POST', body: { system: p.system, user_ref: p.user_ref } });
+  return r.conversation_id;
 }

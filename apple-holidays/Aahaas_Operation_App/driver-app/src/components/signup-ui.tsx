@@ -4,7 +4,7 @@
 import { LinearGradient } from 'expo-linear-gradient';
 import { useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View, type ViewStyle } from 'react-native';
-import { Input, Ionicons, Label, Row, type IconName } from '@/components/ui';
+import { type IconName, Input, Ionicons, Label, PasswordInput, Row } from '@/components/ui';
 import { Chip } from '@/components/vendor-ui';
 import { C, R, S } from '@/lib/theme';
 
@@ -80,13 +80,7 @@ export function PasswordFields({ password, setPassword, again, setAgain }: {
   return (
     <>
       <Label>Password</Label>
-      <View>
-        <Input icon="lock-closed-outline" placeholder="At least 6 characters" value={password} onChangeText={setPassword}
-          secureTextEntry={!show} textContentType="newPassword" autoCapitalize="none" autoCorrect={false} style={{ paddingRight: 36 }} />
-        <Pressable onPress={() => setShow(s => !s)} hitSlop={8} style={{ position: 'absolute', right: 16, top: 18 }}>
-          <Ionicons name={show ? 'eye-off-outline' : 'eye-outline'} size={20} color={C.sub} />
-        </Pressable>
-      </View>
+      <PasswordInput icon="lock-closed-outline" placeholder="At least 6 characters" value={password} onChangeText={setPassword} textContentType="newPassword" show={show} onToggle={() => setShow(s => !s)} />
       <Input icon="lock-closed-outline" placeholder="Repeat your password" value={again} onChangeText={setAgain}
         secureTextEntry={!show} textContentType="newPassword" autoCapitalize="none" autoCorrect={false} />
       {mismatch && <Text style={{ color: C.red, fontSize: 13, marginTop: -8 }}>The two passwords do not match yet.</Text>}

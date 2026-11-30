@@ -43,12 +43,24 @@ const PULSE: { key: string; label: string; icon: IconName; color: string }[] = [
   { key: 'departures_upcoming', label: 'Leaving soon', icon: 'time', color: '#DB2777' },
   { key: 'completed_yesterday', label: 'Ended yesterday', icon: 'flag', color: '#5A6478' },
 ];
+/**
+ * The web filter bar's buttons. "On ground today" is the same filter as the
+ * On tour card (`on_ground`); the web shows it on both, so the app does too (QA OD0049).
+ */
 const BAR: { key: string; label: string }[] = [
   { key: 'created_today', label: 'Created today' },
   { key: 'created_yesterday', label: 'Created yesterday' },
+  { key: 'on_ground', label: 'On ground today' },
   { key: 'on_ground_yesterday', label: 'On ground yesterday' },
 ];
-const QUICK_LABEL: Record<string, string> = Object.fromEntries([...PULSE, ...BAR].map(p => [p.key, p.label]));
+const QUICK_LABEL: Record<string, string> = { ...Object.fromEntries(BAR.map(p => [p.key, p.label])), ...Object.fromEntries(PULSE.map(p => [p.key, p.label])), on_ground: 'On ground today' };
+
+/** "AS updates" — bookings refreshed from AppleSystem (web: same select, same values). QA OD0050 / OD0051. */
+const AS_UPDATES = [
+  { key: '', label: 'All' }, { key: 'today', label: 'Today' }, { key: 'yesterday', label: 'Yesterday' },
+  { key: '7d', label: '7 days' }, { key: 'review', label: 'Needs review' },
+] as const;
+const AS_LABEL: Record<string, string> = { today: 'Updated from AS · today', yesterday: 'Updated from AS · yesterday', '7d': 'Updated from AS · 7 days', review: 'AS update · needs review' };
 
 const STATUS_GROUPS: { title: string; keys: string[] }[] = [
   { title: 'Booking', keys: ['DRAFT', 'BT_CONFIRMED', 'GT_REVIEW', 'CHANGE_REQUESTED', 'GT_VERIFIED', 'AWAITING_PAYMENT_CONFIRM', 'AMENDED'] },
@@ -76,12 +88,15 @@ interface Filters {
   detailedPnl: boolean
   includeCancelled: boolean
   tests: 'exclude' | 'include' | 'only'
+  asUpdated: '' | 'today' | 'yesterday' | '7d' | 'review'
+  /** Agent names, as the web's All Agents picker (QA OD0052). */
+  agents: string[]
   sortBy: typeof SORTS[number]['key']
   sortDir: 'asc' | 'desc'
 }
 const DEFAULTS: Filters = {
   country: 'ALL', quick: '', statuses: [], source: '', dateField: 'arrivalDate', period: '', from: '', to: '',
-  hotelOnly: false, detailedPnl: false, includeCancelled: false, tests: 'exclude', sortBy: 'smart', sortDir: 'desc',
+  hotelOnly: false, detailedPnl: false, includeCancelled: false, tests: 'exclude', asUpdated: '', agents: [], sortBy: 'smart', sortDir: 'desc',
 };
 const PREF = 'bookings.filters.v2';
 const YMD = /^\d{4}-\d{2}-\d{2}$/;
@@ -141,6 +156,8 @@ export default function Bookings() {
     if (f.detailedPnl) qs.set('detailedPnl', '1');
     if (f.includeCancelled) qs.set('includeCancelled', '1');
     if (f.tests !== 'exclude') qs.set('tests', f.tests);
+    if (f.asUpdated) qs.set('asUpdated', f.asUpdated);
+    for (const a of f.agents) qs.append('agent', a);
     return qs.toString();
   }, [f, q, deep, country]);
 
@@ -178,6 +195,8 @@ export default function Bookings() {
   if (f.detailedPnl) active.push({ key: 'pnl', label: 'Has detailed P&L', clear: () => set({ detailedPnl: false }) });
   if (f.includeCancelled) active.push({ key: 'cx', label: 'Incl. cancelled', clear: () => set({ includeCancelled: false }) });
   if (f.tests !== 'exclude') active.push({ key: 'test', label: f.tests === 'only' ? 'Test bookings only' : 'Incl. tests', clear: () => set({ tests: 'exclude' }) });
+  if (f.asUpdated) active.push({ key: 'as', label: AS_LABEL[f.asUpdated], clear: () => set({ asUpdated: '' }) });
+  f.agents.forEach(a => active.push({ key: `ag-${a}`, label: `Agent: ${a}`, clear: () => set({ agents: f.agents.filter(x => x !== a) }) }));
   if (f.sortBy !== 'smart') active.push({ key: 'sort', label: `Sort: ${SORTS.find(s => s.key === f.sortBy)?.label} ${f.sortDir === 'asc' ? '↑' : '↓'}`, clear: () => set({ sortBy: 'smart' }) });
   const advancedCount = active.filter(a => a.key !== 'quick').length;
 
@@ -302,15 +321,35 @@ export default function Bookings() {
         ) : <ActivityIndicator color={C.red} style={{ marginTop: 40 }} />}
       />
 
-      <FilterSheet open={sheet} onClose={() => setSheet(false)} f={f} onApply={next => setF(next)} total={total} />
+      <FilterSheet open={sheet} onClose={() => setSheet(false)} f={f} onApply={next => setF(next)} total={total} country={country} />
     </SafeAreaView>
   );
 }
 
 /** The web filter bar, as one sheet. Edits a copy; Apply commits it. */
-function FilterSheet({ open, onClose, f, onApply, total }: { open: boolean; onClose: () => void; f: Filters; onApply: (f: Filters) => void; total: number }) {
+function FilterSheet({ open, onClose, f, onApply, total, country }: { open: boolean; onClose: () => void; f: Filters; onApply: (f: Filters) => void; total: number; country: string }) {
   const [d, setD] = useState(f);
   useEffect(() => { if (open) setD(f); }, [open, f]);
+  // Agent list — the web picker's own API, scoped by country + source like the list.
+  const [agentList, setAgentList] = useState<{ name: string; count: number }[] | null>(null);
+  const [agentQ, setAgentQ] = useState('');
+  const [agentsOpen, setAgentsOpen] = useState(false);
+  useEffect(() => {
+    if (!open) return;
+    const qs = new URLSearchParams();
+    if (country !== 'ALL') qs.set('country', country);
+    if (d.source) qs.set('source', d.source);
+    let alive = true;
+    web<{ agents: { name: string; count: number }[] }>(`bookings/agents${qs.toString() ? `?${qs}` : ''}`)
+      .then(r => { if (alive) setAgentList(r.agents); }).catch(() => { if (alive) setAgentList([]); });
+    return () => { alive = false; };
+  }, [open, country, d.source]);
+  const agentMatches = useMemo(() => {
+    const n = agentQ.trim().toLowerCase();
+    const list = agentList ?? [];
+    return (n ? list.filter(a => a.name.toLowerCase().includes(n)) : list).slice(0, 40);
+  }, [agentList, agentQ]);
+  const toggleAgent = (name: string) => patch({ agents: d.agents.includes(name) ? d.agents.filter(x => x !== name) : [...d.agents, name] });
   const patch = (p: Partial<Filters>) => { Haptics.selectionAsync(); setD(x => ({ ...x, ...p })); };
   const toggle = (s: string) => patch({ statuses: d.statuses.includes(s) ? d.statuses.filter(x => x !== s) : [...d.statuses, s] });
 
@@ -345,6 +384,18 @@ function FilterSheet({ open, onClose, f, onApply, total }: { open: boolean; onCl
 
   return (
     <Sheet open={open} onClose={onClose} title="Filter bookings">
+      {head('QUICK')}
+      <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}>
+        {[...PULSE.map(p => ({ key: p.key, label: p.key === 'on_ground' ? 'On ground today' : p.label })), ...BAR.filter(b => b.key !== 'on_ground')].map(p => {
+          const on = d.quick === p.key;
+          return (
+            <Pressable key={p.key} onPress={() => patch({ quick: on ? '' : p.key })} style={{ paddingHorizontal: 10, paddingVertical: 6, borderRadius: 99, backgroundColor: on ? C.red : C.card, borderWidth: 1, borderColor: on ? C.red : C.line }}>
+              <Text style={{ color: on ? '#FFFFFF' : C.text, fontSize: 12, fontWeight: '700' }}>{p.label}</Text>
+            </Pressable>
+          );
+        })}
+      </View>
+
       {head('STATUS', d.statuses.length ? <Pressable onPress={() => patch({ statuses: [] })}><Text style={{ color: C.red, fontWeight: '700', fontSize: 12 }}>Clear {d.statuses.length}</Text></Pressable> : undefined)}
       {STATUS_GROUPS.map(g => (
         <View key={g.title} style={{ gap: 6 }}>
@@ -365,6 +416,41 @@ function FilterSheet({ open, onClose, f, onApply, total }: { open: boolean; onCl
 
       {head('SOURCE')}
       {seg([{ key: '', label: 'All sources' }, { key: 'B2B', label: 'B2B · Agents' }, { key: 'B2C', label: 'B2C · Store' }] as const, d.source, v => patch({ source: v }))}
+
+      {head('AGENTS', d.agents.length ? <Pressable onPress={() => patch({ agents: [] })}><Text style={{ color: C.red, fontWeight: '700', fontSize: 12 }}>All agents</Text></Pressable> : undefined)}
+      <Pressable onPress={() => setAgentsOpen(o => !o)} style={{ flexDirection: 'row', alignItems: 'center', gap: S.sm, backgroundColor: C.cardHi, borderRadius: R.sm, paddingHorizontal: S.md, paddingVertical: 11 }}>
+        <Ionicons name="people" size={16} color={C.sub} />
+        <Text style={{ color: C.text, fontWeight: '700', flex: 1 }} numberOfLines={1}>{d.agents.length ? d.agents.join(', ') : 'All agents'}</Text>
+        <Ionicons name={agentsOpen ? 'chevron-up' : 'chevron-down'} size={16} color={C.sub} />
+      </Pressable>
+      {agentsOpen && (
+        <View style={{ gap: 6 }}>
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: S.sm, backgroundColor: C.card, borderWidth: 1, borderColor: C.line, borderRadius: R.sm, paddingHorizontal: S.md }}>
+            <Ionicons name="search" size={16} color={C.sub} />
+            <TextInput value={agentQ} onChangeText={setAgentQ} placeholder="Search agents" placeholderTextColor={C.dim} autoCorrect={false} style={{ flex: 1, color: C.text, fontSize: 15, paddingVertical: 9 }} />
+            {!!agentQ && <Ionicons name="close-circle" size={18} color={C.dim} onPress={() => setAgentQ('')} />}
+          </View>
+          {agentList === null ? <ActivityIndicator color={C.red} /> : agentMatches.length === 0 ? <Text style={{ color: C.sub, fontSize: 12 }}>No agents match.</Text> : (
+            <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}>
+              {agentMatches.map(a => {
+                const on = d.agents.includes(a.name);
+                return (
+                  <Pressable key={a.name} onPress={() => toggleAgent(a.name)} style={{ flexDirection: 'row', alignItems: 'center', gap: 4, paddingHorizontal: 10, paddingVertical: 6, borderRadius: 99, backgroundColor: on ? C.ink : C.card, borderWidth: 1, borderColor: on ? C.ink : C.line }}>
+                    {on && <Ionicons name="checkmark" size={13} color="#FFFFFF" />}
+                    <Text style={{ color: on ? '#FFFFFF' : C.text, fontSize: 12, fontWeight: '700' }} numberOfLines={1}>{a.name}</Text>
+                    <Text style={{ color: on ? '#FFFFFFAA' : C.dim, fontSize: 11 }}>{a.count}</Text>
+                  </Pressable>
+                );
+              })}
+            </View>
+          )}
+          {(agentList?.length ?? 0) > agentMatches.length && !agentQ ? <Text style={{ color: C.dim, fontSize: 11 }}>Showing the 40 busiest. Search to find the rest.</Text> : null}
+        </View>
+      )}
+
+      {head('AS UPDATES')}
+      <Text style={{ color: C.sub, fontSize: 12, marginTop: -6 }}>Bookings refreshed from AppleSystem, or waiting for someone to review an update</Text>
+      {seg(AS_UPDATES, d.asUpdated, v => patch({ asUpdated: v }))}
 
       {head('DATES')}
       {seg([{ key: 'arrivalDate', label: 'By arrival' }, { key: 'createdAt', label: 'By created' }] as const, d.dateField, v => patch({ dateField: v }))}

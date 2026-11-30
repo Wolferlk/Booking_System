@@ -1,5 +1,15 @@
-/** Ops view: drivers on the road (map + list), who has not started, km today. */
-import { router } from 'expo-router';
+/**
+ * Ops view: drivers on the road (map + list), who has not started, km today.
+ *
+ * QA OD0044 / OD0053 / OD0059 / OD0060 — every way in (Drivers → map icon,
+ * More → Live drivers, Home → Drivers driving, Home → Live map) opens this
+ * screen, and on Android it closed the app: it drew Google's native map, which
+ * crashes on start when the build carries no Google Maps key. Android now draws
+ * the free OpenStreetMap map (components/open-map.tsx); if that cannot load the
+ * list still works, and the ErrorBoundary below turns any other failure into a
+ * "try again" screen instead of a crash.
+ */
+import { router, type ErrorBoundaryProps } from 'expo-router';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Linking, Platform, Text, View } from 'react-native';
 import MapView, { Marker, Polyline } from '@/components/map-view';
@@ -29,6 +39,7 @@ export default function LiveBoard() {
   const { data, error, loading, refreshing, reload, silent } = useLoad<Live>('/api/mobile/staff/live');
   const [selected, setSelected] = useState<string | null>(null);
   const [track, setTrack] = useState<{ latitude: number; longitude: number }[]>([]);
+  const [mapFailed, setMapFailed] = useState(false);
   const map = useRef<MapView>(null);
 
   useEffect(() => { const id = setInterval(silent, 30_000); return () => clearInterval(id); }, [silent]);
@@ -64,8 +75,15 @@ export default function LiveBoard() {
 
           <View style={{ height: 300, borderRadius: R.md, overflow: 'hidden', borderWidth: 1, borderColor: C.line }}>
             {/* Android without a Google key: the free OpenStreetMap map (no key, no cost). */}
-            {Platform.OS === 'android' && !nativeMapAvailable ? (
+            {Platform.OS === 'android' && !nativeMapAvailable && mapFailed ? (
+              <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', gap: S.sm, backgroundColor: C.cardHi, padding: S.lg }}>
+                <Ionicons name="cloud-offline-outline" size={32} color={C.dim} />
+                <Text style={{ color: C.sub, textAlign: 'center' }}>The map could not load (no internet?). The drivers are listed below.</Text>
+                <Text style={{ color: C.red, fontWeight: '800' }} onPress={() => setMapFailed(false)}>Try the map again</Text>
+              </View>
+            ) : Platform.OS === 'android' && !nativeMapAvailable ? (
               <OpenMap
+                onFail={() => setMapFailed(true)}
                 style={{ flex: 1 }}
                 initial={{ lat: 7.87, lng: 80.77, zoom: 6.5 }}
                 onPinPress={setSelected}
@@ -127,6 +145,19 @@ export default function LiveBoard() {
           ))}
         </>
       )}
+    </Screen>
+  );
+}
+
+/** Any render error on this screen shows here instead of closing the app. */
+export function ErrorBoundary({ error, retry }: ErrorBoundaryProps) {
+  return (
+    <Screen>
+      <Row style={{ justifyContent: 'space-between' }}>
+        <H1>Live drivers</H1>
+        <IconButton icon="close" onPress={() => (router.canGoBack() ? router.back() : router.replace('/home'))} />
+      </Row>
+      <ErrorBox message={`The live map hit a problem: ${error.message}`} onRetry={retry} />
     </Screen>
   );
 }
