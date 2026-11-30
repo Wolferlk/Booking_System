@@ -18,8 +18,11 @@
 import { prisma } from '@/lib/prisma'
 import { B2C_AGENT_NAME } from '@/lib/booking-source'
 import { setGuestAutomation } from '@/lib/guest-automation'
+import { getGuestAutoSwitches } from '@/lib/guest-auto-switches'
+import { tePatch } from '@/lib/te/te-api'
 import {
   FLIGHT_ONLY_ACTOR, FLIGHT_ONLY_REASON, detectFlightOnly, getFlightOnlyMarks, writeFlightOnlyMark,
+  type FlightOnlyMark,
 } from '@/lib/b2b-flight-only'
 
 export interface FlightOnlyMarkResult {
@@ -94,6 +97,40 @@ export async function markB2bFlightOnly(refs: string[], opts: { apply: boolean }
   return out
 }
 
+// ─── Keep their AI calls paused ──────────────────────────────────────────────
+
+const MAX_PAUSES_PER_SWEEP = 150
+
+/**
+ * Flight-only bookings whose Auto AI calls switch is OFF but whose AI-call
+ * service is still `active` get the pause sent again. Before the TE service
+ * accepted 'paused' it answered 200 and changed nothing, so the first sweep's
+ * pauses (2026-11-30) never took effect. Bookings staff switched back ON are
+ * left alone. Idempotent; never throws.
+ */
+async function enforcePausedCalls(marks: Map<string, FlightOnlyMark>): Promise<{ paused: number; failed: number }> {
+  const out = { paused: 0, failed: 0 }
+  try {
+    const refs = Array.from(marks.entries()).filter(([, m]) => m.flightOnly).map(([ref]) => ref)
+    if (refs.length === 0) return out
+    const active = await prisma.tbl_te_service.findMany({
+      where: { booking_ref: { in: refs }, status: 'active' },
+      select: { booking_ref: true },
+    })
+    for (const { booking_ref: ref } of active.slice(0, MAX_PAUSES_PER_SWEEP)) {
+      if ((await getGuestAutoSwitches(ref)).calls) continue // staff turned calls back on
+      const res = await tePatch<{ service?: { status?: string } | null }>(
+        `services/${encodeURIComponent(ref)}/status`, { status: 'paused' },
+      ).catch(() => null)
+      if (res?.service?.status === 'paused') out.paused++
+      else out.failed++
+    }
+  } catch (err) {
+    console.error('[B2bFlightOnly] pause enforcement failed:', err instanceof Error ? err.message : err)
+  }
+  return out
+}
+
 // ─── Backfill sweep ──────────────────────────────────────────────────────────
 
 const SWEEP_EVERY_MS = 30 * 60 * 1000
@@ -122,6 +159,10 @@ export async function sweepB2bFlightOnly(opts: { apply: boolean; force?: boolean
     ])
     const todo = bookings.map((b) => b.bookingRef.trim().toUpperCase()).filter((r) => !marks.has(r)).slice(0, SWEEP_LIMIT)
     const r = await markB2bFlightOnly(todo, { apply: opts.apply })
+    if (opts.apply) {
+      const p = await enforcePausedCalls(marks)
+      if (p.paused || p.failed) console.log(`[B2bFlightOnly] AI-call services paused ${p.paused} · not accepted ${p.failed}`)
+    }
     if (opts.apply && !r.error) lastSweepAt = Date.now()
     if (r.newlyMarked.length || r.error) {
       console.log(`[B2bFlightOnly] checked ${todo.length} · flight-only ${r.newlyMarked.length}` +

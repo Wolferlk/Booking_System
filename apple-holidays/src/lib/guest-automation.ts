@@ -311,8 +311,10 @@ export async function setGuestAutomation(p: {
   const svc = await prisma.tbl_te_service.findUnique({ where: { booking_ref: p.bookingRef }, select: { status: true } }).catch(() => null)
   if (!p.on) {
     if (svc?.status === 'active') {
-      await tePatch(`services/${encodeURIComponent(p.bookingRef)}/status`, { status: 'paused' })
-        .then(() => { note = 'AI-call service paused' })
+      // TE answers 200 with { service: null } when it rejects a status, so only
+      // its echoed status proves the pause (an older TE ignored 'paused').
+      await tePatch<{ service?: { status?: string } | null }>(`services/${encodeURIComponent(p.bookingRef)}/status`, { status: 'paused' })
+        .then((r) => { note = r?.service?.status === 'paused' ? 'AI-call service paused' : 'could not pause the AI-call service: TE did not accept "paused"' })
         .catch(err => { note = `could not pause the AI-call service: ${err instanceof Error ? err.message : err}` })
     }
     const j = await getEngageJourney(p.bookingRef)
