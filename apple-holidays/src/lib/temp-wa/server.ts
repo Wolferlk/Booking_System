@@ -169,7 +169,9 @@ export async function phoneAction(
     return bridgeCall(`/sessions/${enc(id)}`, { method: 'PATCH', body: { label: patch?.label, country: patch?.country } })
   }
   if (!['start', 'stop', 'logout', 'refresh-groups'].includes(action)) throw new TempWaError('Unknown action')
-  return bridgeCall(`/sessions/${enc(id)}/${action}`, { method: 'POST', timeoutMs: 20_000 })
+  const r = await bridgeCall<Partial<PhoneSession>>(`/sessions/${enc(id)}/${action}`, { method: 'POST', timeoutMs: 20_000 })
+  // Only an admin may see a QR code: anyone holding it can link a phone.
+  return canAdminTempWa(role) ? r : { ...r, qrDataUrl: null }
 }
 
 // ── Chats ────────────────────────────────────────────────────────────────────

@@ -7,7 +7,7 @@ import { AnimatePresence, motion } from 'framer-motion'
 import {
   AlertCircle, ArrowDown, ArrowLeft, BarChart3, Briefcase, Car, Check, CheckCheck, ChevronDown, ChevronUp, Clock,
   Copy, CornerDownLeft, Download, ExternalLink, FileText, FolderSearch, Hash, Inbox, Keyboard, LayoutTemplate,
-  Loader2, Luggage, MessageCircle, MessageSquarePlus, Paperclip, Phone, Pin, PinOff, Plus, RefreshCw, Reply, RotateCcw, Search,
+  Loader2, Luggage, MessageCircle, MessageSquarePlus, Paperclip, Phone, Pin, PinOff, Plus, QrCode, RefreshCw, Reply, RotateCcw, Search,
   Send, Smile, Sparkles, Trash2, User, WifiOff, X, Zap,
 } from 'lucide-react'
 import { toast } from 'sonner'
@@ -970,6 +970,15 @@ function WhatsAppInboxInner() {
                 )}
               </p>
             </div>
+            {/* TEMP_WHATSAPP: the WhatsApp Web desk for real (phone-made) groups. */}
+            <Link
+              href="/dashboard/whatsapp/temp"
+              title="TEMP_WHATSAPP: send into real WhatsApp groups from a QR-linked phone"
+              className="relative grid h-9 w-9 shrink-0 place-items-center rounded-xl bg-gradient-to-br from-amber-400 to-orange-500 text-white shadow-md shadow-orange-500/25 transition hover:brightness-105"
+            >
+              <QrCode className="h-4 w-4" />
+              <span className="absolute -bottom-1.5 left-1/2 -translate-x-1/2 rounded bg-slate-900 px-1 text-[7.5px] font-extrabold leading-[11px] tracking-wide text-white">TEMP</span>
+            </Link>
             <SoundSettingsButton variant="inbox" />
             <IconBtn title="Message templates" onClick={() => setTemplatesOpen(true)}>
               <LayoutTemplate className="h-4 w-4" />
