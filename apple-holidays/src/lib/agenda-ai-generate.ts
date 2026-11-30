@@ -119,8 +119,9 @@ export async function generateAgendaForBooking(
   // Vietnam trip can no longer leak into the chart.
   const isB2c = isB2cBooking(booking.agent)
   // B2C: each product's description exactly as the Aahaas admin dashboard shows
-  // it (tbl_lifestyle.lifestyle_description). It becomes a Lifestyle movement's
-  // details; the itinerary's own audit line ("Lifestyle · Product: … · Time: …")
+  // it (tbl_lifestyle.lifestyle_description; hotels.hotel_description or
+  // Ratehawk's description_struct for hotels). It becomes a Lifestyle or Hotel
+  // movement's details; the itinerary's own audit line ("Lifestyle · Product: … · Time: …")
   // still feeds the prompt and the transfer-chain rules, which read it.
   // Read-only, never throws — empty when the store cannot be reached.
   const [destPlan, adminDescriptions] = isB2c

@@ -18,6 +18,8 @@
 
 /** `tbl_maincategory.id` for Lifestyle — the only category with a `tbl_lifestyle` row. */
 const LIFESTYLE_CATEGORY_ID = 3
+/** `tbl_maincategory.id` for Hotels — `product_id` is a `hotels.id` (Aahaas) or 0 (Ratehawk). */
+const HOTEL_CATEGORY_ID = 4
 
 /** A runaway description (a visa checklist runs to 4.5k chars) still fits a details box. */
 const MAX_DESCRIPTION_CHARS = 6000
@@ -158,6 +160,8 @@ const TWIN_SUFFIX_RE = /\s*\((outbound|return|\d+ of \d+)\)\s*$/i
 /** The store line fields the index needs (a subset of `B2cOrderProduct`). */
 export interface DescribableLine {
   id: number
+  /** tbl_checkouts.id — how a Ratehawk hotel line finds its booked stay. */
+  checkout_id?: number | null
   category_id: number | null
   product_id: number | null
   product_name: string | null
@@ -175,21 +179,37 @@ export interface ProductDescriptionIndex {
 
 export const EMPTY_PRODUCT_DESCRIPTIONS: ProductDescriptionIndex = { entries: [], orderId: null }
 
+/** Hotel descriptions: Aahaas `hotels` rows by id, Ratehawk stays by checkout line. */
+export interface HotelDescriptionSources {
+  byHotelId?: Map<number, string>
+  byCheckoutLine?: Map<number, string>
+}
+
 /**
- * One entry per Lifestyle line that has an admin description. A line is known
- * by the two titles the importer can give its itinerary row: the storefront's
- * per-line label ("Hotel to Gardens by the Bay – Private Transfer") and the
- * product name.
+ * One entry per Lifestyle or Hotel line that has an admin description. A line
+ * is known by the two titles the importer can give its itinerary row: the
+ * storefront's per-line label ("Hotel to Gardens by the Bay – Private
+ * Transfer") and the product name (a hotel row's title is the hotel name).
  */
 export function buildProductDescriptionIndex(
   lines: DescribableLine[],
   htmlByLifestyleId: Map<number, string>,
   orderId: number | null = null,
+  hotels: HotelDescriptionSources = {},
 ): ProductDescriptionIndex {
   const entries: IndexEntry[] = []
   for (const l of lines) {
-    if (Number(l.category_id) !== LIFESTYLE_CATEGORY_ID) continue
-    const html = htmlByLifestyleId.get(Number(l.product_id))
+    const category = Number(l.category_id)
+    let html: string | undefined
+    if (category === LIFESTYLE_CATEGORY_ID) {
+      html = htmlByLifestyleId.get(Number(l.product_id))
+    } else if (category === HOTEL_CATEGORY_ID) {
+      html = Number(l.product_id) > 0
+        ? hotels.byHotelId?.get(Number(l.product_id))
+        : hotels.byCheckoutLine?.get(Number(l.checkout_id))
+    } else {
+      continue
+    }
     const description = productDescriptionText(html)
     if (!description) continue
     const keys = Array.from(new Set([normKey(l.line_label), normKey(l.product_name)].filter(Boolean)))
@@ -201,7 +221,7 @@ export function buildProductDescriptionIndex(
 
 /**
  * The admin description for one itinerary row, or null when the row is not a
- * Lifestyle line (hotel, flight, chauffeur transport) or cannot be told apart.
+ * Lifestyle or Hotel line (flight, chauffeur transport) or cannot be told apart.
  *
  * The description belongs to the product, so two lines of the same product
  * (outbound and return of one transfer) agree whichever is picked. Only when

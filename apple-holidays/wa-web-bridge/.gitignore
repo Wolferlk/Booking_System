@@ -1,0 +1,4 @@
+# Installed packages
+node_modules/
+# Phone logins and chat caches: full access to a WhatsApp account. Never commit.
+.sessions/

@@ -654,6 +654,94 @@ export async function fetchLifestyleDescriptions(lifestyleIds: number[]): Promis
 }
 
 /**
+ * The admin dashboard's description of Aahaas-contracted hotels
+ * (`hotels.hotel_description`, HTML; the short `sub_description` when the long
+ * one is empty), keyed by `hotels.id` — a hotel line's `product_id`.
+ * Primary-key lookup, read-only; deleted hotels still answer.
+ */
+export async function fetchHotelDescriptions(hotelIds: number[]): Promise<Map<number, string>> {
+  const ids = Array.from(new Set(hotelIds.filter((id) => Number.isInteger(id) && id > 0)))
+  const out = new Map<number, string>()
+  if (ids.length === 0) return out
+  const rows = await b2cQuery<mysql.RowDataPacket & { id: number; hotel_description: string | null; sub_description: string | null }>(
+    `SELECT id, hotel_description, sub_description
+       FROM hotels
+      WHERE id IN (${sanitizeIds(ids)})
+      LIMIT ${ids.length}`,
+  )
+  for (const r of rows) {
+    const long = String(r.hotel_description ?? '')
+    const text = long.trim() ? long : String(r.sub_description ?? '')
+    if (text.trim()) out.set(Number(r.id), text)
+  }
+  return out
+}
+
+/**
+ * `ratehawk_hotels.description_struct` ([{ title, paragraphs[] }]) as simple
+ * HTML — a heading per section, a paragraph per paragraph — so it goes through
+ * the same HTML → text conversion as the admin's own descriptions.
+ */
+export function ratehawkDescriptionHtml(raw: unknown): string {
+  let v: unknown = raw
+  for (let i = 0; i < 2 && typeof v === 'string'; i++) {
+    try { v = JSON.parse(v) } catch { return '' }
+  }
+  if (!Array.isArray(v)) return ''
+  const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+  const parts: string[] = []
+  for (const section of v as { title?: unknown; paragraphs?: unknown }[]) {
+    if (!section || typeof section !== 'object') continue
+    const paras = Array.isArray(section.paragraphs)
+      ? section.paragraphs.filter((p): p is string => typeof p === 'string' && p.trim() !== '')
+      : []
+    if (paras.length === 0) continue
+    const title = typeof section.title === 'string' ? section.title.trim() : ''
+    if (title) parts.push(`<h3>${esc(title)}</h3>`)
+    for (const p of paras) parts.push(`<p>${esc(p.trim())}</p>`)
+  }
+  return parts.join('')
+}
+
+/**
+ * Ratehawk hotel lines have no `hotels` row (`product_id = 0`): their text is
+ * the supplier's `ratehawk_hotels.description_struct`, found through the booked
+ * stay's `hid`. Keyed by the line's `checkout_id` (tbl_checkouts.id), as HTML.
+ * Read-only and best effort — a failed lookup gives an empty map.
+ */
+export async function fetchRatehawkHotelDescriptions(checkoutLineIds: number[]): Promise<Map<number, string>> {
+  const out = new Map<number, string>()
+  try {
+    const blobs = await fetchHotelStayBlobs(checkoutLineIds)
+    const hidOfLine = new Map<number, number>()
+    for (const b of blobs) {
+      const ds = parseStayBlob(b.bookingdataset)
+      const hd = ds?.hotelMainRequest?.hotelData ?? {}
+      if (!/ratehawk/i.test(String(b.provider ?? hd.provider ?? ''))) continue
+      const hid = Number(ds?.hotelRatesRequest?.hid ?? hd.id)
+      if (Number.isInteger(hid) && hid > 0) hidOfLine.set(Number(b.line_id), hid)
+    }
+    const hids = Array.from(new Set(Array.from(hidOfLine.values())))
+    if (hids.length === 0) return out
+    const rows = await b2cQuery<mysql.RowDataPacket & { hid: number; description_struct: unknown }>(
+      `SELECT hid, description_struct FROM ratehawk_hotels WHERE hid IN (${sanitizeIds(hids)}) LIMIT ${hids.length * 2}`,
+    )
+    const htmlOfHid = new Map<number, string>()
+    for (const r of rows) {
+      const html = ratehawkDescriptionHtml(r.description_struct)
+      if (html && !htmlOfHid.has(Number(r.hid))) htmlOfHid.set(Number(r.hid), html)
+    }
+    hidOfLine.forEach((hid, line) => {
+      const html = htmlOfHid.get(hid)
+      if (html) out.set(line, html)
+    })
+  } catch (err) {
+    console.error('[b2c-db] ratehawk description lookup failed (non-fatal):', err instanceof Error ? err.message : err)
+  }
+  return out
+}
+
+/**
  * Give every hotel line a real country and city.
  *
  *  - A `hotels.city` that is a street ("88 Đường Bùi Thị Xuân") is replaced by

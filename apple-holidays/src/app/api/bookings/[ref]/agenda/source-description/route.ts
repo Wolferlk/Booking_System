@@ -22,8 +22,9 @@ export const maxDuration = 60
  * Aahaas B2C bookings are never in AppleSystem. For them the entries are the
  * booking's own itinerary rows, each carrying its product's description exactly
  * as the Aahaas admin dashboard shows it (`tbl_lifestyle.lifestyle_description`,
- * read-only from the store). Rows with no admin text (hotels, flights, chauffeur
- * transport) keep their itinerary description.
+ * `hotels.hotel_description`, or Ratehawk's `description_struct` — read-only
+ * from the store). Rows with no admin text (flights, chauffeur transport) keep
+ * their itinerary description.
  */
 export async function GET(
   _req: NextRequest,

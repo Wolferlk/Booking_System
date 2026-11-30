@@ -28,6 +28,7 @@ import {
 import { listVersionLinks } from '@/lib/b2c-version-links'
 import { syncDeliveryReceipts } from '@/lib/whatsapp-shared-inbox-sync'
 import { sendRealGroupDocument, sendRealGroupText } from './meta-groups'
+import { sentViaTempWhatsApp } from '@/lib/temp-wa/dedupe'
 import { formatDriverDetails, formatFlightDetails, formatHotelDetails, formatItinerary, type DriverLine } from './messages'
 import {
   SETUP_NEEDED_ERROR, isGroupColor, isGroupKind, isParticipantRole,
@@ -42,15 +43,15 @@ const MANAGE_ROLES = ['BT_USER', 'GT_USER', 'GT_VN_USER', 'TE_USER', 'GT_TE_USER
 export const canViewGroups = (role: string) => (WHATSAPP_STAFF_ROLES as readonly string[]).includes(role)
 export const canManageGroups = (role: string) => MANAGE_ROLES.includes(role)
 
-const TRIP_TAGS = {
+export const TRIP_TAGS = {
   flights: '[TRIP-FLIGHTS]', hotels: '[TRIP-HOTELS]', itinerary: '[TRIP-ITINERARY]', driver: '[TRIP-DRIVER]',
 } as const
 
-const DOC_LABELS = { day7: 'Tour Confirmation (PDF)', day3: 'Full Tour Details & Vouchers (PDF)' } as const
+export const DOC_LABELS = { day7: 'Tour Confirmation (PDF)', day3: 'Full Tour Details & Vouchers (PDF)' } as const
 
 const COVERAGE_LOOKBACK_DAYS = 120
 /** A message that did not reach the guest does not count as sent. */
-const UNDELIVERED = new Set(['failed', 'retried'])
+export const UNDELIVERED = new Set(['failed', 'retried'])
 
 /** How long after its set time an automatic send may still go out. */
 const AUTO_WINDOW_MINUTES = 240
@@ -152,9 +153,9 @@ export async function listGroups(role: string): Promise<GroupSummary[]> {
   }).sort((a, b) => (b.lastAt ?? '').localeCompare(a.lastAt ?? ''))
 }
 
-interface CoverageRow { bookingRef: string; senderName: string | null; status: string; createdAt: Date; body: string | null; waMessageId: string | null }
+export interface CoverageRow { bookingRef: string; senderName: string | null; status: string; createdAt: Date; body: string | null; waMessageId: string | null }
 
-function kindOfMessage(m: CoverageRow): GroupKind | null {
+export function kindOfMessage(m: CoverageRow): GroupKind | null {
   const tag = m.senderName ?? ''
   if (tag.startsWith(TAG_DAILY_BRIEFING)) return 'daily'
   if (tag.startsWith(BOOKING_DOCS_TAG)) {
@@ -193,10 +194,12 @@ function readPrivateCoverage(refs: string[]): Promise<CoverageRow[]> {
 /** Has this guest already had this message? `date` picks the trip day for the daily plan. */
 async function alreadySent(ref: string, kind: GroupKind, date?: string): Promise<boolean> {
   const rows = await readCoverageRows([ref])
-  return rows.some(m => {
+  const viaApi = rows.some(m => {
     if (kindOfMessage(m) !== kind || UNDELIVERED.has(m.status)) return false
     return kind !== 'daily' || !date || Boolean(m.body?.includes(briefingDayLabel(`${date}T00:00:00.000Z`)))
   })
+  // Also posted into the guest's own chat through Temp WhatsApp? Fail-open.
+  return viaApi || sentViaTempWhatsApp(ref, kind, kind === 'daily' ? date : null)
 }
 
 const memberSelect = {

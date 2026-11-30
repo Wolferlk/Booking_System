@@ -31,6 +31,7 @@ import { resolveVendorPhones } from '@/lib/vn-vendor-sync/registry'
 import { guestAutoOffRefs, isGuestAutoOff } from '@/lib/guest-auto-switches'
 import { logBookingEventOnce } from '@/lib/booking-logs'
 import { testBookingRefs, isTestBookingForGuestMessages, TEST_BOOKING_GUEST_SKIP } from '@/lib/test-bookings'
+import { sentViaTempWhatsApp } from '@/lib/temp-wa/dedupe'
 
 // Same fixed-offset convention as /api/cron/driver-notify (UTC+7 Vietnam default)
 const TZ_OFFSET_HOURS = Number(process.env.CUSTOMER_MSG_TZ_OFFSET_HOURS ?? '7')
@@ -202,7 +203,10 @@ async function alreadySentForDay(bookingRef: string, targetDateStr: string): Pro
     },
     select: { id: true },
   })
-  return Boolean(existing)
+  if (existing) return true
+  // The desk may have posted it into the guest's own WhatsApp group by hand
+  // (Temp WhatsApp). Fail-open: any problem there answers false, as before.
+  return sentViaTempWhatsApp(bookingRef, 'daily', targetDateStr)
 }
 
 /** True if a tagged outbound message was already sent to this booking today (dedupe). */

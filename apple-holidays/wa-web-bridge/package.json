@@ -1,0 +1,19 @@
+{
+  "name": "wa-web-bridge",
+  "private": true,
+  "version": "1.0.0",
+  "description": "Temp WhatsApp: links a normal WhatsApp phone by QR (WhatsApp Web protocol) for the OPS desk. Runs on its own, never touches the database.",
+  "type": "module",
+  "main": "server.mjs",
+  "engines": {
+    "node": ">=20.0.0"
+  },
+  "scripts": {
+    "start": "node server.mjs"
+  },
+  "dependencies": {
+    "@whiskeysockets/baileys": "7.0.0-rc14",
+    "pino": "9.7.0",
+    "qrcode": "1.5.4"
+  }
+}

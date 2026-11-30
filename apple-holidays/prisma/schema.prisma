@@ -4304,6 +4304,53 @@ model WaGroupChannel {
   @@map("wa_group_channels")
 }
 
+/// Temp WhatsApp (WhatsApp Web desk): a chat on a QR-linked phone tied to a
+/// booking. `audience` says who is in it, so only a guest chat counts as "the
+/// guest got it". The phone login itself lives on the bridge's disk, never here.
+/// prisma/sql/2026-11-30-temp-whatsapp.sql. See src/lib/temp-wa/.
+model TempWaChatLink {
+  id           String   @id @default(cuid()) @db.VarChar(191)
+  sessionId    String   @db.VarChar(48)
+  chatJid      String   @db.VarChar(191)
+  chatName     String?  @db.VarChar(191)
+  bookingRef   String   @db.VarChar(191)
+  /// guest | driver | agent | staff
+  audience     String   @default("guest") @db.VarChar(16)
+  linkedByName String?  @db.VarChar(191)
+  createdAt    DateTime @default(now())
+
+  @@unique([sessionId, chatJid, bookingRef], map: "temp_wa_chat_links_unique")
+  @@index([bookingRef], map: "temp_wa_chat_links_ref_idx")
+  @@map("temp_wa_chat_links")
+}
+
+/// One message the desk sent through a QR-linked phone. Append-only audit; a
+/// sent guest-audience row also tells the Cloud API automations not to repeat it.
+model TempWaSend {
+  id          String   @id @default(cuid()) @db.VarChar(191)
+  sessionId   String   @db.VarChar(48)
+  chatJid     String   @db.VarChar(191)
+  chatName    String?  @db.VarChar(191)
+  bookingRef  String?  @db.VarChar(191)
+  /// daily | day7 | day3 | flights | hotels | itinerary | driver | feedback | free
+  kind        String   @db.VarChar(16)
+  targetDate  String?  @db.VarChar(10)
+  audience    String?  @db.VarChar(16)
+  body        String?  @db.Text
+  fileName    String?  @db.VarChar(191)
+  /// sending | sent | failed
+  status      String   @db.VarChar(16)
+  detail      String?  @db.Text
+  waMessageId String?  @db.VarChar(191)
+  sentByName  String?  @db.VarChar(191)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  @@index([bookingRef, kind], map: "temp_wa_sends_ref_kind_idx")
+  @@index([sessionId, createdAt], map: "temp_wa_sends_session_idx")
+  @@map("temp_wa_sends")
+}
+
 /// One hold on GlobalTix or Cebu for a ticket — prisma/sql/2026-11-09-ticket-portal-issue.sql.
 /// `liveKey` is the ticket id while live, NULL once ended: the unique index refuses a second live booking.
 model TicketPortalBooking {
