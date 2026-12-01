@@ -299,6 +299,7 @@ export default function AdvancedFilterPanel({ filters, onChange, counts, shown, 
           const on = filters.flow === o.key
           const n = counts.flow[o.key]
           const pax = o.key === 'arrivals' ? counts.arrivalPax : o.key === 'departures' ? counts.departurePax : null
+          const tours = counts.tours[o.key]
           return (
             <button
               key={o.key}
@@ -319,8 +320,13 @@ export default function AdvancedFilterPanel({ filters, onChange, counts, shown, 
               </span>
               <span className="min-w-0 flex-1">
                 <span className="block truncate text-xs font-bold">{o.label}</span>
-                <span className={cn('block truncate text-[10px]', on ? 'text-white/80' : 'text-slate-400')}>
+                <span className={cn('block truncate text-[10px]', on ? 'text-white/80' : 'text-slate-400')}
+                  title={`${n} movement${n === 1 ? '' : 's'} across ${tours} tour${tours === 1 ? '' : 's'}`}>
                   {n} movement{n === 1 ? '' : 's'}{pax != null ? ` · ${pax} pax` : ''}
+                  {' · '}
+                  <span className={cn('font-semibold', on ? 'text-white' : 'text-slate-600')}>
+                    {tours} tour{tours === 1 ? '' : 's'}
+                  </span>
                 </span>
               </span>
             </button>

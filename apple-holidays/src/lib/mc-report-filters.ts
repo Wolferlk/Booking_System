@@ -426,6 +426,8 @@ export interface FacetCounts {
   /** Pax on the arrivals / departures currently passing every other filter. */
   arrivalPax:   number
   departurePax: number
+  /** Distinct tours (booking refs) behind each flow card's movements. */
+  tours:        Record<FlowFilter, number>
 }
 
 function tally<K extends string>(keys: readonly K[], rows: McFilterRow[], get: (r: McFilterRow) => K | K[]): Record<K, number> {
@@ -452,13 +454,23 @@ export function facetCounts(rows: McFilterRow[], f: AdvancedFilters): FacetCount
   const flowRows = without('flow')
   const flow: Record<FlowFilter, number> = { all: flowRows.length, arrivals: 0, departures: 0, airport: 0, touring: 0 }
   let arrivalPax = 0, departurePax = 0
+  // One tour can have several movements on a card (two airport runs on the
+  // same day, a week of in-tour rows), so tours are counted by booking ref.
+  const tourSets: Record<FlowFilter, Set<string>> = {
+    all: new Set(), arrivals: new Set(), departures: new Set(), airport: new Set(), touring: new Set(),
+  }
   for (const r of flowRows) {
     const m = movementFlow(r)
     const pax = isCancelled(r) ? 0 : r.paxAdults + r.paxChildren
-    if (m.arrival)   { flow.arrivals   += 1; arrivalPax   += pax }
-    if (m.departure) { flow.departures += 1; departurePax += pax }
-    if (m.arrival || m.departure) flow.airport += 1; else flow.touring += 1
+    tourSets.all.add(r.vnCode)
+    if (m.arrival)   { flow.arrivals   += 1; arrivalPax   += pax; tourSets.arrivals.add(r.vnCode) }
+    if (m.departure) { flow.departures += 1; departurePax += pax; tourSets.departures.add(r.vnCode) }
+    if (m.arrival || m.departure) { flow.airport += 1; tourSets.airport.add(r.vnCode) }
+    else { flow.touring += 1; tourSets.touring.add(r.vnCode) }
   }
+  const tours = Object.fromEntries(
+    (Object.keys(tourSets) as FlowFilter[]).map(k => [k, tourSets[k].size]),
+  ) as Record<FlowFilter, number>
 
   const flagRows = without('flags')
   return {
@@ -474,7 +486,7 @@ export function facetCounts(rows: McFilterRow[], f: AdvancedFilters): FacetCount
     sources:   tally(SOURCES.map(s => s.key), without('sources'), rowSource),
     cancelled: without('cancelled').filter(isCancelled).length,
     tests:     without('tests').filter(r => r.testFile).length,
-    arrivalPax, departurePax,
+    arrivalPax, departurePax, tours,
   }
 }
 

@@ -2367,12 +2367,12 @@ export default function MCReportPage() {
               // Noi Bai is an arrival too. Clicking a tile filters the chart to it.
               ...(advCounts.flow.arrivals + advCounts.flow.departures > 0 ? [
                 { icon: <PlaneLanding className="w-4 h-4" />, label: 'Arrivals', value: advCounts.flow.arrivals,
-                  sub: `${advCounts.arrivalPax} pax${mcStats.arrivals ? ` · ${mcStats.arrivals} flight${mcStats.arrivals === 1 ? '' : 's'}` : ''}`,
+                  sub: `${advCounts.arrivalPax} pax · ${advCounts.tours.arrivals} tour${advCounts.tours.arrivals === 1 ? '' : 's'}${mcStats.arrivals ? ` · ${mcStats.arrivals} flight${mcStats.arrivals === 1 ? '' : 's'}` : ''}`,
                   color: 'text-emerald-700', bg: 'bg-emerald-50',
                   active: adv.flow === 'arrivals',
                   onClick: () => setAdv(a => ({ ...a, flow: a.flow === 'arrivals' ? 'all' : 'arrivals' })) },
                 { icon: <PlaneTakeoff className="w-4 h-4" />, label: 'Departures', value: advCounts.flow.departures,
-                  sub: `${advCounts.departurePax} pax${mcStats.departures ? ` · ${mcStats.departures} flight${mcStats.departures === 1 ? '' : 's'}` : ''}`,
+                  sub: `${advCounts.departurePax} pax · ${advCounts.tours.departures} tour${advCounts.tours.departures === 1 ? '' : 's'}${mcStats.departures ? ` · ${mcStats.departures} flight${mcStats.departures === 1 ? '' : 's'}` : ''}`,
                   color: 'text-sky-700', bg: 'bg-sky-50',
                   active: adv.flow === 'departures',
                   onClick: () => setAdv(a => ({ ...a, flow: a.flow === 'departures' ? 'all' : 'departures' })) },
