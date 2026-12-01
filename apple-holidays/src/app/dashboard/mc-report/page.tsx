@@ -1798,7 +1798,8 @@ export default function MCReportPage() {
       seen.add(k)
       // Arrival = tour start: a mid-tour landing is not counted as an arrival.
       if (f.direction === 'ARR' && !!r.arrivalDate && f.date === r.arrivalDate.slice(0, 10)) arrivals += 1
-      if (f.direction === 'DEP') departures += 1
+      // Departure = tour ending: a mid-tour flight out is not counted either.
+      if (f.direction === 'DEP' && !!r.departureDate && f.date === r.departureDate.slice(0, 10)) departures += 1
     }
     const requestFiles = new Set(liveRows.filter(r => r.bookingRequests?.length).map(r => r.vnCode)).size
     const requestMoves = liveRows.filter(r => r.mcDetails?.specialRequest).length
@@ -2371,7 +2372,7 @@ export default function MCReportPage() {
                   color: 'text-emerald-700', bg: 'bg-emerald-50',
                   active: adv.flow === 'arrivals',
                   onClick: () => setAdv(a => ({ ...a, flow: a.flow === 'arrivals' ? 'all' : 'arrivals' })) },
-                { icon: <PlaneTakeoff className="w-4 h-4" />, label: 'Departures', value: advCounts.flow.departures,
+                { icon: <PlaneTakeoff className="w-4 h-4" />, label: 'Departures (Tour Ending)', value: advCounts.flow.departures,
                   sub: `${advCounts.departurePax} pax · ${advCounts.tours.departures} tour${advCounts.tours.departures === 1 ? '' : 's'}${mcStats.departures ? ` · ${mcStats.departures} flight${mcStats.departures === 1 ? '' : 's'}` : ''}`,
                   color: 'text-sky-700', bg: 'bg-sky-50',
                   active: adv.flow === 'departures',
