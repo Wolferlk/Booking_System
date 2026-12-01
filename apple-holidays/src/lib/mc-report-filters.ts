@@ -215,7 +215,7 @@ export type FlowFilter = 'all' | 'arrivals' | 'departures' | 'airport' | 'tourin
 
 export const FLOW_OPTIONS: { key: FlowFilter; label: string; hint: string }[] = [
   { key: 'all',        label: 'All movements', hint: 'Everything in the date range' },
-  { key: 'arrivals',   label: 'Arrivals',      hint: 'Tour start — airport pickups on the first day only' },
+  { key: 'arrivals',   label: 'Arrivals (Tour Start)', hint: 'Tour start — airport pickups on the first day only' },
   { key: 'departures', label: 'Departures',    hint: 'Airport drops — guests flying out' },
   { key: 'airport',    label: 'Any airport',   hint: 'Arrivals and departures together' },
   { key: 'touring',    label: 'In-tour',       hint: 'Everything that is not an airport run' },

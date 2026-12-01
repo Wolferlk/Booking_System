@@ -2366,7 +2366,7 @@ export default function MCReportPage() {
               // Every country, not just Sri Lanka's flights: a Hanoi pickup from
               // Noi Bai is an arrival too. Clicking a tile filters the chart to it.
               ...(advCounts.flow.arrivals + advCounts.flow.departures > 0 ? [
-                { icon: <PlaneLanding className="w-4 h-4" />, label: 'Arrivals', value: advCounts.flow.arrivals,
+                { icon: <PlaneLanding className="w-4 h-4" />, label: 'Arrivals (Tour Start)', value: advCounts.flow.arrivals,
                   sub: `${advCounts.arrivalPax} pax · ${advCounts.tours.arrivals} tour${advCounts.tours.arrivals === 1 ? '' : 's'}${mcStats.arrivals ? ` · ${mcStats.arrivals} flight${mcStats.arrivals === 1 ? '' : 's'}` : ''}`,
                   color: 'text-emerald-700', bg: 'bg-emerald-50',
                   active: adv.flow === 'arrivals',
