@@ -22,8 +22,9 @@ import {
   Loader2, Download, Search, RefreshCw, CalendarDays, ChevronLeft, ChevronRight,
   PlaneLanding, PlaneTakeoff, Users, ChevronDown, MapPin, CircleAlert,
   Sparkles, Info, Maximize2, Hotel, XCircle, Ban, Clock, ExternalLink,
-  Briefcase, ShoppingBag, FlaskConical, Eye, EyeOff,
+  Briefcase, ShoppingBag, FlaskConical, Eye, EyeOff, Globe, BarChart3,
 } from 'lucide-react'
+import { ColumnStatsPopover, STAT_COLUMNS, type StatColumn } from './column-stats'
 import { toast } from 'sonner'
 import { useCountryFilter } from '@/hooks/use-country-filter'
 import Header from '@/components/layout/header'
@@ -254,8 +255,33 @@ function IncludeSwitch({
   )
 }
 
+/** The board's own country buttons — short codes, the way the desks say them. */
+const BOARD_COUNTRIES: { value: string; label: string; title: string }[] = [
+  { value: 'ALL',       label: 'All', title: 'Every country (follows the sidebar country)' },
+  { value: 'VIETNAM',   label: 'VN',  title: 'Vietnam' },
+  { value: 'SINGAPORE', label: 'SG',  title: 'Singapore' },
+  { value: 'MALAYSIA',  label: 'MY',  title: 'Malaysia' },
+  { value: 'SRILANKA',  label: 'SL',  title: 'Sri Lanka' },
+]
+const BOARD_COUNTRY_KEY = 'ops-board:country'
+
 export default function OperationsBoardPage() {
-  const { countryFilter } = useCountryFilter()
+  const { countryFilter: sidebarCountry, canFilter: canPickCountry } = useCountryFilter()
+  // Board-only country pick, remembered per browser. "All" defers to the
+  // sidebar; a country-locked user gets no buttons and the server keeps them
+  // to their own scope regardless.
+  const [boardCountry, setBoardCountryState] = useState('ALL')
+  useEffect(() => {
+    try {
+      const raw = localStorage.getItem(BOARD_COUNTRY_KEY)
+      if (raw && BOARD_COUNTRIES.some(c => c.value === raw)) setBoardCountryState(raw)
+    } catch { /* storage blocked — keep All */ }
+  }, [])
+  const setBoardCountry = useCallback((v: string) => {
+    setBoardCountryState(v)
+    try { localStorage.setItem(BOARD_COUNTRY_KEY, v) } catch { /* ignore */ }
+  }, [])
+  const countryFilter = canPickCountry && boardCountry !== 'ALL' ? boardCountry : sidebarCountry
   const reduce = useReducedMotion()
 
   const [date, setDate] = useState(todayLocal())
@@ -286,6 +312,9 @@ export default function OperationsBoardPage() {
   const [expanded, setExpanded] = useState<string | null>(null)
   /** Which card the drill-down is open on; null when it is closed. */
   const [focus, setFocus] = useState<FocusKey | null>(null)
+  /** Column-title count pop-up: which column, and where its title sits. */
+  const [colStats, setColStats] = useState<{ column: StatColumn; rect: DOMRect } | null>(null)
+  const closeColStats = useCallback(() => setColStats(null), [])
 
   // The window actually queried. A reversed range is swapped here so the inputs
   // stay forgiving; the server swaps too, but the labels below need it as well.
@@ -642,6 +671,9 @@ export default function OperationsBoardPage() {
     try {
       const filters = [
         SEGMENTS.find(x => x.key === segment)?.label ?? segment,
+        countryFilter && countryFilter !== 'ALL'
+          ? BOARD_COUNTRIES.find(x => x.value === countryFilter)?.title ?? countryFilter.replace(/_/g, ' ')
+          : null,
         channel !== 'ALL' ? channel : null,
         checkFilter !== 'ALL' ? `${CHECK_FILTERS.find(x => x.key === checkFilter)?.label ?? checkFilter} check` : null,
         statusFilter !== 'ALL' ? statusOptions.find(x => x.value === statusFilter)?.label ?? statusFilter : null,
@@ -918,6 +950,34 @@ export default function OperationsBoardPage() {
             >
               Show everything
             </button>
+          )}
+
+          {canPickCountry && (
+            <div className="ml-auto inline-flex items-center gap-2">
+              <span className="inline-flex items-center gap-1 text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                <Globe className="w-3 h-3" /> Country
+              </span>
+              <div className="inline-flex rounded-lg bg-white p-0.5 text-[11px] font-semibold ring-1 ring-slate-200">
+                {BOARD_COUNTRIES.map(c => {
+                  const on = boardCountry === c.value
+                  return (
+                    <button
+                      key={c.value}
+                      type="button"
+                      title={c.title}
+                      aria-pressed={on}
+                      onClick={() => setBoardCountry(c.value)}
+                      className={cn(
+                        'rounded-md px-3 py-1 transition-colors',
+                        on ? 'bg-slate-900 text-white' : 'text-slate-500 hover:text-slate-800',
+                      )}
+                    >
+                      {c.label}
+                    </button>
+                  )
+                })}
+              </div>
+            </div>
           )}
         </div>
 
@@ -1529,18 +1589,31 @@ export default function OperationsBoardPage() {
                 <table className="w-full text-xs">
                   <thead>
                     <tr className="bg-slate-50 border-b border-slate-200">
-                      {[
-                        'Booking', 'Lead Pax', 'Day', 'Pax', 'Movement',
-                        'Reconfirm', 'Call Request', 'Driver / Vendor', 'Tickets',
-                        'Tickets Sent', 'Driver Details', 'CS Calls D1·D2·D3', 'QC1', 'QC2', '',
-                      ].map(h => (
-                        <th
-                          key={h}
-                          className="text-left px-3 py-2.5 font-semibold text-slate-500 uppercase tracking-wide text-[10px] whitespace-nowrap"
-                        >
-                          {h}
-                        </th>
-                      ))}
+                      {STAT_COLUMNS.map(h => {
+                        const on = colStats?.column === h
+                        return (
+                          <th key={h} className="text-left px-1.5 py-1.5 whitespace-nowrap">
+                            <button
+                              type="button"
+                              data-colstats-trigger=""
+                              title={`Counts for ${h}`}
+                              aria-expanded={on}
+                              onClick={e => {
+                                const rect = (e.currentTarget as HTMLElement).getBoundingClientRect()
+                                setColStats(on ? null : { column: h, rect })
+                              }}
+                              className={cn(
+                                'group inline-flex items-center gap-1 rounded-md px-1.5 py-1 font-semibold uppercase tracking-wide text-[10px] transition-colors',
+                                on ? 'bg-slate-900 text-white' : 'text-slate-500 hover:bg-white hover:text-slate-800 hover:shadow-sm',
+                              )}
+                            >
+                              {h}
+                              <BarChart3 className={cn('w-3 h-3 transition-opacity', on ? 'opacity-100' : 'opacity-0 group-hover:opacity-60')} />
+                            </button>
+                          </th>
+                        )
+                      })}
+                      <th />
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100">
@@ -1897,6 +1970,19 @@ export default function OperationsBoardPage() {
           )}
         </Card>
       </div>
+
+      {/* ── Column-title counts ───────────────────────────────────────────── */}
+      <AnimatePresence>
+        {colStats && (
+          <ColumnStatsPopover
+            key={colStats.column}
+            column={colStats.column}
+            anchor={colStats.rect}
+            rows={visible}
+            onClose={closeColStats}
+          />
+        )}
+      </AnimatePresence>
 
       {/* ── Drill-down ────────────────────────────────────────────────────── */}
       <AnimatePresence>

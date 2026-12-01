@@ -4,12 +4,12 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import {
   PlaneLanding, PlaneTakeoff, Plane, Route, Layers, SlidersHorizontal, ChevronDown,
   Clock, UserCheck, CalendarRange, Flag, Ban, Search, Check, X, Link2, Zap,
-  Sunrise, Sun, Sunset, Moon, CircleDashed, FlaskConical,
+  Sunrise, Sun, Sunset, Moon, CircleDashed, FlaskConical, Store,
 } from 'lucide-react'
 import { toast } from 'sonner'
 import { cn } from '@/lib/utils'
 import {
-  EMPTY_FILTERS, FLOW_OPTIONS, TIME_BUCKETS, DRIVER_STATES, TRIP_STAGES, FLAGS, QUICK_VIEWS,
+  EMPTY_FILTERS, FLOW_OPTIONS, TIME_BUCKETS, DRIVER_STATES, TRIP_STAGES, FLAGS, QUICK_VIEWS, SOURCES,
   activeFilterCount, airportName, matchingQuickView, quickViewFilters,
   type AdvancedFilters, type FacetCounts, type FlowFilter, type TimeBucket, type CancelMode,
 } from '@/lib/mc-report-filters'
@@ -256,6 +256,7 @@ export default function AdvancedFilterPanel({ filters, onChange, counts, shown, 
   // ── Active-filter pills ────────────────────────────────────────────────────
   const pills: { key: string; label: string; clear: () => void }[] = []
   if (filters.flow !== 'all') pills.push({ key: 'flow', label: FLOW_OPTIONS.find(o => o.key === filters.flow)!.label, clear: () => set('flow', 'all') })
+  for (const s of filters.sources) pills.push({ key: `src-${s}`, label: s, clear: () => set('sources', filters.sources.filter(x => x !== s)) })
   for (const t of filters.times)  pills.push({ key: `t-${t}`, label: TIME_BUCKETS.find(b => b.key === t)!.label, clear: () => set('times', filters.times.filter(x => x !== t)) })
   for (const d of filters.driver) pills.push({ key: `d-${d}`, label: DRIVER_STATES.find(b => b.key === d)!.label, clear: () => set('driver', filters.driver.filter(x => x !== d)) })
   for (const s of filters.stages) pills.push({ key: `s-${s}`, label: TRIP_STAGES.find(b => b.key === s)!.label, clear: () => set('stages', filters.stages.filter(x => x !== s)) })
@@ -374,6 +375,16 @@ export default function AdvancedFilterPanel({ filters, onChange, counts, shown, 
       {moreOpen && (
         <div className="space-y-4 rounded-xl border border-slate-200 bg-slate-50/60 p-4">
           <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
+            <Group icon={Store} label="Channel (B2B / B2C)" active={filters.sources.length > 0} onClear={() => set('sources', [])}>
+              {SOURCES.map(s => (
+                <Chip key={s.key} active={filters.sources.includes(s.key)} count={counts.sources[s.key]}
+                  tone={s.key === 'B2C' ? 'emerald' : 'sky'} title={s.hint}
+                  onClick={() => set('sources', toggle(filters.sources, s.key))}>
+                  {s.label}
+                </Chip>
+              ))}
+            </Group>
+
             <Group icon={Clock} label="Time of day (flight time, else meeting time)" active={filters.times.length > 0} onClear={() => set('times', [])}>
               {TIME_BUCKETS.map(b => {
                 const Icon = TIME_ICON[b.key]

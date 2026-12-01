@@ -599,6 +599,8 @@ export interface OpsDayOptions {
   includeCancelled?: boolean
   /** Keep files marked as tests. Default true. */
   includeTest?: boolean
+  /** Treat SINGAPORE / MALAYSIA as that country only, not the SG/MY group. */
+  exactCountry?: boolean
   timezone?: string
 }
 
@@ -652,10 +654,26 @@ export async function collectOpsDay(opts: OpsDayOptions = {}): Promise<OpsDayBoa
     { departureDate: { gte: dayStart } },
   ]
 
-  const scope = opts.country && opts.country !== 'ALL'
-    ? countryScope(opts.country as OperationCountry)
-    : null
-  if (scope) and.push({ operationCountry: { in: scope as never[] } })
+  // An explicit Singapore or Malaysia pick (the board's country buttons) means
+  // that country alone: its own value plus legacy SINGAPORE_MALAYSIA files with
+  // the matching ref prefix — the same split the MC Report uses. Without
+  // `exactCountry` either one still widens to the combined SG/MY group, which is
+  // what a user assigned to that desk is scoped to.
+  const exactSgMy = opts.exactCountry && (opts.country === 'SINGAPORE' || opts.country === 'MALAYSIA')
+  if (exactSgMy) {
+    const prefix = opts.country === 'SINGAPORE' ? 'SG' : 'MY'
+    and.push({
+      OR: [
+        { operationCountry: opts.country as never },
+        { operationCountry: 'SINGAPORE_MALAYSIA' as never, bookingRef: { startsWith: prefix } },
+      ],
+    })
+  } else {
+    const scope = opts.country && opts.country !== 'ALL'
+      ? countryScope(opts.country as OperationCountry)
+      : null
+    if (scope) and.push({ operationCountry: { in: scope as never[] } })
+  }
 
   const search = str(opts.search)
   if (search) {

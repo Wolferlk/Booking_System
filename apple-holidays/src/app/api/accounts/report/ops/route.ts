@@ -35,9 +35,8 @@ export async function GET(req: NextRequest) {
 
   // A user locked to one country cannot widen the scope by passing `country`;
   // only roles that already see everything may choose what to look at.
-  const country = canSeeAllCountries(role, userCountry ?? 'ALL')
-    ? requested
-    : (userCountry ?? null)
+  const seesAll = canSeeAllCountries(role, userCountry ?? 'ALL')
+  const country = seesAll ? requested : (userCountry ?? null)
 
   try {
     const board = await collectOpsDay({
@@ -50,6 +49,8 @@ export async function GET(req: NextRequest) {
       search: req.nextUrl.searchParams.get('search'),
       includeCancelled: req.nextUrl.searchParams.get('cancelled') !== 'exclude',
       includeTest: req.nextUrl.searchParams.get('test') !== 'exclude',
+      // Only a chosen country is split; a locked SG/MY user keeps the whole group.
+      exactCountry: seesAll,
     })
     return buildApiSuccess(board)
   } catch (err) {

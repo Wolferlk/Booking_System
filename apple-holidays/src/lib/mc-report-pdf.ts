@@ -300,6 +300,8 @@ export function sanitizeConfig(raw: unknown): McTemplateConfig {
   const pick = <T extends string>(v: unknown, allowed: readonly T[], fb: T): T => (allowed.includes(v as T) ? (v as T) : fb)
   const bool = (v: unknown, fb: boolean) => (typeof v === 'boolean' ? v : fb)
   const adv = (f.adv && typeof f.adv === 'object' ? { ...EMPTY_FILTERS, ...f.adv } : EMPTY_FILTERS) as AdvancedFilters
+  // Templates saved before the channel filter existed carry no `sources`.
+  const sources = Array.isArray(adv.sources) ? adv.sources.filter(s => s === 'B2B' || s === 'B2C') : []
   return {
     title:    text(c.title, 120) || DEFAULT_CONFIG.title,
     subtitle: text(c.subtitle, 200),
@@ -307,8 +309,8 @@ export function sanitizeConfig(raw: unknown): McTemplateConfig {
     columns:  sanitizeColumns(c.columns),
     dateMode: pick(c.dateMode, DATE_MODES.map(d => d.key), 'keep'),
     filters: {
-      adv,
-      search:      text(f.search, 100),
+      adv: { ...adv, sources },
+      search:     text(f.search, 100),
       deepSearch:  text(f.deepSearch, 100),
       serviceType: text(f.serviceType, 60),
       country:     text(f.country, 40),
@@ -339,7 +341,8 @@ export function describeFilters(f: McTemplateFilters, serviceLabel?: (v: string)
   const label = <K extends string>(list: { key: K; label: string }[], keys: K[]) =>
     keys.map(k => list.find(x => x.key === k)?.label ?? k).join(', ')
   if (a.flow !== 'all') out.push(FLOW_OPTIONS.find(o => o.key === a.flow)?.label ?? a.flow)
-  if (a.drivers.length)   out.push(`Driver / vendor: ${a.drivers.join(', ')}`)
+  if (a.sources?.length)  out.push(`Channel: ${a.sources.join(', ')}`)
+  if (a.drivers.length)  out.push(`Driver / vendor: ${a.drivers.join(', ')}`)
   if (a.agents.length)    out.push(`Agent: ${a.agents.join(', ')}`)
   if (a.locations.length) out.push(`City: ${a.locations.join(', ')}`)
   if (a.airports.length)  out.push(`Airport: ${a.airports.map(c => `${c} ${airportName(c)}`).join(', ')}`)

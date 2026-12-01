@@ -20,6 +20,7 @@
  */
 
 import type { McFlight } from '@/lib/mc-report-fields'
+import { bookingSourceOf, type BookingSource } from '@/lib/booking-source'
 
 // ─── Row shape this module reads ─────────────────────────────────────────────
 
@@ -293,6 +294,20 @@ function hasFlag(row: McFilterRow, flag: FlagKey): boolean {
   }
 }
 
+/**
+ * Sales channel — B2C is an Aahaas storefront order, B2B everything an agent
+ * sent (email / OneDrive / AppleSystem). Same rule as All Bookings: read from
+ * `agent`, see booking-source.ts.
+ */
+export const SOURCES: { key: BookingSource; label: string; hint: string }[] = [
+  { key: 'B2B', label: 'B2B', hint: 'Agent bookings — email, OneDrive, AppleSystem' },
+  { key: 'B2C', label: 'B2C', hint: 'Aahaas storefront orders' },
+]
+
+export function rowSource(row: Pick<McFilterRow, 'agent'>): BookingSource {
+  return bookingSourceOf(row.agent)
+}
+
 export type CancelMode = 'show' | 'hide' | 'only'
 
 function isCancelled(row: McFilterRow): boolean {
@@ -316,6 +331,8 @@ export interface AdvancedFilters {
   locations: string[]
   drivers:   string[]
   flags:     FlagKey[]
+  /** B2B / B2C — empty means both. */
+  sources:   BookingSource[]
   cancelled: CancelMode
   /** Test files — hidden unless asked for, like cancellations. */
   tests:     CancelMode
@@ -323,7 +340,7 @@ export interface AdvancedFilters {
 
 export const EMPTY_FILTERS: AdvancedFilters = {
   flow: 'all', times: [], driver: [], stages: [], airports: [],
-  agents: [], locations: [], drivers: [], flags: [], cancelled: 'hide', tests: 'hide',
+  agents: [], locations: [], drivers: [], flags: [], sources: [], cancelled: 'hide', tests: 'hide',
 }
 
 /**
@@ -338,7 +355,7 @@ export type FilterField = keyof AdvancedFilters
 export function activeFilterCount(f: AdvancedFilters): number {
   return (f.flow !== 'all' ? 1 : 0)
     + (f.cancelled !== DEFAULT_HIDDEN ? 1 : 0) + (f.tests !== DEFAULT_HIDDEN ? 1 : 0)
-    + [f.times, f.driver, f.stages, f.airports, f.agents, f.locations, f.drivers, f.flags]
+    + [f.times, f.driver, f.stages, f.airports, f.agents, f.locations, f.drivers, f.flags, f.sources ?? []]
       .filter(a => a.length > 0).length
 }
 
@@ -359,6 +376,7 @@ function passes(row: McFilterRow, f: AdvancedFilters, skip?: FilterField): boole
     const a = movementFlow(row).airport
     if (!a || !f.airports.includes(a)) return false
   }
+  if (skip !== 'sources'   && f.sources?.length  && !f.sources.includes(rowSource(row))) return false
   if (skip !== 'agents'    && f.agents.length    && !f.agents.includes(row.agent ?? '')) return false
   if (skip !== 'locations' && f.locations.length && !f.locations.includes(row.location)) return false
   if (skip !== 'drivers'   && f.drivers.length) {
@@ -402,6 +420,7 @@ export interface FacetCounts {
   locations: [string, number][]
   drivers:   [string, number][]
   flags:     Record<FlagKey, number>
+  sources:   Record<BookingSource, number>
   cancelled: number
   tests:     number
   /** Pax on the arrivals / departures currently passing every other filter. */
@@ -452,6 +471,7 @@ export function facetCounts(rows: McFilterRow[], f: AdvancedFilters): FacetCount
     locations: ranked(without('locations'), r => r.location),
     drivers:   ranked(without('drivers'),   allocatedName),
     flags:     Object.fromEntries(FLAGS.map(fl => [fl.key, flagRows.filter(r => hasFlag(r, fl.key)).length])) as Record<FlagKey, number>,
+    sources:   tally(SOURCES.map(s => s.key), without('sources'), rowSource),
     cancelled: without('cancelled').filter(isCancelled).length,
     tests:     without('tests').filter(r => r.testFile).length,
     arrivalPax, departurePax,
@@ -497,7 +517,7 @@ export function matchingQuickView(f: AdvancedFilters): string | null {
  * Advanced filters live in the address bar, so "arrivals without a driver,
  * this week" is a link the desk can paste into chat — and a reload keeps it.
  */
-const LIST_FIELDS = ['times', 'driver', 'stages', 'airports', 'agents', 'locations', 'drivers', 'flags'] as const
+const LIST_FIELDS = ['times', 'driver', 'stages', 'airports', 'agents', 'locations', 'drivers', 'flags', 'sources'] as const
 
 export function filtersToParams(f: AdvancedFilters, into: URLSearchParams) {
   into.delete('flow'); into.delete('cancelled'); into.delete('tests')
@@ -522,6 +542,7 @@ export function filtersFromParams(p: URLSearchParams): AdvancedFilters {
     driver:    list('driver', DRIVER_STATES.map(d => d.key)),
     stages:    list('stages', TRIP_STAGES.map(s => s.key)),
     flags:     list('flags',  FLAGS.map(fl => fl.key)),
+    sources:   list('sources', SOURCES.map(s => s.key)),
     airports:  list('airports'),
     agents:    list('agents'),
     locations: list('locations'),
