@@ -34,7 +34,7 @@ import {
 import AdvancedFilterPanel, { FlowBadge } from '@/components/mc-report/advanced-filters'
 import {
   EMPTY_FILTERS, activeFilterCount, applyAdvancedFilters, facetCounts, filtersFromParams, filtersToParams,
-  movementFlow, driverState, tripStages, type AdvancedFilters,
+  movementFlow, driverState, tripStages, type AdvancedFilters, type UnchartedTour,
 } from '@/lib/mc-report-filters'
 import type { McSheetRow } from '@/lib/mc-report-workbook'
 import ReportStudio, { downloadMcPdf, type SavedTemplate } from '@/components/mc-report/report-studio'
@@ -1065,6 +1065,12 @@ export default function MCReportPage() {
   const { data: session } = useSession()
   const canAssign = ASSIGN_ROLES.includes(session?.user?.role as UserRole)
   const [rows, setRows]           = useState<MCRow[]>([])
+  /**
+   * Tours starting / ending in the range with no chart row on that day (mostly
+   * no agenda yet). Counted on the Arrivals / Departures cards so the MC Report
+   * agrees with the Ops Board and All Bookings, and listed so nobody misses them.
+   */
+  const [uncharted, setUncharted] = useState<UnchartedTour[]>([])
   /** Bumped on every fresh load (not on inline edits) — resets the row batch. */
   const [loadSeq, setLoadSeq]     = useState(0)
   const [loading, setLoading]     = useState(false)
@@ -1212,6 +1218,7 @@ export default function MCReportPage() {
       if (ctrl.signal.aborted) return
       if (json.success) {
         setRows(json.data)
+        setUncharted(Array.isArray(json.uncharted) ? json.uncharted : [])
         setLoadSeq(n => n + 1)
       } else {
         toast.error(json.error ?? 'Failed to load MC Report')
@@ -1349,7 +1356,16 @@ export default function MCReportPage() {
     [adv, cancelOnly],
   )
   const displayedRows = useMemo(() => applyAdvancedFilters(preAdvancedRows, effectiveAdv), [preAdvancedRows, effectiveAdv])
-  const advCounts     = useMemo(() => facetCounts(preAdvancedRows, effectiveAdv), [preAdvancedRows, effectiveAdv])
+  // Uncharted tours follow the same deep search; the cancel-queue and done
+  // views are about movements, so they leave them out.
+  const unchartedInView = useMemo(() => {
+    if (cancelOnly || doneFilter !== 'all') return []
+    const q = deferredDeepSearch.trim().toLowerCase()
+    if (!q) return uncharted
+    return uncharted.filter(t => [t.vnCode, t.isNumber, t.leadGuest, t.agent]
+      .some(v => (v ?? '').toLowerCase().includes(q)))
+  }, [uncharted, cancelOnly, doneFilter, deferredDeepSearch])
+  const advCounts     = useMemo(() => facetCounts(preAdvancedRows, effectiveAdv, unchartedInView), [preAdvancedRows, effectiveAdv, unchartedInView])
   const advActive     = activeFilterCount(adv)
   const isFiltered    = displayedRows.length !== rows.length
 
@@ -2169,6 +2185,43 @@ export default function MCReportPage() {
                 shown={displayedRows.length}
                 total={rows.length}
               />
+              {(() => {
+                // Tours counted on the Arrivals / Departures card that have no
+                // movement to show — listed, so the card's tour count and the
+                // chart below can be reconciled at a glance.
+                const list = adv.flow === 'arrivals' ? advCounts.uncharted.arrivals
+                  : adv.flow === 'departures' ? advCounts.uncharted.departures
+                  : adv.flow === 'airport'
+                    ? Array.from(new Map([...advCounts.uncharted.arrivals, ...advCounts.uncharted.departures].map(t => [t.vnCode, t])).values())
+                    : []
+                if (list.length === 0) return null
+                const noAgenda = list.filter(t => !t.hasAgenda).length
+                const what = adv.flow === 'arrivals' ? 'starting' : adv.flow === 'departures' ? 'ending' : 'starting or ending'
+                return (
+                  <div className="mt-3 rounded-xl border border-amber-200 bg-amber-50/70 px-3 py-2.5 text-[11px] text-amber-900">
+                    <div className="flex items-center gap-1.5 font-semibold">
+                      <AlertTriangle className="h-3.5 w-3.5 text-amber-600" />
+                      {list.length} tour{list.length === 1 ? '' : 's'} {what} in this range {list.length === 1 ? 'has' : 'have'} no movement on that day
+                      {noAgenda > 0 && <span className="font-normal text-amber-700">· {noAgenda} with no agenda yet</span>}
+                      <span className="font-normal text-amber-700">— counted in the tours above, not in the chart</span>
+                    </div>
+                    <div className="mt-1.5 flex flex-wrap gap-1.5">
+                      {list.map(t => (
+                        <a key={t.vnCode} href={`/dashboard/bookings/${t.vnCode}`} target="_blank" rel="noreferrer"
+                          title={`${t.leadGuest ?? 'No lead guest'} · ${t.agent ?? 'No agent'} · ${t.paxAdults + t.paxChildren} pax · ${t.arrivalDate} → ${t.departureDate}${t.hasAgenda ? ' · agenda has nothing on this day' : ' · no agenda yet'}`}
+                          className={cn(
+                            'inline-flex items-center gap-1 rounded-md bg-white px-2 py-0.5 font-mono font-semibold ring-1 hover:bg-amber-100',
+                            t.hasAgenda ? 'ring-amber-200 text-amber-800' : 'ring-rose-200 text-rose-700',
+                          )}>
+                          {t.vnCode}
+                          <span className="font-sans font-normal text-slate-500">{t.paxAdults + t.paxChildren} pax</span>
+                          {t.bookingStatus === 'CANCELLED' && <span className="font-sans text-rose-600">cancelled</span>}
+                        </a>
+                      ))}
+                    </div>
+                  </div>
+                )
+              })()}
             </div>
 
             <div className="flex items-center gap-2">
@@ -2366,7 +2419,7 @@ export default function MCReportPage() {
               // MC figures — each tile only when the chart has something for it.
               // Every country, not just Sri Lanka's flights: a Hanoi pickup from
               // Noi Bai is an arrival too. Clicking a tile filters the chart to it.
-              ...(advCounts.flow.arrivals + advCounts.flow.departures > 0 ? [
+              ...(advCounts.tours.arrivals + advCounts.tours.departures > 0 ? [
                 { icon: <PlaneLanding className="w-4 h-4" />, label: 'Arrivals (Tour Start)', value: advCounts.flow.arrivals,
                   sub: `${advCounts.arrivalPax} pax · ${advCounts.tours.arrivals} tour${advCounts.tours.arrivals === 1 ? '' : 's'}${mcStats.arrivals ? ` · ${mcStats.arrivals} flight${mcStats.arrivals === 1 ? '' : 's'}` : ''}`,
                   color: 'text-emerald-700', bg: 'bg-emerald-50',

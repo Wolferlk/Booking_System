@@ -58,6 +58,7 @@ import {
 import type { BookingStatus, Prisma } from '@prisma/client'
 import { loadTicketSendStatus, type TicketSendStatus } from '@/lib/ticket-sends'
 import { loadGuestComms, type DriverBrief, type GuestCalls } from './ops-guest-comms'
+import { testBookingRefs } from '@/lib/test-bookings'
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -737,6 +738,14 @@ export async function collectOpsDay(opts: OpsDayOptions = {}): Promise<OpsDayBoa
   // reads as "nobody has explained these" — the honest answer either way.
   const delays = await loadReconfirmDelays(refs)
 
+  // Test bookings on the shared register (All Bookings / MC Report hide the same
+  // ones). A file can be marked there without "test" in any note — VN43472 was —
+  // so the text check below is not enough on its own. Fail-open: an unreadable
+  // register marks nothing.
+  const registerTests = await testBookingRefs()
+    .then(r => new Set(r.refs.map(x => x.trim().toUpperCase())))
+    .catch(() => new Set<string>())
+
   // Guest communications: tickets sent, the daily plan with driver details,
   // and the D1–D3 client-service calls. Each degrades to "unknown", never throws.
   const [ticketSends, comms] = await Promise.all([
@@ -837,7 +846,9 @@ export async function collectOpsDay(opts: OpsDayOptions = {}): Promise<OpsDayBoa
       hotelOnly: b.hotelOnly,
       cancelled,
       cancelPending: b.status === 'PENDING_CANCELLATION',
-      testFile: detectTestFile([
+      testFile: registerTests.has(b.bookingRef.trim().toUpperCase())
+        ? { field: 'Test register', snippet: 'Marked as a test booking' }
+        : detectTestFile([
         ['Lead guest', b.passengers[0]?.name],
         ['Cancellation reason', b.cancellationReason],
         ['Cancel decision note', b.cancelDecisionNote],

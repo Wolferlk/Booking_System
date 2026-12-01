@@ -497,7 +497,7 @@ export default function AdvancedFilterPanel({ filters, onChange, counts, shown, 
 export function FlowBadge({ arrival, departure, source, time, airport }: {
   arrival: boolean
   departure: boolean
-  source: 'flight' | 'route' | 'day' | null
+  source: 'flight' | 'route' | 'day' | 'tour' | null
   time: string | null
   airport: string | null
 }) {
@@ -506,6 +506,7 @@ export function FlowBadge({ arrival, departure, source, time, airport }: {
   const Icon = both ? Plane : arrival ? PlaneLanding : PlaneTakeoff
   const how = source === 'flight' ? 'from the flight on this date'
     : source === 'route' ? 'from the airport in the route'
+    : source === 'tour' ? 'as the tour start / end - no airport run on this day'
     : 'from the details on the arrival / departure day'
   return (
     <span

@@ -3,7 +3,7 @@ import { isTestText } from '@/lib/test-file'
 import { getServerSession } from 'next-auth'
 import { authOptions } from '@/lib/auth'
 import { prisma } from '@/lib/prisma'
-import { buildApiError, buildApiSuccess } from '@/lib/utils'
+import { buildApiError } from '@/lib/utils'
 import { canSeeAllCountries } from '@/lib/rbac'
 import { countryScope } from '@/lib/country-detection'
 import { resolveIsLeisure } from '@/lib/leisure-day'
@@ -13,6 +13,7 @@ import { loadMcDetails, loadBookingContext, type McBookingContext } from '@/lib/
 import { loadMcDone } from '@/lib/mc-done'
 import { loadMcSuppliers } from '@/lib/mc-supplier'
 import { testBookingWhere } from '@/lib/test-bookings'
+import { markTourEdges, type McFilterRow, type UnchartedTour } from '@/lib/mc-report-filters'
 import type { Prisma, UserRole } from '@prisma/client'
 
 export const dynamic = 'force-dynamic'
@@ -478,10 +479,81 @@ export async function GET(req: NextRequest) {
 
   // One chart, sorted as one list — a stay must sit on its date beside the
   // transfers happening the same day, not in a block of its own at the end.
-  const merged = [...data, ...hotelOnly].sort((a, b) =>
+  // A tour whose first (or last) day has no airport row still starts (ends)
+  // that day: one of its rows stands in, so Arrivals / Departures count every
+  // tour the Ops Board and All Bookings do. Skipped under a service-type filter,
+  // which hides the very rows that decide it.
+  const sortedRows = [...data, ...hotelOnly].sort((a, b) =>
     String(a.date).localeCompare(String(b.date))
     || String(a.vnCode).localeCompare(String(b.vnCode)),
   )
+  const merged = serviceType ? sortedRows
+    : markTourEdges(sortedRows as unknown as McFilterRow[]) as unknown as typeof sortedRows
 
-  return buildApiSuccess(merged)
+  const uncharted = serviceType ? [] : await unchartedTours(dateFilter, bookingWhere, merged as unknown as { vnCode: string; date: string }[])
+    .catch(err => { console.error('[mc-report] uncharted tours lookup failed:', err); return [] as UnchartedTour[] })
+
+  // `data` stays the row array every caller reads; the extra list rides beside it.
+  return Response.json({ success: true, data: merged, uncharted })
+}
+
+/**
+ * Bookings starting or ending in the window that have no chart row on that day
+ * - most often no agenda at all yet. They have nothing to draw, but they are
+ * tours starting / ending, so the page counts and lists them on the Arrivals /
+ * Departures cards. Same booking scope as the chart (country, search, test
+ * register); cancelled and text-marked test files are flagged, not dropped, so
+ * the page's own toggles decide.
+ */
+async function unchartedTours(
+  dateFilter: { gte?: Date; lte?: Date },
+  bookingWhere: Record<string, unknown> | undefined,
+  rows: { vnCode: string; date: string }[],
+): Promise<UnchartedTour[]> {
+  if (!dateFilter.gte && !dateFilter.lte) return []
+  const bookings = await prisma.booking.findMany({
+    where: {
+      AND: [
+        bookingWhere ?? {},
+        { OR: [{ arrivalDate: dateFilter }, { departureDate: dateFilter }] },
+      ],
+    } as Prisma.BookingWhereInput,
+    select: {
+      bookingRef: true, isNumber: true, agent: true, status: true,
+      arrivalDate: true, departureDate: true, paxAdults: true, paxChildren: true,
+      tourAgenda: { select: { _count: { select: { items: true } } } },
+      ...CANCELLATION_SELECT,
+      ...LEAD_GUEST_SELECT,
+    },
+    take: 2000,
+  })
+
+  const charted = new Set(rows.map(r => `${r.vnCode}|${String(r.date).slice(0, 10)}`))
+  const inWindow = (d: Date) =>
+    (!dateFilter.gte || d >= dateFilter.gte) && (!dateFilter.lte || d <= dateFilter.lte)
+  const day = (d: Date) => d.toISOString().slice(0, 10)
+
+  const out: UnchartedTour[] = []
+  for (const b of bookings) {
+    const arrival = day(b.arrivalDate), departure = day(b.departureDate)
+    const starts = inWindow(b.arrivalDate)   && !charted.has(`${b.bookingRef}|${arrival}`)
+    const ends   = inWindow(b.departureDate) && !charted.has(`${b.bookingRef}|${departure}`)
+    if (!starts && !ends) continue
+    out.push({
+      vnCode:        b.bookingRef,
+      isNumber:      b.isNumber ?? null,
+      leadGuest:     b.passengers[0]?.name ?? null,
+      agent:         b.agent ?? null,
+      arrivalDate:   arrival,
+      departureDate: departure,
+      paxAdults:     b.paxAdults,
+      paxChildren:   b.paxChildren,
+      bookingStatus: b.status,
+      testFile:      cancellationFields(b).testFile,
+      starts,
+      ends,
+      hasAgenda:     (b.tourAgenda?._count.items ?? 0) > 0,
+    })
+  }
+  return out.sort((a, b) => a.vnCode.localeCompare(b.vnCode))
 }

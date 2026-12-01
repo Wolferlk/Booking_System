@@ -87,6 +87,8 @@ export default function FilterResultBar({
   const share = scope ? Math.min(100, (total / scope) * 100) : null
   const filtered = filters.length > 0
   const cancelled = breakdown?.byStatus.find(s => s.key === 'CANCELLED')?.count ?? 0
+  const pendingCancel = breakdown?.byStatus.find(s => s.key === 'PENDING_CANCELLATION')?.count ?? 0
+  const deadCount = cancelled + pendingCancel
   const statuses = (breakdown?.byStatus ?? []).filter(s => s.count > 0).sort((a, b) => b.count - a.count)
   const countries = (breakdown?.byCountry ?? []).filter(c => c.count > 0).sort((a, b) => b.count - a.count)
 
@@ -108,6 +110,15 @@ export default function FilterResultBar({
                     {share != null && filtered && <> · <strong className="text-brand-700">{share < 1 && total > 0 ? '<1' : Math.round(share)}%</strong></>}</>
                 : breakdown === null ? 'Breakdown unavailable just now' : 'Counting…'}
             </div>
+            {/* The Ops Board and MC Report count live files only — say how this
+                number splits, so "33 here, 31 there" is never a mystery. */}
+            {!loading && deadCount > 0 && deadCount < total && (
+              <div className="text-[11px] text-slate-500"
+                title="Ops Board arrivals and MC Report tours count active files only (cancelled and pending-cancellation left out)">
+                <strong className="text-emerald-700">{(total - deadCount).toLocaleString()} active</strong>
+                {' · '}{deadCount.toLocaleString()} cancelled{pendingCancel > 0 ? ` / pending cancellation` : ''}
+              </div>
+            )}
             {share != null && (
               <div className="mt-1.5 h-1.5 overflow-hidden rounded-full bg-slate-100">
                 <div className="h-full rounded-full bg-gradient-to-r from-brand-500 to-brand-600 transition-all duration-500"

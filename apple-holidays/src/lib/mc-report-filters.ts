@@ -55,6 +55,14 @@ export interface McFilterRow {
   flights?:      McFlight[]
   arrivalDate?:  string | null
   departureDate?: string | null
+  /**
+   * Set by the API (`markTourEdges`) on the one row that stands for the tour
+   * starting / ending when no row on that day reads as an airport run - a file
+   * whose first day is "Hanoi -> Ha Long cruise" still starts that day, and the
+   * Ops Board and All Bookings count it as an arrival.
+   */
+  tourStartFallback?: boolean
+  tourEndFallback?:   boolean
   mealPrefs?:    unknown[]
   bookingRequests?: unknown[]
   mcDetails?:    { specialRequest?: unknown } | null
@@ -111,7 +119,7 @@ export function airportName(code: string): string {
 
 // ─── Classification ──────────────────────────────────────────────────────────
 
-export type FlowSource = 'flight' | 'route' | 'day'
+export type FlowSource = 'flight' | 'route' | 'day' | 'tour'
 
 export interface MovementFlow {
   arrival:   boolean
@@ -132,9 +140,75 @@ const flowCache = new WeakMap<object, MovementFlow>()
 export function movementFlow(row: McFilterRow): MovementFlow {
   const hit = flowCache.get(row)
   if (hit) return hit
-  const flow = classify(row)
+  const flow = withTourEdges(row, classify(row))
   flowCache.set(row, flow)
   return flow
+}
+
+/** A tour-start / tour-end stand-in row counts as the arrival / departure too. */
+function withTourEdges(row: McFilterRow, flow: MovementFlow): MovementFlow {
+  const arrival   = flow.arrival   || !!row.tourStartFallback
+  const departure = flow.departure || !!row.tourEndFallback
+  if (arrival === flow.arrival && departure === flow.departure) return flow
+  return { ...flow, arrival, departure, source: flow.source ?? 'tour' }
+}
+
+/**
+ * Marks, per booking, the row that stands for its tour start (and end) when no
+ * row on that day classifies as an airport run. Without it a tour starting with
+ * no airport pickup on its agenda was missing from Arrivals, and the MC Report
+ * disagreed with the Ops Board and All Bookings about how many tours start that
+ * day. Picks the earliest row of the first day / the latest of the last day.
+ * Run on the server over every row of the window - the client only sees rows
+ * left after its own filters.
+ */
+export function markTourEdges<R extends McFilterRow>(rows: R[]): R[] {
+  const starts = new Map<string, R[]>()
+  const ends   = new Map<string, R[]>()
+  for (const r of rows) {
+    if (isTourStart(r)) starts.set(r.vnCode, [...(starts.get(r.vnCode) ?? []), r])
+    if (isTourEnd(r))   ends.set(r.vnCode, [...(ends.get(r.vnCode) ?? []), r])
+  }
+  const byTime = (a: R, b: R) => (clock(a.meetingTime) ?? '99:99').localeCompare(clock(b.meetingTime) ?? '99:99')
+  const startIds = new Set<string>()
+  const endIds   = new Set<string>()
+  starts.forEach(rs => {
+    if (!rs.some(r => classify(r).arrival)) startIds.add([...rs].sort(byTime)[0].id)
+  })
+  ends.forEach(rs => {
+    if (!rs.some(r => classify(r).departure)) endIds.add([...rs].sort(byTime)[rs.length - 1].id)
+  })
+  if (startIds.size === 0 && endIds.size === 0) return rows
+  return rows.map(r => (startIds.has(r.id) || endIds.has(r.id)
+    ? { ...r, tourStartFallback: startIds.has(r.id), tourEndFallback: endIds.has(r.id) }
+    : r))
+}
+
+// --- Tours with no chart row ------------------------------------------------
+
+/**
+ * A booking starting (or ending) in the window with no agenda row on that day -
+ * usually no agenda at all yet. It has nothing to chart, but it is still a tour
+ * starting, so the Arrivals / Departures tour counts include it; otherwise the
+ * MC Report said 16 where the Ops Board said 31.
+ */
+export interface UnchartedTour {
+  vnCode:        string
+  isNumber:      string | null
+  leadGuest:     string | null
+  agent:         string | null
+  arrivalDate:   string
+  departureDate: string
+  paxAdults:     number
+  paxChildren:   number
+  bookingStatus: string
+  testFile:      boolean
+  /** Starts in the window with no row on its arrival date. */
+  starts:        boolean
+  /** Ends in the window with no row on its departure date. */
+  ends:          boolean
+  /** Whether the booking has any agenda at all - "no agenda yet" vs "nothing on that day". */
+  hasAgenda:     boolean
 }
 
 function classify(row: McFilterRow): MovementFlow {
@@ -223,8 +297,8 @@ export type FlowFilter = 'all' | 'arrivals' | 'departures' | 'airport' | 'tourin
 
 export const FLOW_OPTIONS: { key: FlowFilter; label: string; hint: string }[] = [
   { key: 'all',        label: 'All movements', hint: 'Everything in the date range' },
-  { key: 'arrivals',   label: 'Arrivals (Tour Start)', hint: 'Tour start — airport pickups on the first day only' },
-  { key: 'departures', label: 'Departures (Tour Ending)', hint: 'Tour end — airport drops on the last day only' },
+  { key: 'arrivals',   label: 'Arrivals (Tour Start)', hint: 'Every tour starting — the airport pickup on the first day (or its first movement when there is none); tours with no agenda yet are counted and listed too' },
+  { key: 'departures', label: 'Departures (Tour Ending)', hint: 'Every tour ending — the airport drop on the last day (or its last movement when there is none); tours with no agenda yet are counted and listed too' },
   { key: 'airport',    label: 'Any airport',   hint: 'Tour-start arrivals and tour-end departures together' },
   { key: 'touring',    label: 'In-tour',       hint: 'Everything that is not a tour-start or tour-end airport run — mid-tour flights included' },
 ]
@@ -436,6 +510,27 @@ export interface FacetCounts {
   departurePax: number
   /** Distinct tours (booking refs) behind each flow card's movements. */
   tours:        Record<FlowFilter, number>
+  /** Tours counted on Arrivals / Departures that have no row on that day. */
+  uncharted:    { arrivals: UnchartedTour[]; departures: UnchartedTour[] }
+}
+
+/** Row-level facets an uncharted tour cannot be judged on - any of them on hides it. */
+function rowFacetActive(f: AdvancedFilters): boolean {
+  return f.times.length + f.driver.length + f.stages.length + f.airports.length
+    + f.locations.length + f.drivers.length + f.flags.length > 0
+}
+
+/** The booking-level filters, applied to a tour that has no chart row. */
+function unchartedPasses(t: UnchartedTour, f: AdvancedFilters): boolean {
+  if (rowFacetActive(f)) return false
+  const cancelled = t.bookingStatus === 'CANCELLED' || t.bookingStatus === 'PENDING_CANCELLATION'
+  if (f.cancelled === 'hide' && cancelled) return false
+  if (f.cancelled === 'only' && !cancelled) return false
+  if (f.tests === 'hide' && t.testFile) return false
+  if (f.tests === 'only' && !t.testFile) return false
+  if (f.sources?.length && !f.sources.includes(bookingSourceOf(t.agent))) return false
+  if (f.agents.length && !f.agents.includes(t.agent ?? '')) return false
+  return true
 }
 
 function tally<K extends string>(keys: readonly K[], rows: McFilterRow[], get: (r: McFilterRow) => K | K[]): Record<K, number> {
@@ -456,12 +551,14 @@ function ranked(rows: McFilterRow[], get: (r: McFilterRow) => string | null): [s
   return Array.from(m.entries()).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
 }
 
-export function facetCounts(rows: McFilterRow[], f: AdvancedFilters): FacetCounts {
+export function facetCounts(rows: McFilterRow[], f: AdvancedFilters, uncharted: UnchartedTour[] = []): FacetCounts {
   const without = (field: FilterField) => applyAdvancedFilters(rows, f, field)
 
   const flowRows = without('flow')
   const flow: Record<FlowFilter, number> = { all: flowRows.length, arrivals: 0, departures: 0, airport: 0, touring: 0 }
-  let arrivalPax = 0, departurePax = 0
+  // Pax per tour, not per movement: two airport rows on one file are still one
+  // party landing - and the Ops Board counts pax by booking.
+  const arrivalPaxBy = new Map<string, number>(), departurePaxBy = new Map<string, number>()
   // One tour can have several movements on a card (two airport runs on the
   // same day, a week of in-tour rows), so tours are counted by booking ref.
   const tourSets: Record<FlowFilter, Set<string>> = {
@@ -471,11 +568,28 @@ export function facetCounts(rows: McFilterRow[], f: AdvancedFilters): FacetCount
     const m = movementFlow(r)
     const pax = isCancelled(r) ? 0 : r.paxAdults + r.paxChildren
     tourSets.all.add(r.vnCode)
-    if (m.arrival)   { flow.arrivals   += 1; arrivalPax   += pax; tourSets.arrivals.add(r.vnCode) }
-    if (m.departure) { flow.departures += 1; departurePax += pax; tourSets.departures.add(r.vnCode) }
+    if (m.arrival)   { flow.arrivals   += 1; arrivalPaxBy.set(r.vnCode, pax);   tourSets.arrivals.add(r.vnCode) }
+    if (m.departure) { flow.departures += 1; departurePaxBy.set(r.vnCode, pax); tourSets.departures.add(r.vnCode) }
     if (m.arrival || m.departure) { flow.airport += 1; tourSets.airport.add(r.vnCode) }
     else { flow.touring += 1; tourSets.touring.add(r.vnCode) }
   }
+  const unchartedShown = { arrivals: [] as UnchartedTour[], departures: [] as UnchartedTour[] }
+  for (const t of uncharted) {
+    if (!unchartedPasses(t, f)) continue
+    const cancelled = t.bookingStatus === 'CANCELLED' || t.bookingStatus === 'PENDING_CANCELLATION'
+    const pax = cancelled ? 0 : t.paxAdults + t.paxChildren
+    if (t.starts && !tourSets.arrivals.has(t.vnCode)) {
+      unchartedShown.arrivals.push(t); arrivalPaxBy.set(t.vnCode, pax)
+      tourSets.arrivals.add(t.vnCode); tourSets.airport.add(t.vnCode)
+    }
+    if (t.ends && !tourSets.departures.has(t.vnCode)) {
+      unchartedShown.departures.push(t); departurePaxBy.set(t.vnCode, pax)
+      tourSets.departures.add(t.vnCode); tourSets.airport.add(t.vnCode)
+    }
+  }
+  const sum = (m: Map<string, number>) => Array.from(m.values()).reduce((a, b) => a + b, 0)
+  const arrivalPax = sum(arrivalPaxBy), departurePax = sum(departurePaxBy)
+
   const tours = Object.fromEntries(
     (Object.keys(tourSets) as FlowFilter[]).map(k => [k, tourSets[k].size]),
   ) as Record<FlowFilter, number>
@@ -494,7 +608,7 @@ export function facetCounts(rows: McFilterRow[], f: AdvancedFilters): FacetCount
     sources:   tally(SOURCES.map(s => s.key), without('sources'), rowSource),
     cancelled: without('cancelled').filter(isCancelled).length,
     tests:     without('tests').filter(r => r.testFile).length,
-    arrivalPax, departurePax, tours,
+    arrivalPax, departurePax, tours, uncharted: unchartedShown,
   }
 }
 
