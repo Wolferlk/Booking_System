@@ -13,10 +13,15 @@ import {
   Users, Award, MapPin, Bell, BellRing, ShieldAlert, ListChecks, Quote,
 } from 'lucide-react'
 import { toast } from 'sonner'
+import { useSession } from 'next-auth/react'
 import Header from '@/components/layout/header'
 import TranscriptsExplorer from '@/components/te/transcripts-explorer'
 import FeedbackBoard from '@/components/te/feedback-board'
 import CallsOverview from '@/components/te/calls-overview'
+import { useBookingTheme, ThemeSwitch } from '@/components/bookings/booking-theme'
+// Same light/dark palette swap as the booking page; only active while `html.bk-dark` is set.
+import '@/app/dashboard/bookings/[ref]/booking-dark.generated.css'
+import '@/app/dashboard/bookings/[ref]/booking-theme.css'
 
 // ─── Base URL ─────────────────────────────────────────────────────────────────
 const TE_BASE = 'https://travel-parser-live.aahaas.com/v1/traveller-experience'
@@ -526,6 +531,11 @@ const TAB_KEYS: Tab[] = ['overview', 'setup', 'experience', 'calls', 'feedback',
 
 export default function AICallBotPage() {
   const [tab, setTab] = useState<Tab>('overview')
+
+  // Light / dark — one choice per user, shared with the booking page.
+  const { data: session } = useSession()
+  const userId = (session?.user as { id?: string } | undefined)?.id ?? null
+  const { theme, toggle: toggleTheme } = useBookingTheme(userId)
 
   // Deep-link support (?tab=alerts) — the header's notification bell lands ops
   // straight on the Alerts tab. Read once on mount; window keeps this SSR-safe.
@@ -1461,12 +1471,13 @@ export default function AICallBotPage() {
   // Render
   // ─────────────────────────────────────────────────────────────────────────
   return (
-    <div className="flex flex-col min-h-screen bg-slate-950">
+    <div className="flex flex-col min-h-screen bg-slate-50">
       <Header
         title={<span className="flex items-center gap-2"><Bot className="w-5 h-5 text-violet-400" /> AI Call Bot</span>}
         subtitle="Automated WhatsApp voice calls powered by AI · Traveller Experience"
         actions={
           <div className="flex items-center gap-2">
+            <ThemeSwitch theme={theme} onToggle={toggleTheme} />
             <a href="/dashboard/te/ai-call-report" className="btn-secondary btn btn-sm" title="Assigned-call report, downloads and the daily email">
               <BarChart2 className="w-3.5 h-3.5" /> Report
             </a>
@@ -1478,27 +1489,27 @@ export default function AICallBotPage() {
       />
 
       {/* ── Stats banner ── */}
-      <div className="bg-gradient-to-r from-violet-900/30 via-purple-900/20 to-indigo-900/30 border-b border-violet-800/30">
+      <div className="bg-gradient-to-r from-violet-50 via-white to-indigo-50 border-b border-violet-100">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 py-3 flex flex-wrap gap-4 items-center">
           {[
-            { label: 'Services', value: services.length, color: 'text-violet-300' },
-            { label: 'Active', value: services.filter(s => s.status === 'active').length, color: 'text-emerald-400' },
-            { label: 'Pending Calls', value: services.flatMap(s => s.schedule ?? []).filter(s => s.status === 'pending').length, color: 'text-orange-400' },
-            { label: 'Calls Done', value: services.flatMap(s => s.schedule ?? []).filter(s => s.status === 'answered' || s.status === 'done').length, color: 'text-emerald-400' },
-            { label: 'Jobs', value: jobs.length, color: 'text-blue-400' },
-            { label: 'Open Alerts', value: openAlertCount, color: openAlertCount > 0 ? 'text-red-400' : 'text-slate-400' },
+            { label: 'Services', value: services.length, color: 'text-violet-600' },
+            { label: 'Active', value: services.filter(s => s.status === 'active').length, color: 'text-emerald-600' },
+            { label: 'Pending Calls', value: services.flatMap(s => s.schedule ?? []).filter(s => s.status === 'pending').length, color: 'text-orange-600' },
+            { label: 'Calls Done', value: services.flatMap(s => s.schedule ?? []).filter(s => s.status === 'answered' || s.status === 'done').length, color: 'text-emerald-600' },
+            { label: 'Jobs', value: jobs.length, color: 'text-blue-600' },
+            { label: 'Open Alerts', value: openAlertCount, color: openAlertCount > 0 ? 'text-red-600' : 'text-slate-400' },
           ].map(s => (
             <div key={s.label} className="flex items-center gap-2">
               <span className={`text-lg font-black ${s.color}`}>{s.value}</span>
-              <span className="text-[10px] text-slate-400 uppercase tracking-wide">{s.label}</span>
+              <span className="text-[10px] text-slate-500 uppercase tracking-wide">{s.label}</span>
             </div>
           ))}
-          <div className="ml-auto text-[10px] text-slate-500 font-mono hidden sm:block">{TE_BASE}</div>
+          <div className="ml-auto text-[10px] text-slate-400 font-mono hidden sm:block">{TE_BASE}</div>
         </div>
       </div>
 
       {/* ── Tab bar ── */}
-      <div className="border-b border-slate-800 bg-slate-900/80 backdrop-blur sticky top-0 z-10">
+      <div className="border-b border-slate-200 bg-white/90 backdrop-blur sticky top-0 z-10">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 flex overflow-x-auto">
           {([
             { key: 'overview', label: 'Calls Overview',   icon: <PhoneCall className="w-3.5 h-3.5" /> },
@@ -1516,7 +1527,7 @@ export default function AICallBotPage() {
             { key: 'feedbackforms', label: 'All Feedbacks (Form)', icon: <ClipboardCheck className="w-3.5 h-3.5" /> },
           ] as { key: Tab; label: string; icon: React.ReactNode; badge?: number }[]).map(t => (
             <button key={t.key} onClick={() => setTab(t.key)}
-              className={`flex items-center gap-2 px-4 py-3.5 text-xs font-semibold whitespace-nowrap transition-colors border-b-2 -mb-px ${tab === t.key ? 'border-violet-500 text-violet-300 bg-violet-500/5' : 'border-transparent text-slate-400 hover:text-slate-200 hover:bg-slate-800/50'}`}>
+              className={`flex items-center gap-2 px-4 py-3.5 text-xs font-semibold whitespace-nowrap transition-colors border-b-2 -mb-px ${tab === t.key ? 'border-violet-600 text-violet-700 bg-violet-50' : 'border-transparent text-slate-500 hover:text-slate-800 hover:bg-slate-50'}`}>
               {t.icon}{t.label}
               {!!t.badge && t.badge > 0 && (
                 <span className="ml-0.5 inline-flex items-center justify-center min-w-[18px] h-[18px] px-1 rounded-full bg-red-500 text-white text-[10px] font-black animate-pulse">{t.badge > 99 ? '99+' : t.badge}</span>
@@ -1658,8 +1669,8 @@ export default function AICallBotPage() {
             {/* Services list */}
             <div>
               <div className="flex items-center justify-between mb-3">
-                <h3 className="text-sm font-bold text-white flex items-center gap-2"><Phone className="w-4 h-4 text-violet-400" /> Registered Services ({services.length})</h3>
-                <button onClick={loadServices} disabled={svcLoading} className="flex items-center gap-1 text-xs text-slate-400 hover:text-white transition-colors">
+                <h3 className="text-sm font-bold text-slate-800 flex items-center gap-2"><Phone className="w-4 h-4 text-violet-500" /> Registered Services ({services.length})</h3>
+                <button onClick={loadServices} disabled={svcLoading} className="flex items-center gap-1 text-xs text-slate-500 hover:text-slate-800 transition-colors">
                   {svcLoading ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <RefreshCw className="w-3.5 h-3.5" />} Refresh
                 </button>
               </div>
@@ -2597,7 +2608,7 @@ export default function AICallBotPage() {
               </div>
             </div>
 
-            <div className="flex-1 bg-slate-950 border-x border-slate-800 overflow-y-auto p-4 space-y-3">
+            <div className="flex-1 bg-white border-x border-slate-200 overflow-y-auto p-4 space-y-3">
               {chatMsgs.map(msg => (
                 <div key={msg.id} className={`flex gap-2 ${msg.role === 'user' ? 'flex-row-reverse' : ''}`}>
                   {msg.role === 'bot' && (
@@ -2606,19 +2617,19 @@ export default function AICallBotPage() {
                     </div>
                   )}
                   {msg.role === 'system' && (
-                    <div className="w-7 h-7 rounded-full bg-slate-700 flex items-center justify-center flex-shrink-0 mt-0.5">
-                      <Settings className="w-3.5 h-3.5 text-slate-300" />
+                    <div className="w-7 h-7 rounded-full bg-slate-200 flex items-center justify-center flex-shrink-0 mt-0.5">
+                      <Settings className="w-3.5 h-3.5 text-slate-500" />
                     </div>
                   )}
                   <div className={`max-w-[85%] rounded-2xl px-4 py-2.5 ${
                     msg.role === 'user'
                       ? 'bg-violet-600 text-white rounded-tr-sm'
                       : msg.role === 'system'
-                      ? 'bg-slate-800 text-slate-300 rounded-tl-sm'
-                      : 'bg-slate-800 text-slate-100 rounded-tl-sm'
+                      ? 'bg-slate-100 text-slate-600 rounded-tl-sm'
+                      : 'bg-violet-50 border border-violet-100 text-slate-800 rounded-tl-sm'
                   }`}>
                     <p className="text-xs leading-relaxed whitespace-pre-wrap">{msg.text}</p>
-                    <p className={`text-[9px] mt-1 ${msg.role === 'user' ? 'text-violet-300' : 'text-slate-500'}`}>
+                    <p className={`text-[9px] mt-1 ${msg.role === 'user' ? 'text-violet-200' : 'text-slate-400'}`}>
                       {new Date(msg.ts).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })}
                     </p>
                   </div>
@@ -2627,7 +2638,7 @@ export default function AICallBotPage() {
               {chatLoading && (
                 <div className="flex gap-2">
                   <div className="w-7 h-7 rounded-full bg-violet-700 flex items-center justify-center flex-shrink-0"><Sparkles className="w-3.5 h-3.5 text-white" /></div>
-                  <div className="bg-slate-800 rounded-2xl rounded-tl-sm px-4 py-3 flex items-center gap-1.5">
+                  <div className="bg-violet-50 border border-violet-100 rounded-2xl rounded-tl-sm px-4 py-3 flex items-center gap-1.5">
                     {[0,1,2].map(i => <span key={i} className="w-1.5 h-1.5 rounded-full bg-violet-400 animate-bounce" style={{ animationDelay: `${i*0.15}s` }} />)}
                   </div>
                 </div>
@@ -2636,7 +2647,7 @@ export default function AICallBotPage() {
             </div>
 
             {/* Quick suggestions */}
-            <div className="bg-slate-900 border-x border-slate-800 px-3 py-2 flex gap-1.5 overflow-x-auto">
+            <div className="bg-slate-50 border-x border-t border-slate-200 px-3 py-2 flex gap-1.5 overflow-x-auto">
               {[
                 'Show feedback for VN19662',
                 'List all services',
@@ -2645,15 +2656,15 @@ export default function AICallBotPage() {
                 'Help',
               ].map(s => (
                 <button key={s} onClick={() => { setChatInput(s); }}
-                  className="flex-shrink-0 text-[10px] bg-slate-800 border border-slate-700 text-slate-300 hover:text-white hover:border-violet-500 px-2.5 py-1 rounded-full transition-colors font-medium whitespace-nowrap">
+                  className="flex-shrink-0 text-[10px] bg-white border border-slate-200 text-slate-600 hover:text-violet-700 hover:border-violet-400 px-2.5 py-1 rounded-full transition-colors font-medium whitespace-nowrap">
                   {s}
                 </button>
               ))}
             </div>
 
-            <div className="bg-slate-900 border border-slate-800 rounded-b-2xl p-3 flex gap-2">
+            <div className="bg-white border border-slate-200 rounded-b-2xl p-3 flex gap-2">
               <input
-                className="flex-1 bg-slate-800 border border-slate-700 rounded-xl px-4 py-2.5 text-sm text-white placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:ring-violet-500/40 focus:border-violet-500"
+                className="flex-1 bg-slate-50 border border-slate-200 rounded-xl px-4 py-2.5 text-sm text-slate-800 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-violet-500/40 focus:border-violet-500"
                 placeholder="Ask me anything — booking ref, call history, set up a call…"
                 value={chatInput}
                 onChange={e => setChatInput(e.target.value)}
@@ -2681,14 +2692,14 @@ export default function AICallBotPage() {
                 {/* Automation cards */}
                 <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
                   {/* Daily briefing card */}
-                  <div className="bg-gradient-to-br from-emerald-950/60 to-slate-900 rounded-2xl border border-emerald-800/40 overflow-hidden">
+                  <div className="bg-gradient-to-br from-emerald-50 to-white rounded-2xl border border-emerald-200 overflow-hidden">
                     <div className="px-5 py-4 flex items-start gap-3">
-                      <div className="w-10 h-10 rounded-xl bg-emerald-500/15 flex items-center justify-center flex-shrink-0">
-                        <Calendar className="w-5 h-5 text-emerald-400" />
+                      <div className="w-10 h-10 rounded-xl bg-emerald-100 flex items-center justify-center flex-shrink-0">
+                        <Calendar className="w-5 h-5 text-emerald-600" />
                       </div>
                       <div className="flex-1 min-w-0">
-                        <h3 className="text-sm font-bold text-white">Daily Trip Briefing</h3>
-                        <p className="text-[11px] text-slate-400 mt-0.5 leading-relaxed">
+                        <h3 className="text-sm font-bold text-slate-900">Daily Trip Briefing</h3>
+                        <p className="text-[11px] text-slate-500 mt-0.5 leading-relaxed">
                           Every day at {waState?.sendTime ?? '18:00'} (guest&apos;s local time), guests mid-trip receive
                           {waState && Number(waState.sendTime.slice(0, 2)) < 12 ? ' that day\u2019s' : ' tomorrow\u2019s'} plan on WhatsApp — flights, hotel,
                           driver, guide, tour vendor & activities. Individual bookings can override the time.
@@ -2700,7 +2711,7 @@ export default function AICallBotPage() {
                       />
                     </div>
                     <div className="px-5 pb-3 flex items-center gap-2">
-                      <label className="text-[11px] text-slate-400" htmlFor="wa-briefing-time">Default send time</label>
+                      <label className="text-[11px] text-slate-500" htmlFor="wa-briefing-time">Default send time</label>
                       <input
                         id="wa-briefing-time"
                         type="time"
@@ -2708,13 +2719,13 @@ export default function AICallBotPage() {
                         defaultValue={waState?.sendTime ?? '18:00'}
                         onBlur={e => saveWaTime(e.target.value)}
                         onKeyDown={e => { if (e.key === 'Enter') (e.target as HTMLInputElement).blur() }}
-                        className="px-2 py-1 rounded-lg bg-slate-900 border border-emerald-700/50 text-emerald-200 text-xs [color-scheme:dark]"
+                        className="px-2 py-1 rounded-lg bg-white border border-emerald-200 text-emerald-700 text-xs"
                       />
                       <span className="text-[10px] text-slate-500">Before 12:00 sends that day&apos;s plan; later sends tomorrow&apos;s.</span>
                     </div>
                     <div className="px-5 pb-4 flex items-center gap-2">
                       <button onClick={() => runWaJob('briefing')} disabled={waRunning !== null}
-                        className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-600/20 border border-emerald-600/40 text-emerald-300 text-[11px] font-semibold hover:bg-emerald-600/30 disabled:opacity-50 transition-colors">
+                        className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-600 border border-emerald-600 text-white text-[11px] font-semibold hover:bg-emerald-700 disabled:opacity-50 transition-colors">
                         {waRunning === 'briefing' ? <Loader2 className="w-3 h-3 animate-spin" /> : <Play className="w-3 h-3" />}
                         Run now
                       </button>
@@ -2723,14 +2734,14 @@ export default function AICallBotPage() {
                   </div>
 
                   {/* Feedback request card */}
-                  <div className="bg-gradient-to-br from-amber-950/60 to-slate-900 rounded-2xl border border-amber-800/40 overflow-hidden">
+                  <div className="bg-gradient-to-br from-amber-50 to-white rounded-2xl border border-amber-200 overflow-hidden">
                     <div className="px-5 py-4 flex items-start gap-3">
-                      <div className="w-10 h-10 rounded-xl bg-amber-500/15 flex items-center justify-center flex-shrink-0">
-                        <Star className="w-5 h-5 text-amber-400" />
+                      <div className="w-10 h-10 rounded-xl bg-amber-100 flex items-center justify-center flex-shrink-0">
+                        <Star className="w-5 h-5 text-amber-600" />
                       </div>
                       <div className="flex-1 min-w-0">
-                        <h3 className="text-sm font-bold text-white">Post-Departure Feedback</h3>
-                        <p className="text-[11px] text-slate-400 mt-0.5 leading-relaxed">
+                        <h3 className="text-sm font-bold text-slate-900">Post-Departure Feedback</h3>
+                        <p className="text-[11px] text-slate-500 mt-0.5 leading-relaxed">
                           On departure day at {waState?.sendTime ?? '18:00'}, guests get a link to the digital
                           Guest Feedback Form. {waState ? `${waState.feedbackCount} response${waState.feedbackCount !== 1 ? 's' : ''} collected so far.` : ''}
                         </p>
@@ -2742,7 +2753,7 @@ export default function AICallBotPage() {
                     </div>
                     <div className="px-5 pb-4 flex items-center gap-2">
                       <button onClick={() => runWaJob('feedback')} disabled={waRunning !== null}
-                        className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-amber-600/20 border border-amber-600/40 text-amber-300 text-[11px] font-semibold hover:bg-amber-600/30 disabled:opacity-50 transition-colors">
+                        className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-amber-500 border border-amber-500 text-white text-[11px] font-semibold hover:bg-amber-600 disabled:opacity-50 transition-colors">
                         {waRunning === 'feedback' ? <Loader2 className="w-3 h-3 animate-spin" /> : <Play className="w-3 h-3" />}
                         Run now
                       </button>
@@ -2752,11 +2763,11 @@ export default function AICallBotPage() {
                 </div>
 
                 {/* Info strip */}
-                <div className="flex items-start gap-2.5 bg-slate-900 border border-slate-800 rounded-xl px-4 py-3">
-                  <Info className="w-4 h-4 text-slate-500 flex-shrink-0 mt-0.5" />
-                  <p className="text-[11px] text-slate-400 leading-relaxed">
-                    Send hour and timezone come from <span className="font-mono text-slate-300">CUSTOMER_MSG_SEND_HOUR</span> and{' '}
-                    <span className="font-mono text-slate-300">CUSTOMER_MSG_TZ_OFFSET_HOURS</span> env vars. Messages go to the
+                <div className="flex items-start gap-2.5 bg-white border border-slate-200 rounded-xl px-4 py-3">
+                  <Info className="w-4 h-4 text-slate-400 flex-shrink-0 mt-0.5" />
+                  <p className="text-[11px] text-slate-500 leading-relaxed">
+                    Send hour and timezone come from <span className="font-mono text-slate-700">CUSTOMER_MSG_SEND_HOUR</span> and{' '}
+                    <span className="font-mono text-slate-700">CUSTOMER_MSG_TZ_OFFSET_HOURS</span> env vars. Messages go to the
                     booking&apos;s WhatsApp contact (falling back to phone). Each booking receives at most one message of each
                     type per day — re-running is always safe.
                   </p>
@@ -2943,7 +2954,7 @@ function ToggleSwitch({ on, onChange }: { on: boolean; onChange: (v: boolean) =>
       role="switch"
       aria-checked={on}
       onClick={() => onChange(!on)}
-      className={`relative w-11 h-6 rounded-full transition-colors flex-shrink-0 ${on ? 'bg-emerald-500' : 'bg-slate-700'}`}
+      className={`relative w-11 h-6 rounded-full transition-colors flex-shrink-0 ${on ? 'bg-emerald-500' : 'bg-slate-300'}`}
     >
       <span className={`absolute top-0.5 w-5 h-5 rounded-full bg-white shadow transition-all ${on ? 'left-[22px]' : 'left-0.5'}`} />
     </button>

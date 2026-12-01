@@ -340,16 +340,16 @@ export default function CallsOverview() {
   return (
     <div className="space-y-5">
       {/* ── Window bar ── */}
-      <div className="rounded-2xl bg-gradient-to-r from-violet-600 via-purple-600 to-indigo-600 p-[1px] shadow-lg shadow-violet-900/30">
-        <div className="rounded-2xl bg-slate-900/95 px-4 py-3 flex flex-wrap items-center gap-3">
+      <div className="rounded-2xl bg-gradient-to-r from-violet-600 via-purple-600 to-indigo-600 p-[1px] shadow-lg shadow-violet-500/10">
+        <div className="rounded-2xl bg-white px-4 py-3 flex flex-wrap items-center gap-3">
           <div className="flex items-center gap-2">
-            <div className="w-9 h-9 rounded-xl bg-violet-500/20 border border-violet-400/30 flex items-center justify-center"><CalendarDays className="w-4.5 h-4.5 text-violet-300" /></div>
+            <div className="w-9 h-9 rounded-xl bg-violet-100 border border-violet-200 flex items-center justify-center"><CalendarDays className="w-4.5 h-4.5 text-violet-600" /></div>
             <div>
-              <p className="text-[10px] uppercase tracking-widest text-violet-300 font-bold">AI call schedule</p>
+              <p className="text-[10px] uppercase tracking-widest text-violet-600 font-bold">AI call schedule</p>
               <div className="flex items-center gap-1">
-                <button disabled={!singleDay || loading} onClick={() => go(shiftDay(from, -1), shiftDay(from, -1))} className="p-0.5 rounded hover:bg-white/10 text-slate-300 disabled:opacity-30" title="Previous day"><ChevronLeft className="w-4 h-4" /></button>
-                <span className="text-sm font-black text-white min-w-[150px] text-center">{windowLabel}</span>
-                <button disabled={!singleDay || loading || (!!win && from >= win.today)} onClick={() => go(shiftDay(from, 1), shiftDay(from, 1))} className="p-0.5 rounded hover:bg-white/10 text-slate-300 disabled:opacity-30" title="Next day"><ChevronRight className="w-4 h-4" /></button>
+                <button disabled={!singleDay || loading} onClick={() => go(shiftDay(from, -1), shiftDay(from, -1))} className="p-0.5 rounded hover:bg-slate-100 text-slate-500 disabled:opacity-30" title="Previous day"><ChevronLeft className="w-4 h-4" /></button>
+                <span className="text-sm font-black text-slate-900 min-w-[150px] text-center">{windowLabel}</span>
+                <button disabled={!singleDay || loading || (!!win && from >= win.today)} onClick={() => go(shiftDay(from, 1), shiftDay(from, 1))} className="p-0.5 rounded hover:bg-slate-100 text-slate-500 disabled:opacity-30" title="Next day"><ChevronRight className="w-4 h-4" /></button>
               </div>
             </div>
           </div>
@@ -362,13 +362,13 @@ export default function CallsOverview() {
               { k: 'month', label: 'This month', f: `${win.today.slice(0, 7)}-01`, t: win.today },
             ] as const).map(p => (
               <button key={p.k} onClick={() => go(p.f, p.t)}
-                className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors ${preset === p.k ? 'bg-violet-500 text-white shadow' : 'bg-white/5 text-slate-300 hover:bg-white/10'}`}>
+                className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors ${preset === p.k ? 'bg-violet-600 text-white shadow' : 'bg-slate-100 text-slate-600 hover:bg-slate-200'}`}>
                 {p.label}
               </button>
             ))}
             <div className="relative">
               <button onClick={() => { setCustomForm({ from, to }); setCustomOpen(o => !o) }}
-                className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors ${preset === 'custom' ? 'bg-violet-500 text-white shadow' : 'bg-white/5 text-slate-300 hover:bg-white/10'}`}>
+                className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors ${preset === 'custom' ? 'bg-violet-600 text-white shadow' : 'bg-slate-100 text-slate-600 hover:bg-slate-200'}`}>
                 Custom…
               </button>
               {customOpen && (
@@ -387,9 +387,9 @@ export default function CallsOverview() {
           </div>
 
           <div className="ml-auto flex items-center gap-2">
-            {updatedAt && <span className="text-[10px] text-slate-500 hidden md:inline">Updated {updatedAt.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })}{win && win.to >= win.today ? ' · auto-refresh 2 min' : ''}</span>}
-            <button onClick={exportCsv} disabled={!filtered.length} className="flex items-center gap-1.5 px-3 h-8 rounded-lg bg-white/5 text-slate-300 text-xs font-semibold hover:bg-white/10 disabled:opacity-40"><Download className="w-3.5 h-3.5" /> CSV</button>
-            <button onClick={() => load()} disabled={loading} className="flex items-center gap-1.5 px-3 h-8 rounded-lg bg-white/5 text-slate-300 text-xs font-semibold hover:bg-white/10 disabled:opacity-40">
+            {updatedAt && <span className="text-[10px] text-slate-400 hidden md:inline">Updated {updatedAt.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })}{win && win.to >= win.today ? ' · auto-refresh 2 min' : ''}</span>}
+            <button onClick={exportCsv} disabled={!filtered.length} className="flex items-center gap-1.5 px-3 h-8 rounded-lg bg-slate-100 text-slate-600 text-xs font-semibold hover:bg-slate-200 disabled:opacity-40"><Download className="w-3.5 h-3.5" /> CSV</button>
+            <button onClick={() => load()} disabled={loading} className="flex items-center gap-1.5 px-3 h-8 rounded-lg bg-slate-100 text-slate-600 text-xs font-semibold hover:bg-slate-200 disabled:opacity-40">
               {loading ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <RefreshCw className="w-3.5 h-3.5" />} Refresh
             </button>
           </div>
@@ -397,12 +397,12 @@ export default function CallsOverview() {
       </div>
 
       {error && (
-        <div className="flex items-center gap-2 px-4 py-3 rounded-xl bg-red-500/10 border border-red-500/30 text-sm text-red-300"><AlertCircle className="w-4 h-4" /> {error}</div>
+        <div className="flex items-center gap-2 px-4 py-3 rounded-xl bg-red-50 border border-red-200 text-sm text-red-600"><AlertCircle className="w-4 h-4" /> {error}</div>
       )}
 
       {/* ── KPI hero ── */}
       <div className="grid grid-cols-2 md:grid-cols-4 xl:grid-cols-8 gap-3">
-        <div className="col-span-2 rounded-2xl bg-gradient-to-br from-violet-600 to-indigo-700 p-4 text-white shadow-lg shadow-violet-900/30 flex items-center gap-4">
+        <div className="col-span-2 rounded-2xl bg-gradient-to-br from-violet-600 to-indigo-700 p-4 text-white shadow-lg shadow-violet-500/20 flex items-center gap-4">
           <div className="relative flex-shrink-0">
             <Ring pct={answerRate} size={72} />
             <span className="absolute inset-0 flex items-center justify-center text-lg font-black">{dialled ? `${answerRate}%` : '—'}</span>
@@ -593,12 +593,12 @@ export default function CallsOverview() {
 
       {/* ── List ── */}
       <div className="flex items-center justify-between">
-        <h3 className="text-sm font-bold text-white flex items-center gap-2"><Layers className="w-4 h-4 text-violet-400" /> {filtered.length === total ? `All ${total} calls` : `${filtered.length} of ${total} calls`}</h3>
-        <p className="text-[10px] text-slate-500 hidden sm:block">Click any answered call to open its summary</p>
+        <h3 className="text-sm font-bold text-slate-800 flex items-center gap-2"><Layers className="w-4 h-4 text-violet-500" /> {filtered.length === total ? `All ${total} calls` : `${filtered.length} of ${total} calls`}</h3>
+        <p className="text-[10px] text-slate-400 hidden sm:block">Click any answered call to open its summary</p>
       </div>
 
       {loading && !calls.length ? (
-        <div className="flex justify-center py-16"><Loader2 className="w-6 h-6 text-violet-400 animate-spin" /></div>
+        <div className="flex justify-center py-16"><Loader2 className="w-6 h-6 text-violet-500 animate-spin" /></div>
       ) : !filtered.length ? (
         <div className="bg-white rounded-2xl border border-slate-200 p-12 text-center">
           <PhoneCall className="w-10 h-10 text-slate-200 mx-auto mb-3" />
@@ -611,9 +611,9 @@ export default function CallsOverview() {
             <div key={g.key} className="space-y-2">
               {g.label && (
                 <div className="flex items-center gap-2 pt-1">
-                  <span className="text-xs font-bold text-slate-200">{g.label}</span>
-                  <span className="text-[10px] font-bold text-slate-400 bg-slate-800 px-1.5 py-0.5 rounded-full">{g.rows.length}</span>
-                  <span className="flex-1 h-px bg-slate-800" />
+                  <span className="text-xs font-bold text-slate-700">{g.label}</span>
+                  <span className="text-[10px] font-bold text-slate-600 bg-slate-200 px-1.5 py-0.5 rounded-full">{g.rows.length}</span>
+                  <span className="flex-1 h-px bg-slate-200" />
                 </div>
               )}
               {g.rows.map(c => <CallRow key={c.uid} c={c} onOpen={() => setOpenUid(c.uid)} />)}
@@ -647,7 +647,7 @@ function CallRow({ c, onOpen }: { c: BoardCall; onOpen: () => void }) {
   const answered = c.state === 'answered'
   return (
     <div onClick={onOpen}
-      className="group relative bg-white rounded-2xl border border-slate-200 hover:border-violet-300 hover:shadow-md hover:shadow-violet-900/10 transition-all cursor-pointer overflow-hidden">
+      className="group relative bg-white rounded-2xl border border-slate-200 hover:border-violet-300 hover:shadow-md hover:shadow-violet-500/10 transition-all cursor-pointer overflow-hidden">
       <span className={`absolute left-0 top-0 bottom-0 w-1.5 ${sm.rail}`} />
       <div className="pl-5 pr-3 py-3 grid grid-cols-12 gap-x-3 gap-y-2 items-center">
         {/* time */}
@@ -816,7 +816,7 @@ function SummaryModal({ c, index, total, onClose, onPrev, onNext }: {
       <div onClick={e => e.stopPropagation()}
         className="relative w-full max-w-3xl max-h-[92vh] flex flex-col bg-white rounded-3xl shadow-2xl overflow-hidden animate-in fade-in zoom-in-95 duration-200">
         {/* Header */}
-        <div className={`relative bg-gradient-to-br ${grad} px-6 pt-5 pb-6 text-white overflow-hidden`}>
+        <div data-theme-keep className={`relative bg-gradient-to-br ${grad} px-6 pt-5 pb-6 text-white overflow-hidden`}>
           <div className="absolute -right-10 -top-10 w-48 h-48 rounded-full bg-white/10" />
           <div className="absolute right-24 -bottom-16 w-40 h-40 rounded-full bg-white/5" />
           <div className="relative flex items-start gap-4">
@@ -993,7 +993,7 @@ function SummaryModal({ c, index, total, onClose, onPrev, onNext }: {
               <button onClick={copySummary} className="flex items-center gap-1.5 px-3 py-2 rounded-lg border border-slate-200 text-xs font-semibold text-slate-600 hover:bg-slate-50"><Copy className="w-3.5 h-3.5" /> Copy</button>
             )}
             <Link href={`/dashboard/bookings/${c.bookingRef}`} target="_blank"
-              className="flex items-center gap-1.5 px-3 py-2 rounded-lg bg-slate-900 text-white text-xs font-semibold hover:bg-slate-700">
+              className="flex items-center gap-1.5 px-3 py-2 rounded-lg bg-violet-600 text-white text-xs font-semibold hover:bg-violet-700">
               <ExternalLink className="w-3.5 h-3.5" /> Open booking
             </Link>
           </div>
