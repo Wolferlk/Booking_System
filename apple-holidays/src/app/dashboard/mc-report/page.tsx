@@ -1796,7 +1796,8 @@ export default function MCReportPage() {
       const k = `${r.vnCode}|${f.flightNo}|${f.date}`
       if (seen.has(k) || !dates.has(f.date)) continue
       seen.add(k)
-      if (f.direction === 'ARR') arrivals += 1
+      // Arrival = tour start: a mid-tour landing is not counted as an arrival.
+      if (f.direction === 'ARR' && !!r.arrivalDate && f.date === r.arrivalDate.slice(0, 10)) arrivals += 1
       if (f.direction === 'DEP') departures += 1
     }
     const requestFiles = new Set(liveRows.filter(r => r.bookingRequests?.length).map(r => r.vnCode)).size

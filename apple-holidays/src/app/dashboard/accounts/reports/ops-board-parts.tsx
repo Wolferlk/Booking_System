@@ -229,7 +229,7 @@ export const FOCUS_META: Record<FocusKey, {
   tickets:    { label: 'Tickets Issued',    hint: 'Every active ticket purchased or paid',  icon: Ticket,       kind: 'check' },
   qc:         { label: 'QC1 / QC2',         hint: 'Both quality rounds signed off',         icon: ShieldCheck,  kind: 'check' },
   onground:   { label: 'On Ground',         hint: 'Every tour running in the window',       icon: Users,        kind: 'movement' },
-  arrivals:   { label: 'Arrivals',          hint: 'Guests landing in the window',           icon: PlaneLanding, kind: 'movement' },
+  arrivals:   { label: 'Arrivals',          hint: 'Tours starting in the window',          icon: PlaneLanding, kind: 'movement' },
   departures: { label: 'Departures',        hint: 'Guests leaving in the window',           icon: PlaneTakeoff, kind: 'movement' },
 }
 

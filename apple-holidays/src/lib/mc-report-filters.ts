@@ -144,6 +144,11 @@ function classify(row: McFilterRow): MovementFlow {
   // A Hotel Only stay is a night in a room, not a movement — never a pickup.
   if (row.isHotelOnlyBooking) return none
 
+  // "Arrival" means the tour starting: only the file's first day can be one.
+  // A mid-tour landing (Hanoi → Phu Quoc on day 4) is an in-tour airport run,
+  // not an arrival — the desk counts arrivals as guests starting their trip.
+  const tourStart = isTourStart(row)
+
   const todays = (row.flights ?? []).filter(f => f.date === row.date)
   const arrFlight = todays.find(f => f.direction === 'ARR') ?? null
   const depFlight = todays.find(f => f.direction === 'DEP') ?? null
@@ -151,7 +156,7 @@ function classify(row: McFilterRow): MovementFlow {
   if (arrFlight || depFlight) {
     const f = arrFlight ?? depFlight!
     return {
-      arrival:   !!arrFlight,
+      arrival:   !!arrFlight && tourStart,
       departure: !!depFlight,
       source:    'flight',
       flight:    f,
@@ -165,7 +170,7 @@ function classify(row: McFilterRow): MovementFlow {
   const toApt   = mentionsAirport(row.toPoint)
   if (fromApt || toApt) {
     return {
-      arrival:   fromApt,
+      arrival:   fromApt && tourStart,
       departure: toApt,
       source:    'route',
       flight:    null,
@@ -177,7 +182,7 @@ function classify(row: McFilterRow): MovementFlow {
   // Last resort: the details mention the airport on the file's first / last day.
   // A first-day sightseeing row that says nothing about the airport stays put.
   if (mentionsAirport(row.details)) {
-    const arrival   = !!row.arrivalDate   && row.date === row.arrivalDate
+    const arrival   = tourStart
     const departure = !!row.departureDate && row.date === row.departureDate
     if (arrival || departure) {
       return {
@@ -189,6 +194,11 @@ function classify(row: McFilterRow): MovementFlow {
   }
 
   return none
+}
+
+/** The row falls on the booking's arrival date — the first day of the tour. */
+export function isTourStart(row: Pick<McFilterRow, 'date' | 'arrivalDate'>): boolean {
+  return !!row.arrivalDate && row.date.slice(0, 10) === row.arrivalDate.slice(0, 10)
 }
 
 /** "05:40" from anything that starts with a clock time, else null. */
@@ -204,7 +214,7 @@ export type FlowFilter = 'all' | 'arrivals' | 'departures' | 'airport' | 'tourin
 
 export const FLOW_OPTIONS: { key: FlowFilter; label: string; hint: string }[] = [
   { key: 'all',        label: 'All movements', hint: 'Everything in the date range' },
-  { key: 'arrivals',   label: 'Arrivals',      hint: 'Airport pickups — guests landing' },
+  { key: 'arrivals',   label: 'Arrivals',      hint: 'Tour start — airport pickups on the first day only' },
   { key: 'departures', label: 'Departures',    hint: 'Airport drops — guests flying out' },
   { key: 'airport',    label: 'Any airport',   hint: 'Arrivals and departures together' },
   { key: 'touring',    label: 'In-tour',       hint: 'Everything that is not an airport run' },
