@@ -16,6 +16,7 @@ import { toast } from 'sonner'
 import Header from '@/components/layout/header'
 import TranscriptsExplorer from '@/components/te/transcripts-explorer'
 import FeedbackBoard from '@/components/te/feedback-board'
+import CallsOverview from '@/components/te/calls-overview'
 
 // ─── Base URL ─────────────────────────────────────────────────────────────────
 const TE_BASE = 'https://travel-parser-live.aahaas.com/v1/traveller-experience'
@@ -474,7 +475,7 @@ function TranscriptBubbles({ transcript }: { transcript: TEFeedback['transcript'
   )
 }
 
-type Tab = 'setup' | 'experience' | 'calls' | 'feedback' | 'transcripts' | 'alerts' | 'jobs' | 'quickcall' | 'history' | 'chatbot' | 'whatsapp' | 'feedbackforms'
+type Tab = 'overview' | 'setup' | 'experience' | 'calls' | 'feedback' | 'transcripts' | 'alerts' | 'jobs' | 'quickcall' | 'history' | 'chatbot' | 'whatsapp' | 'feedbackforms'
 
 // ─── Guest feedback form (digital form submissions) ───────────────────────────
 interface GuestFeedbackForm {
@@ -521,10 +522,10 @@ interface WaAutomationState {
   }[]
 }
 
-const TAB_KEYS: Tab[] = ['setup', 'experience', 'calls', 'feedback', 'transcripts', 'alerts', 'jobs', 'quickcall', 'history', 'chatbot', 'whatsapp', 'feedbackforms']
+const TAB_KEYS: Tab[] = ['overview', 'setup', 'experience', 'calls', 'feedback', 'transcripts', 'alerts', 'jobs', 'quickcall', 'history', 'chatbot', 'whatsapp', 'feedbackforms']
 
 export default function AICallBotPage() {
-  const [tab, setTab] = useState<Tab>('setup')
+  const [tab, setTab] = useState<Tab>('overview')
 
   // Deep-link support (?tab=alerts) — the header's notification bell lands ops
   // straight on the Alerts tab. Read once on mount; window keeps this SSR-safe.
@@ -1500,6 +1501,7 @@ export default function AICallBotPage() {
       <div className="border-b border-slate-800 bg-slate-900/80 backdrop-blur sticky top-0 z-10">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 flex overflow-x-auto">
           {([
+            { key: 'overview', label: 'Calls Overview',   icon: <PhoneCall className="w-3.5 h-3.5" /> },
             { key: 'setup',    label: 'Setup & Service',  icon: <Settings className="w-3.5 h-3.5" /> },
             { key: 'experience', label: 'Experience',     icon: <Award className="w-3.5 h-3.5" /> },
             { key: 'calls',    label: 'Call Log',         icon: <ListChecks className="w-3.5 h-3.5" /> },
@@ -1529,6 +1531,9 @@ export default function AICallBotPage() {
         {/* ════════════════════════════════════════════════════════════════
             TAB 1 — SETUP & SERVICE
         ═══════════════════════════════════════════════════════════════ */}
+        {/* TAB — CALLS OVERVIEW (default: yesterday's call schedule + summaries) */}
+        {tab === 'overview' && <CallsOverview />}
+
         {tab === 'setup' && (
           <div className="space-y-6">
             {/* Register new booking */}
