@@ -136,6 +136,10 @@ export async function GET(req: NextRequest) {
     }
   }
 
+  // Who-may-see-what only (client / country scope) — the "out of" figure the
+  // result bar measures the filtered count against.
+  const scopeClauses = [...andClauses]
+
   const sourceClause = bookingSourceWhere(source)
   if (sourceClause) andClauses.push(sourceClause)
 
@@ -453,6 +457,40 @@ export async function GET(req: NextRequest) {
   ])
 
   /**
+   * What the filters matched, broken down — the list's result bar. Opt-in
+   * (`breakdown=1`) so other callers of this route pay nothing for it. The
+   * "out of" total is the user's whole visible book under the same default
+   * hiding as the unfiltered list (replaced store versions, test files), with
+   * cancelled files counted because this list shows them. Decorative: a failed
+   * read returns null and the bar falls back to the plain count.
+   */
+  const breakdownPromise = searchParams.get('breakdown') === '1'
+    ? withBudget((async () => {
+        const baseAnd: Record<string, unknown>[] = [...scopeClauses]
+        if (versionCtx.supersededRefs.length > 0) baseAnd.push({ bookingRef: { notIn: versionCtx.supersededRefs } })
+        if (testMode === 'exclude' && tests.clause) baseAnd.push(tests.clause)
+        const [scopeTotal, byStatus, byCountry, b2c, hotelOnly] = await Promise.all([
+          prisma.booking.count({ where: baseAnd.length ? { AND: baseAnd } : {} }),
+          prisma.booking.groupBy({ by: ['status'], where: where as never, _count: { _all: true } }),
+          prisma.booking.groupBy({ by: ['operationCountry'], where: where as never, _count: { _all: true } }),
+          prisma.booking.count({ where: { AND: [where, bookingSourceWhere('B2C')!] } }),
+          prisma.booking.count({ where: { AND: [where, { hotelOnly: true }] } }),
+        ])
+        return {
+          scopeTotal,
+          byStatus: byStatus.map(g => ({ key: g.status as string, count: g._count._all })),
+          byCountry: byCountry.map(g => ({ key: (g.operationCountry as string | null) ?? 'UNASSIGNED', count: g._count._all })),
+          b2c,
+          b2b: total - b2c,
+          hotelOnly,
+        }
+      })(), 4_000, 'Filter breakdown').catch(err => {
+        console.error('[bookings] filter breakdown skipped (non-fatal):', err)
+        return null
+      })
+    : Promise.resolve(undefined)
+
+  /**
    * Decorate the page with Detailed P&L availability, so the list can show the
    * icon without the browser making a second round trip per page.
    *
@@ -492,7 +530,10 @@ export async function GET(req: NextRequest) {
     ),
   ])
 
-  const versionLinks = await getVersionLinks(bookings.map(b => b.bookingRef)).catch(() => new Map())
+  const [versionLinks, breakdown] = await Promise.all([
+    getVersionLinks(bookings.map(b => b.bookingRef)).catch(() => new Map()),
+    breakdownPromise,
+  ])
 
   // "Updated from AS" badges for the rows on this page — exact-key reads,
   // bounded by the page size. Decorative: a failed lookup shows no badge.
@@ -563,6 +604,8 @@ export async function GET(req: NextRequest) {
     testMode,
     /** False when the test register could not be read just now. */
     testChecked: tests.checked,
+    /** Only with `breakdown=1`; null when it could not be counted in time. */
+    ...(breakdown !== undefined && { breakdown }),
   })
 }
 

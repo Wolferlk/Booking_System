@@ -33,6 +33,7 @@ import AsFetchNow from '@/components/bookings/as-fetch-now'
 import PaymentStateCell from '@/components/bookings/payment-state-cell'
 import ReportCountChip from '@/components/bookings/report-count-chip'
 import AgentFilter from '@/components/bookings/agent-filter'
+import FilterResultBar, { type ActiveFilter, type FilterBreakdown } from '@/components/bookings/filter-result-bar'
 import {
   ConfirmOriginBadge, ConfirmOriginCreatedNote, ConfirmOriginStrip, useConfirmOrigins,
   type ConfirmOriginFilter,
@@ -390,6 +391,8 @@ function BookingsPageInner() {
     return ['today', 'yesterday', '7d', 'review'].includes(v) ? v : ''
   })
   const [testHidden, setTestHidden] = useState(0)
+  /** Result bar: the matches split by status / country / channel, and the "out of" total. */
+  const [breakdown, setBreakdown] = useState<FilterBreakdown | null | undefined>(undefined)
   /** False when the Accounts DB could not be reached on the last fetch. */
   const [pnlChecked, setPnlChecked] = useState(true)
   /** False when the accounts ledger could not be read for this page of rows. */
@@ -495,6 +498,7 @@ function BookingsPageInner() {
     params.set('limit',   String(limit))
     // This is the one place cancelled bookings are still listed (shaded + red).
     params.set('includeCancelled', '1')
+    params.set('breakdown', '1')
     try {
       const res  = await fetch(`/api/bookings?${params}`)
       const json = await res.json()
@@ -504,6 +508,7 @@ function BookingsPageInner() {
         setPnlChecked(json.data.detailedPnlChecked !== false)
         setInvoiceChecked(json.data.invoicePaymentChecked !== false)
         setTestHidden(Number(json.data.testHidden ?? 0))
+        setBreakdown(json.data.breakdown ?? null)
       } else if (json.error) {
         toast.error(json.error)
       }
@@ -683,6 +688,52 @@ function BookingsPageInner() {
   const totalPages = Math.max(1, Math.ceil(total / limit))
   const pageFrom   = total === 0 ? 0 : (page - 1) * limit + 1
   const pageTo     = Math.min(page * limit, total)
+
+  // ── Result bar: every filter that is narrowing the list, each removable ────
+  const AS_UPDATED_LABELS: Record<string, string> = {
+    today: 'Updated from AS · today', yesterday: 'Updated from AS · yesterday',
+    '7d': 'Updated from AS · last 7 days', review: 'AS update · needs review',
+  }
+  const COUNTRY_NAMES: Record<string, string> = {
+    VIETNAM: 'Vietnam', SRILANKA: 'Sri Lanka', SINGAPORE: 'Singapore', MALAYSIA: 'Malaysia', SINGAPORE_MALAYSIA: 'Singapore / Malaysia',
+  }
+  const dateWord = dateBasis === 'createdAt' ? 'Created' : 'Arrival'
+  const activeFilters: ActiveFilter[] = [
+    ...(countryFilter && countryFilter !== 'ALL'
+      ? [{ key: 'country', label: `Country: ${COUNTRY_NAMES[countryFilter] ?? countryFilter}` }] : []),
+    ...(search || refSearch
+      ? [{ key: 'search', label: `Search: “${displaySearch.trim() || search || refSearch}”`,
+          onClear: () => { setDisplaySearch(''); setSearch(''); setRefSearch(''); setPage(1) } }] : []),
+    ...(contentSearch
+      ? [{ key: 'deep', label: `Deep search: “${contentSearch}”`, onClear: () => { setContentSearch(''); setPage(1) } }] : []),
+    ...(status
+      ? [{ key: 'status', label: `Status: ${STATUSES.find(s => s.value === status)?.label ?? status}`, onClear: () => { setStatus(''); setPage(1) } }] : []),
+    ...(source
+      ? [{ key: 'source', label: source === 'B2C' ? 'B2C — Aahaas' : 'B2B — Agents', onClear: () => { setSource(''); setPage(1) } }] : []),
+    ...agents.map(a => ({ key: `agent-${a}`, label: `Agent: ${a}`, onClear: () => { setAgents(agents.filter(x => x !== a)); setPage(1) } })),
+    ...(asUpdated
+      ? [{ key: 'as', label: AS_UPDATED_LABELS[asUpdated] ?? asUpdated, onClear: () => { setAsUpdated(''); setPage(1) } }] : []),
+    ...(hotelOnlyFilter ? [{ key: 'hotel', label: HOTEL_ONLY_LABEL, onClear: () => { setHotelOnlyFilter(false); setPage(1) } }] : []),
+    ...(detailedPnlFilter ? [{ key: 'pnl', label: 'Detailed P&L', onClear: () => { setDetailedPnlFilter(false); setPage(1) } }] : []),
+    ...(testsOnly ? [{ key: 'tests', label: 'Test bookings only', onClear: () => { setTestsOnly(false); setPage(1) } }] : []),
+    ...(cohort
+      ? [{ key: 'cohort', label: `Daily report: ${cohort.from === cohort.to ? cohort.from : `${cohort.from} → ${cohort.to}`}`, onClear: () => { setCohort(null); setPage(1) } }]
+      : [
+          ...(quick ? [{ key: 'quick', label: QUICK_FILTER_LABELS[quick], onClear: () => selectQuick(null) }] : []),
+          ...(dateFilter && !dateFrom && !dateTo
+            ? [{ key: 'period', label: `${dateWord}: ${DATE_FILTER_OPTIONS.find(o => o.value === dateFilter)?.label ?? dateFilter}`,
+                onClear: () => { setDateFilter(''); setPage(1) } }] : []),
+          ...(dateFrom || dateTo
+            ? [{ key: 'range', label: `${dateWord}: ${dateFrom || '…'} → ${dateTo || '…'}`, onClear: clearDateRange }] : []),
+        ]),
+  ]
+  function clearAllFilters() {
+    setDisplaySearch(''); setSearch(''); setRefSearch(''); setContentSearch('')
+    setStatus(''); setSource(''); setAgents([]); setAsUpdated('')
+    setHotelOnlyFilter(false); setDetailedPnlFilter(false); setTestsOnly(false)
+    setCohort(null); setQuick(null); setDateFilter(''); setDateFrom(''); setDateTo('')
+    setPage(1)
+  }
 
   // ── Selection helpers ─────────────────────────────────────────────────────
   const allRefs      = bookings.map(b => b.bookingRef)
@@ -1303,6 +1354,20 @@ function BookingsPageInner() {
             </div>
           </div>
         </Card>
+
+        {/* ── What the filters matched ───────────────────────────────── */}
+        <FilterResultBar
+          total={total}
+          loading={loading}
+          breakdown={breakdown}
+          filters={activeFilters}
+          onClearAll={clearAllFilters}
+          pageFrom={pageFrom}
+          pageTo={pageTo}
+          testHidden={testHidden}
+          testsOnly={testsOnly}
+          scopeLabel={countryFilter && countryFilter !== 'ALL' ? (COUNTRY_NAMES[countryFilter] ?? countryFilter) : 'all countries'}
+        />
 
         {/* ── Table ──────────────────────────────────────────────────── */}
         <Card>
