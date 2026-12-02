@@ -32,6 +32,7 @@ import { canSeeAllCountries } from '@/lib/rbac'
 import { countryScope } from '@/lib/country-detection'
 import { classifyFeedback, type FeedbackClass } from '@/lib/te/feedback-class'
 import { dateInTz, DEFAULT_REPORT_TZ, shiftDate } from '@/lib/reports/report-window'
+import { loadFollowUps, type CallFollowUp } from '@/lib/te/call-followup'
 import type { OperationCountry, UserRole } from '@prisma/client'
 
 export const dynamic = 'force-dynamic'
@@ -115,6 +116,8 @@ export interface BoardCall {
   unscheduled: boolean
   result: BoardResult | null
   alerts: BoardAlert[]
+  /** Acknowledge / resolve state for an answered call (null = open / never touched). */
+  followUp: CallFollowUp | null
 }
 
 // ── Transcript lazy-load for the summary popup ───────────────────────────────
@@ -336,6 +339,7 @@ export async function GET(req: NextRequest) {
       unscheduled: false,
       result: rec ? publicResult(rec) : null,
       alerts: alertMap.get(`s${s.id}`) ?? [],
+      followUp: null,
     }
   })
 
@@ -362,12 +366,24 @@ export async function GET(req: NextRequest) {
       unscheduled: true,
       result: publicResult(r),
       alerts: r.conversationId ? alertMap.get(`c${r.conversationId}`) ?? [] : [],
+      followUp: null,
     })
+  }
+
+  // ── Acknowledge / resolve state (own table; board still loads if it is missing) ──
+  let followUpReady = false
+  try {
+    const fu = await loadFollowUps(calls.map(c => c.result?.uid).filter((k): k is string => !!k))
+    followUpReady = fu.ready
+    for (const c of calls) if (c.result) c.followUp = fu.map.get(c.result.uid) ?? null
+  } catch (err) {
+    console.error('[call-board] follow-ups not loaded:', err)
   }
 
   return buildApiSuccess({
     window: { from, to, today, tz, yesterday: shiftDate(today, -1) },
     calls,
+    followUpReady,
     generatedAt: new Date().toISOString(),
   })
 }

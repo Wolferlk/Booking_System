@@ -4491,7 +4491,7 @@ model BookingQuotedVehicle {
 /// Created by prisma/sql/2026-12-02-te-call-followups.sql. Read/written with
 /// raw SQL in src/lib/te/call-followup.ts so it works before `prisma generate`.
 model TeCallFollowUp {
-  id                 String    @id @default(cuid())
+  id                 String    @id @default(uuid())
   callKey            String    @unique(map: "te_call_followups_callKey_key") @db.VarChar(64)
   bookingRef         String    @db.VarChar(64)
   scheduleId         BigInt?

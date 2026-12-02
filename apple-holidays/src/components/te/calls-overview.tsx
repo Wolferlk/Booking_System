@@ -10,6 +10,10 @@
  *
  * Fed by GET /api/te/call-board (read-only). All filtering is client-side over
  * the loaded window so the chips/counters stay instant.
+ *
+ * Bad-verdict calls carry a follow-up: Acknowledge → Resolve (with a note),
+ * saved through POST /api/te/call-board/follow-up. Alerts raised on the call
+ * are moved along with it on the call server.
  */
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import Link from 'next/link'
@@ -19,6 +23,7 @@ import {
   Download, CalendarDays, Sparkles, Quote, ExternalLink, Copy, AlertCircle,
   CheckCircle2, XCircle, Star, Home, ThumbsUp, Users, Plane, Phone, Calendar,
   Hotel, Utensils, Car, User, Layers, MessageCircle, Timer, Info, Heart, ShieldAlert,
+  Eye, CheckCheck, Undo2,
 } from 'lucide-react'
 import type { ElementType } from 'react'
 import { toast } from 'sonner'
@@ -63,6 +68,7 @@ interface Filters {
   country: string
   withSummary: boolean
   withAlert: boolean
+  followUp: '' | FollowState
   multiAttempt: boolean
   unscheduledOnly: boolean
   hourFrom: string
@@ -72,7 +78,7 @@ interface Filters {
 }
 const EMPTY_FILTERS: Filters = {
   q: '', states: [], kinds: [], verdicts: [], sentiment: '', country: '',
-  withSummary: false, withAlert: false, multiAttempt: false, unscheduledOnly: false,
+  withSummary: false, withAlert: false, followUp: '', multiAttempt: false, unscheduledOnly: false,
   hourFrom: '', hourTo: '', sort: 'time_asc', group: 'none',
 }
 
@@ -112,6 +118,25 @@ function kindLabel(c: BoardCall) {
 function verdictOf(c: BoardCall): FeedbackClass | null {
   return c.result ? (c.result.verdict ?? 'none') : null
 }
+/** Calls that need a human to acknowledge and resolve them. */
+function needsFollowUp(c: BoardCall) {
+  return c.state === 'answered' && !!c.result && verdictOf(c) === 'bad'
+}
+type FollowState = 'open' | 'ack' | 'resolved'
+function followState(c: BoardCall): FollowState | null {
+  if (!needsFollowUp(c)) return null
+  if (c.followUp?.status === 'RESOLVED') return 'resolved'
+  if (c.followUp?.status === 'ACKNOWLEDGED') return 'ack'
+  return 'open'
+}
+const FOLLOW_META: Record<FollowState, { label: string; chip: string; icon: ElementType }> = {
+  open:     { label: 'Needs action', chip: 'bg-red-50 text-red-600 border-red-200',             icon: AlertCircle },
+  ack:      { label: 'Acknowledged', chip: 'bg-amber-50 text-amber-700 border-amber-200',       icon: Eye },
+  resolved: { label: 'Resolved',     chip: 'bg-emerald-50 text-emerald-700 border-emerald-200', icon: CheckCheck },
+}
+type FollowAction = 'ack' | 'resolve' | 'reopen'
+type ActFn = (c: BoardCall, action: FollowAction, note?: string) => Promise<boolean>
+
 function displayName(c: BoardCall) {
   return c.customerName || c.leadName || null
 }
@@ -164,6 +189,8 @@ export default function CallsOverview() {
   const [advOpen, setAdvOpen] = useState(false)
   const [openUid, setOpenUid] = useState<string | null>(null)
   const [updatedAt, setUpdatedAt] = useState<Date | null>(null)
+  const [followUpReady, setFollowUpReady] = useState(true)
+  const [focusFollowUp, setFocusFollowUp] = useState(false)
 
   const load = useCallback(async (silent = false) => {
     if (!silent) setLoading(true)
@@ -175,6 +202,7 @@ export default function CallsOverview() {
       if (!res.success) throw new Error(res.error ?? 'Could not load calls')
       setCalls(res.data.calls as BoardCall[])
       setWin(res.data.window)
+      setFollowUpReady(res.data.followUpReady !== false)
       setUpdatedAt(new Date())
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not load calls')
@@ -182,6 +210,30 @@ export default function CallsOverview() {
   }, [range])
 
   useEffect(() => { load() }, [load])
+
+  /** Acknowledge / resolve / reopen a Bad call. Updates the row in place. */
+  const act: ActFn = useCallback(async (c, action, note) => {
+    if (!c.result) return false
+    try {
+      const res = await fetch('/api/te/call-board/follow-up', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ callKey: c.result.uid, action, note: note ?? null, verdict: c.result.verdict }),
+      }).then(r => r.json())
+      if (!res.success) throw new Error(res.error ?? 'Could not save')
+      const fu = res.data.followUp as BoardCall['followUp']
+      setCalls(list => list.map(x => (x.uid === c.uid ? { ...x, followUp: fu } : x)))
+      const n = Number(res.data.alertsUpdated ?? 0)
+      const alertsMsg = n ? ` · ${n} alert${n !== 1 ? 's' : ''} updated` : ''
+      toast.success(`${action === 'ack' ? 'Acknowledged' : action === 'resolve' ? 'Resolved' : 'Reopened'} ${c.bookingRef}${alertsMsg}`)
+      if (res.data.alertsFailed) toast.warning(`${res.data.alertsFailed} alert(s) could not be updated on the call server — update them in the Alerts tab.`)
+      if (n) load(true)   // pull the new alert statuses
+      return true
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Could not save')
+      return false
+    }
+  }, [load])
 
   // Viewing today → keep it fresh while calls are still being made.
   useEffect(() => {
@@ -230,6 +282,11 @@ export default function CallsOverview() {
     return m
   }, [calls])
   const alertCalls = calls.filter(c => c.alerts.length).length
+  const followCount = useMemo(() => {
+    const m: Record<FollowState, number> = { open: 0, ack: 0, resolved: 0 }
+    for (const c of calls) { const f = followState(c); if (f) m[f]++ }
+    return m
+  }, [calls])
   const countries = useMemo(() => Array.from(new Set(calls.map(c => c.country).filter((x): x is string => !!x))).sort(), [calls])
 
   // ── Filtering ───────────────────────────────────────────────────────────
@@ -245,6 +302,7 @@ export default function CallsOverview() {
       if (filters.country && c.country !== filters.country) return false
       if (filters.withSummary && !c.result?.summary) return false
       if (filters.withAlert && !c.alerts.length) return false
+      if (filters.followUp && followState(c) !== filters.followUp) return false
       if (filters.multiAttempt && c.attempts < 2) return false
       if (filters.unscheduledOnly && !c.unscheduled) return false
       if (hf != null || ht != null) {
@@ -318,12 +376,16 @@ export default function CallsOverview() {
   const anyFilter = JSON.stringify(filters) !== JSON.stringify(EMPTY_FILTERS)
 
   function exportCsv() {
-    const head = ['Call date', 'Scheduled', 'Booking', 'Customer', 'Lead', 'Phone', 'Country', 'Call type', 'Status', 'Attempts', 'Last attempt', 'Answered at', 'Verdict', 'Sentiment', 'Rating', 'Summary', 'Alerts', 'Error']
+    const head = ['Call date', 'Scheduled', 'Booking', 'Customer', 'Lead', 'Phone', 'Country', 'Call type', 'Status', 'Attempts', 'Last attempt', 'Answered at', 'Verdict', 'Sentiment', 'Rating', 'Summary', 'Alerts', 'Follow-up', 'Follow-up by', 'Resolution note', 'Error']
     const lines = filtered.map(c => [
       c.callDate, fmtDT(c.scheduledAt), c.bookingRef, c.customerName, c.leadName, c.phone, c.country, kindLabel(c),
       STATE_META[c.state].label, c.attempts, fmtDT(c.lastAttemptAt), c.result ? fmtDT(c.result.at) : '',
       c.result?.verdict ?? '', c.result?.sentiment ?? '', c.result?.rating ?? '', c.result?.summary ?? '',
-      c.alerts.map(a => a.title).filter(Boolean).join(' | '), c.error ?? '',
+      c.alerts.map(a => a.title).filter(Boolean).join(' | '),
+      (() => { const f = followState(c); return f ? FOLLOW_META[f].label : '' })(),
+      c.followUp ? (c.followUp.resolvedByName ?? c.followUp.acknowledgedByName ?? '') : '',
+      c.followUp?.resolutionNote ?? '',
+      c.error ?? '',
     ].map(csvCell).join(','))
     const blob = new Blob([[head.join(','), ...lines].join('\n')], { type: 'text/csv;charset=utf-8' })
     const a = document.createElement('a')
@@ -428,6 +490,12 @@ export default function CallsOverview() {
           <p className="text-[10px] uppercase tracking-wide font-bold text-slate-400 flex items-center gap-1"><ShieldAlert className="w-3 h-3 text-red-500" /> Issues</p>
           <p className={`text-3xl font-black mt-1 leading-none ${verdictCount.bad + verdictCount.warning ? 'text-red-500' : 'text-slate-300'}`}>{verdictCount.bad + verdictCount.warning}</p>
           <p className="text-[10px] text-slate-400 mt-1.5">{verdictCount.bad} bad · {verdictCount.warning} warn · {alertCalls} alerts</p>
+          {verdictCount.bad > 0 && (
+            <button onClick={() => setF('followUp', filters.followUp === 'open' ? '' : 'open')}
+              className={`text-[10px] font-bold mt-0.5 ${followCount.open ? 'text-red-600 hover:underline' : 'text-emerald-600'}`}>
+              {followCount.open ? `${followCount.open} bad need action` : 'All bad calls handled'}
+            </button>
+          )}
           {avgRating != null && <p className="text-[10px] text-amber-600 font-bold mt-0.5 flex items-center gap-1"><Star className="w-3 h-3 fill-amber-400 text-amber-400" /> {avgRating.toFixed(1)}/10 avg</p>}
         </div>
       </div>
@@ -516,7 +584,24 @@ export default function CallsOverview() {
               {KIND_META[k].short} <span className="opacity-60">{calls.filter(c => c.kind === k).length}</span>
             </Chip>
           ))}
+          {verdictCount.bad > 0 && (
+            <>
+              <span className="w-px h-5 bg-slate-200 mx-1" />
+              <span className="text-[10px] uppercase tracking-wide font-bold text-slate-400 mr-1">Bad calls</span>
+              {(['open', 'ack', 'resolved'] as FollowState[]).map(f => {
+                const m = FOLLOW_META[f]; const Icon = m.icon
+                return (
+                  <Chip key={f} active={filters.followUp === f} onClick={() => setF('followUp', filters.followUp === f ? '' : f)} cls={m.chip}>
+                    <Icon className="w-3 h-3" /> {m.label} <span className="opacity-60">{followCount[f]}</span>
+                  </Chip>
+                )
+              })}
+            </>
+          )}
         </div>
+        {!followUpReady && verdictCount.bad > 0 && (
+          <p className="text-[10px] text-amber-600 flex items-center gap-1"><AlertCircle className="w-3 h-3" /> Acknowledge / resolve is not switched on for this database yet (prisma/sql/apply-te-call-followups.sh).</p>
+        )}
 
         {advOpen && (
           <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-3 pt-3 border-t border-slate-100">
@@ -616,7 +701,7 @@ export default function CallsOverview() {
                   <span className="flex-1 h-px bg-slate-200" />
                 </div>
               )}
-              {g.rows.map(c => <CallRow key={c.uid} c={c} onOpen={() => setOpenUid(c.uid)} />)}
+              {g.rows.map(c => <CallRow key={c.uid} c={c} canFollow={followUpReady} act={act} onOpen={(focus = false) => { setFocusFollowUp(focus); setOpenUid(c.uid) }} />)}
             </div>
           ))}
         </div>
@@ -628,8 +713,11 @@ export default function CallsOverview() {
           index={openIdx}
           total={filtered.length}
           onClose={() => setOpenUid(null)}
-          onPrev={openIdx > 0 ? () => setOpenUid(filtered[openIdx - 1].uid) : undefined}
-          onNext={openIdx < filtered.length - 1 ? () => setOpenUid(filtered[openIdx + 1].uid) : undefined}
+          canFollow={followUpReady}
+          focusFollowUp={focusFollowUp}
+          act={act}
+          onPrev={openIdx > 0 ? () => { setFocusFollowUp(false); setOpenUid(filtered[openIdx - 1].uid) } : undefined}
+          onNext={openIdx < filtered.length - 1 ? () => { setFocusFollowUp(false); setOpenUid(filtered[openIdx + 1].uid) } : undefined}
         />
       )}
     </div>
@@ -637,7 +725,10 @@ export default function CallsOverview() {
 }
 
 // ─── One call row ─────────────────────────────────────────────────────────────
-function CallRow({ c, onOpen }: { c: BoardCall; onOpen: () => void }) {
+function CallRow({ c, onOpen, act, canFollow }: { c: BoardCall; onOpen: (focusFollowUp?: boolean) => void; act: ActFn; canFollow: boolean }) {
+  const [busy, setBusy] = useState(false)
+  const fs = followState(c)
+  const fm = fs ? FOLLOW_META[fs] : null
   const sm = STATE_META[c.state]; const SIcon = sm.icon
   const km = KIND_META[c.kind]
   const v = verdictOf(c)
@@ -646,8 +737,8 @@ function CallRow({ c, onOpen }: { c: BoardCall; onOpen: () => void }) {
   const name = displayName(c)
   const answered = c.state === 'answered'
   return (
-    <div onClick={onOpen}
-      className="group relative bg-white rounded-2xl border border-slate-200 hover:border-violet-300 hover:shadow-md hover:shadow-violet-500/10 transition-all cursor-pointer overflow-hidden">
+    <div onClick={() => onOpen()}
+      className={`group relative bg-white rounded-2xl border ${fs === 'open' ? 'border-red-300 ring-1 ring-red-200' : 'border-slate-200'} hover:border-violet-300 hover:shadow-md hover:shadow-violet-500/10 transition-all cursor-pointer overflow-hidden`}>
       <span className={`absolute left-0 top-0 bottom-0 w-1.5 ${sm.rail}`} />
       <div className="pl-5 pr-3 py-3 grid grid-cols-12 gap-x-3 gap-y-2 items-center">
         {/* time */}
@@ -684,7 +775,16 @@ function CallRow({ c, onOpen }: { c: BoardCall; onOpen: () => void }) {
                 {sent && <span title={sent.label} className="text-sm">{sent.emoji}</span>}
                 {c.result.rating != null && <span className="text-[11px] font-black text-amber-500">{c.result.rating}/10</span>}
               </div>
-              <p className="text-[11px] text-slate-500 italic leading-snug line-clamp-2">{c.result.summary || 'No summary captured'}</p>
+              <div className="min-w-0">
+                <p className="text-[11px] text-slate-500 italic leading-snug line-clamp-2">{c.result.summary || 'No summary captured'}</p>
+                {fm && fs && (
+                  <p className="mt-1 flex items-center gap-1 flex-wrap">
+                    <span className={`inline-flex items-center gap-1 text-[9px] font-bold px-1.5 py-0.5 rounded-full border ${fm.chip}`}><fm.icon className="w-2.5 h-2.5" /> {fm.label}</span>
+                    {fs === 'ack' && c.followUp?.acknowledgedByName && <span className="text-[9px] text-slate-400">by {c.followUp.acknowledgedByName} · {fmtDT(c.followUp.acknowledgedAt)}</span>}
+                    {fs === 'resolved' && c.followUp?.resolvedByName && <span className="text-[9px] text-slate-400 truncate max-w-[240px]" title={c.followUp.resolutionNote ?? ''}>by {c.followUp.resolvedByName} · {fmtDT(c.followUp.resolvedAt)}</span>}
+                  </p>
+                )}
+              </div>
             </div>
           ) : c.error ? (
             <p className={`text-[11px] ${c.state === 'blocked' ? 'text-slate-400' : 'text-red-500'} truncate`} title={c.error}><AlertCircle className="w-3 h-3 inline -mt-0.5" /> {c.error}</p>
@@ -695,7 +795,21 @@ function CallRow({ c, onOpen }: { c: BoardCall; onOpen: () => void }) {
           )}
         </div>
         {/* action */}
-        <div className="col-span-12 lg:col-span-1 flex lg:justify-end">
+        <div className="col-span-12 lg:col-span-1 flex flex-wrap lg:flex-col lg:items-end gap-1.5">
+          {canFollow && fs === 'open' && (
+            <button disabled={busy} onClick={async e => { e.stopPropagation(); setBusy(true); await act(c, 'ack'); setBusy(false) }}
+              title="I have seen this — I'm on it"
+              className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-amber-500 text-white text-[11px] font-bold shadow-sm hover:bg-amber-600 disabled:opacity-50">
+              {busy ? <Loader2 className="w-3 h-3 animate-spin" /> : <Eye className="w-3 h-3" />} Acknowledge
+            </button>
+          )}
+          {canFollow && (fs === 'open' || fs === 'ack') && (
+            <button onClick={e => { e.stopPropagation(); onOpen(true) }}
+              title="Close it with a note of what was done"
+              className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-emerald-600 text-white text-[11px] font-bold shadow-sm hover:bg-emerald-700">
+              <CheckCheck className="w-3 h-3" /> Resolve
+            </button>
+          )}
           {answered ? (
             <button onClick={e => { e.stopPropagation(); onOpen() }}
               className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-gradient-to-r from-violet-600 to-indigo-600 text-white text-[11px] font-bold shadow-sm hover:shadow-md hover:from-violet-500 hover:to-indigo-500">
@@ -751,8 +865,9 @@ function Note({ tone, icon: Icon, title, text }: { tone: 'amber' | 'violet' | 'b
   )
 }
 
-function SummaryModal({ c, index, total, onClose, onPrev, onNext }: {
+function SummaryModal({ c, index, total, onClose, onPrev, onNext, act, canFollow, focusFollowUp }: {
   c: BoardCall; index: number; total: number; onClose: () => void; onPrev?: () => void; onNext?: () => void
+  act: ActFn; canFollow: boolean; focusFollowUp: boolean
 }) {
   const [showTranscript, setShowTranscript] = useState(false)
   const [transcript, setTranscript] = useState<TranscriptRecord['transcript'] | undefined>(undefined)
@@ -763,6 +878,9 @@ function SummaryModal({ c, index, total, onClose, onPrev, onNext }: {
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      // Typing a note must not page to the next call.
+      const t = e.target as HTMLElement | null
+      if (t && (t.tagName === 'TEXTAREA' || t.tagName === 'INPUT')) { if (e.key === 'Escape') (t as HTMLElement).blur(); return }
       if (e.key === 'Escape') onClose()
       else if (e.key === 'ArrowLeft' && onPrev) onPrev()
       else if (e.key === 'ArrowRight' && onNext) onNext()
@@ -864,6 +982,9 @@ function SummaryModal({ c, index, total, onClose, onPrev, onNext }: {
               )
             })}
           </div>
+
+          {/* Follow-up (Bad calls) */}
+          {needsFollowUp(c) && <FollowUpPanel key={c.uid} c={c} act={act} canFollow={canFollow} autoFocus={focusFollowUp} />}
 
           {/* AI summary */}
           {answered ? (
@@ -999,6 +1120,96 @@ function SummaryModal({ c, index, total, onClose, onPrev, onNext }: {
           </div>
         </div>
       </div>
+    </div>
+  )
+}
+
+// ─── Follow-up panel (Bad calls) ──────────────────────────────────────────────
+function FollowUpPanel({ c, act, canFollow, autoFocus }: { c: BoardCall; act: ActFn; canFollow: boolean; autoFocus: boolean }) {
+  const fs = followState(c) ?? 'open'
+  const fu = c.followUp
+  const [note, setNote] = useState('')
+  const [busy, setBusy] = useState<FollowAction | null>(null)
+  const openAlerts = c.alerts.filter(a => (a.status ?? 'open') !== 'resolved').length
+
+  async function run(action: FollowAction) {
+    if (action === 'resolve' && !note.trim()) { toast.error('Add a note saying how it was resolved'); return }
+    setBusy(action)
+    const ok = await act(c, action, note.trim() || undefined)
+    setBusy(null)
+    if (ok) setNote('')
+  }
+
+  const tone = fs === 'resolved' ? 'border-emerald-200 bg-emerald-50/60' : fs === 'ack' ? 'border-amber-200 bg-amber-50/60' : 'border-red-200 bg-red-50/70'
+  const m = FOLLOW_META[fs]
+
+  return (
+    <div className={`rounded-2xl border p-4 space-y-3 ${tone}`}>
+      <div className="flex items-center gap-2 flex-wrap">
+        <ShieldAlert className="w-4 h-4 text-red-500" />
+        <p className="text-xs font-black text-slate-800">Bad call — follow-up</p>
+        <span className={`inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-full border ${m.chip}`}><m.icon className="w-3 h-3" /> {m.label}</span>
+        {openAlerts > 0 && fs !== 'resolved' && <span className="ml-auto text-[10px] text-slate-500">{openAlerts} alert{openAlerts !== 1 ? 's' : ''} on this call will be updated too</span>}
+      </div>
+
+      {/* What has happened so far */}
+      {fu && (
+        <div className="space-y-1.5">
+          {fu.acknowledgedAt && (
+            <div className="flex items-start gap-2 text-[11px]">
+              <Eye className="w-3.5 h-3.5 text-amber-600 mt-0.5 flex-shrink-0" />
+              <div>
+                <span className="font-bold text-slate-700">Acknowledged</span>
+                <span className="text-slate-500"> by {fu.acknowledgedByName ?? 'someone'} · {fmtDT(fu.acknowledgedAt)}</span>
+                {fu.ackNote && <p className="text-slate-600 whitespace-pre-wrap">{fu.ackNote}</p>}
+              </div>
+            </div>
+          )}
+          {fu.resolvedAt && (
+            <div className="flex items-start gap-2 text-[11px]">
+              <CheckCheck className="w-3.5 h-3.5 text-emerald-600 mt-0.5 flex-shrink-0" />
+              <div>
+                <span className="font-bold text-slate-700">Resolved</span>
+                <span className="text-slate-500"> by {fu.resolvedByName ?? 'someone'} · {fmtDT(fu.resolvedAt)}</span>
+                {fu.resolutionNote && <p className="text-slate-700 whitespace-pre-wrap">{fu.resolutionNote}</p>}
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+
+      {!canFollow ? (
+        <p className="text-[11px] text-amber-700">Acknowledge / resolve is not switched on for this database yet (prisma/sql/apply-te-call-followups.sh).</p>
+      ) : fs === 'resolved' ? (
+        <button disabled={!!busy} onClick={() => run('reopen')}
+          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-300 bg-white text-xs font-semibold text-slate-600 hover:bg-slate-50 disabled:opacity-50">
+          {busy === 'reopen' ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Undo2 className="w-3.5 h-3.5" />} Reopen
+        </button>
+      ) : (
+        <>
+          <textarea
+            autoFocus={autoFocus}
+            value={note}
+            onChange={e => setNote(e.target.value)}
+            rows={2}
+            placeholder={fs === 'open' ? 'Note (optional to acknowledge, required to resolve) — e.g. called the guest, driver replaced…' : 'How was it resolved? e.g. spoke to the guest, hotel moved them to a new room…'}
+            className="form-input w-full text-xs resize-y min-h-[56px] bg-white"
+          />
+          <div className="flex items-center gap-2 flex-wrap">
+            {fs === 'open' && (
+              <button disabled={!!busy} onClick={() => run('ack')}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-amber-500 text-white text-xs font-bold hover:bg-amber-600 disabled:opacity-50">
+                {busy === 'ack' ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Eye className="w-3.5 h-3.5" />} Acknowledge
+              </button>
+            )}
+            <button disabled={!!busy || !note.trim()} onClick={() => run('resolve')}
+              title={note.trim() ? '' : 'Write what was done first'}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-600 text-white text-xs font-bold hover:bg-emerald-700 disabled:opacity-50">
+              {busy === 'resolve' ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <CheckCheck className="w-3.5 h-3.5" />} Mark resolved
+            </button>
+          </div>
+        </>
+      )}
     </div>
   )
 }
