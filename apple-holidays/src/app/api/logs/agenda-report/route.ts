@@ -79,9 +79,14 @@ export async function GET(req: NextRequest) {
         createdAt: { gte: from, lte: to },
         ...(ref ? { bookingRef: { startsWith: ref } } : {}),
         ...(actor ? { actorName: { contains: actor } } : {}),
-        ...(includeAuto ? {} : { OR: [{ source: 'user' }, { source: null }] }),
-        // Skipped automatic runs changed nothing.
-        NOT: { status: 'skipped' },
+        AND: [
+          ...(includeAuto ? [] : [{ OR: [{ source: 'user' }, { source: null }] }]),
+          // Skipped automatic runs changed nothing. Spelled out with an explicit
+          // NULL branch: `NOT: { status: 'skipped' }` becomes SQL
+          // `NOT (status = 'skipped')`, which is never true for NULL status —
+          // and every user edit has a NULL status, so the report showed 0.
+          { OR: [{ status: null }, { status: { not: 'skipped' } }] },
+        ],
       },
       orderBy: { createdAt: 'desc' },
       take: ROW_CAP,
