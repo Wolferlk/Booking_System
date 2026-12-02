@@ -179,7 +179,7 @@ function Board({ onOpen }: { onOpen: (id: string) => void }) {
 
   return (
     <>
-      <Header title="Trans-Reconsultation" subtitle="Half-month transport sheets per country — built from the MC Report, checked against the P&L, approved by Accounts" />
+      <Header title="Reconciliation - SG & MY" subtitle="Half-month transport sheets per country — built from the MC Report, checked against the P&L, approved by Accounts" />
       <div className="px-4 py-5 sm:px-8 sm:py-6 space-y-5">
         <div className="relative overflow-hidden rounded-2xl bg-gradient-to-br from-slate-900 via-indigo-900 to-emerald-800 p-5 text-white shadow-lg">
           <div className="absolute -right-20 -top-24 h-72 w-72 rounded-full bg-emerald-400/20 blur-3xl" />
@@ -614,12 +614,12 @@ function SheetEditor({ id, onBack }: { id: string; onBack: () => void }) {
   }
 
   if (loading && !data) {
-    return <><Header title="Trans-Reconsultation" /><div className="flex items-center gap-2 p-8 text-sm text-slate-500"><Loader2 className="h-4 w-4 animate-spin" /> Loading sheet…</div></>
+    return <><Header title="Reconciliation - SG & MY" /><div className="flex items-center gap-2 p-8 text-sm text-slate-500"><Loader2 className="h-4 w-4 animate-spin" /> Loading sheet…</div></>
   }
   if (error || !data || !sheet) {
     return (
       <>
-        <Header title="Trans-Reconsultation" />
+        <Header title="Reconciliation - SG & MY" />
         <div className="space-y-3 p-8">
           <div className="rounded-xl bg-rose-50 px-4 py-3 text-sm text-rose-700 ring-1 ring-rose-200">{error ?? 'Sheet not found'}</div>
           <button onClick={onBack} className="text-sm font-semibold text-indigo-600">← Back to the board</button>
@@ -643,7 +643,7 @@ function SheetEditor({ id, onBack }: { id: string; onBack: () => void }) {
 
   return (
     <>
-      <Header title="Trans-Reconsultation" subtitle={sheet.title} />
+      <Header title="Reconciliation - SG & MY" subtitle={sheet.title} />
       <div className="space-y-4 px-4 py-5 sm:px-8 sm:py-6">
         {/* Title bar */}
         <div className="flex flex-wrap items-center gap-3">

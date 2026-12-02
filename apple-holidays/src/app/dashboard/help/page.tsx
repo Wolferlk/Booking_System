@@ -47,7 +47,7 @@ interface Guide {
   chapters: Chapter[]
   glossary: { term: string; def: string }[]
 }
-type Accent = 'amber' | 'emerald' | 'sky' | 'violet' | 'green'
+type Accent = 'amber' | 'emerald' | 'sky' | 'violet' | 'green' | 'teal'
 
 const G = guide as unknown as Guide
 
@@ -57,9 +57,10 @@ const ACCENT: Record<Accent, { grad: string; text: string; soft: string; ring: s
   sky:     { grad: 'from-sky-400 to-sky-700',        text: 'text-sky-700',     soft: 'bg-sky-50',     ring: 'ring-sky-200',     step: 'bg-sky-600',     dot: 'bg-sky-500', bar: 'border-sky-500' },
   violet:  { grad: 'from-violet-400 to-violet-700',  text: 'text-violet-700',  soft: 'bg-violet-50',  ring: 'ring-violet-200',  step: 'bg-violet-600',  dot: 'bg-violet-500', bar: 'border-violet-500' },
   green:   { grad: 'from-green-400 to-green-700',    text: 'text-green-700',   soft: 'bg-green-50',   ring: 'ring-green-200',   step: 'bg-green-600',   dot: 'bg-green-500', bar: 'border-green-500' },
+  teal:    { grad: 'from-teal-400 to-teal-700',      text: 'text-teal-700',    soft: 'bg-teal-50',    ring: 'ring-teal-200',    step: 'bg-teal-600',    dot: 'bg-teal-500', bar: 'border-teal-500' },
 }
 const ICON: Record<string, string> = {
-  'all-bookings': '📄', 'mc-report': '🗓️', 'ops-board': '✅', 'ai-call-bot': '🤖', whatsapp: '💬',
+  'all-bookings': '📄', 'mc-report': '🗓️', 'ops-board': '✅', 'ai-call-bot': '🤖', whatsapp: '💬', 'ai-messages': '📨',
 }
 /** The WhatsApp inbox is a full-screen portal that the sidebar also opens in a new tab. */
 const opensNewTab = (href: string) => href.startsWith('/dashboard/whatsapp')
@@ -156,7 +157,7 @@ export default function HelpGuidePage() {
           </div>
 
           {/* Chapter cards */}
-          <div className="mt-7 grid grid-cols-2 md:grid-cols-5 gap-3">
+          <div className="mt-7 grid grid-cols-2 md:grid-cols-3 xl:grid-cols-6 gap-3">
             {G.chapters.map(ch => (
               <button key={ch.id} onClick={() => go(`ch-${ch.id}`)}
                 className="group flex items-center gap-3 rounded-2xl border border-white/10 bg-white/[.06] p-3 text-left hover:bg-white/[.12] transition-colors">
@@ -210,7 +211,7 @@ export default function HelpGuidePage() {
           {!q && (
             <section className="rounded-3xl bg-slate-900 p-5 lg:p-6 text-white">
               <h2 className="flex items-center gap-2 text-lg font-bold"><Sun className="w-5 h-5 text-yellow-400" /> A day on the desk</h2>
-              <div className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
+              <div className="mt-4 grid gap-3 sm:grid-cols-3 lg:grid-cols-6">
                 {G.day.map(d => {
                   const ch = G.chapters.find(c => c.id === d.chapter)
                   const a = ACCENT[ch?.accent ?? 'amber']
@@ -350,6 +351,7 @@ const CHEATS: [string, string, string, Accent][] = [
   ['Were the daily plans sent? Is QC done?', 'Ops Board', '/dashboard/accounts/reports', 'sky'],
   ['How did today’s AI calls go?', 'AI Call Bot → Calls Overview', '/dashboard/te/ai-call-bot', 'violet'],
   ['Reply to a guest or a driver, listen to a call', 'WhatsApp', '/dashboard/whatsapp', 'green'],
+  ['Did yesterday’s WhatsApp reach the guests? Why did one fail?', 'AI Messages', '/dashboard/ai-messages', 'teal'],
 ]
 
 function PageLink({ href, className, children }: { href: string; className?: string; children: React.ReactNode }) {

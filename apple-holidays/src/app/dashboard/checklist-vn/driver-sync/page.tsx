@@ -105,10 +105,17 @@ const firstWords = (s: string, n = 4) => {
   const w = s.split(/\s+/).filter(Boolean)
   return w.length > n ? `${w.slice(0, n).join(' ')}…` : w.join(' ')
 }
+/** "Lan Thanh Vé PQ · 0858192021" — how a ticket-only vendor reaches the guest's day plan. */
+function ticketGuestText(text: string, phones: string | null): string {
+  const bare = text.replace(/\+?\(?\d[\d\s().\-]{6,}\d/g, ' ').replace(/\s+/g, ' ').replace(/(\s*[-–/·,:|]\s*)+$/g, '').replace(/^(\s*[-–/·,:|]\s*)+/g, '').trim()
+  return [bare || null, phones || null].filter(Boolean).join(' · ') || text
+}
 const dayDiff = (a: string | null, b: string | null) => (a && b ? Math.round((Date.parse(`${a}T00:00:00Z`) - Date.parse(`${b}T00:00:00Z`)) / 86_400_000) : null)
 /** One-by-one apply rule; bulk apply takes only plain "To review" rows with a number. */
-const canApply = (l: DriverSyncLinkInfo) => (l.status === 'SUGGESTED' || (l.status === 'KEPT_MANUAL' && !l.now.fromDirectory)) && Boolean(l.phones)
-const canBulk = (l: DriverSyncLinkInfo) => l.status === 'SUGGESTED' && Boolean(l.phones)
+/** Ticket-only movements take the sheet's vendor even without a number (the guest sees the name). */
+const hasTarget = (l: DriverSyncLinkInfo) => Boolean(l.phones) || (l.ticketOnly && Boolean(l.sheet.text?.trim()))
+const canApply = (l: DriverSyncLinkInfo) => (l.status === 'SUGGESTED' || (l.status === 'KEPT_MANUAL' && !l.now.fromDirectory)) && hasTarget(l)
+const canBulk = (l: DriverSyncLinkInfo) => l.status === 'SUGGESTED' && hasTarget(l)
 
 const KIND_TONE = {
   PRIVATE: 'bg-indigo-50 text-indigo-700 ring-indigo-200',
@@ -204,7 +211,7 @@ function MovementOption({ m, day, current, picked, fit, best, onPick }: {
             {m.from ?? '—'} <ArrowRight className="mx-0.5 inline h-2.5 w-2.5 text-slate-400" /> {m.to ?? '—'}
           </span>
           <span className="mt-0.5 flex flex-wrap items-center gap-1">
-            <span className={cn('rounded-full px-1.5 text-[9.5px] font-bold ring-1', KIND_TONE[m.kind])}>{m.kind === 'PRIVATE' ? 'Private' : m.kind === 'SIC' ? 'SIC' : 'Other'}</span>
+            <span className={cn('rounded-full px-1.5 text-[9.5px] font-bold ring-1', KIND_TONE[m.kind])}>{m.ticketOnly ? '🎫 Ticket' : m.kind === 'PRIVATE' ? 'Private' : m.kind === 'SIC' ? 'SIC' : 'Other'}</span>
             {locked ? (
               <span className="inline-flex items-center gap-0.5 text-[10px] text-violet-600"><Lock className="h-2.5 w-2.5" />{m.driverName ?? 'directory'}</span>
             ) : handTyped ? (
@@ -239,6 +246,8 @@ function ReviewCard({ l, lines, movements, fits, canEdit, busy, selected, onSele
   const [freeOnly, setFreeOnly] = useState(true)
   const s = LINK_STATUS[l.status]
   const guest = guestDriver(l.sheet.text, l.phones)
+  // Ticket only: the guest's day plan shows the vendor's name and number.
+  const ticketGuest = l.ticketOnly && l.sheet.text?.trim() ? ticketGuestText(l.sheet.text, l.phones) : null
   const pct = l.score === null ? null : Math.round(l.score * 100)
   const day = dayDiff(l.movementDate, l.arrivalDate)
   const label = l.movementLabel?.replace(/^\d{4}-\d{2}-\d{2} · /, '') ?? ''
@@ -302,7 +311,11 @@ function ReviewCard({ l, lines, movements, fits, canEdit, busy, selected, onSele
     if (curLine.placedOn && curLine.linkId !== l.id && curLine.linkId) warnings.push({ tone: 'slate', text: `${curLine.pinned ? 'Pinned' : 'Suggested'} on ${curLine.placedOn.replace(/^\d{4}-\d{2}-\d{2} · /, '')} now — that suggestion is dropped` })
     if (curMove.id !== l.agendaItemId) warnings.push({ tone: 'slate', text: l.status === 'APPLIED' ? "This card's movement: the driver the sync wrote there is taken off" : "This card's movement goes back to the next sync to be matched again" })
   }
-  const blocker = !curLine ? 'Pick a sheet line on the left' : !curLine.phones ? 'That line has no phone number' : !curMove ? 'Pick a system movement on the right' : curMove.fromDirectory ? 'That movement has a directory driver' : null
+  const blocker = !curLine ? 'Pick a sheet line on the left'
+    : !curMove ? 'Pick a system movement on the right'
+      : curMove.ticketOnly && !curLine.text?.trim() ? 'That line has an empty Vendors cell'
+        : !curMove.ticketOnly && !curLine.phones ? 'That line has no phone number'
+          : curMove.fromDirectory ? (curMove.ticketOnly ? 'That movement has a directory tour vendor' : 'That movement has a directory driver') : null
   const pickGuest = curLine ? guestDriver(curLine.text, curLine.phones) : null
   const save = async () => {
     if (!curLine?.key || !curMove || blocker) return
@@ -478,12 +491,15 @@ function ReviewCard({ l, lines, movements, fits, canEdit, busy, selected, onSele
               <div className="mt-2.5 grid grid-cols-[auto_1fr] items-start gap-x-2 gap-y-1 rounded-xl bg-white/80 p-2 text-[11px] ring-1 ring-slate-200">
                 <span className="text-slate-400">Now</span>
                 <span className={cn(l.now.driverName ? 'font-medium text-violet-700' : 'italic text-slate-300')}>
-                  {l.now.driverName ?? 'no driver'}{l.now.fromDirectory && <span className="ml-1 text-[10px] text-violet-500">(directory)</span>}
+                  {l.ticketOnly && <span className="mr-1 rounded-full bg-fuchsia-50 px-1.5 text-[9.5px] font-bold not-italic text-fuchsia-700 ring-1 ring-fuchsia-200" title="Ticket Only movement — the sheet's vendor goes on the tour vendor, not the driver">🎫 Ticket vendor</span>}
+                  {l.now.driverName ? `${l.now.driverName}${l.ticketOnly && l.now.driverPhone ? ` · ${l.now.driverPhone}` : ''}` : (l.ticketOnly ? 'none yet' : 'no driver')}{l.now.fromDirectory && <span className="ml-1 text-[10px] text-violet-500">(directory)</span>}
                 </span>
                 <span className="text-slate-400">Sheet</span>
                 <span className="min-w-0">
                   <span className="font-medium text-slate-800">{l.sheet.text || <span className="italic text-slate-300">empty</span>}</span>
-                  {l.phones && <span className="mt-0.5 flex items-center gap-1 text-[10.5px] text-emerald-700"><Eye className="h-3 w-3" />Guests see <b>{guest.name}</b></span>}
+                  {ticketGuest
+                    ? <span className="mt-0.5 flex items-center gap-1 text-[10.5px] text-emerald-700"><Eye className="h-3 w-3" />Guests see <b>{ticketGuest}</b></span>
+                    : l.phones && <span className="mt-0.5 flex items-center gap-1 text-[10.5px] text-emerald-700"><Eye className="h-3 w-3" />Guests see <b>{guest.name}</b></span>}
                 </span>
               </div>
               {l.note && <p className="mt-1 text-[10px] text-slate-400">{l.note}</p>}

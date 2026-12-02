@@ -14,7 +14,7 @@ import {
   PlaneTakeoff, Search, CornerDownLeft, SearchX, ShoppingBag, MailCheck, MailPlus, Inbox,
   ChevronDown, Zap, BellRing, Sparkles, Store, BedDouble, MessagesSquare, CalendarDays, Wallet, Banknote,
   Gauge, ReceiptText, FileMinus2, FileSpreadsheet, Building2, CalendarCheck2, ThumbsUp, Compass,
-  Database, ListChecks, Smartphone, BookOpen,
+  Database, ListChecks, Smartphone, BookOpen, Construction, MessageSquareText,
 } from 'lucide-react'
 import { cn, getInitials } from '@/lib/utils'
 import { ROLE_LABELS } from '@/lib/rbac'
@@ -41,7 +41,7 @@ const ICON_MAP: Record<string, React.ComponentType<{ className?: string }>> = {
   XCircle, PackagePlus, CalendarClock, PlaneTakeoff, ShoppingBag, MailCheck, MailPlus, Inbox,
   Sparkles, Store, BedDouble, MessagesSquare, CalendarDays, Wallet, Banknote,
   Gauge, ReceiptText, FileMinus2, FileSpreadsheet, Building2, CalendarCheck2, ThumbsUp, Compass,
-  Database, ListChecks, Zap, Smartphone, BellRing, History,
+  Database, ListChecks, Zap, Smartphone, BellRing, History, MessageSquareText,
 }
 
 // The WhatsApp inbox is its own full-screen portal (no persistent sidebar), so
@@ -58,6 +58,14 @@ const MAILBOX_NAV_ITEM = { label: 'Mail Box', href: '/dashboard/admin/mail-box',
 // Help Guide — the desk handbook (read-only, no data). Appended for every staff
 // role, like Chat, rather than repeated across the role arrays.
 const HELP_NAV_ITEM = { label: 'Help Guide', href: '/dashboard/help', icon: 'BookOpen' }
+
+// AI Messages — every WhatsApp message sent, with status / template / reason.
+// Same roles as the WhatsApp inbox (lib/whatsapp.ts WHATSAPP_STAFF_ROLES —
+// not imported here because that module is server-only).
+const AI_MESSAGES_NAV_ITEM = { label: 'AI Messages', href: '/dashboard/ai-messages', icon: 'MessageSquareText' }
+const AI_MESSAGES_ROLES: readonly string[] = [
+  'BT_USER', 'GT_USER', 'GT_VN_USER', 'TE_USER', 'GT_TE_USER', 'AC_USER', 'SUPER_ADMIN', 'ULTRA_SUPER_ADMIN',
+]
 
 const NAV_ITEMS: Record<UserRole, { label: string; href: string; icon: string; badge?: string; danger?: boolean; external?: boolean }[]> = {
   BT_USER: [
@@ -97,7 +105,7 @@ const NAV_ITEMS: Record<UserRole, { label: string; href: string; icon: string; b
     { label: 'Pre-checking',    href: '/dashboard/precheck',                  icon: 'BedDouble' },
     { label: 'Reservations',    href: '/dashboard/reservations/list',         icon: 'CalendarCheck2' },
     { label: 'MC Report',      href: '/dashboard/mc-report',                icon: 'Table2' },
-    { label: 'Trans-Reconsultation', href: '/dashboard/trans-reconsultation', icon: 'Banknote' },
+    { label: 'Reconciliation - SG & MY', href: '/dashboard/trans-reconsultation', icon: 'Banknote' },
     { label: 'Feedbacks',          href: '/dashboard/feedbacks',                icon: 'ThumbsUp' },
     { label: 'Daily Update',  href: '/dashboard/daily-update',              icon: 'CalendarDays' },
     { label: 'Activity Check', href: '/dashboard/activity-check',          icon: 'Compass' },
@@ -122,7 +130,7 @@ const NAV_ITEMS: Record<UserRole, { label: string; href: string; icon: string; b
     { label: 'Vietnam Dashboard', href: '/dashboard',                  icon: 'LayoutDashboard' },
     { label: 'All Bookings',      href: '/dashboard/bookings',         icon: 'FileText' },
     { label: 'MC Report',         href: '/dashboard/mc-report',        icon: 'Table2' },
-    { label: 'Trans-Reconsultation', href: '/dashboard/trans-reconsultation', icon: 'Banknote' },
+    { label: 'Reconciliation - SG & MY', href: '/dashboard/trans-reconsultation', icon: 'Banknote' },
     { label: 'Activity Check',    href: '/dashboard/activity-check',   icon: 'Compass' },
     { label: 'Check List VN',  href: '/dashboard/checklist-vn',            icon: 'ListChecks' },
     { label: 'Checklist VN 2.1', href: '/dashboard/checklist-vn/sheet',      icon: 'FileSpreadsheet' },
@@ -151,7 +159,7 @@ const NAV_ITEMS: Record<UserRole, { label: string; href: string; icon: string; b
     { label: 'B2C — Aahaas',    href: '/dashboard/b2c',                       icon: 'ShoppingBag' },
     { label: 'Aahaas B2B (Flights)', href: '/dashboard/b2b-flights',          icon: 'PlaneTakeoff' },
     { label: 'MC Report',          href: '/dashboard/mc-report',                icon: 'Table2' },
-    { label: 'Trans-Reconsultation', href: '/dashboard/trans-reconsultation', icon: 'Banknote' },
+    { label: 'Reconciliation - SG & MY', href: '/dashboard/trans-reconsultation', icon: 'Banknote' },
     { label: 'Daily Update',  href: '/dashboard/daily-update',              icon: 'CalendarDays' },
     { label: 'Activity Check', href: '/dashboard/activity-check',          icon: 'Compass' },
     { label: 'Check List VN',  href: '/dashboard/checklist-vn',            icon: 'ListChecks' },
@@ -182,7 +190,7 @@ const NAV_ITEMS: Record<UserRole, { label: string; href: string; icon: string; b
     { label: 'B2C — Aahaas',    href: '/dashboard/b2c',                       icon: 'ShoppingBag' },
     { label: 'Aahaas B2B (Flights)', href: '/dashboard/b2b-flights',          icon: 'PlaneTakeoff' },
     { label: 'MC Report',       href: '/dashboard/mc-report',                icon: 'Table2' },
-    { label: 'Trans-Reconsultation', href: '/dashboard/trans-reconsultation', icon: 'Banknote' },
+    { label: 'Reconciliation - SG & MY', href: '/dashboard/trans-reconsultation', icon: 'Banknote' },
     { label: 'Feedbacks',          href: '/dashboard/feedbacks',                icon: 'ThumbsUp' },
     { label: 'Daily Update',  href: '/dashboard/daily-update',              icon: 'CalendarDays' },
     { label: 'Activity Check', href: '/dashboard/activity-check',          icon: 'Compass' },
@@ -246,7 +254,7 @@ const NAV_ITEMS: Record<UserRole, { label: string; href: string; icon: string; b
     { label: 'Ground Review',      href: '/dashboard/ground/review',               icon: 'ClipboardCheck' },
     { label: 'Assignments',        href: '/dashboard/ground/assignments',          icon: 'MapPin' },
     { label: 'MC Report',          href: '/dashboard/mc-report',                   icon: 'Table2' },
-    { label: 'Trans-Reconsultation', href: '/dashboard/trans-reconsultation',  icon: 'Banknote' },
+    { label: 'Reconciliation - SG & MY', href: '/dashboard/trans-reconsultation',  icon: 'Banknote' },
     { label: 'Daily Update',  href: '/dashboard/daily-update',              icon: 'CalendarDays' },
     { label: 'Activity Check', href: '/dashboard/activity-check',          icon: 'Compass' },
     { label: 'Check List VN',  href: '/dashboard/checklist-vn',            icon: 'ListChecks' },
@@ -305,7 +313,7 @@ const NAV_ITEMS: Record<UserRole, { label: string; href: string; icon: string; b
     { label: 'Review Queue',       href: '/dashboard/te/review',                   icon: 'ClipboardCheck' },
     { label: 'My Assignments',     href: '/dashboard/ground/assignments',          icon: 'MapPin' },
     { label: 'MC Report',          href: '/dashboard/mc-report',                   icon: 'Table2' },
-    { label: 'Trans-Reconsultation', href: '/dashboard/trans-reconsultation',  icon: 'Banknote' },
+    { label: 'Reconciliation - SG & MY', href: '/dashboard/trans-reconsultation',  icon: 'Banknote' },
     { label: 'Daily Update',  href: '/dashboard/daily-update',              icon: 'CalendarDays' },
     { label: 'Activity Check', href: '/dashboard/activity-check',          icon: 'Compass' },
     // { label: 'Tickets & Vouchers', href: '/dashboard/te/tickets',                  icon: 'Ticket' },
@@ -347,7 +355,7 @@ const NAV_ITEMS: Record<UserRole, { label: string; href: string; icon: string; b
     { label: 'Live Overview',      href: '/dashboard/te/live',                     icon: 'Radio' },
     { label: 'Analytics',          href: '/dashboard/te/analytics',                icon: 'BarChart2' },
     { label: 'MC Report',          href: '/dashboard/mc-report',                   icon: 'Table2' },
-    { label: 'Trans-Reconsultation', href: '/dashboard/trans-reconsultation',  icon: 'Banknote' },
+    { label: 'Reconciliation - SG & MY', href: '/dashboard/trans-reconsultation',  icon: 'Banknote' },
     { label: 'Daily Update',  href: '/dashboard/daily-update',              icon: 'CalendarDays' },
     { label: 'Activity Check', href: '/dashboard/activity-check',          icon: 'Compass' },
     { label: 'Check List VN',  href: '/dashboard/checklist-vn',            icon: 'ListChecks' },
@@ -407,7 +415,14 @@ type NavItem = (typeof NAV_ITEMS)[UserRole][number]
  * Quick Access rail at the top of the sidebar.
  * ------------------------------------------------------------------- */
 
-type NavGroupId = 'quick' | 'bookings' | 'ops' | 'te' | 'finance' | 'reports' | 'comms' | 'admin' | 'danger'
+type NavGroupId = 'quick' | 'bookings' | 'ops' | 'te' | 'finance' | 'reports' | 'comms' | 'admin' | 'danger' | 'dev'
+
+/** Pages still being built — parked in their own group at the very bottom. */
+const UNDER_DEVELOPMENT_HREFS = new Set<string>([
+  '/dashboard/proforma',
+  '/dashboard/agent-digest',
+  '/dashboard/trans-reconsultation',
+])
 
 /** The day-to-day links, in the order they should appear when pinned. */
 const QUICK_ACCESS_HREFS = [
@@ -416,6 +431,8 @@ const QUICK_ACCESS_HREFS = [
   '/dashboard/mc-report',
   '/dashboard/accounts/reports',
   '/dashboard/whatsapp',
+  '/dashboard/te/ai-call-bot',
+  '/dashboard/ai-messages',
   '/dashboard/srilanka/driver-allocation',
   '/dashboard/ground/drivers',
   '/dashboard/ground/vendors',
@@ -439,14 +456,16 @@ const GROUP_META: Record<NavGroupId, {
   comms:    { label: 'Communication',     icon: MessageCircle, accent: 'text-pink-400',    dot: 'bg-pink-400',    rail: 'border-pink-500/25'    },
   admin:    { label: 'Administration',    icon: Settings,      accent: 'text-slate-300',   dot: 'bg-slate-400',   rail: 'border-slate-600/40'   },
   danger:   { label: 'Danger Zone',       icon: ShieldAlert,   accent: 'text-red-400',     dot: 'bg-red-500',     rail: 'border-red-500/30'     },
+  dev:      { label: 'Under Development', icon: Construction,  accent: 'text-orange-400',  dot: 'bg-orange-400',  rail: 'border-orange-500/30'  },
 }
 
-const GROUP_ORDER: NavGroupId[] = ['quick', 'bookings', 'ops', 'te', 'finance', 'reports', 'comms', 'admin', 'danger']
+const GROUP_ORDER: NavGroupId[] = ['quick', 'bookings', 'ops', 'te', 'finance', 'reports', 'comms', 'admin', 'danger', 'dev']
 
 /** Buckets a nav link into a category. First rule that matches wins. */
 function classifyNavItem(item: NavItem): NavGroupId {
   const h = item.href
   if (item.danger) return 'danger'
+  if (UNDER_DEVELOPMENT_HREFS.has(h)) return 'dev'
   if (QUICK_RANK.has(h)) return 'quick'
   // Mail/Drive live under /admin but belong with the other inboxes.
   if (h.startsWith('/dashboard/whatsapp')) return 'comms'
@@ -637,13 +656,14 @@ export default function Sidebar() {
     // A role that cannot be messaged is a role nobody can ask a question of.
     // CLIENT is the one exception — external users get the portal, not staff chat.
     if (!role || role === 'CLIENT') return items
+    const base = AI_MESSAGES_ROLES.includes(role) ? [...items, AI_MESSAGES_NAV_ITEM] : items
     // Mail Box settings, likewise appended rather than repeated across the role
     // arrays — the desks that maintain templates and the agent directory are
     // defined once in `lib/mailbox/access.ts`, and editing ten arrays to add a
     // link is ten chances to widen the wrong role by accident.
     return canManageMailbox(role)
-      ? [...items, MAILBOX_NAV_ITEM, CHAT_NAV_ITEM, HELP_NAV_ITEM]
-      : [...items, CHAT_NAV_ITEM, HELP_NAV_ITEM]
+      ? [...base, MAILBOX_NAV_ITEM, CHAT_NAV_ITEM, HELP_NAV_ITEM]
+      : [...base, CHAT_NAV_ITEM, HELP_NAV_ITEM]
   }, [role])
   const { countryFilter, setCountryFilter, canFilter, allowedCountries } = useCountryFilter()
   const { isCollapsed, isPinned, isMobileOpen, toggleCollapse, setHovered, closeMobile } = useSidebar()

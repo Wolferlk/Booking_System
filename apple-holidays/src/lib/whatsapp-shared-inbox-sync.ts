@@ -561,6 +561,52 @@ export async function syncDeliveryReceipts(wamids: string[]): Promise<number> {
   }
 }
 
+/** When Meta reported each step for one message — read-only, for the AI Messages board. */
+export interface ReceiptTimes {
+  sent: string | null
+  delivered: string | null
+  read: string | null
+  failed: string | null
+}
+
+/**
+ * Receipt timestamps (sent / delivered / read / failed) by wamid, from n8n's
+ * stored receipts. SELECT only — nothing is applied to our rows. Empty when the
+ * shared DB is not configured or the table is missing. Never throws.
+ */
+export async function receiptTimesFor(wamids: string[]): Promise<Map<string, ReceiptTimes>> {
+  const out = new Map<string, ReceiptTimes>()
+  const db = getPool()
+  const all = Array.from(new Set(wamids.filter(Boolean)))
+  if (!db || all.length === 0) return out
+  try {
+    for (let i = 0; i < all.length; i += 500) {
+      const ids = all.slice(i, i + 500)
+      const [rows] = await db.query<mysql.RowDataPacket[]>(
+        `SELECT wa_message_id, status, status_at
+         FROM tbl_whatsapp_status_receipts
+         WHERE wa_message_id IN (${ids.map(() => '?').join(',')})`,
+        ids,
+      )
+      for (const r of rows as unknown as SharedReceipt[]) {
+        const key = String(r.status ?? '').toLowerCase() as keyof ReceiptTimes
+        if (!['sent', 'delivered', 'read', 'failed'].includes(key)) continue
+        const at = r.status_at ? new Date(r.status_at).toISOString() : null
+        const t = out.get(r.wa_message_id) ?? { sent: null, delivered: null, read: null, failed: null }
+        // Re-sent receipts: keep the earliest moment each step happened.
+        if (at && (!t[key] || at < t[key]!)) t[key] = at
+        out.set(r.wa_message_id, t)
+      }
+    }
+  } catch (err) {
+    const code = (err as { code?: string })?.code
+    if (code !== 'ER_NO_SUCH_TABLE') {
+      console.error('[WA SharedSync] receipt time lookup failed:', err instanceof Error ? err.message : err)
+    }
+  }
+  return out
+}
+
 /**
  * Meta's failure codes, in words the desk can act on. A bare red "!" told
  * nobody whether to retry, call the guest or wait — these say which.

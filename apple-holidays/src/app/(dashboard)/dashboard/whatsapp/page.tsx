@@ -196,6 +196,8 @@ function WhatsAppInboxInner() {
   const selectedRef = useRef<string | null>(null)
   const searchRef = useRef('')
   const consumedParam = useRef(false)
+  /** ?msg=<id> (from AI Messages): scroll to that message once the thread loads. */
+  const focusMsgRef = useRef<string | null>(null)
   const msgSigRef = useRef('')
   const convSigRef = useRef('')
   const lastStampRef = useRef<number | null>(null)
@@ -392,7 +394,11 @@ function WhatsAppInboxInner() {
   useEffect(() => {
     if (consumedParam.current) return
     const phone = searchParams.get('phone')
-    if (phone) { consumedParam.current = true; openConversation(phone.replace(/\D/g, '')) }
+    if (phone) {
+      consumedParam.current = true
+      focusMsgRef.current = searchParams.get('msg')
+      openConversation(phone.replace(/\D/g, ''))
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [searchParams])
 
@@ -437,6 +443,18 @@ function WhatsAppInboxInner() {
       if (messages.length === 0) return
       scrollModeRef.current = 'idle'
       prevCountRef.current = total
+      // Opened from AI Messages on one message: centre it and flash it once.
+      const focusId = focusMsgRef.current
+      focusMsgRef.current = null
+      const focusEl = focusId ? document.getElementById(`wa-msg-${focusId}`) : null
+      if (focusEl) {
+        box.scrollTop = Math.max(0, focusEl.offsetTop - box.clientHeight / 2 + focusEl.clientHeight / 2)
+        const bubble = focusEl.firstElementChild as HTMLElement | null
+        bubble?.classList.add('ring-2', 'ring-amber-400')
+        setTimeout(() => bubble?.classList.remove('ring-2', 'ring-amber-400'), 3500)
+        onThreadScroll()
+        return
+      }
       const marker = firstUnreadId ? document.getElementById(`wa-msg-${firstUnreadId}`) : null
       if (marker) box.scrollTop = Math.max(0, marker.offsetTop - 120)
       else box.scrollTop = box.scrollHeight

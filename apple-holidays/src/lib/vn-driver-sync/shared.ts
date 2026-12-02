@@ -144,8 +144,10 @@ export interface DriverSyncLinkInfo {
   /** The sheet line this link holds ("tab!row"), and whether a person pinned the pairing. */
   lineKey: string | null
   pinned: boolean
+  /** The system movement is "Ticket Only": the sheet's vendor goes on its tour vendor (a name alone is enough). */
+  ticketOnly: boolean
   note: string | null
-  /** What the movement holds right now. */
+  /** What the movement holds right now (for a ticket-only movement: its tour vendor). */
   now: { driverName: string | null; driverPhone: string | null; fromDirectory: boolean }
   appliedAt: string | null
   appliedBy: string | null
@@ -188,6 +190,8 @@ export interface BookingMovement {
   kind: 'PRIVATE' | 'SIC' | 'OTHER'
   /** No driver needed (leisure / hotel-only). */
   noDriverNeeded: boolean
+  /** "Ticket Only" — takes the sheet's vendor as its tour vendor; driverName then holds that tour vendor. */
+  ticketOnly: boolean
   driverName: string | null
   fromDirectory: boolean
   /** The driver there was written by the sync / a pick and can be replaced safely. */

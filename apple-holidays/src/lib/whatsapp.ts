@@ -8,7 +8,7 @@ import { contentTypeFor } from '@/lib/storage'
 import { SERVICE_TYPE_LABELS } from '@/lib/service-types'
 import { brandGuard } from '@/lib/customer-branding-server'
 import type { BrandAudience } from '@/lib/customer-branding'
-import { guestDriver } from '@/lib/guest-driver'
+import { guestDriver, phonesText } from '@/lib/guest-driver'
 
 const WHATSAPP_API     = 'https://travel-parser-live.aahaas.com/v1/notify/whatsapp'
 const META_API_VERSION = process.env.WHATSAPP_API_VERSION?.trim() || 'v20.0'
@@ -1128,8 +1128,15 @@ export function formatCustomerDailyBriefingMessage(params: {
       if (m.guideName) {
         lines.push(`   🧑‍🏫 Guide: *${m.guideName}*${m.guidePhone ? ` (${m.guidePhone})` : ''}`)
       }
-      // Guests need a number to call, not a supplier name; the name is only the fallback.
-      if (m.tourVendorPhone) {
+      // Ticket only: the guest meets this vendor in person to collect the tickets, so the
+      // name matters as much as the number ("Lan Thanh Vé PQ (0858192021)", "Indian team").
+      if (m.serviceType === 'INTERNAL_TOUR' && (m.tourVendorName?.trim() || m.tourVendorPhone)) {
+        const typed = m.tourVendorName?.trim() ?? ''
+        const nm = typed.replace(/\+?\(?\d[\d\s().\-]{6,}\d/g, ' ').replace(/\s+/g, ' ').replace(/(\s*[-–/·,:|]\s*)+$/g, '').trim() || null
+        const ph = m.tourVendorPhone?.trim() || phonesText(typed)
+        lines.push(`   🎫 Ticket contact: *${nm ?? ph}*${nm && ph ? ` (${ph})` : ''}`)
+      } else if (m.tourVendorPhone) {
+        // Guests need a number to call, not a supplier name; the name is only the fallback.
         lines.push(`   📞 Tour contact: *${m.tourVendorPhone}*`)
       } else if (m.tourVendorName) {
         lines.push(`   🏢 Tour vendor: *${m.tourVendorName}*`)

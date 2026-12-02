@@ -41,6 +41,7 @@ const GT_VN_ALLOWED_PAGES = [
   '/dashboard/ground/vendors',    // Vehicle vendor management
   '/dashboard/ground/analytics',  // Partner performance (read-only analytics)
   '/dashboard/whatsapp',          // WhatsApp inbox — the desk answers guests here
+  '/dashboard/ai-messages',       // AI Messages — every WhatsApp sent, status / template / reason (read-only)
   '/dashboard/help',              // Help Guide — read-only desk handbook for the pages above
 ] as const
 

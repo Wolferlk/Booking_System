@@ -174,14 +174,28 @@ function findPinnedRow(link: VnDriverSyncLink, rows: SheetRow[]): SheetRow | nul
     ?? null
 }
 
+type Held = {
+  driverId: string | null; vendorId: string | null; driverName: string | null
+  tourVendorId?: string | null; tourVendorName?: string | null
+}
+
+/** The sync's text is on the movement: as its driver, or (ticket-only) as its tour vendor. */
+const holdsOurs = (link: VnDriverSyncLink, a: Held | null | undefined) =>
+  Boolean(link.appliedName) && Boolean(a) && (
+    (!a!.driverId && !a!.vendorId && a!.driverName === link.appliedName)
+    || (!a!.tourVendorId && a!.tourVendorName === link.appliedName)
+  )
+
 /** A pin still counts while the movement holds exactly what the pick wrote. */
-const pinHolds = (link: VnDriverSyncLink, a: { driverId: string | null; vendorId: string | null; driverName: string | null } | null | undefined) =>
-  link.method === 'MANUAL' && Boolean(link.appliedName) && !a?.driverId && !a?.vendorId && a?.driverName === link.appliedName
+const pinHolds = (link: VnDriverSyncLink, a: Held | null | undefined) => link.method === 'MANUAL' && holdsOurs(link, a)
 
 type Item = {
   id: string; date: Date; location: string | null; fromPoint: string | null; toPoint: string | null; details: string | null
   mealPlan: string | null; meetingTime: string | null; serviceType: string | null; isLeisure: boolean | null; isHotelOnly: boolean | null
-  assignment: { driverId: string | null; vendorId: string | null; driverName: string | null; driverPhone: string | null } | null
+  assignment: {
+    driverId: string | null; vendorId: string | null; driverName: string | null; driverPhone: string | null
+    tourVendorId?: string | null; tourVendorName?: string | null; tourVendorPhone?: string | null
+  } | null
 }
 
 /** Stable across chart saves (which re-create item ids): date + route. Same idea as VN Vendor Sync. */
@@ -199,6 +213,65 @@ function targetOf(row: { driverText?: string | null; text?: string | null; phone
   const name = clip((row.driverText ?? row.text)?.replace(/\s*\n\s*/g, ' · ') ?? null, 191)
   const phone = row.phones.length ? clip(row.phones.join(' / '), 191) : null
   return { name, phone }
+}
+
+// ── Ticket-only movements ────────────────────────────────────────────────────
+//
+// A "Ticket Only" movement (INTERNAL_TOUR) has no driver: the sheet's Vendors cell
+// names who hands the guest the tickets ("Lan Thanh Vé PQ  0858192021", "Indian team").
+// That goes on the movement's TOUR VENDOR (tourVendorName / tourVendorPhone), which the
+// guest's day plan prints as name + number — never on the driver. A name with no number
+// is still written: the guest needs to know who to look for.
+
+const TICKET_ONLY = 'INTERNAL_TOUR'
+export const isTicketOnly = (serviceType: string | null | undefined) => String(serviceType ?? '').toUpperCase() === TICKET_ONLY
+
+const PHONE_RUN = /\+?\(?\d[\d\s().\-]{6,}\d/g
+
+/** What the sheet puts on a ticket-only movement: the vendor name without its numbers, and the numbers. */
+export function ticketTargetOf(row: { driverText?: string | null; text?: string | null; phones: string[] }): { name: string | null; phone: string | null } {
+  const full = (row.driverText ?? row.text)?.replace(/\s*\n\s*/g, ' · ').trim() || null
+  if (!full) return { name: null, phone: null }
+  const bare = full.replace(PHONE_RUN, ' ')
+    .replace(/\s+/g, ' ')
+    .replace(/(\s*[-–/·,:|]\s*)+$/g, '')
+    .replace(/^(\s*[-–/·,:|]\s*)+/g, '')
+    .trim()
+  return { name: clip(bare || full, 191), phone: row.phones.length ? clip(row.phones.join(' / '), 191) : null }
+}
+
+/** Write the ticket vendor on one movement, compare-and-set on tourVendorName. `expected` = the value we read (null = empty). */
+async function writeTicketVendor(agendaItemId: string, expected: string | null, t: { name: string; phone: string | null }): Promise<boolean> {
+  const data = { tourVendorName: t.name, tourVendorPhone: t.phone }
+  const where: Prisma.AssignmentWhereInput = expected === null
+    ? { agendaItemId, tourVendorId: null, OR: [{ tourVendorName: null }, { tourVendorName: '' }] }
+    : { agendaItemId, tourVendorId: null, tourVendorName: expected }
+  const res = await prisma.assignment.updateMany({ where, data })
+  if (res.count > 0) return true
+  if (expected !== null) return false
+  const exists = await prisma.assignment.findUnique({ where: { agendaItemId }, select: { id: true } })
+  if (exists) return false
+  try {
+    await prisma.assignment.create({ data: { agendaItemId, ...data } })
+    return true
+  } catch (err) {
+    if (err instanceof Prisma.PrismaClientKnownRequestError && ['P2002', 'P2003', 'P2025'].includes(err.code)) return false
+    throw err
+  }
+}
+
+/**
+ * Before ticket-only movements had their own path, the sync wrote the Vendors text as the
+ * DRIVER. Put that driver back to what was there before the sync (only if it is still exactly
+ * the sync's text) so the ticket vendor can take its place. Returns true when it was moved.
+ */
+async function takeBackDriverWrite(agendaItemId: string, link: VnDriverSyncLink): Promise<boolean> {
+  if (!link.appliedName) return false
+  const res = await prisma.assignment.updateMany({
+    where: { agendaItemId, driverId: null, vendorId: null, driverName: link.appliedName },
+    data: { driverName: link.prevName, driverPhone: link.prevPhone },
+  })
+  return res.count > 0
 }
 
 /** The movement already says what the sheet says (same text, or every sheet number already on it). */
@@ -371,7 +444,7 @@ async function doRun(opts: { trigger: DriverSyncTrigger; scope: string; triggere
               select: {
                 id: true, date: true, location: true, fromPoint: true, toPoint: true, details: true, mealPlan: true, meetingTime: true,
                 serviceType: true, isLeisure: true, isHotelOnly: true,
-                assignment: { select: { driverId: true, vendorId: true, driverName: true, driverPhone: true } },
+                assignment: { select: { driverId: true, vendorId: true, driverName: true, driverPhone: true, tourVendorId: true, tourVendorName: true, tourVendorPhone: true } },
               },
             },
           },
@@ -565,7 +638,7 @@ async function undoFill(e: { bookingRef: string; movementKey: string | null; act
 
 // ── One movement ─────────────────────────────────────────────────────────────
 
-async function decide(p: {
+interface DecideInput {
   runId: string
   mode: DriverSyncMode
   bookingRef: string
@@ -578,7 +651,11 @@ async function decide(p: {
   ai: AiCacheEntry | null
   link: VnDriverSyncLink | null
   canWrite: boolean
-}): Promise<{ wrote: boolean; count: Counted | null; events: Prisma.VnDriverSyncEventCreateManyInput[] }> {
+}
+type DecideOutput = { wrote: boolean; count: Counted | null; events: Prisma.VnDriverSyncEventCreateManyInput[] }
+
+async function decide(p: DecideInput): Promise<DecideOutput> {
+  if (isTicketOnly(p.item.serviceType)) return decideTicket(p)
   const { pick, row, link, item } = p
   const label = labelOf(item)
   const events: Prisma.VnDriverSyncEventCreateManyInput[] = []
@@ -725,6 +802,161 @@ async function decide(p: {
   return { wrote: false, count: 'suggested', events }
 }
 
+/** The tour vendor already says what the sheet says: every sheet number is there, and the same name (or numbers alone). */
+function ticketSays(cur: { name: string | null; phone: string | null }, t: { name: string | null; phone: string | null }): boolean {
+  if (!cur.name || !t.name) return false
+  const want = (t.phone ?? '').split(' / ').map(digitsOf).filter(d => d.length >= 9)
+  const have = digitsOf(`${cur.name} ${cur.phone ?? ''}`)
+  const numbersThere = want.every(d => have.includes(d.slice(-9)))
+  return numbersThere && (squash(cur.name) === squash(t.name) || want.length > 0)
+}
+
+/**
+ * A ticket-only movement (see `isTicketOnly`): the sheet's Vendors text goes on the TOUR VENDOR,
+ * name and numbers, and a name without a number is written too. The same safety rules as for
+ * drivers: only onto an empty tour vendor or one that still holds the sync's own text; a vendor
+ * from the directory or one typed by hand is kept; on its own only when sure and in AUTO mode.
+ */
+async function decideTicket(p: DecideInput): Promise<DecideOutput> {
+  const { pick, row, link, item } = p
+  const label = labelOf(item)
+  const events: Prisma.VnDriverSyncEventCreateManyInput[] = []
+  const ev = (action: EventAction, extra: Partial<Prisma.VnDriverSyncEventCreateManyInput> = {}) =>
+    events.push({ runId: p.runId, bookingRef: p.bookingRef, movementKey: p.key, movementLabel: label, action, actor: null, ...extra })
+  const now = new Date()
+  const a = item.assignment
+  const cur = { name: a?.tourVendorName?.trim() || null, phone: a?.tourVendorPhone?.trim() || null, raw: a?.tourVendorName ?? null }
+  const fromDirectory = Boolean(a?.tourVendorId)
+  const ours = Boolean(link?.appliedName) && !fromDirectory && cur.raw === link!.appliedName
+  // An older sync wrote this movement's Vendors text as its DRIVER.
+  const legacy = Boolean(link?.appliedName) && !ours && !a?.driverId && !a?.vendorId && a?.driverName === link!.appliedName
+  const pinned = link?.method === 'MANUAL' && (ours || legacy)
+
+  const base: Partial<Prisma.VnDriverSyncLinkUncheckedCreateInput> = {
+    agendaItemId: item.id, movementDate: new Date(`${iso(item.date)}T00:00:00Z`), movementLabel: label,
+    movementText: clip(item.details, 2000), lastRunId: p.runId, lastSeenAt: now,
+    aiHash: p.ai?.hash ?? link?.aiHash ?? null, aiJson: p.ai?.json ?? link?.aiJson ?? null,
+  }
+  const lineFactsOf = (l: SheetRow): Partial<Prisma.VnDriverSyncLinkUncheckedCreateInput> => ({
+    sheetTab: clip(l.tab, 191), sheetRow: l.row, sheetDate: l.date ? new Date(`${l.date}T00:00:00Z`) : null,
+    sheetDetails: clip(routeDetailsOf(l), 4000), sheetTime: clip(l.time, 32), sheetService: clip(l.service, 191),
+    sheetText: clip(l.driverText ?? l.text, 4000), phones: l.phones.length ? clip(l.phones.join(' / '), 191) : null,
+  })
+
+  // The line: a pin follows its own line; otherwise what the matcher picked.
+  let line: SheetRow | null = row && pick ? row : null
+  let facts: Partial<Prisma.VnDriverSyncLinkUncheckedCreateInput> = line && pick
+    ? { ...lineFactsOf(line), score: pick.score, confidence: pick.confidence, method: pick.method, reason: clip(pick.reason, 500) }
+    : {}
+  if (pinned) {
+    line = findPinnedRow(link!, p.rows)
+    facts = line ? lineFactsOf(line) : {}
+  }
+
+  // Once the vendor is moved off the driver, the link no longer holds a write anywhere.
+  let cleared: Partial<Prisma.VnDriverSyncLinkUncheckedCreateInput> = {}
+  const save = async (status: LinkStatus, data: Partial<Prisma.VnDriverSyncLinkUncheckedCreateInput> = {}) => {
+    const rowData = { ...base, ...facts, ...cleared, ...data, status }
+    if (link && link.status === status && link.agendaItemId === item.id && link.sheetText === (rowData.sheetText ?? link.sheetText)
+      && link.note === (rowData.note ?? null) && Number(link.score ?? -1) === Number(rowData.score ?? link.score ?? -1)
+      && link.aiHash === (rowData.aiHash ?? null) && rowData.appliedName === undefined) return
+    await prisma.vnDriverSyncLink.upsert({
+      where: { bookingRef_movementKey: { bookingRef: p.bookingRef, movementKey: p.key } },
+      create: { bookingRef: p.bookingRef, movementKey: p.key, ...rowData },
+      update: rowData,
+    })
+  }
+
+  // ── No sheet line (or the pinned line is gone).
+  if (!line) {
+    if (!link) return { wrote: false, count: null, events }
+    if ((ours || legacy) && link.status !== 'STALE') {
+      await save('STALE', { note: pinned ? 'The line picked by hand is no longer in the sheet — the ticket vendor was left as it is' : 'The sheet no longer has this movement — the ticket vendor was left as it is' })
+      ev('SHEET_DROPPED', { fromValue: clip(link.appliedName, 191), detail: 'No sheet line for this ticket-only movement any more; nothing was removed' })
+      return { wrote: false, count: 'noMatch', events }
+    }
+    if (link.status === 'IGNORED' || link.status === 'STALE') return { wrote: false, count: null, events }
+    await prisma.vnDriverSyncLink.delete({ where: { id: link.id } }).catch(() => undefined)
+    return { wrote: false, count: 'noMatch', events }
+  }
+
+  const t = ticketTargetOf(line)
+  const sheetChanged = Boolean(link?.sheetText) && squash(link!.sheetText) !== squash(line.driverText ?? line.text)
+  const score = pick?.score ?? (link?.score === null || link?.score === undefined ? null : Number(link.score))
+
+  // ── Ignored stays ignored unless the sheet now says something else.
+  if (!pinned && link?.status === 'IGNORED') {
+    if (!sheetChanged) { await save('IGNORED', { note: link.note }); return { wrote: false, count: null, events } }
+    await save('SUGGESTED', { note: `Was ignored; the sheet changed to "${clip(t.name, 120)}"` })
+    ev('SUGGESTED', { fromValue: clip(link.sheetText, 191), toValue: t.name, score, detail: 'The sheet changed an ignored ticket-only movement' })
+    return { wrote: false, count: 'suggested', events }
+  }
+
+  // ── Written as the driver by the older sync: put the driver back first (AUTO only).
+  if (legacy && p.mode === 'AUTO' && p.canWrite && await takeBackDriverWrite(item.id, link!)) {
+    cleared = { appliedName: null, appliedPhone: null, prevName: null, prevPhone: null, appliedAt: null, appliedBy: null, appliedRunId: null }
+    ev('UPDATED', {
+      fromValue: clip(link!.appliedName, 191), toValue: clip(link!.prevName, 191), score,
+      detail: 'Ticket only — the sheet\'s vendor was on the driver; driver put back, the vendor goes on the tour vendor',
+    })
+  }
+
+  // ── Empty Vendors cell: nothing to write.
+  if (!t.name) {
+    if (ours) {
+      if (link?.status !== 'STALE') ev('SHEET_DROPPED', { fromValue: clip(link?.appliedName, 191), detail: 'Vendors cell is empty now; nothing was changed' })
+      await save('STALE', { note: 'The sheet\'s Vendors cell is empty now — the earlier ticket vendor was left' })
+      return { wrote: false, count: 'noNumber', events }
+    }
+    await save('NO_NUMBER', { note: 'Ticket only — Vendors cell is empty' })
+    return { wrote: false, count: 'noNumber', events }
+  }
+
+  // ── Already says it.
+  if (ticketSays(cur, t)) {
+    await save(ours ? 'APPLIED' : 'IN_SYNC', { note: fromDirectory ? 'Ticket vendor from the directory — same contact as the sheet' : 'Ticket only — on the tour vendor' })
+    return { wrote: false, count: 'inSync', events }
+  }
+
+  // ── Someone else's ticket vendor. Theirs wins.
+  if ((cur.name || fromDirectory) && !ours) {
+    const changed = link?.status !== 'KEPT_MANUAL' || sheetChanged
+    await save('KEPT_MANUAL', { note: fromDirectory ? 'A tour vendor from the directory is assigned' : `Ticket vendor set by hand: ${clip(cur.name, 150)}` })
+    if (changed) ev('KEPT_MANUAL', { fromValue: clip(cur.name, 191), toValue: t.name, score, detail: 'A different ticket vendor is already on the movement — not replaced' })
+    return { wrote: false, count: 'keptManual', events }
+  }
+
+  // ── Empty, or still ours with an older sheet text: write when sure (a pin is sure).
+  const sure = p.mode === 'AUTO' && (pinned || pick?.confidence === 'HIGH')
+  if (sure && p.canWrite) {
+    const ok = await writeTicketVendor(item.id, ours ? cur.raw : null, { name: t.name, phone: t.phone })
+    if (ok) {
+      const wasOurs = ours
+      await save('APPLIED', {
+        appliedName: t.name, appliedPhone: t.phone, appliedAt: now,
+        appliedBy: pinned ? 'Auto sync (picked line)' : 'Auto sync', appliedRunId: p.runId,
+        ...(wasOurs ? { prevName: link!.prevName, prevPhone: link!.prevPhone } : { prevName: clip(a?.tourVendorName ?? null, 191), prevPhone: clip(a?.tourVendorPhone ?? null, 191) }),
+        note: pinned ? 'Ticket only — follows the line picked by hand' : `Ticket only — on the tour vendor${pick?.method === 'AI' ? ' · matched with AI help' : ''}`,
+      })
+      ev(wasOurs ? 'UPDATED' : 'APPLIED', {
+        fromValue: clip(cur.name, 191), toValue: t.name, score,
+        detail: clip(`Ticket vendor${t.phone ? ` · ${t.phone}` : ' (no number in the sheet)'}${pick ? ` · ${pick.reason}` : ''}`, 500),
+      })
+      return { wrote: true, count: wasOurs ? 'updated' : 'applied', events }
+    }
+    await save('SUGGESTED', { note: 'The movement changed while syncing — check and apply' })
+    return { wrote: false, count: 'suggested', events }
+  }
+
+  const why = p.mode !== 'AUTO' ? 'Suggest mode — nothing is written automatically'
+    : !p.canWrite ? 'Write limit for this run reached'
+      : 'Not sure enough to write on its own'
+  const isNew = link?.status !== 'SUGGESTED' || sheetChanged
+  await save('SUGGESTED', { note: `Ticket only · ${why}` })
+  if (isNew) ev('SUGGESTED', { fromValue: clip(cur.name, 191), toValue: t.name, score, detail: clip(`Ticket vendor · ${why}${pick ? ` · ${pick.reason}` : ''}`, 500) })
+  return { wrote: false, count: 'suggested', events }
+}
+
 // ── Actions from the page ────────────────────────────────────────────────────
 
 async function currentOf(agendaItemId: string | null) {
@@ -737,15 +969,16 @@ export async function applyLink(linkId: string, actor: string): Promise<string> 
   const link = await prisma.vnDriverSyncLink.findUnique({ where: { id: linkId } })
   if (!link || !link.agendaItemId) throw new Error('That movement is gone — sync again')
   if (link.movementDate && link.movementDate < vnToday()) throw new Error('This movement is in the past')
-  const t = targetOf({ text: link.sheetText, phones: (link.phones ?? '').split(' / ').filter(Boolean) })
-  if (!t.name || !t.phone) throw new Error('The sheet gives no phone number for this movement — add one in the sheet first')
   // The movement chart was rebuilt since this suggestion: the item it points at is gone.
-  const alive = await prisma.agendaItem.findUnique({ where: { id: link.agendaItemId }, select: { id: true } })
+  const alive = await prisma.agendaItem.findUnique({ where: { id: link.agendaItemId }, select: { id: true, serviceType: true } })
   if (!alive) {
     if (!link.appliedName) await prisma.vnDriverSyncLink.delete({ where: { id: link.id } }).catch(() => undefined)
     await runDriverSync({ trigger: 'MANUAL', bookingRef: link.bookingRef, triggeredBy: actor }).catch(() => null)
     throw new Error(`${link.bookingRef}'s movement chart was rebuilt since this suggestion — the booking was re-synced, reload and apply on the current movement`)
   }
+  if (isTicketOnly(alive.serviceType)) return applyTicketLink(link, link.agendaItemId, actor)
+  const t = targetOf({ text: link.sheetText, phones: (link.phones ?? '').split(' / ').filter(Boolean) })
+  if (!t.name || !t.phone) throw new Error('The sheet gives no phone number for this movement — add one in the sheet first')
   const cur = await currentOf(link.agendaItemId)
   if (cur?.driverId || cur?.vendorId) throw new Error('A driver from the directory is assigned — change it in Assign Driver instead')
   const ok = await writeDriver(link.agendaItemId, cur?.driverName?.trim() ? cur.driverName : null, { name: t.name, phone: t.phone })
@@ -763,6 +996,37 @@ export async function applyLink(linkId: string, actor: string): Promise<string> 
     data: { bookingRef: link.bookingRef, movementKey: link.movementKey, movementLabel: link.movementLabel, action: 'APPROVED', fromValue: clip(cur?.driverName ?? null, 191), toValue: t.name, score: link.score, detail: t.phone, actor },
   })
   return `Driver set: ${t.phone}`
+}
+
+/** "Apply" on a ticket-only movement: the sheet's vendor goes on the tour vendor (a name without a number is fine). */
+async function applyTicketLink(link: VnDriverSyncLink, agendaItemId: string, actor: string): Promise<string> {
+  const t = ticketTargetOf({ text: link.sheetText, phones: (link.phones ?? '').split(' / ').filter(Boolean) })
+  if (!t.name) throw new Error('The sheet\'s Vendors cell is empty for this movement — fill it in the sheet first')
+  const a = await prisma.assignment.findUnique({
+    where: { agendaItemId },
+    select: { driverId: true, vendorId: true, driverName: true, tourVendorId: true, tourVendorName: true, tourVendorPhone: true },
+  })
+  if (a?.tourVendorId) throw new Error('A tour vendor from the directory is assigned — change it on the agenda instead')
+  // Written as the driver by the older sync: put the driver back first.
+  let wasLegacy = false
+  if (link.appliedName && a && !a.driverId && !a.vendorId && a.driverName === link.appliedName && a.tourVendorName !== link.appliedName) {
+    wasLegacy = await takeBackDriverWrite(agendaItemId, link)
+  }
+  const curName = a?.tourVendorName?.trim() ? a.tourVendorName : null
+  if (!await writeTicketVendor(agendaItemId, curName, { name: t.name, phone: t.phone })) throw new Error('The movement changed a moment ago — reload and try again')
+  const ours = !wasLegacy && Boolean(link.appliedName) && curName === link.appliedName
+  await prisma.vnDriverSyncLink.update({
+    where: { id: link.id },
+    data: {
+      status: 'APPLIED', appliedName: t.name, appliedPhone: t.phone, appliedAt: new Date(), appliedBy: actor, appliedRunId: null,
+      ...(ours ? {} : { prevName: clip(a?.tourVendorName ?? null, 191), prevPhone: clip(a?.tourVendorPhone ?? null, 191) }),
+      note: `Ticket only — applied by ${actor}`,
+    },
+  })
+  await prisma.vnDriverSyncEvent.create({
+    data: { bookingRef: link.bookingRef, movementKey: link.movementKey, movementLabel: link.movementLabel, action: 'APPROVED', fromValue: clip(curName, 191), toValue: t.name, score: link.score, detail: `Ticket vendor${t.phone ? ` · ${t.phone}` : ''}`, actor },
+  })
+  return `Ticket vendor set: ${t.name}${t.phone ? ` · ${t.phone}` : ''}`
 }
 
 /** A sheet line of a booking, as the page shows it: from a link that holds it, else from the last sweep's "not placed" list. */
@@ -799,7 +1063,7 @@ async function itemForPick(agendaItemId: string) {
       id: true, agendaId: true, date: true, location: true, fromPoint: true, toPoint: true, details: true, mealPlan: true, meetingTime: true,
       serviceType: true, isLeisure: true, isHotelOnly: true,
       agenda: { select: { booking: { select: { bookingRef: true } } } },
-      assignment: { select: { driverId: true, vendorId: true, driverName: true, driverPhone: true } },
+      assignment: { select: { driverId: true, vendorId: true, driverName: true, driverPhone: true, tourVendorId: true, tourVendorName: true, tourVendorPhone: true } },
     },
   })
   if (!item) return null
@@ -829,8 +1093,6 @@ export async function pickLink(p: { linkId: string; lineKey: string; itemId: str
   const ref = src.bookingRef
   const line = await storedLineOf(ref, p.lineKey)
   if (!line) throw new Error('That sheet line is not known any more — sync the booking again')
-  const t = targetOf({ text: line.text, phones: line.phones })
-  if (!t.name || !t.phone) throw new Error(`Line #${line.row} has no phone number — add one in the sheet first`)
 
   const found = await itemForPick(p.itemId)
   if (!found) throw new Error(`${ref}'s movement chart was rebuilt — reload and pick again`)
@@ -839,27 +1101,45 @@ export async function pickLink(p: { linkId: string; lineKey: string; itemId: str
   if (item.date < vnToday()) throw new Error('That movement is in the past')
   if (NOT_DRIVEN.has(String(item.serviceType ?? '').toUpperCase())) throw new Error('Hotel and flight rows take no driver — pick a transfer or tour')
   const a = item.assignment
-  if (a?.driverId || a?.vendorId) throw new Error('A driver from the directory is on that movement — change it in Assign Driver instead')
+  // Ticket only: the line goes on the tour vendor, and a name with no number is enough.
+  const ticket = isTicketOnly(item.serviceType)
+  const t = ticket ? ticketTargetOf({ text: line.text, phones: line.phones }) : targetOf({ text: line.text, phones: line.phones })
+  if (ticket && !t.name) throw new Error(`Line #${line.row} has an empty Vendors cell — fill it in the sheet first`)
+  if (!ticket && (!t.name || !t.phone)) throw new Error(`Line #${line.row} has no phone number — add one in the sheet first`)
+  if (ticket ? a?.tourVendorId : (a?.driverId || a?.vendorId)) {
+    throw new Error(ticket ? 'A tour vendor from the directory is on that ticket-only movement — change it on the agenda instead' : 'A driver from the directory is on that movement — change it in Assign Driver instead')
+  }
 
-  const curName = a?.driverName?.trim() ? a.driverName : null
+  const rawCur = ticket ? a?.tourVendorName : a?.driverName
+  const curName = rawCur?.trim() ? rawCur : null
+  const curPhone = (ticket ? a?.tourVendorPhone : a?.driverPhone) ?? null
   const holder = curName ? await prisma.vnDriverSyncLink.findFirst({ where: { bookingRef: ref, agendaItemId: item.id, appliedName: curName } }) : null
   if (curName && !holder && !p.replace) throw new Error(`"${clip(curName, 80)}" was typed on that movement by hand — confirm to replace it`)
 
-  const same = curName !== null && squash(curName) === squash(t.name)
-  if (!same && !await writeDriver(item.id, curName, { name: t.name, phone: t.phone })) throw new Error('The movement changed a moment ago — reload and try again')
+  // A ticket-only movement that an older sync gave the vendor as its driver: put that driver back.
+  if (ticket && a?.driverName && !a.driverId && !a.vendorId) {
+    const old = await prisma.vnDriverSyncLink.findFirst({ where: { bookingRef: ref, agendaItemId: item.id, appliedName: a.driverName } })
+    if (old) await takeBackDriverWrite(item.id, old)
+  }
+
+  const same = curName !== null && squash(curName) === squash(t.name!) && (!t.phone || squash(curPhone) === squash(t.phone))
+  const wrote = same || (ticket
+    ? await writeTicketVendor(item.id, curName, { name: t.name!, phone: t.phone })
+    : await writeDriver(item.id, curName, { name: t.name!, phone: t.phone }))
+  if (!wrote) throw new Error('The movement changed a moment ago — reload and try again')
 
   const now = new Date()
   const label = labelOf(item as Item)
   const fit = fitOf(rowOfLine(line), movementOfItem(item))
-  const prev = holder ? { prevName: holder.prevName, prevPhone: holder.prevPhone } : { prevName: clip(curName, 191), prevPhone: clip(a?.driverPhone ?? null, 191) }
+  const prev = holder ? { prevName: holder.prevName, prevPhone: holder.prevPhone } : { prevName: clip(curName, 191), prevPhone: clip(curPhone, 191) }
   const data = {
     agendaItemId: item.id, movementDate: new Date(`${iso(item.date)}T00:00:00Z`), movementLabel: label, movementText: clip(item.details, 2000),
     sheetTab: clip(line.tab, 191), sheetRow: line.row, sheetDate: line.date ? new Date(`${line.date}T00:00:00Z`) : null,
     sheetDetails: clip(line.details, 4000), sheetTime: clip(line.time, 32), sheetService: clip(line.service, 191),
-    sheetText: clip(line.text, 4000), phones: clip(line.phones.join(' / '), 191),
+    sheetText: clip(line.text, 4000), phones: line.phones.length ? clip(line.phones.join(' / '), 191) : null,
     score: fit, confidence: 'HIGH', method: 'MANUAL' satisfies MatchMethod, reason: clip(`Picked by ${actor} — line #${line.row}`, 500),
     status: 'APPLIED' satisfies LinkStatus, note: `Pinned by ${actor} — the sync keeps this line on this movement`,
-    appliedName: same ? curName : t.name, appliedPhone: same ? (a?.driverPhone ?? t.phone) : t.phone,
+    appliedName: same ? curName : t.name, appliedPhone: same ? (curPhone ?? t.phone) : t.phone,
     appliedAt: now, appliedBy: actor, appliedRunId: null, ...prev, lastSeenAt: now,
   }
   await prisma.vnDriverSyncLink.upsert({
@@ -895,16 +1175,23 @@ export async function pickLink(p: { linkId: string; lineKey: string; itemId: str
       score: fit, detail: clip(`Line #${line.row} → ${label} · ${t.phone}`, 500), actor,
     },
   })
-  return [`Line #${line.row} pinned · driver ${same ? 'already there' : `set: ${t.phone}`}`, ...notes].join(' · ')
+  return [`Line #${line.row} pinned · ${ticket ? 'ticket vendor' : 'driver'} ${same ? 'already there' : `set: ${ticket ? [t.name, t.phone].filter(Boolean).join(' · ') : t.phone}`}`, ...notes].join(' · ')
 }
 
 /** Put back what was there before the sync wrote — only if nobody changed it since. */
 async function undoOne(link: VnDriverSyncLink, actor: string, runId: string | null): Promise<boolean> {
   if (!link.agendaItemId || !link.appliedName) return false
-  const res = await prisma.assignment.updateMany({
+  let res = await prisma.assignment.updateMany({
     where: { agendaItemId: link.agendaItemId, driverId: null, driverName: link.appliedName },
     data: { driverName: link.prevName, driverPhone: link.prevPhone },
   })
+  // A ticket-only movement: the sync wrote the tour vendor, not the driver.
+  if (!res.count) {
+    res = await prisma.assignment.updateMany({
+      where: { agendaItemId: link.agendaItemId, tourVendorId: null, tourVendorName: link.appliedName },
+      data: { tourVendorName: link.prevName, tourVendorPhone: link.prevPhone },
+    })
+  }
   if (!res.count) return false
   await dropIfEmpty(link.agendaItemId)
   await prisma.vnDriverSyncLink.update({
@@ -1118,7 +1405,7 @@ export async function driverSyncOverview(q: {
     const items = links.length
       ? await prisma.assignment.findMany({
         where: { agendaItemId: { in: links.map(l => l.agendaItemId).filter((x): x is string => Boolean(x)) } },
-        select: { agendaItemId: true, driverId: true, vendorId: true, driverName: true, driverPhone: true, driver: { select: { name: true, phone: true } } },
+        select: { agendaItemId: true, driverId: true, vendorId: true, driverName: true, driverPhone: true, tourVendorId: true, tourVendorName: true, tourVendorPhone: true, driver: { select: { name: true, phone: true } } },
       })
       : []
     const byItem = new Map(items.map(i => [i.agendaItemId, i]))
@@ -1158,7 +1445,7 @@ export async function driverSyncOverview(q: {
                   select: {
                     id: true, date: true, location: true, fromPoint: true, toPoint: true, details: true, mealPlan: true, meetingTime: true,
                     serviceType: true, isLeisure: true, isHotelOnly: true,
-                    assignment: { select: { driverId: true, vendorId: true, driverName: true, driver: { select: { name: true } } } },
+                    assignment: { select: { driverId: true, vendorId: true, driverName: true, tourVendorId: true, tourVendorName: true, driver: { select: { name: true } } } },
                   },
                 },
               },
@@ -1208,16 +1495,20 @@ export async function driverSyncOverview(q: {
       const linksHere = siblings.filter(s => s.bookingRef === b.bookingRef && s.agendaItemId)
       bookingMovements[b.bookingRef] = items.map((i): BookingMovement => {
         const a = i.assignment
-        const name = a?.driverName?.trim() || a?.driver?.name || null
+        // A ticket-only movement holds its sheet vendor as the tour vendor, not a driver.
+        const ticket = isTicketOnly(i.serviceType)
+        const raw = ticket ? a?.tourVendorName : a?.driverName
+        const name = raw?.trim() || (ticket ? null : a?.driver?.name) || null
         const own = linksHere.filter(s => s.agendaItemId === i.id).sort((x, y) => rank(x) - rank(y))[0]
-        const fromDirectory = Boolean(a?.driverId || a?.vendorId)
+        const fromDirectory = ticket ? Boolean(a?.tourVendorId) : Boolean(a?.driverId || a?.vendorId)
         return {
           id: i.id, date: iso(i.date), from: i.fromPoint, to: i.toPoint || i.location, time: i.meetingTime,
           service: i.serviceType ? serviceTypeShortLabel(i.serviceType) : null,
           kind: isSicType(i.serviceType) ? 'SIC' : isPrivateTransferType(i.serviceType) ? 'PRIVATE' : 'OTHER',
-          noDriverNeeded: i.isLeisure === true && i.isHotelOnly === true,
+          noDriverNeeded: !ticket && i.isLeisure === true && i.isHotelOnly === true,
+          ticketOnly: ticket,
           driverName: name, fromDirectory,
-          ours: Boolean(name) && !fromDirectory && linksHere.some(s => s.agendaItemId === i.id && s.appliedName && s.appliedName === a?.driverName),
+          ours: Boolean(name) && !fromDirectory && linksHere.some(s => s.agendaItemId === i.id && s.appliedName && s.appliedName === raw),
           linkId: own?.id ?? null, linkStatus: (own?.status as LinkStatus | undefined) ?? null,
           lineKey: own ? keyOfLink(own) : null, pinned: own?.method === 'MANUAL',
         }
@@ -1248,6 +1539,7 @@ export async function driverSyncOverview(q: {
       dayCounts,
       links: links.map((l): DriverSyncLinkInfo => {
         const a = l.agendaItemId ? byItem.get(l.agendaItemId) : undefined
+        const ticket = isTicketOnly(l.agendaItemId ? itemOf.get(l.agendaItemId)?.serviceType : null)
         return {
           id: l.id, bookingRef: l.bookingRef, agendaItemId: l.agendaItemId,
           arrivalDate: tripOf.get(l.bookingRef)?.arrival ?? null, departureDate: tripOf.get(l.bookingRef)?.departure ?? null,
@@ -1257,11 +1549,15 @@ export async function driverSyncOverview(q: {
           confidence: (l.confidence as 'HIGH' | 'MEDIUM' | null) ?? null, method: (l.method as MatchMethod | null) ?? null,
           reason: l.reason, status: l.status as LinkStatus, note: l.note,
           lineKey: keyOfLink(l), pinned: l.method === 'MANUAL',
-          now: {
-            driverName: a?.driverName ?? a?.driver?.name ?? null,
-            driverPhone: a?.driverPhone ?? a?.driver?.phone ?? null,
-            fromDirectory: Boolean(a?.driverId || a?.vendorId),
-          },
+          ticketOnly: ticket,
+          // Ticket only: what the movement's tour vendor says (that is where the sync writes it).
+          now: ticket
+            ? { driverName: a?.tourVendorName?.trim() || null, driverPhone: a?.tourVendorPhone ?? null, fromDirectory: Boolean(a?.tourVendorId) }
+            : {
+              driverName: a?.driverName ?? a?.driver?.name ?? null,
+              driverPhone: a?.driverPhone ?? a?.driver?.phone ?? null,
+              fromDirectory: Boolean(a?.driverId || a?.vendorId),
+            },
           appliedAt: l.appliedAt?.toISOString() ?? null, appliedBy: l.appliedBy, prevName: l.prevName, updatedAt: l.updatedAt.toISOString(),
           system: (() => {
             const it = l.agendaItemId ? itemOf.get(l.agendaItemId) : undefined

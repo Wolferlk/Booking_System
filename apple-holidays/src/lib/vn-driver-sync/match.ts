@@ -193,6 +193,13 @@ export function pairScore(row: SheetRow, m: Movement): { score: number; why: str
 
 // ── Rules ────────────────────────────────────────────────────────────────────
 
+/** A "Ticket only" sheet line that names a vendor: worth placing even without a number (it goes on the tour vendor). */
+export const isTicketLine = (r: SheetRow) =>
+  Boolean(r.text?.trim() || r.driverText?.trim()) && (r.serviceCode === 'INTERNAL_TOUR' || /^\s*ticket/i.test(r.service ?? ''))
+
+/** A line the sync could write from: a phone number, or a ticket vendor's name. */
+const writable = (r: SheetRow) => r.phones.length > 0 || isTicketLine(r)
+
 const shiftDay = (iso: string, d: number) => new Date(Date.parse(`${iso}T00:00:00Z`) + d * 86_400_000).toISOString().slice(0, 10)
 
 function rulesMatch(rows: SheetRow[], movements: Movement[]): { picks: Map<string, Pick>; unsure: Set<string> } {
@@ -335,7 +342,7 @@ export async function matchBooking(opts: {
   const askMovs = movements.filter(m => unsure.has(m.id))
   const dates = new Set(askMovs.flatMap(m => [m.date, shiftDay(m.date, -1), shiftDay(m.date, 1)]))
   const askRows = rows.filter(r => r.date && dates.has(r.date))
-  const worth = askMovs.length > 0 && askRows.some(r => r.phones.length > 0)
+  const worth = askMovs.length > 0 && askRows.some(writable)
 
   if (opts.useAi && worth) {
     const hash = createHash('sha256').update(JSON.stringify({
@@ -385,7 +392,7 @@ export async function matchBooking(opts: {
   const taken = new Set(Array.from(picks.values()).map(p => p.rowId))
   const movDates = new Set(movements.map(m => m.date))
   const unmatched = rows
-    .filter(r => r.phones.length && !taken.has(r.id))
+    .filter(r => writable(r) && !taken.has(r.id))
     .map(r => ({
       row: r,
       why: !r.date ? 'No date on the sheet row'

@@ -4485,3 +4485,32 @@ model BookingQuotedVehicle {
   @@index([vehicleCode], map: "booking_quoted_vehicles_code_idx")
   @@map("booking_quoted_vehicles")
 }
+
+/// AI Call Bot → Calls Overview: acknowledge / resolve a Bad AI call.
+/// One row per answered call record (callKey = '<kind>:<id>'); no row = open.
+/// Created by prisma/sql/2026-12-02-te-call-followups.sql. Read/written with
+/// raw SQL in src/lib/te/call-followup.ts so it works before `prisma generate`.
+model TeCallFollowUp {
+  id                 String    @id @default(cuid())
+  callKey            String    @unique(map: "te_call_followups_callKey_key") @db.VarChar(64)
+  bookingRef         String    @db.VarChar(64)
+  scheduleId         BigInt?
+  verdict            String?   @db.VarChar(16)
+  /// ACKNOWLEDGED | RESOLVED
+  status             String    @db.VarChar(16)
+  ackNote            String?   @db.Text
+  acknowledgedById   String?
+  acknowledgedByName String?
+  acknowledgedAt     DateTime?
+  resolutionNote     String?   @db.Text
+  resolvedById       String?
+  resolvedByName     String?
+  resolvedAt         DateTime?
+  alertIds           Json?
+  createdAt          DateTime  @default(now())
+  updatedAt          DateTime  @default(now()) @updatedAt
+
+  @@index([bookingRef], map: "te_call_followups_ref_idx")
+  @@index([status, updatedAt], map: "te_call_followups_status_idx")
+  @@map("te_call_followups")
+}

@@ -1,12 +1,13 @@
 {
   "title": "OPS System Guide",
   "part": "Part 1",
-  "subtitle": "The daily desk — All Bookings, MC Report, Ops Board, AI Call Bot and WhatsApp",
+  "subtitle": "The daily desk — All Bookings, MC Report, Ops Board, AI Call Bot, WhatsApp and AI Messages",
   "edition": "December 2026",
   "pdf": "/help/OPS_Guide_Part_1.pdf",
   "day": [
     { "time": "08:30", "title": "Ops Board", "text": "Check what is still open for today: reconfirmations, call requests, drivers, tickets, QC.", "chapter": "ops-board" },
     { "time": "09:00", "title": "All Bookings", "text": "See what was created overnight and which tours are on the ground.", "chapter": "all-bookings" },
+    { "time": "09:15", "title": "AI Messages", "text": "Check yesterday's WhatsApp: what failed, what was never seen, who replied.", "chapter": "ai-messages" },
     { "time": "09:30", "title": "MC Report", "text": "Open tomorrow's movements, assign drivers and mark leisure days.", "chapter": "mc-report" },
     { "time": "16:00", "title": "Daily plans", "text": "Preview and send tomorrow's daily WhatsApp plan to the guests.", "chapter": "mc-report" },
     { "time": "All day", "title": "AI Call Bot + WhatsApp", "text": "Watch call results, read alerts, reply to guests and drivers.", "chapter": "ai-call-bot" }
@@ -540,6 +541,125 @@
           }
         }
       ]
+    },
+    {
+      "id": "ai-messages",
+      "no": "06",
+      "title": "AI Messages",
+      "route": "/dashboard/ai-messages",
+      "accent": "teal",
+      "tagline": "Every WhatsApp message we sent — did it arrive, was it seen, and if not, why?",
+      "intro": "AI Messages lists every WhatsApp message the system and the desk sent: daily plans, feedback invites, driver briefs, tickets, portal links, desk replies and more. For each one you see the **booking**, the **guest**, the **category**, the **status** (Scheduled · Sent · Delivered · Seen · Failed), the **template** and the **time**. It works like the AI Call Bot's Calls Overview, but for messages. **Click any message to open that WhatsApp chat on the exact message.**",
+      "topics": [
+        {
+          "id": "msg-yesterday",
+          "title": "Check yesterday's messages",
+          "lead": "The page opens on yesterday, because that day is complete. Click **Today** to watch today live (it refreshes every minute).",
+          "steps": [
+            "Open **AI Messages** (Quick Access in the sidebar).",
+            "Pick the day: **Yesterday**, **Today**, **Last 7 days**, **This month**, ◀ ▶ for the previous / next day, or **Custom…** for a From → To range (up to 31 days).",
+            "Read the top: the **Delivery rate** ring, how many messages went out, to how many chats and bookings, and how many were automatic or typed by the desk.",
+            "The status tiles count every message: **Seen** · **Delivered** · **Sent** · **Scheduled** · **Failed** · **Replied**. Click a tile to show only those messages.",
+            "**Message journey** shows how many were sent → delivered → seen → replied. **Messages by hour** — click a bar to see only that hour.",
+            "**Category tiles** (Daily plan, Feedback invite, Driver assignment, Tickets, Desk reply …) show how many went out and how many were delivered. Click one to filter.",
+            "Each message shows the **time**, **booking ref**, **guest / recipient**, **phone**, **category**, **status** (with the delivered / seen time), the **template** and the first lines of the text — or, for a failed message, **why it failed**.",
+            "**Click the message** to open the WhatsApp chat in a new tab, scrolled to that message. Click **ⓘ** for the full details."
+          ],
+          "shot": {
+            "src": "msg-overview.jpg",
+            "caption": "AI Messages — yesterday's WhatsApp",
+            "callouts": [
+              "Day presets, ◀ ▶ and Custom range",
+              "Delivery rate and the status tiles — click to filter",
+              "Message journey: sent → delivered → seen → replied",
+              "Category tiles",
+              "Why messages failed · templates used · who sent them",
+              "Search and Advanced filters",
+              "One message — click it to open the WhatsApp chat"
+            ]
+          },
+          "try": {
+            "label": "Open AI Messages",
+            "href": "/dashboard/ai-messages"
+          }
+        },
+        {
+          "id": "msg-status",
+          "title": "What each status means",
+          "lead": "The same ticks you see in WhatsApp.",
+          "statusList": [
+            {
+              "name": "Seen (blue ticks)",
+              "text": "The person opened the message. The time it was seen is shown next to it."
+            },
+            {
+              "name": "Delivered",
+              "text": "It reached their phone but they have not opened it yet."
+            },
+            {
+              "name": "Sent",
+              "text": "WhatsApp accepted it, but no delivery receipt has come back yet. If it stays like this for hours, the phone may be off or out of signal."
+            },
+            {
+              "name": "Scheduled",
+              "text": "Queued — for example the rest of a long daily plan. It goes out when the guest next replies."
+            },
+            {
+              "name": "Failed",
+              "text": "WhatsApp could not deliver it. The reason is shown in red with Meta's error code (for example 131047 = more than 24 hours since the guest wrote, 131026 = the number is not on WhatsApp)."
+            },
+            {
+              "name": "Retried",
+              "text": "It failed and was sent again as a new message — look for the new one."
+            },
+            {
+              "name": "Replied",
+              "text": "The person wrote back within 24 hours of this message."
+            }
+          ]
+        },
+        {
+          "id": "msg-filter",
+          "title": "Find the messages you need",
+          "lead": "Search first, then use **Advanced filters**.",
+          "steps": [
+            "**Search** finds a booking ref, guest name, phone, message text, template, staff name or failure reason.",
+            "**Advanced filters:** category · template · sent by (automatic, any staff member, or one person) · country · failure reason · reply (replied / no reply) · 24-hour window (open / closed) · hour sent · with attachment.",
+            "**Sort** by time, status (failed first), category or booking ref. **Group** by status, category, booking, chat, template, hour or date.",
+            "Switch between **cards** and a compact **table** with the buttons next to Advanced filters.",
+            "**Hide test bookings** removes test files and daily-plan test copies from the counts.",
+            "**CSV** downloads exactly what is on screen, with delivered / seen times, template and failure reason."
+          ],
+          "tips": [
+            "In the three insight cards, click a **failure reason**, a **template** or a **staff name** to filter by it straight away."
+          ]
+        },
+        {
+          "id": "msg-failed",
+          "title": "A message failed — what now?",
+          "lead": "Open the details with **ⓘ** to see the whole journey.",
+          "steps": [
+            "Click the red **Failed** tile (or the red box under Message journey) to list only failed messages.",
+            "Click **ⓘ** on a message. The popup shows the **delivery journey** (created → sent → delivered → seen → replied, with the time between each step), **why it failed**, the **template**, whether the **24-hour window** was open, the full text and the messages around it in the chat.",
+            "If it says you can retry: click **Open WhatsApp chat** and use **Retry** on the message, or **Retry all failed** in the inbox header.",
+            "If it says sending again will not help (not on WhatsApp, the guest stopped business messages, too many messages): call the guest or wait for them to write first."
+          ],
+          "shot": {
+            "src": "msg-detail.jpg",
+            "caption": "Message details",
+            "callouts": [
+              "Status, booking, guest and phone",
+              "Delivery journey with the time between steps",
+              "Why it failed — and whether a retry will help",
+              "Category, template and 24-hour window",
+              "Open the WhatsApp chat on this message"
+            ]
+          },
+          "warn": [
+            "For most messages the template name is **≈ worked out**, because a message does not store which template carried it — it comes from the sender and the 24-hour window. Messages sent with **Send template** in the chat show the exact name."
+          ]
+        }
+      ]
     }
   ],
   "glossary": [
@@ -554,6 +674,8 @@
     { "term": "QC1 / QC2", "def": "The two quality rounds. QC1 = client confirmed + drivers + tickets. QC2 = final check before the full details pack." },
     { "term": "24h window", "def": "WhatsApp only delivers free text within 24 hours of the guest's last message. Outside it, send a template." },
     { "term": "Call Request", "def": "WhatsApp permission to call the guest. The AI Call Bot needs it before it can dial." },
-    { "term": "Daily plan", "def": "The WhatsApp message with the next day's movements and driver details." }
+    { "term": "Daily plan", "def": "The WhatsApp message with the next day's movements and driver details." },
+    { "term": "Seen / Delivered", "def": "Seen = blue ticks, the person opened it. Delivered = it reached the phone but is not opened yet." },
+    { "term": "Template", "def": "Message wording approved by Meta — the only kind of message that reaches someone outside the 24h window." }
   ]
 }
