@@ -46,6 +46,7 @@ interface SearchHit {
   tourDestination: string | null
   arrivalDate: string
   departureDate: string
+  createdAt: string
   pax: number
   signals: {
     calls: number
@@ -63,6 +64,147 @@ interface SearchHit {
 }
 
 type Tab = 'explorer' | 'bulk'
+
+// ─── Explorer filters (mirror /api/feedbacks/search params) ──────────────────
+
+type TravelMode = 'overlap' | 'arrival' | 'departure'
+type FeedbackKind =
+  | 'any' | 'none' | 'reconfirm' | 'onground' | 'posttour' | 'form' | 'desk'
+  | 'complaint' | 'openComplaint' | 'highComplaint'
+type SortKey = 'arrival_desc' | 'arrival_asc' | 'departure_desc' | 'created_desc' | 'created_asc'
+
+interface ExplorerFilters {
+  travelMode: TravelMode
+  travelFrom: string
+  travelTo: string
+  createdFrom: string
+  createdTo: string
+  feedback: FeedbackKind[]
+  status: string
+  channel: '' | 'B2B' | 'B2C'
+  country: string
+  sort: SortKey
+}
+
+const EMPTY_FILTERS: ExplorerFilters = {
+  travelMode: 'overlap', travelFrom: '', travelTo: '',
+  createdFrom: '', createdTo: '',
+  feedback: [], status: '', channel: '', country: '', sort: 'arrival_desc',
+}
+
+const FILTERS_KEY = 'feedbacks.explorer.filters.v1'
+
+const TRAVEL_MODES: { key: TravelMode; label: string; hint: string }[] = [
+  { key: 'overlap', label: 'On tour', hint: 'Travelling on any day in the range' },
+  { key: 'arrival', label: 'Arriving', hint: 'Arrival date in the range' },
+  { key: 'departure', label: 'Departing', hint: 'Departure date in the range' },
+]
+
+const FEEDBACK_CHIPS: { key: FeedbackKind; label: string; dot?: string }[] = [
+  { key: 'any', label: 'Any feedback' },
+  { key: 'none', label: 'No feedback' },
+  { key: 'reconfirm', label: 'Reconfirmation call', dot: 'bg-sky-500' },
+  { key: 'onground', label: 'On-ground call', dot: 'bg-violet-500' },
+  { key: 'posttour', label: 'Post-tour call', dot: 'bg-orange-500' },
+  { key: 'form', label: 'Feedback form', dot: 'bg-emerald-500' },
+  { key: 'desk', label: 'Desk note', dot: 'bg-blue-500' },
+  { key: 'complaint', label: 'Complaint', dot: 'bg-red-400' },
+  { key: 'openComplaint', label: 'Open complaint', dot: 'bg-red-600' },
+  { key: 'highComplaint', label: 'High severity', dot: 'bg-rose-700' },
+]
+
+const STATUS_OPTIONS: { value: string; label: string }[] = [
+  { value: '', label: 'Any status' },
+  { value: '__active', label: 'Active (not cancelled)' },
+  { value: '__cancelled', label: 'Cancelled / pending cancel' },
+  ...[
+    'DRAFT', 'BT_CONFIRMED', 'GT_REVIEW', 'CHANGE_REQUESTED', 'GT_VERIFIED', 'AWAITING_PAYMENT_CONFIRM',
+    'OPERATIONS_READY', 'CLIENT_LIVE', 'IN_PROGRESS', 'TE_REVIEWED', 'DRIVER_ALLOCATED', 'QC1_PASS',
+    'TICKETS_ISSUED', 'QC2_PASS', 'MSG_SENT_CUSTOMER', 'FEEDBACK_DONE', 'COMPLETED', 'AMENDED',
+  ].map(v => ({ value: v, label: v.replace(/_/g, ' ').toLowerCase().replace(/^\w/, c => c.toUpperCase()) })),
+]
+
+const COUNTRY_OPTIONS = [
+  { value: '', label: 'All countries' },
+  { value: 'VIETNAM', label: 'Vietnam' },
+  { value: 'SRILANKA', label: 'Sri Lanka' },
+  { value: 'SINGAPORE_MALAYSIA', label: 'Singapore & Malaysia' },
+]
+
+const SORT_OPTIONS: { value: SortKey; label: string }[] = [
+  { value: 'arrival_desc', label: 'Newest arrivals first' },
+  { value: 'arrival_asc', label: 'Earliest arrivals first' },
+  { value: 'departure_desc', label: 'Latest departures first' },
+  { value: 'created_desc', label: 'Newest created first' },
+  { value: 'created_asc', label: 'Oldest created first' },
+]
+
+/** Local calendar date as `YYYY-MM-DD`. */
+function ymd(d: Date): string {
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
+}
+function shiftDays(n: number): string {
+  const d = new Date()
+  d.setDate(d.getDate() + n)
+  return ymd(d)
+}
+
+type Preset = { label: string; range: () => [string, string] }
+const PAST_PRESETS: Preset[] = [
+  { label: 'Today', range: () => [shiftDays(0), shiftDays(0)] },
+  { label: 'Yesterday', range: () => [shiftDays(-1), shiftDays(-1)] },
+  { label: 'Last 7 days', range: () => [shiftDays(-6), shiftDays(0)] },
+  { label: 'Last 30 days', range: () => [shiftDays(-29), shiftDays(0)] },
+  { label: 'This month', range: () => { const d = new Date(); return [ymd(new Date(d.getFullYear(), d.getMonth(), 1)), ymd(new Date(d.getFullYear(), d.getMonth() + 1, 0))] } },
+  { label: 'Last month', range: () => { const d = new Date(); return [ymd(new Date(d.getFullYear(), d.getMonth() - 1, 1)), ymd(new Date(d.getFullYear(), d.getMonth(), 0))] } },
+]
+const TRAVEL_PRESETS: Preset[] = [
+  ...PAST_PRESETS.slice(0, 1),
+  { label: 'Next 7 days', range: () => [shiftDays(0), shiftDays(6)] },
+  ...PAST_PRESETS.slice(1),
+]
+
+function filtersToParams(f: ExplorerFilters, p: URLSearchParams) {
+  if (f.travelFrom || f.travelTo) {
+    p.set('travelMode', f.travelMode)
+    if (f.travelFrom) p.set('travelFrom', f.travelFrom)
+    if (f.travelTo) p.set('travelTo', f.travelTo)
+  }
+  if (f.createdFrom) p.set('createdFrom', f.createdFrom)
+  if (f.createdTo) p.set('createdTo', f.createdTo)
+  if (f.feedback.length) p.set('feedback', f.feedback.join(','))
+  if (f.status) p.set('status', f.status)
+  if (f.channel) p.set('channel', f.channel)
+  if (f.country) p.set('country', f.country)
+  if (f.sort !== 'arrival_desc') p.set('sort', f.sort)
+}
+
+function rangeLabel(from: string, to: string): string {
+  if (from && to) return from === to ? fmtDate(from) : `${fmtDate(from)} → ${fmtDate(to)}`
+  return from ? `from ${fmtDate(from)}` : `until ${fmtDate(to)}`
+}
+
+/** One removable pill per active filter (the "only with feedback" box has its own control). */
+function activePills(f: ExplorerFilters, set: (patch: Partial<ExplorerFilters>) => void) {
+  const pills: { key: string; label: string; clear: () => void }[] = []
+  if (f.travelFrom || f.travelTo) {
+    const mode = TRAVEL_MODES.find(m => m.key === f.travelMode)?.label ?? 'Travel'
+    pills.push({ key: 'travel', label: `${mode}: ${rangeLabel(f.travelFrom, f.travelTo)}`, clear: () => set({ travelFrom: '', travelTo: '' }) })
+  }
+  if (f.createdFrom || f.createdTo) {
+    pills.push({ key: 'created', label: `Created: ${rangeLabel(f.createdFrom, f.createdTo)}`, clear: () => set({ createdFrom: '', createdTo: '' }) })
+  }
+  for (const k of f.feedback) {
+    if (k === 'any') continue
+    const chip = FEEDBACK_CHIPS.find(c => c.key === k)
+    pills.push({ key: `fb-${k}`, label: chip?.label ?? k, clear: () => set({ feedback: f.feedback.filter(x => x !== k) }) })
+  }
+  if (f.status) pills.push({ key: 'status', label: STATUS_OPTIONS.find(o => o.value === f.status)?.label ?? f.status, clear: () => set({ status: '' }) })
+  if (f.channel) pills.push({ key: 'channel', label: f.channel, clear: () => set({ channel: '' }) })
+  if (f.country) pills.push({ key: 'country', label: COUNTRY_OPTIONS.find(o => o.value === f.country)?.label ?? f.country, clear: () => set({ country: '' }) })
+  if (f.sort !== 'arrival_desc') pills.push({ key: 'sort', label: SORT_OPTIONS.find(o => o.value === f.sort)?.label ?? f.sort, clear: () => set({ sort: 'arrival_desc' }) })
+  return pills
+}
 
 // ─── Fetch helper ─────────────────────────────────────────────────────────────
 
@@ -158,9 +300,152 @@ function ResultRow({ hit, active, onPick }: { hit: SearchHit; active: boolean; o
   )
 }
 
+function DateRange({ label, from, to, presets, onChange }: {
+  label: string
+  from: string
+  to: string
+  presets: Preset[]
+  onChange: (from: string, to: string) => void
+}) {
+  return (
+    <div className="space-y-1.5">
+      <div className="flex items-center justify-between">
+        <span className="text-[10px] font-bold uppercase tracking-wide text-slate-400">{label}</span>
+        {(from || to) && (
+          <button onClick={() => onChange('', '')} className="text-[10px] font-semibold text-slate-400 hover:text-slate-600">Clear</button>
+        )}
+      </div>
+      <div className="grid grid-cols-2 gap-1.5">
+        <input type="date" className="form-input !py-1.5 !px-2 text-xs" value={from} max={to || undefined}
+          onChange={e => onChange(e.target.value, to)} aria-label={`${label} from`} />
+        <input type="date" className="form-input !py-1.5 !px-2 text-xs" value={to} min={from || undefined}
+          onChange={e => onChange(from, e.target.value)} aria-label={`${label} to`} />
+      </div>
+      <div className="flex flex-wrap gap-1">
+        {presets.map(p => {
+          const [a, b] = p.range()
+          const on = a === from && b === to
+          return (
+            <button key={p.label} onClick={() => onChange(a, b)}
+              className={`px-2 py-0.5 rounded-full text-[10px] font-semibold border transition-colors ${
+                on ? 'bg-violet-600 border-violet-600 text-white' : 'border-slate-200 text-slate-500 hover:border-violet-300 hover:text-violet-700'
+              }`}>
+              {p.label}
+            </button>
+          )
+        })}
+      </div>
+    </div>
+  )
+}
+
+function FilterPanel({ f, set, canPickCountry, onReset }: {
+  f: ExplorerFilters
+  set: (patch: Partial<ExplorerFilters>) => void
+  canPickCountry: boolean
+  onReset: () => void
+}) {
+  const toggleKind = (k: FeedbackKind) => {
+    const has = f.feedback.includes(k)
+    if (has) return set({ feedback: f.feedback.filter(x => x !== k) })
+    // "No feedback" can't be combined with any kind of feedback.
+    if (k === 'none') return set({ feedback: ['none'] })
+    set({ feedback: [...f.feedback.filter(x => x !== 'none'), k] })
+  }
+
+  return (
+    <div className="rounded-xl border border-slate-200 bg-slate-50/60 p-3 space-y-3.5">
+      {/* Travel dates */}
+      <div className="space-y-1.5">
+        <div className="flex gap-1 bg-white border border-slate-200 rounded-lg p-0.5">
+          {TRAVEL_MODES.map(m => (
+            <button key={m.key} title={m.hint} onClick={() => set({ travelMode: m.key })}
+              className={`flex-1 px-1.5 py-1 rounded-md text-[10px] font-bold transition-colors ${
+                f.travelMode === m.key ? 'bg-violet-100 text-violet-700' : 'text-slate-500 hover:bg-slate-50'
+              }`}>
+              {m.label}
+            </button>
+          ))}
+        </div>
+        <DateRange label="Travel dates" from={f.travelFrom} to={f.travelTo} presets={TRAVEL_PRESETS}
+          onChange={(travelFrom, travelTo) => set({ travelFrom, travelTo })} />
+      </div>
+
+      <DateRange label="Booking created" from={f.createdFrom} to={f.createdTo} presets={PAST_PRESETS}
+        onChange={(createdFrom, createdTo) => set({ createdFrom, createdTo })} />
+
+      {/* Feedback kinds */}
+      <div className="space-y-1.5">
+        <div className="flex items-center justify-between">
+          <span className="text-[10px] font-bold uppercase tracking-wide text-slate-400">Feedback received</span>
+          <span className="text-[9px] text-slate-400">matches any picked</span>
+        </div>
+        <div className="flex flex-wrap gap-1">
+          {FEEDBACK_CHIPS.map(c => {
+            const on = f.feedback.includes(c.key)
+            return (
+              <button key={c.key} onClick={() => toggleKind(c.key)}
+                className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold border transition-colors ${
+                  on ? 'bg-violet-600 border-violet-600 text-white' : 'bg-white border-slate-200 text-slate-600 hover:border-violet-300'
+                }`}>
+                {c.dot && <span className={`w-1.5 h-1.5 rounded-full ${on ? 'bg-white' : c.dot}`} />}
+                {c.label}
+              </button>
+            )
+          })}
+        </div>
+      </div>
+
+      {/* Status / channel / country */}
+      <div className="grid grid-cols-2 gap-1.5">
+        <label className="col-span-2 space-y-1">
+          <span className="text-[10px] font-bold uppercase tracking-wide text-slate-400">Booking status</span>
+          <select className="form-select !py-1.5 text-xs w-full" value={f.status} onChange={e => set({ status: e.target.value })}>
+            {STATUS_OPTIONS.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}
+          </select>
+        </label>
+        <label className={`space-y-1 ${canPickCountry ? '' : 'col-span-2'}`}>
+          <span className="text-[10px] font-bold uppercase tracking-wide text-slate-400">Channel</span>
+          <select className="form-select !py-1.5 text-xs w-full" value={f.channel}
+            onChange={e => set({ channel: e.target.value as ExplorerFilters['channel'] })}>
+            <option value="">B2B + B2C</option>
+            <option value="B2B">B2B (agents)</option>
+            <option value="B2C">B2C (Aahaas)</option>
+          </select>
+        </label>
+        {canPickCountry && (
+          <label className="space-y-1">
+            <span className="text-[10px] font-bold uppercase tracking-wide text-slate-400">Country</span>
+            <select className="form-select !py-1.5 text-xs w-full" value={f.country} onChange={e => set({ country: e.target.value })}>
+              {COUNTRY_OPTIONS.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}
+            </select>
+          </label>
+        )}
+        <label className="col-span-2 space-y-1">
+          <span className="text-[10px] font-bold uppercase tracking-wide text-slate-400">Sort</span>
+          <select className="form-select !py-1.5 text-xs w-full" value={f.sort} onChange={e => set({ sort: e.target.value as SortKey })}>
+            {SORT_OPTIONS.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}
+          </select>
+        </label>
+      </div>
+
+      <div className="flex justify-end">
+        <button onClick={onReset} className="inline-flex items-center gap-1 text-[11px] font-bold text-slate-500 hover:text-red-600">
+          <X className="w-3 h-3" /> Reset all filters
+        </button>
+      </div>
+    </div>
+  )
+}
+
 function ExplorerTab() {
   const [query, setQuery] = useState('')
-  const [onlyWithFeedback, setOnlyWithFeedback] = useState(false)
+  const [filters, setFilters] = useState<ExplorerFilters>(EMPTY_FILTERS)
+  const [filtersReady, setFiltersReady] = useState(false)
+  const [filtersOpen, setFiltersOpen] = useState(false)
+  const [canPickCountry, setCanPickCountry] = useState(false)
+  const [limit, setLimit] = useState(40)
+  const [total, setTotal] = useState(0)
   const [hits, setHits] = useState<SearchHit[]>([])
   const [searching, setSearching] = useState(false)
   const [selected, setSelected] = useState<string | null>(null)
@@ -171,27 +456,56 @@ function ExplorerTab() {
 
   const debounce = useRef<ReturnType<typeof setTimeout> | null>(null)
 
-  const search = useCallback(async (q: string, withFeedback: boolean) => {
+  // Filters survive a reload — the team re-opens this page with the same lens.
+  useEffect(() => {
+    try {
+      const saved = JSON.parse(localStorage.getItem(FILTERS_KEY) ?? 'null')
+      if (saved && typeof saved === 'object') setFilters({ ...EMPTY_FILTERS, ...saved })
+    } catch { /* ignore a corrupt entry */ }
+    setFiltersReady(true)
+  }, [])
+  useEffect(() => {
+    if (filtersReady) localStorage.setItem(FILTERS_KEY, JSON.stringify(filters))
+  }, [filters, filtersReady])
+
+  const patchFilters = useCallback((patch: Partial<ExplorerFilters>) => {
+    setFilters(f => ({ ...f, ...patch }))
+    setLimit(40)
+  }, [])
+
+  const onlyWithFeedback = filters.feedback.includes('any')
+  const pills = activePills(filters, patchFilters)
+
+  // Ignore responses to searches the user has already moved on from.
+  const seq = useRef(0)
+  const search = useCallback(async (q: string, f: ExplorerFilters, take: number) => {
+    const mine = ++seq.current
     setSearching(true)
     try {
-      const params = new URLSearchParams({ q, limit: '40' })
-      if (withFeedback) params.set('withFeedback', '1')
-      const data = await getJson<{ results: SearchHit[] }>(`/api/feedbacks/search?${params}`)
+      const params = new URLSearchParams({ q, limit: String(take) })
+      filtersToParams(f, params)
+      const data = await getJson<{ results: SearchHit[]; total: number; canPickCountry?: boolean }>(`/api/feedbacks/search?${params}`)
+      if (mine !== seq.current) return
       setHits(data.results)
+      setTotal(data.total ?? data.results.length)
+      setCanPickCountry(!!data.canPickCountry)
     } catch (err) {
+      if (mine !== seq.current) return
       toast.error(err instanceof Error ? err.message : 'Search failed')
       setHits([])
+      setTotal(0)
     } finally {
-      setSearching(false)
+      if (mine === seq.current) setSearching(false)
     }
   }, [])
 
   // Seeded with the most recent trips so the page is useful before anyone types.
   useEffect(() => {
+    if (!filtersReady) return
     if (debounce.current) clearTimeout(debounce.current)
-    debounce.current = setTimeout(() => { void search(query.trim(), onlyWithFeedback) }, query ? 320 : 0)
+    debounce.current = setTimeout(() => { void search(query.trim(), filters, limit) }, query ? 320 : 0)
     return () => { if (debounce.current) clearTimeout(debounce.current) }
-  }, [query, onlyWithFeedback, search])
+  }, [query, filters, limit, filtersReady, search])
 
   const load = useCallback(async (ref: string) => {
     setSelected(ref)
@@ -209,7 +523,7 @@ function ExplorerTab() {
   }, [])
 
   return (
-    <div className="grid gap-4 lg:grid-cols-[320px_1fr] items-start">
+    <div className="grid gap-4 lg:grid-cols-[340px_1fr] items-start">
       {/* Search panel */}
       <div className={`bg-white rounded-2xl border border-slate-200 overflow-hidden lg:sticky lg:top-24 ${listOpen ? '' : 'hidden lg:block'}`}>
         <div className="p-4 border-b border-slate-100 space-y-2.5">
@@ -219,7 +533,7 @@ function ExplorerTab() {
               className="form-input pl-8 w-full"
               placeholder="IS48375 · guest · agent · destination"
               value={query}
-              onChange={e => setQuery(e.target.value)}
+              onChange={e => { setQuery(e.target.value); setLimit(40) }}
               autoFocus
             />
             {query && (
@@ -228,14 +542,54 @@ function ExplorerTab() {
               </button>
             )}
           </div>
-          <label className="flex items-center gap-2 cursor-pointer">
-            <input type="checkbox" className="rounded border-slate-300 text-violet-600 focus:ring-violet-500"
-              checked={onlyWithFeedback} onChange={e => setOnlyWithFeedback(e.target.checked)} />
-            <span className="text-[11px] font-semibold text-slate-600">Only bookings that left feedback</span>
-          </label>
+          <div className="flex items-center justify-between gap-2">
+            <label className="flex items-center gap-2 cursor-pointer">
+              <input type="checkbox" className="rounded border-slate-300 text-violet-600 focus:ring-violet-500"
+                checked={onlyWithFeedback}
+                onChange={e => patchFilters({
+                  feedback: e.target.checked
+                    ? [...filters.feedback.filter(k => k !== 'none'), 'any']
+                    : filters.feedback.filter(k => k !== 'any'),
+                })} />
+              <span className="text-[11px] font-semibold text-slate-600">Only bookings that left feedback</span>
+            </label>
+            <button onClick={() => setFiltersOpen(o => !o)}
+              className={`inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] font-bold border transition-colors shrink-0 ${
+                filtersOpen || pills.length
+                  ? 'bg-violet-50 border-violet-200 text-violet-700'
+                  : 'border-slate-200 text-slate-500 hover:bg-slate-50'
+              }`}>
+              <Filter className="w-3 h-3" />
+              Filters
+              {pills.length > 0 && (
+                <span className="min-w-[16px] h-4 px-1 rounded-full bg-violet-600 text-white text-[9px] leading-4 text-center">{pills.length}</span>
+              )}
+              <ChevronDown className={`w-3 h-3 transition-transform ${filtersOpen ? 'rotate-180' : ''}`} />
+            </button>
+          </div>
+
+          {filtersOpen && (
+            <FilterPanel f={filters} set={patchFilters} canPickCountry={canPickCountry}
+              onReset={() => { setFilters(EMPTY_FILTERS); setLimit(40) }} />
+          )}
+
+          {!filtersOpen && pills.length > 0 && (
+            <div className="flex flex-wrap gap-1">
+              {pills.map(p => (
+                <span key={p.key} className="inline-flex items-center gap-1 pl-2 pr-1 py-0.5 rounded-full bg-violet-50 border border-violet-200 text-[10px] font-semibold text-violet-700">
+                  {p.label}
+                  <button onClick={p.clear} className="text-violet-400 hover:text-violet-700" aria-label={`Remove ${p.label}`}>
+                    <X className="w-3 h-3" />
+                  </button>
+                </span>
+              ))}
+              <button onClick={() => { setFilters(EMPTY_FILTERS); setLimit(40) }}
+                className="text-[10px] font-semibold text-slate-400 hover:text-red-600 px-1">Clear all</button>
+            </div>
+          )}
         </div>
 
-        <div className="max-h-[calc(100vh-16rem)] overflow-y-auto">
+        <div className={`overflow-y-auto ${filtersOpen ? 'max-h-[calc(100vh-34rem)] min-h-[12rem]' : 'max-h-[calc(100vh-16rem)]'}`}>
           {searching && (
             <div className="px-4 py-8 text-center text-xs text-slate-400 flex items-center justify-center gap-2">
               <Loader2 className="w-3.5 h-3.5 animate-spin" /> Searching…
@@ -243,7 +597,9 @@ function ExplorerTab() {
           )}
           {!searching && hits.length === 0 && (
             <div className="px-4 py-8 text-center text-xs text-slate-400">
-              {query ? `Nothing matches “${query}”.` : 'No bookings in your scope yet.'}
+              {query
+                ? `Nothing matches “${query}”${pills.length || onlyWithFeedback ? ' with these filters' : ''}.`
+                : pills.length || onlyWithFeedback ? 'No bookings match these filters.' : 'No bookings in your scope yet.'}
             </div>
           )}
           {!searching && hits.map(h => (
@@ -252,8 +608,15 @@ function ExplorerTab() {
         </div>
 
         {!searching && hits.length > 0 && (
-          <div className="px-4 py-2 bg-slate-50 border-t border-slate-100 text-[10px] text-slate-400">
-            {hits.length} booking{hits.length === 1 ? '' : 's'} · newest arrivals first
+          <div className="px-4 py-2 bg-slate-50 border-t border-slate-100 text-[10px] text-slate-400 flex items-center justify-between gap-2">
+            <span>
+              {hits.length < total ? `${hits.length} of ${total.toLocaleString()}` : total.toLocaleString()} booking{total === 1 ? '' : 's'}
+              {' · '}{(SORT_OPTIONS.find(o => o.value === filters.sort)?.label ?? '').toLowerCase()}
+            </span>
+            {hits.length < total && limit < 200 && (
+              <button onClick={() => setLimit(l => Math.min(l + 40, 200))}
+                className="font-bold text-violet-600 hover:text-violet-800 shrink-0">Show more</button>
+            )}
           </div>
         )}
       </div>

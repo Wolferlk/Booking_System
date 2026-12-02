@@ -30,6 +30,7 @@ import { toast } from 'sonner'
 import { FEEDBACK_CLASS_META, type FeedbackClass } from '@/lib/te/feedback-class'
 import { CallRecordingPlayer, TranscriptChat, KIND_META, SENTIMENT_META, OUTCOME_LABEL, type Kind, type TranscriptRecord } from '@/components/te/transcript-shared'
 import type { BoardCall, BoardState } from '@/app/api/te/call-board/route'
+import { ChannelSwitch, type ChannelFilter } from '@/components/channel-switch'
 
 // ─── Meta ─────────────────────────────────────────────────────────────────────
 const STATE_META: Record<BoardState, { label: string; hint: string; icon: ElementType; chip: string; rail: string; solid: string; text: string }> = {
@@ -178,7 +179,18 @@ function Ring({ pct, size = 64 }: { pct: number; size?: number }) {
 
 // ═════════════════════════════════════════════════════════════════════════════
 export default function CallsOverview() {
-  const [calls, setCalls] = useState<BoardCall[]>([])
+  const [allCalls, setCalls] = useState<BoardCall[]>([])
+  // B2B / B2C switch scopes the whole board — KPIs, charts, chips and list.
+  const [channel, setChannel] = useState<ChannelFilter>('')
+  const channelCounts = useMemo(() => ({
+    all: allCalls.length,
+    B2B: allCalls.filter(c => c.channel !== 'B2C').length,
+    B2C: allCalls.filter(c => c.channel === 'B2C').length,
+  }), [allCalls])
+  const calls = useMemo(
+    () => (channel ? allCalls.filter(c => (c.channel ?? 'B2B') === channel) : allCalls),
+    [allCalls, channel],
+  )
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [win, setWin] = useState<{ from: string; to: string; today: string; yesterday: string } | null>(null)
@@ -376,9 +388,9 @@ export default function CallsOverview() {
   const anyFilter = JSON.stringify(filters) !== JSON.stringify(EMPTY_FILTERS)
 
   function exportCsv() {
-    const head = ['Call date', 'Scheduled', 'Booking', 'Customer', 'Lead', 'Phone', 'Country', 'Call type', 'Status', 'Attempts', 'Last attempt', 'Answered at', 'Verdict', 'Sentiment', 'Rating', 'Summary', 'Alerts', 'Follow-up', 'Follow-up by', 'Resolution note', 'Error']
+    const head = ['Call date', 'Scheduled', 'Booking', 'Customer', 'Lead', 'Phone', 'Country', 'Channel', 'Call type', 'Status', 'Attempts', 'Last attempt', 'Answered at', 'Verdict', 'Sentiment', 'Rating', 'Summary', 'Alerts', 'Follow-up', 'Follow-up by', 'Resolution note', 'Error']
     const lines = filtered.map(c => [
-      c.callDate, fmtDT(c.scheduledAt), c.bookingRef, c.customerName, c.leadName, c.phone, c.country, kindLabel(c),
+      c.callDate, fmtDT(c.scheduledAt), c.bookingRef, c.customerName, c.leadName, c.phone, c.country, c.channel ?? 'B2B', kindLabel(c),
       STATE_META[c.state].label, c.attempts, fmtDT(c.lastAttemptAt), c.result ? fmtDT(c.result.at) : '',
       c.result?.verdict ?? '', c.result?.sentiment ?? '', c.result?.rating ?? '', c.result?.summary ?? '',
       c.alerts.map(a => a.title).filter(Boolean).join(' | '),
@@ -447,6 +459,8 @@ export default function CallsOverview() {
               )}
             </div>
           </div>
+
+          <ChannelSwitch value={channel} onChange={v => { setChannel(v); setOpenUid(null) }} counts={channelCounts} />
 
           <div className="ml-auto flex items-center gap-2">
             {updatedAt && <span className="text-[10px] text-slate-400 hidden md:inline">Updated {updatedAt.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })}{win && win.to >= win.today ? ' · auto-refresh 2 min' : ''}</span>}
@@ -682,12 +696,12 @@ export default function CallsOverview() {
         <p className="text-[10px] text-slate-400 hidden sm:block">Click any answered call to open its summary</p>
       </div>
 
-      {loading && !calls.length ? (
+      {loading && !allCalls.length ? (
         <div className="flex justify-center py-16"><Loader2 className="w-6 h-6 text-violet-500 animate-spin" /></div>
       ) : !filtered.length ? (
         <div className="bg-white rounded-2xl border border-slate-200 p-12 text-center">
           <PhoneCall className="w-10 h-10 text-slate-200 mx-auto mb-3" />
-          <p className="text-slate-500 font-medium">{total ? 'No calls match these filters' : 'No AI calls were scheduled for this window'}</p>
+          <p className="text-slate-500 font-medium">{total ? 'No calls match these filters' : channel && allCalls.length ? `No ${channel} calls in this window` : 'No AI calls were scheduled for this window'}</p>
           {anyFilter && <button onClick={() => setFilters(EMPTY_FILTERS)} className="mt-2 text-xs font-semibold text-violet-600">Clear filters</button>}
         </div>
       ) : (
@@ -750,6 +764,7 @@ function CallRow({ c, onOpen, act, canFollow }: { c: BoardCall; onOpen: (focusFo
         <div className="col-span-9 sm:col-span-4 lg:col-span-3 min-w-0">
           <div className="flex items-center gap-1.5 flex-wrap">
             <span className="font-mono text-xs font-black text-slate-800">{c.bookingRef}</span>
+            {c.channel === 'B2C' && <span className="text-[9px] font-bold px-1.5 py-0.5 rounded-full bg-pink-50 text-pink-600 border border-pink-200" title="Aahaas storefront order">B2C</span>}
             {c.unscheduled && <span className="text-[9px] font-bold px-1.5 py-0.5 rounded-full bg-indigo-50 text-indigo-600 border border-indigo-200">manual</span>}
             {c.alerts.length > 0 && <span className="inline-flex items-center gap-0.5 text-[9px] font-bold px-1.5 py-0.5 rounded-full bg-red-500 text-white"><ShieldAlert className="w-2.5 h-2.5" /> {c.alerts.length}</span>}
           </div>

@@ -19,6 +19,9 @@
  *   country   — admin-only override (VIETNAM | SRILANKA | SINGAPORE | MALAYSIA | ALL)
  *   record    — `<kind>:<id>` → returns just that call's transcript (popup lazy-load)
  *
+ * Each call carries `channel` (B2B / B2C from Booking.agent) — the board's
+ * B2B / B2C switch filters on it client-side.
+ *
  * Missed rows whose error is "awaiting call approval" / "no phone" were never
  * dialled — they come back as state `blocked`, not `missed`, so the board does
  * not overstate missed calls.
@@ -33,6 +36,7 @@ import { countryScope } from '@/lib/country-detection'
 import { classifyFeedback, type FeedbackClass } from '@/lib/te/feedback-class'
 import { dateInTz, DEFAULT_REPORT_TZ, shiftDate } from '@/lib/reports/report-window'
 import { loadFollowUps, type CallFollowUp } from '@/lib/te/call-followup'
+import { bookingSourceOf, type BookingSource } from '@/lib/booking-source'
 import type { OperationCountry, UserRole } from '@prisma/client'
 
 export const dynamic = 'force-dynamic'
@@ -100,6 +104,8 @@ export interface BoardCall {
   leadName: string | null
   phone: string | null
   country: string | null
+  /** Sales channel of the booking (agent = 'Aahaas B2C' → B2C, everything else B2B). */
+  channel: BookingSource
   kind: Kind
   phase: string | null
   dayNo: number | null
@@ -266,7 +272,7 @@ export async function GET(req: NextRequest) {
     })),
     inChunks(refs, c => prisma.booking.findMany({
       where: { bookingRef: { in: c } },
-      select: { bookingRef: true, operationCountry: true, passengers: { where: { isLead: true }, take: 1, select: { name: true } } },
+      select: { bookingRef: true, operationCountry: true, agent: true, passengers: { where: { isLead: true }, take: 1, select: { name: true } } },
     })),
     inChunks(scheduleIds, c => prisma.tbl_te_important_alerts.findMany({
       where: { schedule_id: { in: c } },
@@ -281,7 +287,7 @@ export async function GET(req: NextRequest) {
   ])
 
   const svc = new Map(services.map(s => [String(s.id), s]))
-  const bk = new Map(bookings.map(b => [b.bookingRef.toUpperCase(), { country: b.operationCountry as string | null, lead: b.passengers[0]?.name ?? null }]))
+  const bk = new Map(bookings.map(b => [b.bookingRef.toUpperCase(), { country: b.operationCountry as string | null, lead: b.passengers[0]?.name ?? null, channel: bookingSourceOf(b.agent) }]))
   const toAlert = (a: (typeof alertsBySched)[number]): BoardAlert => ({
     id: Number(a.id), severity: a.severity, category: a.category, status: a.status, title: a.title, quote: a.customer_quote,
   })
@@ -297,6 +303,7 @@ export async function GET(req: NextRequest) {
       phone: s?.call_phone ?? s?.customer_phone ?? null,
       leadName: b?.lead ?? null,
       country: b?.country ?? null,
+      channel: b?.channel ?? ('B2B' as BookingSource),
     }
   }
   const publicResult = (r: Rec): BoardResult => ({

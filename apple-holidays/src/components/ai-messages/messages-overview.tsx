@@ -25,6 +25,11 @@ import {
   AUDIENCE_META, CATEGORY_META, CATEGORY_ORDER, STATUS_ORDER, chatHref,
   type Audience, type CategoryKey, type MessageDetail, type MessagesBoard, type MessagesWindow, type MsgStatus, type SentMessage,
 } from '@/lib/ai-messages/shared'
+import { isB2cBooking, type BookingSource } from '@/lib/booking-source'
+import { ChannelSwitch, type ChannelFilter } from '@/components/channel-switch'
+
+/** B2B / B2C of the booking a message was filed under; null when it is not a booking (agent digest, driver board, unlinked chat). */
+const channelOf = (m: SentMessage): BookingSource | null => (m.bookingRef ? (isB2cBooking(m.agent) ? 'B2C' : 'B2B') : null)
 
 // ─── Meta ─────────────────────────────────────────────────────────────────────
 const STATUS_META: Record<MsgStatus, { label: string; hint: string; icon: ElementType; chip: string; solid: string; text: string; rail: string }> = {
@@ -158,7 +163,16 @@ function Ticks({ s, className = 'w-3.5 h-3.5' }: { s: MsgStatus; className?: str
 
 // ═════════════════════════════════════════════════════════════════════════════
 export default function MessagesOverview() {
-  const [msgs, setMsgs] = useState<SentMessage[]>([])
+  const [allMsgs, setMsgs] = useState<SentMessage[]>([])
+  // B2B / B2C switch scopes the whole page. Messages not filed under a booking
+  // (agent digests, driver board, unlinked chats) only show under All.
+  const [channel, setChannel] = useState<ChannelFilter>('')
+  const channelCounts = useMemo(() => ({
+    all: allMsgs.length,
+    B2B: allMsgs.filter(m => channelOf(m) === 'B2B').length,
+    B2C: allMsgs.filter(m => channelOf(m) === 'B2C').length,
+  }), [allMsgs])
+  const msgs = useMemo(() => (channel ? allMsgs.filter(m => channelOf(m) === channel) : allMsgs), [allMsgs, channel])
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [win, setWin] = useState<MessagesWindow | null>(null)
@@ -386,11 +400,11 @@ export default function MessagesOverview() {
   const anyFilter = JSON.stringify({ ...filters, hideTests: false }) !== JSON.stringify(EMPTY_FILTERS)
 
   function exportCsv() {
-    const head = ['Date', 'Time', 'Booking', 'Customer', 'Recipient', 'Chat name', 'Phone', 'Country', 'Category', 'Audience', 'Sent by',
+    const head = ['Date', 'Time', 'Booking', 'Customer', 'Recipient', 'Chat name', 'Phone', 'Country', 'Channel', 'Category', 'Audience', 'Sent by',
       'Status', 'Sent at', 'Delivered at', 'Seen at', 'Failed code', 'Failure reason', 'Template', 'Template source', '24h window', 'Replied at', 'Test', 'Message']
     const lines = filtered.map(m => [
       localDay(m.at), fmtTime(m.at), m.bookingRef ?? m.fileLabel ?? '', m.customerName, m.recipient, m.chatName, `+${m.phone}`,
-      m.country ? COUNTRY_LABEL[m.country] ?? m.country : '', CATEGORY_META[m.category].label, AUDIENCE_META[m.audience].label,
+      m.country ? COUNTRY_LABEL[m.country] ?? m.country : '', channelOf(m) ?? '', CATEGORY_META[m.category].label, AUDIENCE_META[m.audience].label,
       m.staff ?? 'Automatic', STATUS_META[m.status].label, fmtDT(m.receipts?.sent), fmtDT(m.receipts?.delivered), fmtDT(m.receipts?.read),
       m.failure?.code ?? '', m.failure?.reason ?? '', templateLabel(m), m.template.source, m.windowOpen ? 'open' : 'closed',
       m.repliedAt ? fmtDT(m.repliedAt) : '', m.isTest ? 'yes' : '', m.preview,
@@ -462,6 +476,8 @@ export default function MessagesOverview() {
               )}
             </div>
           </div>
+
+          <ChannelSwitch value={channel} onChange={v => { setChannel(v); setOpenId(null) }} counts={channelCounts} accent="bg-emerald-600 text-white shadow" />
 
           <div className="ml-auto flex items-center gap-2">
             {updatedAt && <span className="text-[10px] text-slate-400 hidden md:inline">Updated {updatedAt.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })}{win && win.to >= win.today ? ' · live, every minute' : ''}</span>}
@@ -817,12 +833,12 @@ export default function MessagesOverview() {
         <p className="text-[10px] text-slate-400 hidden sm:block">Click a message to open its WhatsApp chat · ⓘ for the delivery journey</p>
       </div>
 
-      {loading && !msgs.length ? (
+      {loading && !allMsgs.length ? (
         <div className="flex justify-center py-16"><Loader2 className="w-6 h-6 text-emerald-500 animate-spin" /></div>
       ) : !filtered.length ? (
         <div className="bg-white rounded-2xl border border-slate-200 p-12 text-center">
           <MessageCircle className="w-10 h-10 text-slate-200 mx-auto mb-3" />
-          <p className="text-slate-500 font-medium">{total ? 'No messages match these filters' : 'No WhatsApp messages were sent in this window'}</p>
+          <p className="text-slate-500 font-medium">{total ? 'No messages match these filters' : channel && allMsgs.length ? `No ${channel} messages in this window` : 'No WhatsApp messages were sent in this window'}</p>
           {anyFilter && <button onClick={() => setFilters(f => ({ ...EMPTY_FILTERS, hideTests: f.hideTests }))} className="mt-2 text-xs font-semibold text-emerald-600">Clear filters</button>}
         </div>
       ) : view === 'table' ? (
@@ -915,6 +931,7 @@ function MessageRow({ m, onDetails }: { m: SentMessage; onDetails: () => void })
               ? <span className="font-mono text-xs font-black text-slate-800">{m.bookingRef}</span>
               : <span className="text-[10px] font-bold text-slate-500 uppercase tracking-wide">{m.fileLabel ?? 'No booking'}</span>}
             {m.country && <span className="text-xs" title={COUNTRY_LABEL[m.country] ?? m.country}>{COUNTRY_FLAG[m.country] ?? ''}</span>}
+            {channelOf(m) === 'B2C' && <span className="text-[9px] font-bold px-1.5 py-0.5 rounded-full bg-pink-50 text-pink-600 border border-pink-200" title="Aahaas storefront order">B2C</span>}
             {m.isTest && <span className="text-[9px] font-bold px-1.5 py-0.5 rounded-full bg-slate-100 text-slate-500 border border-slate-300">TEST</span>}
           </div>
           <p className="text-[11px] text-slate-700 font-semibold truncate">{name ?? <span className="text-slate-300 font-normal">—</span>}

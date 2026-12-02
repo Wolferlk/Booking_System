@@ -22,6 +22,8 @@ export interface FeedbackViewer {
   name: string
   /** null = every country. */
   countries: OperationCountry[] | null
+  /** True for all-country users, who may narrow the view with `?country=`. */
+  canPickCountry: boolean
 }
 
 export type ScopeResult =
@@ -43,7 +45,8 @@ export async function resolveViewer(countryOverride?: string | null): Promise<Sc
   const userCountries = (session.user as { countries?: string[] }).countries
 
   let countries: OperationCountry[] | null
-  if (canSeeAllCountries(role, userCountry as OperationCountry)) {
+  const canPickCountry = canSeeAllCountries(role, userCountry as OperationCountry)
+  if (canPickCountry) {
     countries = countryOverride && countryOverride !== 'ALL' ? countryScope(countryOverride) : null
   } else {
     countries = userCountryScope(userCountry, userCountries)
@@ -55,6 +58,7 @@ export async function resolveViewer(countryOverride?: string | null): Promise<Sc
       role,
       name: session.user.name ?? session.user.email ?? 'Unknown user',
       countries,
+      canPickCountry,
     },
   }
 }
