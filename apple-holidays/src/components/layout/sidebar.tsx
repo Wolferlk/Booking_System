@@ -14,7 +14,7 @@ import {
   PlaneTakeoff, Search, CornerDownLeft, SearchX, ShoppingBag, MailCheck, MailPlus, Inbox,
   ChevronDown, Zap, BellRing, Sparkles, Store, BedDouble, MessagesSquare, CalendarDays, Wallet, Banknote,
   Gauge, ReceiptText, FileMinus2, FileSpreadsheet, Building2, CalendarCheck2, ThumbsUp, Compass,
-  Database, ListChecks, Smartphone,
+  Database, ListChecks, Smartphone, BookOpen,
 } from 'lucide-react'
 import { cn, getInitials } from '@/lib/utils'
 import { ROLE_LABELS } from '@/lib/rbac'
@@ -34,7 +34,7 @@ const COUNTRY_PILLS: { value: CountryFilter; short: string }[] = [
 ]
 
 const ICON_MAP: Record<string, React.ComponentType<{ className?: string }>> = {
-  LayoutDashboard, FileText, PlusCircle, AlertCircle, ClipboardCheck,
+  BookOpen, LayoutDashboard, FileText, PlusCircle, AlertCircle, ClipboardCheck,
   MapPin, Ticket, Car, Phone, Bell, CreditCard, BarChart2, BarChart3, TrendingUp,
   Users, Shield, Settings, Globe, Truck, Home, Download, Mail,
   ShieldAlert, Table2, Radio, HardDrive, FolderOpen, Bot, Navigation2, Trash2, Cloud, MessageCircle, FileCheck2,
@@ -54,6 +54,10 @@ const CHAT_NAV_ITEM = { label: 'Chat', href: '/dashboard/chat', icon: 'MessagesS
 
 // Mail Box settings — templates, the agent directory and the internal CC list.
 const MAILBOX_NAV_ITEM = { label: 'Mail Box', href: '/dashboard/admin/mail-box', icon: 'MailPlus' }
+
+// Help Guide — the desk handbook (read-only, no data). Appended for every staff
+// role, like Chat, rather than repeated across the role arrays.
+const HELP_NAV_ITEM = { label: 'Help Guide', href: '/dashboard/help', icon: 'BookOpen' }
 
 const NAV_ITEMS: Record<UserRole, { label: string; href: string; icon: string; badge?: string; danger?: boolean; external?: boolean }[]> = {
   BT_USER: [
@@ -638,8 +642,8 @@ export default function Sidebar() {
     // defined once in `lib/mailbox/access.ts`, and editing ten arrays to add a
     // link is ten chances to widen the wrong role by accident.
     return canManageMailbox(role)
-      ? [...items, MAILBOX_NAV_ITEM, CHAT_NAV_ITEM]
-      : [...items, CHAT_NAV_ITEM]
+      ? [...items, MAILBOX_NAV_ITEM, CHAT_NAV_ITEM, HELP_NAV_ITEM]
+      : [...items, CHAT_NAV_ITEM, HELP_NAV_ITEM]
   }, [role])
   const { countryFilter, setCountryFilter, canFilter, allowedCountries } = useCountryFilter()
   const { isCollapsed, isPinned, isMobileOpen, toggleCollapse, setHovered, closeMobile } = useSidebar()

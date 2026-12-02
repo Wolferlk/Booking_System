@@ -1,0 +1,559 @@
+{
+  "title": "OPS System Guide",
+  "part": "Part 1",
+  "subtitle": "The daily desk — All Bookings, MC Report, Ops Board, AI Call Bot and WhatsApp",
+  "edition": "December 2026",
+  "pdf": "/help/OPS_Guide_Part_1.pdf",
+  "day": [
+    { "time": "08:30", "title": "Ops Board", "text": "Check what is still open for today: reconfirmations, call requests, drivers, tickets, QC.", "chapter": "ops-board" },
+    { "time": "09:00", "title": "All Bookings", "text": "See what was created overnight and which tours are on the ground.", "chapter": "all-bookings" },
+    { "time": "09:30", "title": "MC Report", "text": "Open tomorrow's movements, assign drivers and mark leisure days.", "chapter": "mc-report" },
+    { "time": "16:00", "title": "Daily plans", "text": "Preview and send tomorrow's daily WhatsApp plan to the guests.", "chapter": "mc-report" },
+    { "time": "All day", "title": "AI Call Bot + WhatsApp", "text": "Watch call results, read alerts, reply to guests and drivers.", "chapter": "ai-call-bot" }
+  ],
+  "chapters": [
+    {
+      "id": "all-bookings",
+      "no": "01",
+      "title": "All Bookings",
+      "route": "/dashboard/bookings",
+      "accent": "amber",
+      "tagline": "Every booking file in one list — find it, count it, filter it, export it.",
+      "intro": "All Bookings is the main list of booking files. It answers questions like: how many bookings were created today, which guests are in the country right now, and who is arriving next week. Every filter is saved in the address bar, so you can copy the link and share the same view with a colleague.",
+      "topics": [
+        {
+          "id": "created-count",
+          "title": "See the bookings created today (or on any day) — with the B2B and B2C count",
+          "lead": "Use this every morning to see the new files and how many came from agents (B2B) and from the Aahaas store (B2C).",
+          "steps": [
+            "Open **All Bookings** from the sidebar (it is also in **Quick Access**).",
+            "In the **Quick views** row, click **Created Today** — or **Created Yesterday**. The list is sorted newest first.",
+            "For any other day: on the **Date** row choose **Created**, then put the same date in both boxes of the range (from → to). For a period, pick two different dates.",
+            "Read the total on the right of the Quick views row: **N matches**.",
+            "Look at the result bar below the filters. Under **Channel** you get the split: **B2B** (agent bookings — email, OneDrive, AppleSystem) and **B2C** (Aahaas storefront orders).",
+            "To list only one channel, set the source dropdown to **B2B — Agents** or **B2C — Aahaas**. B2C rows also carry a pink **Aahaas B2C** badge."
+          ],
+          "shot": {
+            "src": "bookings-created.jpg",
+            "caption": "Created Today, with the B2B / B2C split in the result bar",
+            "callouts": [
+              "Quick views — Created Today / Created Yesterday / On Ground Today / On Ground Yesterday",
+              "Source dropdown — All sources, B2B — Agents, B2C — Aahaas",
+              "Total number of bookings that match every filter",
+              "Daily-report chip — the same day's count in the daily report; click to see exactly those files",
+              "Result bar — Status, Country and Channel (B2B · B2C) split of the matches"
+            ]
+          },
+          "tips": [
+            "Test bookings are left out of every list and count. When some are hidden, a violet **N test hidden** switch appears — turn it on to see only the test files.",
+            "Each filter in the result bar is a small pill with an ✕ — click the ✕ to remove just that filter."
+          ],
+          "try": { "label": "Open Created Today", "href": "/dashboard/bookings?quick=created_today" }
+        },
+        {
+          "id": "on-ground",
+          "title": "See the tours that are on ground (in the country now)",
+          "lead": "A tour is on ground when the guest has landed (arrival day has started) and has not flown out yet (departure day has not ended). Cancelled files never count.",
+          "steps": [
+            "At the top of All Bookings you see the **Operations today** cards: On Ground, Arrivals, Tomorrow, Upcoming, Departures, Departing and Completed.",
+            "Click the **On Ground** card (the one with the live dot). The list now shows only the guests who are in the country.",
+            "The list sorts by departure date, so the guests who leave first are at the top.",
+            "You can also use the **On Ground Today** or **On Ground Yesterday** buttons in the Quick views row.",
+            "To go back to the full list, click the card again or click the **Filtered · On Ground ✕** pill."
+          ],
+          "shot": {
+            "src": "bookings-onground.jpg",
+            "caption": "Operations today cards — On Ground selected",
+            "callouts": [
+              "On Ground — guests in the country now (live)",
+              "Arrivals today, Tomorrow and Upcoming (next 7 days)",
+              "Departures today, Departing (next 7 days) and Completed (ended yesterday)",
+              "The filter pill — click ✕ to clear the card filter"
+            ]
+          },
+          "tips": [
+            "The country switch in the sidebar (VN / SL / SG / MY / All) changes every card and the list, so you can see on-ground tours for one country only."
+          ],
+          "try": { "label": "Open On Ground", "href": "/dashboard/bookings?quick=on_ground" }
+        },
+        {
+          "id": "arrivals-range",
+          "title": "See arrivals for a particular day or a date range",
+          "lead": "The Date row filters on one date at a time. First choose which date — Arrival or Created — then the period.",
+          "steps": [
+            "On the **Date** row click **Arrival** (the plane-landing icon).",
+            "Pick a period: **Today**, **This Week**, **This Month** — or type a custom range in the two date boxes (from → to).",
+            "For one single day put the same date in both boxes.",
+            "Check the grey line next to the boxes — for example **arriving 2026-12-05 → 2026-12-10** — it tells you in plain words what the filter is doing.",
+            "Set **Sort by → Arrival Date** to read the arrivals in order.",
+            "Shortcuts: the **Arrivals**, **Tomorrow** and **Upcoming** cards give today, tomorrow and the next 7 days in one click."
+          ],
+          "shot": {
+            "src": "bookings-arrivals.jpg",
+            "caption": "Arrival date range — 05 Dec to 10 Dec",
+            "callouts": [
+              "Choose the date: Arrival (guest lands) or Created (file added)",
+              "Period pills — Any time, Today, This Week, This Month",
+              "Custom range from → to (same date twice = one day)",
+              "Plain-English readout of the filter",
+              "Sort by Arrival Date and rows per page (20 / 50 / 100 / 200)"
+            ]
+          },
+          "try": { "label": "Open Arriving Tomorrow", "href": "/dashboard/bookings?quick=arrivals_tomorrow" }
+        },
+        {
+          "id": "bookings-more",
+          "title": "Everything else on the All Bookings page",
+          "lead": "A full tour of the page — what each part is for.",
+          "features": [
+            { "icon": "🔎", "name": "Search", "text": "One box for booking ref, VN / IS / SG / MY number, tour ref, agent or passenger name." },
+            { "icon": "🧭", "name": "Deep search", "text": "Searches inside hotels, flights, agenda items and itinerary text. A **Matched in** column shows where it was found." },
+            { "icon": "🏷️", "name": "Status & Agent", "text": "Filter by booking status, and by one or more agents (searchable multi-select)." },
+            { "icon": "🔄", "name": "AS updates", "text": "Bookings refreshed from AppleSystem yesterday, today, in the last 7 days — or **Needs review**. Rows show an **AS updated** badge." },
+            { "icon": "🏨", "name": "Hotel Only / Detailed P&L", "text": "Switches that show only accommodation-only files, or only files that have a Detailed P&L costing sheet." },
+            { "icon": "🌏", "name": "Country", "text": "The sidebar country switch scopes the list, the cards and every count." },
+            { "icon": "⬇️", "name": "Download", "text": "PDF **Full Details**, PDF **Numbers Only**, or **Excel** with 4 sheets (summary, flights, hotels, passengers) — always with your current filters." },
+            { "icon": "💳", "name": "Invoice column", "text": "Read live from Accounts. A dash means the ledger could not be read — not that the booking is unpaid." },
+            { "icon": "☁️", "name": "Fetch from AppleSystem", "text": "Check AppleSystem for new confirmations now, or type a booking ref to import it from OneDrive." },
+            { "icon": "📋", "name": "Agenda column", "text": "Shows whether the tour agenda is ready. Click a row to open the full booking." },
+            { "icon": "↕️", "name": "Sort & page size", "text": "Sort by Arrival, Departure, Created or Last Updated. Show 20, 50, 100 or 200 rows." },
+            { "icon": "🔗", "name": "Share a view", "text": "Filters live in the address bar — copy the link and your colleague sees the same list." }
+          ],
+          "shot": {
+            "src": "bookings-overview.jpg",
+            "caption": "The All Bookings page at a glance",
+            "callouts": [
+              "Fetch from AppleSystem, Download (PDF / Excel) and New Booking",
+              "Operations today cards",
+              "Search and Deep search",
+              "Status, Source, AS updates and the narrowing switches",
+              "Quick views and the match count",
+              "Date row — Arrival / Created, period and range",
+              "Result bar with removable filter pills and the split",
+              "The booking list — ref, country, lead guest, agent, invoice, dates, pax, status, agenda"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "mc-report",
+      "no": "02",
+      "title": "MC Report",
+      "route": "/dashboard/mc-report",
+      "accent": "emerald",
+      "tagline": "Movement & Coordination — one row per agenda item. Plan the road.",
+      "intro": "The MC Report lists every movement (airport pickup, transfer, tour, drop) for the dates you choose. This is where the ground team allocates drivers and vendors, marks leisure days, checks pax and flight details and sends the daily WhatsApp plan to the guests.",
+      "topics": [
+        {
+          "id": "mc-range",
+          "title": "See all movements for a day, tomorrow, a date range or one country",
+          "lead": "The page opens on Today. Change the dates and the country in the Filters card.",
+          "steps": [
+            "Open **MC Report** from the sidebar.",
+            "In **Filters**, click a quick range: **Today**, **Tomorrow**, **This Week** or **This Month**.",
+            "Or type your own **Date From** and **Date To** (same date twice = one day).",
+            "Choose a **Country**: Vietnam (VN), Sri Lanka (IS), Singapore (SG) or Malaysia (MY).",
+            "Optional: **Service Type**, or a **Tour Ref / IS / Agent ID** to see one file.",
+            "Press **Apply**. The stats bar shows Movements, Adults, Children, Private, SIC / Own, Leisure, Hotel Only, Arrivals (Tour Start) and Departures (Tour Ending).",
+            "Use the **smart filters** to narrow down: All movements · Arrivals (Tour Start) · Departures (Tour Ending) · Any airport · In-tour, plus time of day, driver status, trip stage and B2B / B2C."
+          ],
+          "shot": {
+            "src": "mc-filters.jpg",
+            "caption": "Tomorrow's movements in Vietnam",
+            "callouts": [
+              "Quick ranges — Today, Tomorrow, This Week, This Month",
+              "Date From / Date To, Tour Ref and Service Type",
+              "Country — VN, IS (Sri Lanka), SG, MY",
+              "Deep search — location, hotel, driver, vendor, plate…",
+              "Smart filters and Quick views",
+              "Apply / Clear and the movement count",
+              "Stats bar for the movements on screen"
+            ]
+          },
+          "tips": [
+            "Smart filters are saved in the link. Send \"arrivals without a driver, this week\" to a colleague by copying the address bar.",
+            "If a tour starts in the range but has no movement that day, a yellow note lists it (with **no agenda yet** when the agenda is missing)."
+          ],
+          "try": { "label": "Open MC Report", "href": "/dashboard/mc-report" }
+        },
+        {
+          "id": "mc-assign",
+          "title": "Assign a driver, mark a leisure day and send the daily message",
+          "lead": "Three jobs done straight from the chart, without opening the booking.",
+          "steps": [
+            "**Assign a driver:** in the **Driver / Vendor** column click **+ Assign**. The **Assign Movement** window opens.",
+            "Choose the **Driver** tab, search by name, phone or plate, pick the driver, add the **Driver Rate (MMT Cost)** and save.",
+            "For a vendor, choose the **Vendor** tab, pick the vendor, then pick a driver from the vendor fleet — or type the driver name, phone, vehicle type and plate.",
+            "Sri Lanka round tours: tick **One driver, whole tour** to copy the same driver to every movement of the file.",
+            "**Mark a leisure day:** open **+ Assign** and click the **It's Leisure Day** chip at the top, then confirm **Mark as Leisure Day**. The row turns into a 🌴 **Leisure Day** badge and leaves the driver count. (Next to it: **No Driver Needed** and **Hotel Only**.)",
+            "**Send the daily message:** switch on the **Daily WhatsApp** column (Columns → Guest care). Each row has **View** (preview) and **Send**.",
+            "To send many at once, tick the rows (or use **Smart pick → By day / By location**). A bar appears: **N of M picked · X WhatsApp messages — one per guest per day**. Use **Test send** first if you want, then **Send X**."
+          ],
+          "shot": {
+            "src": "mc-assign.jpg",
+            "caption": "Assign Movement — driver, vendor or no-driver marks",
+            "callouts": [
+              "No-driver marks — No Driver Needed · It's Leisure Day · Hotel Only",
+              "Driver or Vendor tab",
+              "Search active drivers by name, phone or plate",
+              "Driver Rate (MMT Cost)",
+              "One driver, whole tour (Sri Lanka)"
+            ]
+          },
+          "shot2": {
+            "src": "mc-daily.jpg",
+            "caption": "Daily WhatsApp plan — preview and bulk send",
+            "callouts": [
+              "Tick the movements to send",
+              "View (preview) and Send for one row",
+              "Leisure Day badge — no driver needed",
+              "Send bar — picked count, Test send and Send",
+              "Daily plan preview exactly as the guest receives it"
+            ]
+          },
+          "warn": [
+            "Test bookings never send to guests. **Test send** goes to your saved test number(s) only.",
+            "If you see **Customer WhatsApp number is missing**, open the booking and add the guest's number first.",
+            "On files waiting for a cancellation decision, new drivers and vendors are locked (removing a driver and issuing tickets still work)."
+          ]
+        },
+        {
+          "id": "mc-details",
+          "title": "See the driver name, pax, from / to details and tickets",
+          "lead": "Everything the driver needs is on one row.",
+          "steps": [
+            "**Lead Guest** — name and the guest's number.",
+            "**Adults / Child** — pax for this movement.",
+            "**From / To** and **Details** — the route and what happens on it. **Meet Time** — when the driver meets the guest.",
+            "**Flight Details** — arrival / departure flights and the day's flights.",
+            "**Driver / Vendor** — driver name, phone, vehicle and plate. Also **Guide**, **Tour Vendor** and **Supplier** where used.",
+            "**Tickets Control** (Vietnam) — a short ticket note you edit in place: click, type, press Enter.",
+            "Click a row to open the movement details. The copy menu copies Tour Ref, IS Number, Agent ID, Lead Guest, Full Details, Driver, Vehicle Plate and more."
+          ],
+          "shot": {
+            "src": "mc-table.jpg",
+            "caption": "A movement row — who, where, when and with whom",
+            "callouts": [
+              "Tour ref, IS number and date",
+              "Lead guest and phone",
+              "Adults / Child",
+              "From → To, details and meet time",
+              "Flights",
+              "Driver / Vendor with phone, vehicle and plate",
+              "Tickets Control note"
+            ]
+          }
+        },
+        {
+          "id": "mc-columns",
+          "title": "Manage the columns",
+          "lead": "Show only what your desk needs. Your layout is saved to your account and follows you to any computer.",
+          "steps": [
+            "Click **Columns** above the table. The **Your columns** panel opens.",
+            "Columns are grouped: **Trip basics**, **Operations**, **Desk figures** and **Guest care**.",
+            "Tick a column to show it, untick to hide it. Use **Find a column…** to search.",
+            "Country columns appear only when movements of that country are in view — e.g. Vehicle Type and Budget KM for Sri Lanka, Tickets Control for Vietnam, Budget Transfer for Singapore / Malaysia."
+          ],
+          "shot": {
+            "src": "mc-columns.jpg",
+            "caption": "Your columns — and the export menu",
+            "callouts": [
+              "Columns button",
+              "Find a column…",
+              "Groups — Trip basics, Operations, Desk figures, Guest care",
+              "Export — CSV, Excel (movements + summary) and Report Studio"
+            ]
+          }
+        },
+        {
+          "id": "mc-more",
+          "title": "Everything else on the MC Report",
+          "lead": "The other tools on the page.",
+          "features": [
+            { "icon": "⚡", "name": "Quick views", "text": "Arrivals without a driver · Departures without a driver · Late & early flights · Everything unallocated · Missing a time · Kids on board · Leisure days · No driver needed." },
+            { "icon": "🚫", "name": "Requested to cancel", "text": "A panel above the chart lists files waiting for an accounts decision, how long they have waited and how many drivers are already allocated. **Show only these movements** focuses on them." },
+            { "icon": "📊", "name": "Exports", "text": "**CSV**, **Excel** (2 sheets: movements + summary) and **Report Studio** to build a PDF and save it as a template." },
+            { "icon": "✅", "name": "Mark done (Sri Lanka)", "text": "Tick Sri Lanka movements and mark them done — or undo — in bulk." },
+            { "icon": "🧮", "name": "Desk figures", "text": "Budget KM, Actual KM and Package Cost (Sri Lanka), Budget Transfer (SG / MY) — edited in place." },
+            { "icon": "🏦", "name": "Supplier", "text": "Link the Accounts supplier this movement is paid to." },
+            { "icon": "🧪", "name": "Test & cancelled files", "text": "Hidden by default. Show them from the smart filters when you need them." },
+            { "icon": "🔗", "name": "Shareable links", "text": "Smart filters live in the address bar." }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "ops-board",
+      "no": "03",
+      "title": "Ops Board",
+      "route": "/dashboard/accounts/reports",
+      "accent": "sky",
+      "tagline": "One row per booking, one column per check. Is every tour ready?",
+      "intro": "The Operations Board shows whether each tour is ready: reconfirmation, WhatsApp call request, drivers, tickets, tickets sent, daily plans, customer-service calls and QC. Every cell is Done (green), Partial (amber), Pending (red) or N/A (grey). Click any column title to open a pop-up with the counts.",
+      "topics": [
+        {
+          "id": "ops-window",
+          "title": "Choose the window, country and checks",
+          "lead": "Set what the board looks at before you read it.",
+          "steps": [
+            "Pick the window: **Today**, **D-7** (tomorrow to 7 days out), **D-10**, **This month** or **Next 30 days**. Use the ◀ ▶ arrows to move day by day.",
+            "Pick the focus: **On Ground**, **Arrivals** or **Departures**.",
+            "Pick a country: **All**, **VN**, **SG**, **MY** or **SL** — and a channel: **All**, **B2B** or **B2C**.",
+            "Use the checks filter to see only the open work: **Reconfirm outstanding**, **Call request outstanding**, **Driver / Vendor outstanding**, **Tickets outstanding**, **QC outstanding**.",
+            "Search by ref, agent or passenger. **Excel** downloads a styled workbook (overview, all files, action list, reconfirmation, cancellations, breakdowns)."
+          ],
+          "shot": {
+            "src": "ops-board.jpg",
+            "caption": "Operations Board — next 7 days, Vietnam",
+            "callouts": [
+              "Window — Today, D-7, D-10, This month, Next 30 days",
+              "Focus — On Ground, Arrivals, Departures",
+              "Country and channel buttons",
+              "Readiness tiles — Reconfirmation, Call Requests, Driver / Vendor, Tickets Issued, QC1 / QC2",
+              "Checks filter, status and search",
+              "Column titles — click for the count pop-up",
+              "Daily message (Driver Details) and calls (CS Calls D1·D2·D3)",
+              "QC1 and QC2"
+            ]
+          },
+          "try": { "label": "Open Ops Board", "href": "/dashboard/accounts/reports" }
+        },
+        {
+          "id": "ops-columns",
+          "title": "Read each status — messages, calls, tickets, drivers, call requests, reconfirmation",
+          "lead": "What each column tells you, and how to read its count pop-up.",
+          "statusList": [
+            { "name": "Driver Details — daily messages count", "text": "The daily plan WhatsApp (with driver details) for each booking: **Daily at HH:MM**, **sent** or **waiting**, and **Next batch in …**. Click the title for the count: Sent · Scheduled · Scheduled with a warning · Sending now · Not sent (missed) · Auto-send off · Nothing to send, and how many movements have a driver." },
+            { "name": "CS Calls D1·D2·D3 — daily call status", "text": "Customer-service calls for each tour day: AI on-tour calls plus calls logged by the desk, and how many tour days were called. Pop-up: Pass / Pending." },
+            { "name": "Tickets & Tickets Sent", "text": "**Tickets** shows issued / total (e.g. 3/4). **Tickets Sent** shows the tickets sent to the guest's WhatsApp: All sent · Sent as links (guest outside the 24h window) · Part sent · Waiting to send · None issued yet · No tickets." },
+            { "name": "Driver / Vendor — allocation done or not", "text": "Green when every transfer has a driver or vendor, amber with x / y when some are missing, red when none. Hotel Only files are N/A." },
+            { "name": "Call Request", "text": "The WhatsApp permission to call the guest: request sent → guest tapped **Allow** → call scheduled. Without permission the AI Call Bot cannot dial." },
+            { "name": "Reconfirm", "text": "Client confirmation or a pre-tour call. The pop-up shows Client confirmed, Pre-tour call logged and **D-10 deadline missed**." }
+          ],
+          "shot": {
+            "src": "ops-colstats.jpg",
+            "caption": "Count pop-up for the Driver Details (daily plan) column",
+            "callouts": [
+              "Click any column title",
+              "Daily plan — Sent, Scheduled, warnings, missed, auto-send off",
+              "Movements in the plans — with a driver / no driver yet"
+            ]
+          }
+        },
+        {
+          "id": "ops-qc",
+          "title": "QC1 and QC2 — what must be completed",
+          "lead": "Two quality rounds before the guest gets the final travel pack.",
+          "qc": true,
+          "steps": [
+            "**QC1 needs three things:** ✅ **Client Confirmation** (the client has confirmed the booking), ✅ **Driver Allocation** (every transfer in the agenda has a driver), ✅ **Ticket Activation** (every active ticket is purchased — or the file is marked No Tickets).",
+            "When all three are green the booking shows **1st QC PASS**. The **Type-1 messages** go out: WhatsApp message 1 (basic confirmation) and the agent email. They can go automatically 7 days before the trip.",
+            "**QC2** is the second round after the tickets are issued (activated). When QC2 passes, **WhatsApp message 2** goes out with the full details, the agenda and the PDF, plus the customer email.",
+            "On the Ops Board: **Not passed** (red) → **QC1 pass** (amber) → **QC2 pass** (green). Hotel Only files are N/A."
+          ],
+          "shot": {
+            "src": "qc-flow.jpg",
+            "caption": "The QC path",
+            "callouts": []
+          }
+        },
+        {
+          "id": "ops-more",
+          "title": "Everything else on the Ops Board",
+          "lead": "",
+          "features": [
+            { "icon": "📈", "name": "Column pop-ups", "text": "Every column title (Booking, Lead Pax, Day, Pax, Movement…) opens counts: channel, country, top agents, file handlers, guest contact on file, trip stage, group size." },
+            { "icon": "🟢", "name": "All clear", "text": "When nothing is outstanding in the window the board says so." },
+            { "icon": "🏨", "name": "Hotel Only", "text": "Every check is N/A, so these files count as ready." },
+            { "icon": "❌", "name": "Cancelled", "text": "Shown so you can see what happened, but left out of every count. **Cancelled in AppleSystem** is tagged." },
+            { "icon": "📥", "name": "CSV / Excel", "text": "Flat CSV of the rows on screen, or the styled Excel workbook." },
+            { "icon": "🔁", "name": "Refresh", "text": "Rebuild the board with the latest data." }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "ai-call-bot",
+      "no": "04",
+      "title": "AI Call Bot",
+      "route": "/dashboard/te/ai-call-bot",
+      "accent": "violet",
+      "tagline": "Automated WhatsApp voice calls — reconfirmation, daily check-in, post-tour.",
+      "intro": "The AI Call Bot calls guests on WhatsApp: a pre-trip reconfirmation, a daily check-in during the tour and a post-tour feedback call. The page opens on **Calls Overview**, which shows every call and its result.",
+      "topics": [
+        {
+          "id": "ai-today",
+          "title": "See the status of today's calls",
+          "lead": "Calls Overview is the first tab. It opens on yesterday — click Today.",
+          "steps": [
+            "Open **AI Call Bot** (Travel Experience).",
+            "On **Calls Overview** click **Today** (or Yesterday, Last 7 days, This month). Use ◀ ▶ for the previous / next day, or a custom From → to range (up to 62 days).",
+            "Read the top: **Answer rate**, number of calls scheduled and **Issues**.",
+            "The status chips count every call: **Answered** · **Missed** (no answer after all retries) · **Not dialled** (waiting for WhatsApp call approval or no phone) · **Retrying** · **On call** · **Not called** (no attempt yet) · **Skipped**.",
+            "**Calls by hour** — click a bar to see only that hour.",
+            "Filter by status, call type, verdict, guest sentiment, country and hour. Sort or group by call type, booking, hour or date.",
+            "Click an answered call to open the **AI call summary**: requested changes, special requests, highlights, issues, trip rating /10 and any alerts raised."
+          ],
+          "shot": {
+            "src": "ai-overview.jpg",
+            "caption": "Calls Overview — today",
+            "callouts": [
+              "Tabs — Calls Overview is the default",
+              "Header stats — Services, Active, Pending Calls, Calls Done, Jobs, Open Alerts",
+              "Day presets and ◀ ▶",
+              "Answer rate and issues",
+              "Status chips",
+              "Calls by hour",
+              "The call list — click an answered call for its summary"
+            ]
+          },
+          "shot2": {
+            "src": "ai-summary.jpg",
+            "caption": "AI call summary",
+            "callouts": [
+              "Verdict and sentiment",
+              "Requested change — action needed",
+              "Highlights and issues",
+              "Alerts raised on this call"
+            ]
+          },
+          "try": { "label": "Open AI Call Bot", "href": "/dashboard/te/ai-call-bot" }
+        },
+        {
+          "id": "ai-more",
+          "title": "Everything else on the AI Call Bot page",
+          "lead": "One tab per job.",
+          "features": [
+            { "icon": "🛠️", "name": "Setup & Service", "text": "**Register Booking for AI Calls**: booking ref, customer phone, schedule mode (Agenda or Interval), daily call time, retry gap, Pre-trip Reconfirmation (days before arrival) and Post-tour (days after departure). Then send the **WhatsApp Approval**." },
+            { "icon": "📅", "name": "Per-booking schedule", "text": "Day-by-day call list: Call now, Skip, Edit, Delete, **Add Extra Day Call**, Reset Status." },
+            { "icon": "⭐", "name": "Experience", "text": "Average trip rating, would recommend, reached home safely, change requests — and a Booking Experience Lookup." },
+            { "icon": "📞", "name": "Call Log & Transcripts", "text": "Every connected call with its full transcript, filter by booking and call kind." },
+            { "icon": "🚨", "name": "Alerts", "text": "Complaints, change requests, safety flags and low ratings — checked every minute. Open → Acknowledged → Resolved with a resolution note." },
+            { "icon": "🎯", "name": "Custom Jobs", "text": "Campaigns (reusable call scripts — Generate with AI) and Jobs for any call about anything." },
+            { "icon": "⚡", "name": "Quick Call & Call History", "text": "Call a guest now, and see every call made." },
+            { "icon": "💬", "name": "AI Chat Bot, WhatsApp Auto, Feedback", "text": "The WhatsApp chat bot, automatic WhatsApp sends, and every feedback form." }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "whatsapp",
+      "no": "05",
+      "title": "WhatsApp",
+      "route": "/dashboard/whatsapp",
+      "accent": "green",
+      "tagline": "The desk's WhatsApp — guests, drivers, booking details and call recordings in one screen.",
+      "intro": "The WhatsApp page opens in a new tab, full screen. On the left are the chats, in the middle the conversation, and on the right the booking linked to that chat. Guests and drivers are both here.",
+      "topics": [
+        {
+          "id": "wa-tour",
+          "title": "The features of the WhatsApp page",
+          "lead": "Three panes, many shortcuts.",
+          "steps": [
+            "**Search** (⌘K / Ctrl+K): IS number, ref, guest, phone or message. Type a booking ref and press Enter to open the top result.",
+            "**Tabs:** Open · All · Unread · Pinned · Country · Groups. **Filters:** Drivers · Auto-sent · Files.",
+            "**Conversation:** messages sent by the system carry a tag (DRIVER, DAILY-BRIEFING, QC1 …). Failed messages show **Not sent** with **Retry** / **Discard**.",
+            "**24-hour window:** if the guest has not written in 24 hours, only an approved template will deliver — click **Send template**.",
+            "**Composer:** type **/** for quick replies, add emoji, attach a file — or simply paste a screenshot or drop a file onto the chat.",
+            "**Header tools:** Message templates, New chat, Refresh, resend every failed message of today, message counts for a date range, search in chat (⌘F), export chat as text."
+          ],
+          "shot": {
+            "src": "wa-inbox.jpg",
+            "caption": "WhatsApp — chats, conversation and the booking panel",
+            "callouts": [
+              "Search — IS number, ref, guest, phone or message",
+              "Tabs and filters — Drivers, Auto-sent, Files",
+              "Chat header — open booking, search, template, export",
+              "Auto-sent message with its tag",
+              "AI call card inside the chat",
+              "Composer — quick replies (/), emoji, attach, send",
+              "Booking panel on the right"
+            ]
+          },
+          "try": { "label": "Open WhatsApp", "href": "/dashboard/whatsapp" }
+        },
+        {
+          "id": "wa-booking-panel",
+          "title": "The booking details panel on the right",
+          "lead": "When a chat is linked to a booking, the right panel shows the whole trip — no need to open another tab.",
+          "steps": [
+            "Tabs: **Trip** · **Care** · **Days** · **Agenda** · **Guests** · **Flights** · **Stays** · **Package** · **Drivers** · **Tickets** · **AI Calls**.",
+            "**Trip:** arrival and departure, where the guest is **staying tonight**, drivers set, hotels, client portal.",
+            "**Care:** the guest autopilot — call permission, reconfirmation, on-tour daily plans and AI calls, feedback call and form.",
+            "**Agenda / Days:** the full agenda with each day's movements and the driver — **Open chart** jumps to the MC chart.",
+            "From the panel you can send the **client portal** (Welcome / Ready to travel) and the **agenda** (WhatsApp or Email, PDF or Word, with or without drivers, to this chat, the guest or the agent).",
+            "**Open booking** opens the full booking page."
+          ],
+          "shot": {
+            "src": "wa-panel.jpg",
+            "caption": "Trip details panel",
+            "callouts": [
+              "Panel tabs",
+              "Arrival and departure",
+              "Staying tonight and drivers set",
+              "Send client portal / Send agenda",
+              "Open booking"
+            ]
+          }
+        },
+        {
+          "id": "wa-drivers",
+          "title": "Chat with drivers",
+          "lead": "Drivers use the same inbox. The right panel turns into the driver's profile.",
+          "steps": [
+            "Click the **Drivers** filter to see only driver chats — assignments, driver documents, advance sheets, daily trips.",
+            "If a number is a driver but not marked, use **This number is a driver** in the chat header.",
+            "The right panel shows: **Profile**, **Now** (on the road, km today, last GPS), **Upcoming** trips, **Past** tours with feedback, and the **Vehicle** with app vehicle-check photos.",
+            "It also shows whether the driver uses the **Aahaas Driver app** (signed in, sign-in code sent, or not using it)."
+          ],
+          "shot": {
+            "src": "wa-driver.jpg",
+            "caption": "A driver chat with the driver profile",
+            "callouts": [
+              "Drivers filter",
+              "Driver app status",
+              "Right now — trip, km today, last GPS",
+              "Upcoming trips, past tours and vehicle"
+            ]
+          }
+        },
+        {
+          "id": "wa-calls",
+          "title": "Listen to the calls",
+          "lead": "Every AI call appears inside the guest's chat as a card.",
+          "steps": [
+            "The card says what kind of call it was — **Daily check-in**, **Reconfirmation** or **Post-tour feedback** — and the result: AI call answered, Missed AI call, Not answered yet or Calling the guest….",
+            "Press ▶ on **Call recording** to listen. Change the playback speed or download the recording.",
+            "Open the transcript to read the full conversation and the guest's mood (Happy, Neutral, Unhappy…).",
+            "The chip at the top of the chat shows the **next AI call** planned for this guest.",
+            "If the recording is not ready yet, try again in a few minutes."
+          ],
+          "shot": {
+            "src": "wa-call.jpg",
+            "caption": "AI call card with recording and transcript",
+            "callouts": [
+              "Call type and result",
+              "Recording player — play, seek, speed, download",
+              "Transcript and guest mood"
+            ]
+          }
+        }
+      ]
+    }
+  ],
+  "glossary": [
+    { "term": "On Ground", "def": "The guest has landed and has not flown out yet." },
+    { "term": "Movement", "def": "One agenda item: a pickup, transfer, tour or drop. One row on the MC Report." },
+    { "term": "Leisure Day", "def": "A free day — the guests are on their own and no driver is allocated." },
+    { "term": "SIC", "def": "Seat-in-coach — a shared tour, not a private car." },
+    { "term": "Hotel Only", "def": "Accommodation only — no agenda, drivers, tickets, flights, reconfirmation or QC." },
+    { "term": "B2B / B2C", "def": "B2B = agent bookings (email, OneDrive, AppleSystem). B2C = Aahaas storefront orders." },
+    { "term": "AS", "def": "AppleSystem — the source system the bookings come from." },
+    { "term": "D-7 / D-10", "def": "7 or 10 days before arrival. Reconfirmation should be done by D-10." },
+    { "term": "QC1 / QC2", "def": "The two quality rounds. QC1 = client confirmed + drivers + tickets. QC2 = final check before the full details pack." },
+    { "term": "24h window", "def": "WhatsApp only delivers free text within 24 hours of the guest's last message. Outside it, send a template." },
+    { "term": "Call Request", "def": "WhatsApp permission to call the guest. The AI Call Bot needs it before it can dial." },
+    { "term": "Daily plan", "def": "The WhatsApp message with the next day's movements and driver details." }
+  ]
+}
