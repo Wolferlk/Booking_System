@@ -61,6 +61,7 @@ import { prisma } from '@/lib/prisma'
 import { mapQuoteToBooking, ASMappingError, carryForwardHotelNames, type MappedBookingInput } from '@/lib/as-booking-map'
 import { fetchQuoteForRef, ASLookupError } from '@/lib/as-quote-lookup'
 import { saveAsExtras } from '@/lib/as-booking-extras'
+import { saveQuotedVehicleFromMapped } from '@/lib/booking-quoted-vehicle-store'
 import { withFlowParties, correctLeadGuestFromFlow } from '@/lib/flow-parties'
 import { logActivity, ACTION } from '@/lib/activity'
 import { isB2cOriginBooking } from '@/lib/b2c-booking-sync'
@@ -833,6 +834,9 @@ export async function syncBookingFromAs(
   // Agent id, sales person and day routes have no column — refreshed every
   // sync so a booking imported before they were read picks them up.
   await saveAsExtras(booking.bookingRef, mapped)
+
+  // A revision can change the vehicle — keep the stored quoted vehicle current.
+  await saveQuotedVehicleFromMapped(booking.bookingRef, mapped)
 
   // The lead guest on a booking imported before Flow was read — only while it
   // still holds AppleSystem's own name; a name typed in OPS is left alone.

@@ -4447,3 +4447,41 @@ model BookingEventLog {
   @@index([createdAt], map: "booking_event_logs_created_idx")
   @@map("booking_event_logs")
 }
+
+/// The vehicle a booking was SOLD on, captured when the booking is created
+/// from AppleSystem (and refreshed on every re-sync). `vehicleCode` is the
+/// quote's `transport.vehicle.vehicle_type` — an apple_vehicle_rate id — and
+/// the name / pax band come from Apple's vehicle catalogue. One row per
+/// booking; soft-joined by bookingRef. See booking-quoted-vehicle-store.ts.
+model BookingQuotedVehicle {
+  id                String   @id @default(cuid())
+  bookingRef        String   @unique(map: "booking_quoted_vehicles_ref_key") @db.VarChar(191)
+  /// applesystem
+  source            String   @default("applesystem") @db.VarChar(24)
+  quotationNo       String?  @db.VarChar(64)
+  revision          Int?
+  vehicleCode       String   @db.VarChar(32)
+  countryId         String?  @db.VarChar(8)
+  vehicleName       String?  @db.VarChar(191)
+  label             String   @db.VarChar(255)
+  typeId            Int?
+  paxMin            Int?
+  paxMax            Int?
+  distanceKm        Float?
+  /// As quoted, in the quote currency (converted by Apple).
+  quoteCurrency     String?  @db.VarChar(8)
+  ratePerKm         Float?
+  bata              Float?
+  paging            Float?
+  /// Apple's catalogue figures, in Apple's own currency (LKR for SL).
+  catalogueCurrency String?  @db.VarChar(8)
+  cataloguePerKm    Float?
+  catalogueBata     Float?
+  /// Was the code found in Apple's vehicle catalogue?
+  resolved          Boolean  @default(false)
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+
+  @@index([vehicleCode], map: "booking_quoted_vehicles_code_idx")
+  @@map("booking_quoted_vehicles")
+}

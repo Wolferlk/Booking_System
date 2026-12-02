@@ -264,6 +264,13 @@ export interface MappedBookingInput {
   /** Source references, kept for auditing / linking back to AppleSystem. */
   source: { quotationNo: string; referenceId: string; revision: number | null }
   /**
+   * The vehicle the quote was costed on — `pnl.budget.transport.vehicle`
+   * (`vehicle_type` is an apple_vehicle_rate id, e.g. "1005"). Only the raw
+   * code and quoted figures; the name is looked up and stored by
+   * booking-quoted-vehicle-store.ts. Null when the quote sells no vehicle.
+   */
+  quotedVehicle?: MappedQuotedVehicle | null
+  /**
    * Set once the AI Quotation system (Flow) has been asked for the voucher's
    * Agent ID / Sales Person / Guest — see `lib/flow-parties.ts`. Never set by
    * this mapper, which stays pure.
@@ -274,6 +281,21 @@ export interface MappedBookingInput {
     /** AppleSystem's own lead guest name, before Flow's replaced it. */
     appleGuestName: string | null
   }
+}
+
+export interface MappedQuotedVehicle {
+  /** apple_vehicle_rate id as the quote stores it — "1005". */
+  code: string
+  /** AppleSystem country id, when the quote carries one ("62" = Sri Lanka). */
+  countryId: string | null
+  /** Already converted to the quote currency by Apple. */
+  quoteCurrency: string | null
+  perKm: number | null
+  bata: number | null
+  paging: number | null
+  /** Apple's own currency (LKR for SL) — the catalogue's rates are in it. */
+  catalogueCurrency: string | null
+  distanceKm: number | null
 }
 
 export class ASMappingError extends Error {}
@@ -435,5 +457,38 @@ export function mapQuoteToBooking(
       referenceId: str(quote.reference_id).trim(),
       revision: numOrNull(quote.revision),
     },
+    quotedVehicle: quotedVehicleOf(quote, info),
+  }
+}
+
+/** `pnl.budget.transport.vehicle` (or the cost side's copy) → MappedQuotedVehicle. */
+export function quotedVehicleOf(
+  quote: Record<string, unknown>,
+  info: Record<string, unknown> = (get(quote, 'pnl', 'quotation_info') ?? {}) as Record<string, unknown>,
+): MappedQuotedVehicle | null {
+  const obj = (v: unknown): Record<string, unknown> =>
+    v && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, unknown>) : {}
+  const budgetT = obj(get(quote, 'pnl', 'budget', 'transport'))
+  const costT = obj(get(quote, 'pnl', 'cost', 'transport', 'transport_data'))
+  const v = obj(budgetT.vehicle ?? costT.vehicle)
+  const code = str(v.vehicle_type).trim()
+  if (!code || code === '0' || !/^\d+$/.test(code)) return null
+  const mileage = obj(budgetT.mileage ?? costT.mileage)
+  const cur = obj(budgetT.currency ?? costT.currency)
+  const currency = (c: unknown): string | null => {
+    if (typeof c === 'string') return c.trim() || null
+    const o = obj(c)
+    return str(o.code ?? o.currency ?? o.name).trim() || null
+  }
+  const country = str(info.country ?? quote.country).trim()
+  return {
+    code,
+    countryId: /^\d+$/.test(country) ? country : null,
+    quoteCurrency: currency(cur.to),
+    perKm: numOrNull(v.rate),
+    bata: numOrNull(v.bata),
+    paging: numOrNull(v.paging),
+    catalogueCurrency: currency(cur.from),
+    distanceKm: numOrNull(mileage.actual_distance),
   }
 }

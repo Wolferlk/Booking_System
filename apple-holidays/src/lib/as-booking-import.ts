@@ -13,6 +13,7 @@ import { prisma } from '@/lib/prisma'
 import { countryLabel, type OperationCountry } from '@/lib/country-detection'
 import type { MappedBookingInput } from '@/lib/as-booking-map'
 import { saveAsExtras } from '@/lib/as-booking-extras'
+import { saveQuotedVehicleFromMapped } from './booking-quoted-vehicle-store'
 import { autoCreateTicketsOnImport } from '@/lib/as-auto-tickets'
 import { withOwnStayHotels } from '@/lib/own-stay-hotels'
 import { withFlowParties } from '@/lib/flow-parties'
@@ -203,6 +204,10 @@ export async function importMappedBooking(
   })
 
   await saveAsExtras(booking.bookingRef, mapped)
+
+  // The vehicle the quote was costed on ("Mini Coach - Standard (12 - 12)"),
+  // saved now so the booking page reads it from OPS. Never throws.
+  await saveQuotedVehicleFromMapped(booking.bookingRef, mapped, operationCountry)
 
   // The quote's own P&L → DRAFT tickets, so the ground team has them before
   // Accounts has pulled the costing. Never throws; see as-auto-tickets.ts.

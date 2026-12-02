@@ -12,14 +12,20 @@
  *                    (driver, phone, vehicle type, plate, vendor, guide), plus
  *                    the Sri Lanka whole-tour driver allocation.
  *
- * STRICTLY READ-ONLY. Prisma reads, AppleSystem GETs/quote reads, and the
- * guarded B2C `b2cQuery` (SELECT-only). Nothing is written anywhere; each part
- * fails on its own and the rest of the card still renders.
+ * The AppleSystem quoted vehicle is read from OPS (`booking_quoted_vehicles`,
+ * saved at import / re-sync). The only write is that one row, for a booking
+ * imported before it was captured. Everything else is read-only: Prisma reads,
+ * AppleSystem GETs/quote reads, and the guarded B2C `b2cQuery` (SELECT-only).
+ * Each part fails on its own and the rest of the card still renders.
  */
 import { prisma } from './prisma'
 import { withAsDeadline } from './applesystem'
 import { fetchQuoteForRef, ASLookupError } from './as-quote-lookup'
-import { resolveAsVehicle, asVehicleLabel, AS_COUNTRY_ID_BY_OPERATION } from './as-vehicle-catalog'
+import { resolveAsVehicle } from './as-vehicle-catalog'
+import { quotedVehicleOf } from './as-booking-map'
+import {
+  getStoredQuotedVehicle, upsertQuotedVehicle, quotedVehicleRow, countryIdFor, type StoredQuotedVehicle,
+} from './booking-quoted-vehicle-store'
 import { isB2cOriginBooking } from './b2c-booking-sync'
 import { resolveLiveOrderId } from './b2c-order-chain'
 import { fetchOrderVehicles, isB2cConfigured } from './b2c-db'
@@ -95,8 +101,6 @@ export interface BookingVehicleSummary {
 // ── helpers ──────────────────────────────────────────────────────────────────
 type Rec = Record<string, unknown>
 const obj = (v: unknown): Rec => (v && typeof v === 'object' && !Array.isArray(v) ? (v as Rec) : {})
-const at = (root: unknown, path: string): unknown =>
-  path.split('.').reduce<unknown>((cur, k) => (cur && typeof cur === 'object' ? (cur as Rec)[k] : undefined), root)
 const num = (v: unknown): number | null => {
   if (v === null || v === undefined || String(v).trim() === '') return null
   const n = Number(v)
@@ -111,11 +115,6 @@ const ymd = (d: Date | string | null | undefined): string | null => {
   const s = d instanceof Date ? d.toISOString() : String(d)
   return /^\d{4}-\d{2}-\d{2}/.test(s) ? s.slice(0, 10) : null
 }
-const currencyCode = (v: unknown): string | null => {
-  if (typeof v === 'string') return text(v)
-  const o = obj(v)
-  return text(o.code ?? o.currency ?? o.name)
-}
 
 /** Apple-imported ref: VN… / IS… / SG… / MY… + digits. */
 const APPLE_REF = /^(VN|IS|SG|MY)\s*\d+/i
@@ -128,15 +127,72 @@ export function looksLikeVehicle(value: string | null | undefined): boolean {
   return !!v && VEHICLE_WORDS.test(v) && !NOT_A_VEHICLE.test(v)
 }
 
-// ── AppleSystem quoted vehicle (cached per ref; the quote is a slow upstream) ─
+// ── AppleSystem quoted vehicle ───────────────────────────────────────────────
+// Saved in OPS (booking_quoted_vehicles) when the booking is created / re-synced.
+// Bookings imported before that are read from the quote once and saved, so
+// each booking goes to AppleSystem at most once (or when Refresh is pressed).
 const QUOTE_TTL_MS = 10 * 60 * 1000
 const appleCache = new Map<string, { at: number; value: { vehicle: QuotedVehicle | null; note: string | null } }>()
 
+function fromStored(s: StoredQuotedVehicle): QuotedVehicle {
+  return {
+    source: 'applesystem',
+    code: s.vehicleCode,
+    name: s.vehicleName,
+    label: s.label,
+    typeId: s.typeId,
+    paxMin: s.paxMin,
+    paxMax: s.paxMax,
+    model: null,
+    count: null,
+    basis: null,
+    category: null,
+    supplier: null,
+    product: null,
+    date: null,
+    endDate: null,
+    distanceKm: s.distanceKm,
+    resolved: s.resolved,
+    rates: {
+      quoteCurrency: s.quoteCurrency,
+      perKm: s.ratePerKm,
+      bata: s.bata,
+      paging: s.paging,
+      catalogueCurrency: s.catalogueCurrency,
+      cataloguePerKm: s.cataloguePerKm,
+      catalogueBata: s.catalogueBata,
+    },
+  }
+}
+
 async function appleQuotedVehicle(
+  bookingRef: string,
   lookupRef: string,
   operationCountry: string | null,
   refresh: boolean,
 ): Promise<{ vehicle: QuotedVehicle | null; note: string | null }> {
+  // 1. What OPS saved at import / last sync.
+  if (!refresh) {
+    const stored = await getStoredQuotedVehicle(bookingRef)
+    if (stored?.resolved) return { vehicle: fromStored(stored), note: null }
+    if (stored) {
+      // Saved with the bare code (catalogue was slow) — name it now.
+      const cat = await withAsDeadline({ budgetMs: 20_000, timeoutMs: 8_000 }, () =>
+        resolveAsVehicle(stored.countryId, stored.vehicleCode)).catch(() => null)
+      if (!cat) {
+        return { vehicle: fromStored(stored), note: `Vehicle code ${stored.vehicleCode} could not be named from the AppleSystem catalogue right now.` }
+      }
+      const row = quotedVehicleRow(bookingRef, {
+        code: stored.vehicleCode, countryId: stored.countryId, quoteCurrency: stored.quoteCurrency,
+        perKm: stored.ratePerKm, bata: stored.bata, paging: stored.paging,
+        catalogueCurrency: stored.catalogueCurrency, distanceKm: stored.distanceKm,
+      }, cat, { countryId: stored.countryId, quotationNo: stored.quotationNo, revision: stored.revision })
+      await upsertQuotedVehicle(row)
+      return { vehicle: fromStored({ ...row, updatedAt: new Date() }), note: null }
+    }
+  }
+
+  // 2. Not saved yet (imported before this was captured) or Refresh — read the quote.
   const key = lookupRef.toUpperCase().replace(/\s+/g, '')
   const hit = appleCache.get(key)
   if (!refresh && hit && Date.now() - hit.at < QUOTE_TTL_MS) return hit.value
@@ -144,48 +200,23 @@ async function appleQuotedVehicle(
   let value: { vehicle: QuotedVehicle | null; note: string | null }
   try {
     const { row, quote } = await withAsDeadline({ budgetMs: 25_000, timeoutMs: 12_000 }, () => fetchQuoteForRef(lookupRef))
-    const pnl = obj(quote.pnl)
-    const budgetT = obj(at(pnl, 'budget.transport'))
-    const costT = obj(at(pnl, 'cost.transport.transport_data'))
-    const v = obj(budgetT.vehicle ?? costT.vehicle)
-    const code = text(v.vehicle_type)
-    if (!code || code === '0') {
+    const v = quotedVehicleOf(quote as unknown as Record<string, unknown>)
+    if (!v) {
       value = { vehicle: null, note: null }
     } else {
-      const countryId = text(row.country) ?? (operationCountry ? AS_COUNTRY_ID_BY_OPERATION[operationCountry] ?? null : null)
-      const cat = await withAsDeadline({ budgetMs: 20_000, timeoutMs: 8_000 }, () => resolveAsVehicle(countryId, code))
-      const mileage = obj(budgetT.mileage ?? costT.mileage)
-      const cur = obj(budgetT.currency)
+      const countryId = text(row.country) ?? countryIdFor(v, operationCountry)
+      const cat = await withAsDeadline({ budgetMs: 20_000, timeoutMs: 8_000 }, () => resolveAsVehicle(countryId, v.code))
+      const stored = quotedVehicleRow(bookingRef, v, cat, {
+        countryId,
+        quotationNo: text(row.quotation_no),
+        revision: num(obj(quote).revision),
+      })
+      if (stored.catalogueCurrency == null && countryId === '62') stored.catalogueCurrency = 'LKR'
+      // Save it so the next view reads OPS, not AppleSystem.
+      await upsertQuotedVehicle(stored)
       value = {
-        vehicle: {
-          source: 'applesystem',
-          code,
-          name: cat?.name ?? null,
-          label: asVehicleLabel(cat) ?? `AppleSystem vehicle #${code}`,
-          typeId: cat?.typeId ?? null,
-          paxMin: cat?.paxMin ?? null,
-          paxMax: cat?.paxMax ?? null,
-          model: null,
-          count: null,
-          basis: null,
-          category: null,
-          supplier: null,
-          product: null,
-          date: null,
-          endDate: null,
-          distanceKm: num(mileage.actual_distance),
-          resolved: !!cat,
-          rates: {
-            quoteCurrency: currencyCode(cur.to),
-            perKm: num(v.rate),
-            bata: num(v.bata),
-            paging: num(v.paging),
-            catalogueCurrency: currencyCode(cur.from) ?? (countryId === '62' ? 'LKR' : null),
-            cataloguePerKm: cat?.rate ?? null,
-            catalogueBata: cat?.bata ?? null,
-          },
-        },
-        note: cat ? null : `Vehicle code ${code} could not be named from the AppleSystem catalogue right now.`,
+        vehicle: fromStored({ ...stored, updatedAt: new Date() }),
+        note: cat ? null : `Vehicle code ${v.code} could not be named from the AppleSystem catalogue right now.`,
       }
     }
   } catch (err) {
@@ -413,7 +444,7 @@ export async function getBookingVehicleSummary(
     const lookupRef = (booking.isNumber || '').trim() || booking.bookingRef
     if (APPLE_REF.test(lookupRef)) {
       channel = 'applesystem'
-      const { vehicle, note } = await appleQuotedVehicle(lookupRef, booking.operationCountry ?? null, !!opts.refresh)
+      const { vehicle, note } = await appleQuotedVehicle(booking.bookingRef, lookupRef, booking.operationCountry ?? null, !!opts.refresh)
       if (vehicle) quoted.push(vehicle)
       if (note) notes.push(note)
     }
