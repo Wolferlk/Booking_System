@@ -1,0 +1,434 @@
+/**
+ * "Vehicle & Driver" for one booking — what was SOLD and who is DRIVING it.
+ *
+ *   Quoted vehicle   AppleSystem bookings: the quotation's
+ *                    `transport.vehicle.vehicle_type` code (an
+ *                    `apple_vehicle_rate` id, e.g. 981) resolved to its name and
+ *                    pax band — see as-vehicle-catalog.ts.
+ *                    Aahaas B2C bookings: the store order's vehicles —
+ *                    `ai_transport_booking` (chauffeur planner) and the vehicle
+ *                    a lifestyle transfer was sold on (`package_type`).
+ *   Assigned crew    OPS's own records: every agenda movement's Assignment
+ *                    (driver, phone, vehicle type, plate, vendor, guide), plus
+ *                    the Sri Lanka whole-tour driver allocation.
+ *
+ * STRICTLY READ-ONLY. Prisma reads, AppleSystem GETs/quote reads, and the
+ * guarded B2C `b2cQuery` (SELECT-only). Nothing is written anywhere; each part
+ * fails on its own and the rest of the card still renders.
+ */
+import { prisma } from './prisma'
+import { withAsDeadline } from './applesystem'
+import { fetchQuoteForRef, ASLookupError } from './as-quote-lookup'
+import { resolveAsVehicle, asVehicleLabel, AS_COUNTRY_ID_BY_OPERATION } from './as-vehicle-catalog'
+import { isB2cOriginBooking } from './b2c-booking-sync'
+import { resolveLiveOrderId } from './b2c-order-chain'
+import { fetchOrderVehicles, isB2cConfigured } from './b2c-db'
+
+export interface QuotedVehicle {
+  source: 'applesystem' | 'b2c-transport' | 'b2c-lifestyle'
+  /** AppleSystem vehicle code (apple_vehicle_rate id) — "981". */
+  code: string | null
+  /** Vehicle name — "Van (F/R)", "Car", "Van 9 seater". */
+  name: string | null
+  /** Full display line — "Van (F/R) (4 - 4)". */
+  label: string
+  /** AppleSystem apple_vehicle_type id behind the code. */
+  typeId: number | null
+  paxMin: number | null
+  paxMax: number | null
+  model: string | null
+  count: number | null
+  /** 'private' | 'sic' */
+  basis: string | null
+  /** budget / standard / premium / deluxe / luxury */
+  category: string | null
+  supplier: string | null
+  product: string | null
+  date: string | null
+  endDate: string | null
+  distanceKm: number | null
+  /** Was the code found in the vehicle catalogue? */
+  resolved: boolean
+  /** Money — only filled for users who may read the P&L. */
+  rates?: {
+    /** As quoted, in the quote currency (converted by Apple). */
+    quoteCurrency: string | null
+    perKm: number | null
+    bata: number | null
+    paging: number | null
+    /** Apple's own catalogue figures, in Apple's currency (LKR for SL). */
+    catalogueCurrency: string | null
+    cataloguePerKm: number | null
+    catalogueBata: number | null
+  }
+}
+
+export interface AssignedCrew {
+  source: 'agenda' | 'sl-allocation'
+  driverName: string | null
+  driverPhone: string | null
+  vehicleType: string | null
+  vehiclePlate: string | null
+  vehicleModel: string | null
+  vehicleCapacity: number | null
+  vendorName: string | null
+  guideName: string | null
+  guidePhone: string | null
+  movements: number
+  firstDate: string | null
+  lastDate: string | null
+  isEmergency?: boolean
+}
+
+export interface BookingVehicleSummary {
+  bookingRef: string
+  channel: 'applesystem' | 'b2c' | 'other'
+  quoted: QuotedVehicle[]
+  crew: AssignedCrew[]
+  /** Agenda movements that need a driver, and how many have one. */
+  movementsNeedingDriver: number
+  movementsWithDriver: number
+  /** Non-fatal problems reading a source, for a small footnote. */
+  notes: string[]
+}
+
+// ── helpers ──────────────────────────────────────────────────────────────────
+type Rec = Record<string, unknown>
+const obj = (v: unknown): Rec => (v && typeof v === 'object' && !Array.isArray(v) ? (v as Rec) : {})
+const at = (root: unknown, path: string): unknown =>
+  path.split('.').reduce<unknown>((cur, k) => (cur && typeof cur === 'object' ? (cur as Rec)[k] : undefined), root)
+const num = (v: unknown): number | null => {
+  if (v === null || v === undefined || String(v).trim() === '') return null
+  const n = Number(v)
+  return Number.isFinite(n) ? n : null
+}
+const text = (v: unknown): string | null => {
+  const s = String(v ?? '').trim()
+  return s ? s : null
+}
+const ymd = (d: Date | string | null | undefined): string | null => {
+  if (!d) return null
+  const s = d instanceof Date ? d.toISOString() : String(d)
+  return /^\d{4}-\d{2}-\d{2}/.test(s) ? s.slice(0, 10) : null
+}
+const currencyCode = (v: unknown): string | null => {
+  if (typeof v === 'string') return text(v)
+  const o = obj(v)
+  return text(o.code ?? o.currency ?? o.name)
+}
+
+/** Apple-imported ref: VN… / IS… / SG… / MY… + digits. */
+const APPLE_REF = /^(VN|IS|SG|MY)\s*\d+/i
+
+/** A storefront package_type that actually names a vehicle. */
+const VEHICLE_WORDS = /\b(car|cars|van|vans|minivan|seat|seats|seater|seaters|coach|bus|jeep|suv|sedan|mpv|vehicle|tuk|limo|limousine|taxi|cab|hiace|alphard|innova|prius)\b|\d+\s*-?\s*seat/i
+const NOT_A_VEHICLE = /\bticket\b|^non(e)?$/i
+export function looksLikeVehicle(value: string | null | undefined): boolean {
+  const v = String(value ?? '').trim()
+  return !!v && VEHICLE_WORDS.test(v) && !NOT_A_VEHICLE.test(v)
+}
+
+// ── AppleSystem quoted vehicle (cached per ref; the quote is a slow upstream) ─
+const QUOTE_TTL_MS = 10 * 60 * 1000
+const appleCache = new Map<string, { at: number; value: { vehicle: QuotedVehicle | null; note: string | null } }>()
+
+async function appleQuotedVehicle(
+  lookupRef: string,
+  operationCountry: string | null,
+  refresh: boolean,
+): Promise<{ vehicle: QuotedVehicle | null; note: string | null }> {
+  const key = lookupRef.toUpperCase().replace(/\s+/g, '')
+  const hit = appleCache.get(key)
+  if (!refresh && hit && Date.now() - hit.at < QUOTE_TTL_MS) return hit.value
+
+  let value: { vehicle: QuotedVehicle | null; note: string | null }
+  try {
+    const { row, quote } = await withAsDeadline({ budgetMs: 25_000, timeoutMs: 12_000 }, () => fetchQuoteForRef(lookupRef))
+    const pnl = obj(quote.pnl)
+    const budgetT = obj(at(pnl, 'budget.transport'))
+    const costT = obj(at(pnl, 'cost.transport.transport_data'))
+    const v = obj(budgetT.vehicle ?? costT.vehicle)
+    const code = text(v.vehicle_type)
+    if (!code || code === '0') {
+      value = { vehicle: null, note: null }
+    } else {
+      const countryId = text(row.country) ?? (operationCountry ? AS_COUNTRY_ID_BY_OPERATION[operationCountry] ?? null : null)
+      const cat = await withAsDeadline({ budgetMs: 20_000, timeoutMs: 8_000 }, () => resolveAsVehicle(countryId, code))
+      const mileage = obj(budgetT.mileage ?? costT.mileage)
+      const cur = obj(budgetT.currency)
+      value = {
+        vehicle: {
+          source: 'applesystem',
+          code,
+          name: cat?.name ?? null,
+          label: asVehicleLabel(cat) ?? `AppleSystem vehicle #${code}`,
+          typeId: cat?.typeId ?? null,
+          paxMin: cat?.paxMin ?? null,
+          paxMax: cat?.paxMax ?? null,
+          model: null,
+          count: null,
+          basis: null,
+          category: null,
+          supplier: null,
+          product: null,
+          date: null,
+          endDate: null,
+          distanceKm: num(mileage.actual_distance),
+          resolved: !!cat,
+          rates: {
+            quoteCurrency: currencyCode(cur.to),
+            perKm: num(v.rate),
+            bata: num(v.bata),
+            paging: num(v.paging),
+            catalogueCurrency: currencyCode(cur.from) ?? (countryId === '62' ? 'LKR' : null),
+            cataloguePerKm: cat?.rate ?? null,
+            catalogueBata: cat?.bata ?? null,
+          },
+        },
+        note: cat ? null : `Vehicle code ${code} could not be named from the AppleSystem catalogue right now.`,
+      }
+    }
+  } catch (err) {
+    value = {
+      vehicle: null,
+      note: err instanceof ASLookupError
+        ? err.message
+        : `AppleSystem quote could not be read: ${(err as Error)?.message ?? 'unknown error'}`,
+    }
+    // Don't pin a transient failure for the full TTL.
+    appleCache.set(key, { at: Date.now() - QUOTE_TTL_MS + 60_000, value })
+    return value
+  }
+  appleCache.set(key, { at: Date.now(), value })
+  return value
+}
+
+// ── B2C sold vehicles ────────────────────────────────────────────────────────
+async function b2cQuotedVehicles(orderId: number): Promise<QuotedVehicle[]> {
+  const rows = await fetchOrderVehicles([orderId])
+  const out: QuotedVehicle[] = []
+  for (const r of rows) {
+    if (r.source === 'transport') {
+      const name = text(r.vehicle_label)
+      out.push({
+        source: 'b2c-transport',
+        code: null,
+        name,
+        label: [r.vehicle_count && Number(r.vehicle_count) > 1 ? `${r.vehicle_count} ×` : null, name ?? 'Vehicle', text(r.vehicle_model) ? `· ${text(r.vehicle_model)}` : null]
+          .filter(Boolean).join(' '),
+        typeId: null, paxMin: null, paxMax: null,
+        model: text(r.vehicle_model),
+        count: num(r.vehicle_count),
+        basis: text(r.transfer_basis),
+        category: text(r.budget_category),
+        supplier: text(r.supplier_name),
+        product: text(r.product_name),
+        date: ymd(r.service_date),
+        endDate: ymd(r.end_date),
+        distanceKm: num(r.km_chargeable),
+        resolved: !!name,
+      })
+      continue
+    }
+    // Lifestyle: the vehicle is the package type; inventory.vehicle_type only
+    // when the package says nothing (it is mostly blank / "Non" / wrong).
+    const pkg = text(r.vehicle_label)
+    const inv = text(r.inventory_vehicle_type)
+    const picked = looksLikeVehicle(pkg) ? pkg : (!pkg && looksLikeVehicle(inv) ? inv : null)
+    if (!picked) continue
+    // The store types "van" and "Van" for the same thing.
+    const vehicle = picked.charAt(0).toUpperCase() + picked.slice(1)
+    out.push({
+      source: 'b2c-lifestyle',
+      code: null,
+      name: vehicle,
+      label: vehicle,
+      typeId: null, paxMin: null, paxMax: null,
+      model: null, count: null,
+      basis: /\bsic\b/i.test(`${r.product_name ?? ''} ${r.package_name ?? ''}`) ? 'sic' : /private/i.test(`${r.product_name ?? ''}`) ? 'private' : null,
+      category: null,
+      supplier: null,
+      product: text(r.product_name),
+      date: ymd(r.service_date),
+      endDate: null,
+      distanceKm: null,
+      resolved: true,
+    })
+  }
+  return out
+}
+
+// ── OPS assignments ──────────────────────────────────────────────────────────
+type ItemRow = {
+  date: Date
+  isLeisure: boolean | null
+  isHotelOnly: boolean | null
+  assignment: {
+    driverId: string | null
+    driverName: string | null
+    driverPhone: string | null
+    vehicleType: string | null
+    vehiclePlate: string | null
+    vendorName: string | null
+    guideName: string | null
+    guidePhone: string | null
+    driver: { name: string; phone: string; vehicle: { type: string; plateNo: string; brand: string | null; model: string | null; capacity: number } | null } | null
+    vendor: { name: string } | null
+  } | null
+}
+
+function crewFromAgenda(items: ItemRow[]): AssignedCrew[] {
+  const groups = new Map<string, AssignedCrew>()
+  for (const it of items) {
+    const a = it.assignment
+    if (!a) continue
+    const driverName = text(a.driverName) ?? text(a.driver?.name)
+    const plate = text(a.vehiclePlate) ?? text(a.driver?.vehicle?.plateNo)
+    const guideName = text(a.guideName)
+    if (!driverName && !plate && !text(a.vehicleType) && !guideName) continue
+    const key = [a.driverId ?? driverName?.toLowerCase() ?? '', plate?.toUpperCase() ?? '', guideName?.toLowerCase() ?? ''].join('|')
+    const date = ymd(it.date)
+    const g = groups.get(key)
+    if (g) {
+      g.movements++
+      if (date && (!g.firstDate || date < g.firstDate)) g.firstDate = date
+      if (date && (!g.lastDate || date > g.lastDate)) g.lastDate = date
+      g.vehicleType ??= text(a.vehicleType) ?? text(a.driver?.vehicle?.type)
+      g.driverPhone ??= text(a.driverPhone) ?? text(a.driver?.phone)
+      g.vendorName ??= text(a.vendorName) ?? text(a.vendor?.name)
+      g.guidePhone ??= text(a.guidePhone)
+      continue
+    }
+    const veh = a.driver?.vehicle
+    groups.set(key, {
+      source: 'agenda',
+      driverName,
+      driverPhone: text(a.driverPhone) ?? text(a.driver?.phone),
+      vehicleType: text(a.vehicleType) ?? text(veh?.type),
+      vehiclePlate: plate,
+      vehicleModel: veh ? text([veh.brand, veh.model].filter(Boolean).join(' ')) : null,
+      vehicleCapacity: veh?.capacity ?? null,
+      vendorName: text(a.vendorName) ?? text(a.vendor?.name),
+      guideName,
+      guidePhone: text(a.guidePhone),
+      movements: 1,
+      firstDate: date,
+      lastDate: date,
+    })
+  }
+  return Array.from(groups.values()).sort((x, y) => (x.firstDate ?? '').localeCompare(y.firstDate ?? ''))
+}
+
+// ── entry point ──────────────────────────────────────────────────────────────
+export async function getBookingVehicleSummary(
+  bookingRef: string,
+  opts: { includeRates: boolean; refresh?: boolean },
+): Promise<BookingVehicleSummary | null> {
+  const booking = await prisma.booking.findUnique({
+    where: { bookingRef },
+    select: {
+      id: true, bookingRef: true, isNumber: true, agent: true, operationCountry: true,
+      tourAgenda: {
+        select: {
+          items: {
+            orderBy: [{ date: 'asc' }, { sortOrder: 'asc' }],
+            select: {
+              date: true, isLeisure: true, isHotelOnly: true,
+              assignment: {
+                select: {
+                  driverId: true, driverName: true, driverPhone: true, vehicleType: true, vehiclePlate: true,
+                  vendorName: true, guideName: true, guidePhone: true,
+                  driver: { select: { name: true, phone: true, vehicle: { select: { type: true, plateNo: true, brand: true, model: true, capacity: true } } } },
+                  vendor: { select: { name: true } },
+                },
+              },
+            },
+          },
+        },
+      },
+      slDriverAllocation: {
+        select: {
+          vehicleType: true, isEmergency: true, updatedAt: true,
+          driver: { select: { name: true, phone: true, vehicle: { select: { type: true, plateNo: true, brand: true, model: true, capacity: true } } } },
+          vendor: { select: { name: true } },
+        },
+      },
+    },
+  })
+  if (!booking) return null
+
+  const notes: string[] = []
+  const items = (booking.tourAgenda?.items ?? []) as ItemRow[]
+  const crew = crewFromAgenda(items)
+
+  const sl = booking.slDriverAllocation
+  if (sl && (sl.driver || sl.vehicleType || sl.vendor)) {
+    const veh = sl.driver?.vehicle
+    const name = text(sl.driver?.name)
+    // Skip if the same driver is already listed from the agenda.
+    if (!name || !crew.some(c => c.driverName?.toLowerCase() === name.toLowerCase())) {
+      crew.unshift({
+        source: 'sl-allocation',
+        driverName: name,
+        driverPhone: text(sl.driver?.phone),
+        vehicleType: text(sl.vehicleType) ?? text(veh?.type),
+        vehiclePlate: text(veh?.plateNo),
+        vehicleModel: veh ? text([veh.brand, veh.model].filter(Boolean).join(' ')) : null,
+        vehicleCapacity: veh?.capacity ?? null,
+        vendorName: text(sl.vendor?.name),
+        guideName: null,
+        guidePhone: null,
+        movements: 0,
+        firstDate: null,
+        lastDate: null,
+        isEmergency: sl.isEmergency,
+      })
+    }
+  }
+
+  const needing = items.filter(i => i.isLeisure !== true && i.isHotelOnly !== true)
+  const withDriver = needing.filter(i => !!(i.assignment && (i.assignment.driverId || text(i.assignment.driverName))))
+
+  // Channel + sold vehicle.
+  let channel: BookingVehicleSummary['channel'] = 'other'
+  const quoted: QuotedVehicle[] = []
+  const isB2c = await isB2cOriginBooking(booking.id, booking.agent).catch(() => false)
+
+  if (isB2c) {
+    channel = 'b2c'
+    const base = Number(/^\d+$/.test(booking.bookingRef) ? booking.bookingRef : booking.isNumber)
+    if (!Number.isInteger(base) || base <= 0) {
+      notes.push('Cannot tell which Aahaas store order this booking came from.')
+    } else if (!isB2cConfigured()) {
+      notes.push('The Aahaas store database is not configured on this server.')
+    } else {
+      try {
+        const { liveOrderId } = await resolveLiveOrderId(base)
+        quoted.push(...(await b2cQuotedVehicles(liveOrderId)))
+      } catch (err) {
+        notes.push(`Aahaas store vehicles could not be read: ${(err as Error)?.message ?? 'unknown error'}`)
+      }
+    }
+  } else {
+    const lookupRef = (booking.isNumber || '').trim() || booking.bookingRef
+    if (APPLE_REF.test(lookupRef)) {
+      channel = 'applesystem'
+      const { vehicle, note } = await appleQuotedVehicle(lookupRef, booking.operationCountry ?? null, !!opts.refresh)
+      if (vehicle) quoted.push(vehicle)
+      if (note) notes.push(note)
+    }
+  }
+
+  // Copies, never the cached objects — the cache serves users with P&L access too.
+  const shown = quoted.map(({ rates, ...rest }) => (opts.includeRates && rates ? { ...rest, rates: { ...rates } } : rest))
+
+  return {
+    bookingRef: booking.bookingRef,
+    channel,
+    quoted: shown,
+    crew,
+    movementsNeedingDriver: needing.length,
+    movementsWithDriver: withDriver.length,
+    notes,
+  }
+}

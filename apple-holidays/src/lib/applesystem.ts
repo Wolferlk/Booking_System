@@ -753,6 +753,42 @@ async function vehicleMap(countryId: string): Promise<Map<string, string>> {
   return cachedMap(`vehicle:${countryId}`, `/api/content/vehicle?country=${encodeURIComponent(countryId)}`, 'id', 'vehicle_name')
 }
 
+/**
+ * One page of Apple's vehicle catalogue (`GET /api/content/vehicle`), raw rows.
+ *
+ * Each row is one `apple_vehicle_rate` record: `id` is the rate id a quotation
+ * stores as `transport.vehicle.vehicle_type`, `vehicle_type` is the real
+ * `apple_vehicle_type` id, `vehicle_name` its name, `rate` the per-km rate in
+ * Apple's own currency, plus `pax_min`/`pax_max`/`bata`.
+ *
+ * Apple pages at 15 rows and has no "past the end" answer — an empty page comes
+ * back as HTTP 500 "There are no any vehicles!". That is returned as `[]`
+ * (the end of the catalogue); any other failure throws. Read-only.
+ */
+export async function getVehicleCatalogPage(
+  countryId: string | number,
+  page: number,
+): Promise<Record<string, unknown>[]> {
+  const res = await asFetch(
+    `/api/content/vehicle?country=${encodeURIComponent(String(countryId))}&page=${Math.max(1, Math.floor(page))}`,
+  )
+  const text = await res.text()
+  let json: { body?: unknown; error?: { message?: unknown } } = {}
+  try { json = text ? JSON.parse(text) : {} } catch { json = {} }
+  if (!res.ok) {
+    if (/no\s+any\s+vehicles|there\s+are\s+no\s+vehicles/i.test(String(json?.error?.message ?? ''))) return []
+    throw new Error(`AppleSystem vehicle catalogue page ${page} failed (${res.status})`)
+  }
+  let body = json.body
+  if (body && !Array.isArray(body) && typeof body === 'object' && Array.isArray((body as { data?: unknown }).data)) {
+    body = (body as { data: unknown[] }).data
+  }
+  if (!Array.isArray(body)) return []
+  // ApiResponse sometimes wraps the list once more ([[...rows]]).
+  const rows = body.length === 1 && Array.isArray(body[0]) ? (body[0] as unknown[]) : body
+  return rows.filter((r): r is Record<string, unknown> => !!r && typeof r === 'object' && !Array.isArray(r))
+}
+
 /** Resolve meal-plan ids → readable names (BB / HB / …). */
 async function mealPlanMap(): Promise<Map<string, string>> {
   const hit = contentCache.get('meal_plan')

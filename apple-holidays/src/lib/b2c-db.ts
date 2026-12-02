@@ -1224,6 +1224,87 @@ export async function fetchHotelStayBlobs(checkoutLineIds: number[]): Promise<B2
   )
 }
 
+/**
+ * The vehicle a customer bought on one B2C order line.
+ *
+ *  - Transport (category 7, the AI chauffeur planner): `ai_transport_booking`
+ *    carries the vehicle outright — label ("Car"), model, count, private/SIC,
+ *    budget category, chargeable km, supplier.
+ *  - Lifestyle (category 3) transfers / tours: the storefront keeps the vehicle
+ *    in the booked package's `life_style_rates_packages.package_type` ("Van 9
+ *    seater", "4-seat (for 1 - 2 pax)"). `tbl_lifestyle_inventory.vehicle_type`
+ *    is returned too but is mostly blank/"Non"/wrong — the caller decides.
+ *    Non-vehicle package types ("Per Person") are filtered by the caller.
+ *
+ * Read-only; primary-key joins only.
+ */
+export interface B2cOrderVehicleRow extends mysql.RowDataPacket {
+  order_id: number
+  line_id: number
+  source: 'transport' | 'lifestyle'
+  service_date: string | null
+  end_date: string | null
+  product_name: string | null
+  vehicle_label: string | null
+  vehicle_model: string | null
+  vehicle_count: number | null
+  transfer_basis: string | null
+  budget_category: string | null
+  km_chargeable: string | null
+  supplier_name: string | null
+  package_name: string | null
+  inventory_vehicle_type: string | null
+}
+
+export async function fetchOrderVehicles(orderIds: number[]): Promise<B2cOrderVehicleRow[]> {
+  if (orderIds.length === 0) return []
+  const ids = sanitizeIds(orderIds)
+  const [hasVersion, hasLabel] = await Promise.all([hasLineVersionColumn(), hasLifestyleLabelColumn()])
+  const liveLine = hasVersion ? 'AND c.removed_in_version IS NULL' : ''
+  const productName = hasLabel ? 'COALESCE(lb.display_label, l.lifestyle_name)' : 'l.lifestyle_name'
+  const [transport, lifestyle] = await Promise.all([
+    b2cQuery<B2cOrderVehicleRow>(
+      `SELECT c.checkout_id AS order_id, c.id AS line_id, 'transport' AS source,
+              LEFT(b.travel_start_date, 10) AS service_date, LEFT(b.travel_end_date, 10) AS end_date,
+              'Private vehicle with driver' AS product_name,
+              b.vehicle_label, b.vehicle_model, b.vehicle_count, b.transfer_basis,
+              b.budget_category, b.km_chargeable, b.supplier_name,
+              NULL AS package_name, NULL AS inventory_vehicle_type
+         FROM tbl_checkouts c
+         JOIN ai_transport_booking b ON b.booking_id = c.related_order_id
+        WHERE c.checkout_id IN (${ids})
+          AND c.main_category_id = ${TRANSPORT_CATEGORY_ID}
+          AND c.deleted_at IS NULL
+          AND b.deleted_at IS NULL
+          AND b.booking_status <> 'cancelled'
+          ${liveLine}
+        ORDER BY c.checkout_id, b.travel_start_date, c.id
+        LIMIT 200`,
+    ),
+    b2cQuery<B2cOrderVehicleRow>(
+      `SELECT c.checkout_id AS order_id, c.id AS line_id, 'lifestyle' AS source,
+              LEFT(lb.booking_date, 10) AS service_date, NULL AS end_date,
+              ${productName} AS product_name,
+              p.package_type AS vehicle_label, NULL AS vehicle_model, NULL AS vehicle_count,
+              NULL AS transfer_basis, NULL AS budget_category, NULL AS km_chargeable, NULL AS supplier_name,
+              p.package_name, i.vehicle_type AS inventory_vehicle_type
+         FROM tbl_checkouts c
+         JOIN tbl_lifestyle_bookings lb ON lb.lifestyle_booking_id = c.related_order_id
+         LEFT JOIN life_style_rates_packages p ON p.id = lb.lifestyle_package_rate_id
+         LEFT JOIN tbl_lifestyle_inventory   i ON i.lifestyle_inventory_id = lb.lifestyle_inventory_id
+         LEFT JOIN tbl_lifestyle             l ON l.lifestyle_id = lb.lifestyle_id
+        WHERE c.checkout_id IN (${ids})
+          AND c.main_category_id = ${LIFESTYLE_CATEGORY_ID}
+          AND c.deleted_at IS NULL
+          AND lb.deleted_at IS NULL
+          ${liveLine}
+        ORDER BY c.checkout_id, lb.booking_date, c.id
+        LIMIT 200`,
+    ),
+  ])
+  return [...transport, ...lifestyle]
+}
+
 function sanitizeIds(ids: number[]): string {
   const clean = ids.map((id) => {
     if (!Number.isInteger(id) || id <= 0) throw new Error(`Invalid B2C order id: ${String(id)}`)

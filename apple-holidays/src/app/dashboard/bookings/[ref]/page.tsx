@@ -74,6 +74,7 @@ import LastMinuteBadge from '@/components/bookings/last-minute-badge'
 import BookingOriginChip from '@/components/bookings/booking-origin-chip'
 import JourneyMap from '@/components/bookings/journey-map'
 import DriverBriefModal from '@/components/bookings/driver-brief-modal'
+import BookingVehicleCard from '@/components/bookings/booking-vehicle-card'
 import MailBoxModal from '@/components/bookings/mail-box-modal'
 import VnChecklistModal from '@/components/bookings/vn-checklist-modal'
 import VnSheetChecklistPanel from '@/components/bookings/vn-sheet-checklist-panel'
@@ -2515,6 +2516,9 @@ Wishing you a wonderful trip! ✈️
                   : <p className="text-sm text-slate-300">—</p>}
             </div>
           </div>
+
+          {/* Vehicle & Driver — quoted/sold vehicle (AppleSystem code or B2C store) + assigned drivers */}
+          <BookingVehicleCard bookingRef={ref} hotelOnly={hoWaives('drivers')} />
 
           {/* Customer Origin — where the traveller came from (flights + AI) */}
           <div className="mt-4 rounded-xl border border-indigo-200 bg-gradient-to-r from-indigo-50 via-sky-50 to-white overflow-hidden">
