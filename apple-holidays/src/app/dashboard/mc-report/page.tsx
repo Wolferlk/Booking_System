@@ -25,7 +25,7 @@ import {
   SERVICE_TYPE_VALUES, SERVICE_TYPE_LABELS, SERVICE_TYPE_SHORT_LABELS,
   isPrivateTransferType, isSicType, type ServiceTypeValue,
 } from '@/lib/service-types'
-import { to12h } from '@/lib/clock-time'
+import { to12h, parse12h } from '@/lib/clock-time'
 import { hasPermission } from '@/lib/rbac'
 import {
   MC_FIELD_META, SPECIAL_REQUEST_MAX, isSriLanka, isSgMy, mcCurrencyFor, mealPrefsText, bookingRequestsText,
@@ -459,6 +459,97 @@ function isAssignable(row: MCRow): boolean {
  * use this partner kind at all — which reads as "not applicable" rather than
  * "missing", so nobody chases a guide for a country that never books one.
  */
+/**
+ * Meet Time — click to edit in place. Typing is forgiving ("3:45 pm", "1545",
+ * "9am"); Enter or click away saves, Escape puts it back, an empty field clears
+ * it. Saves through the agenda PUT so the movement edit is logged as usual.
+ */
+function MeetTimeCell({
+  row, canEdit, onSaved,
+}: {
+  row: MCRow
+  canEdit: boolean
+  onSaved: (rowId: string, value: string | null) => void
+}) {
+  const value = row.meetingTime
+  const [editing, setEditing] = useState(false)
+  const [draft,   setDraft]   = useState('')
+  const [saving,  setSaving]  = useState(false)
+  const cancelRef = useRef(false)
+  // Stay rows are built from accommodation, not an agenda movement — nothing to save to.
+  const editable = canEdit && !row.isHotelOnlyBooking && !row.id.startsWith('hotel-only:')
+
+  const display = value ? (
+    <div className="flex items-center gap-1 whitespace-nowrap text-slate-700 font-medium">
+      <Clock className="w-3 h-3 text-slate-400" />
+      {to12h(value)}
+    </div>
+  ) : <span className="text-slate-300 text-[10px]">{editable ? 'Add…' : '—'}</span>
+
+  if (!editable) return display
+
+  async function save() {
+    setEditing(false)
+    if (cancelRef.current) { cancelRef.current = false; return }
+    const raw = draft.trim()
+    const next = raw ? parse12h(raw) : null
+    if (raw && next === null) { toast.error(`"${raw}" is not a time — try 3:45 PM or 15:45`); return }
+    if ((next ?? null) === (value ?? null)) return
+    setSaving(true)
+    try {
+      const res  = await fetch(`/api/bookings/${encodeURIComponent(row.vnCode)}/agenda`, {
+        method: 'PUT', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ itemId: row.id, meetingTime: next ?? '' }),
+      })
+      const json = await res.json().catch(() => null)
+      if (!res.ok || !json?.success) throw new Error(json?.error || 'Could not save the meet time')
+      const saved = (json.data?.meetingTime as string | null | undefined) ?? null
+      onSaved(row.id, saved)
+      toast.success(saved ? `Meet time set to ${to12h(saved)}` : 'Meet time cleared')
+    } catch (err: unknown) {
+      toast.error(err instanceof Error ? err.message : 'Save failed')
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  if (!editing) {
+    return (
+      <button
+        type="button"
+        onClick={e => { e.stopPropagation(); setDraft(to12h(value)); setEditing(true) }}
+        disabled={saving}
+        title="Click to edit the meet time"
+        className="-mx-1.5 rounded px-1.5 py-1 text-left hover:bg-slate-100 disabled:opacity-60"
+      >
+        {saving ? <Loader2 className="w-3 h-3 animate-spin text-slate-400" /> : display}
+      </button>
+    )
+  }
+
+  return (
+    <div className="relative" onClick={e => e.stopPropagation()}>
+      <Clock className="pointer-events-none absolute left-1.5 top-1/2 -translate-y-1/2 w-3 h-3 text-slate-400" />
+      <input
+        autoFocus
+        value={draft}
+        onChange={e => setDraft(e.target.value)}
+        onFocus={e => e.target.select()}
+        onBlur={save}
+        onKeyDown={e => {
+          if (e.key === 'Enter') (e.target as HTMLInputElement).blur()
+          if (e.key === 'Escape') { cancelRef.current = true; (e.target as HTMLInputElement).blur() }
+        }}
+        inputMode="text"
+        autoComplete="off"
+        placeholder="e.g. 3:45 PM"
+        aria-label="Meet time"
+        className="w-[104px] rounded border border-brand-300 bg-white py-1 pl-6 pr-1.5 text-xs text-slate-700 placeholder:text-slate-300 focus:outline-none focus:ring-1 focus:ring-brand-200"
+      />
+    </div>
+  )
+}
+
 /**
  * Tickets Control — a short free-text note, edited in place on the chart.
  * Saves on Enter or when the field loses focus; Escape puts it back.
@@ -1670,6 +1761,10 @@ export default function MCReportPage() {
 
   function applyMcDetails(rowId: string, details: McDetails) {
     setRows(rs => rs.map(r => r.id === rowId ? { ...r, mcDetails: Object.keys(details).length ? details : null } : r))
+  }
+
+  function applyMeetingTime(rowId: string, value: string | null) {
+    setRows(rs => rs.map(r => r.id === rowId ? { ...r, meetingTime: value } : r))
   }
 
   function applyTicketsControl(rowId: string, value: string) {
@@ -3082,12 +3177,7 @@ export default function MCReportPage() {
                             {/* Meeting Time */}
                             {showMeetTimeCol && (
                             <td className="px-3 py-2.5">
-                              {row.meetingTime ? (
-                                <div className="flex items-center gap-1 whitespace-nowrap text-slate-700 font-medium">
-                                  <Clock className="w-3 h-3 text-slate-400" />
-                                  {to12h(row.meetingTime)}
-                                </div>
-                              ) : <span className="text-slate-300 text-[10px]">—</span>}
+                              <MeetTimeCell row={row} canEdit={canEditTicketsControl} onSaved={applyMeetingTime} />
                             </td>
                             )}
 
