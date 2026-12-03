@@ -426,6 +426,12 @@ const UNDER_DEVELOPMENT_HREFS = new Set<string>([
   '/dashboard/agent-digest',
   '/dashboard/trans-reconsultation',
   '/dashboard/chat', // no data shows yet — parked 2026-12-03
+  // Parked 2026-12-03 (exact-href match, so Checklist VN 2.1, VN Driver Sync
+  // and Agenda Edit Report stay where they are).
+  '/dashboard/precheck',
+  '/dashboard/reservations/list',
+  '/dashboard/checklist-vn',
+  '/dashboard/logs',
 ])
 
 /** The day-to-day links, in the order they should appear when pinned. */
