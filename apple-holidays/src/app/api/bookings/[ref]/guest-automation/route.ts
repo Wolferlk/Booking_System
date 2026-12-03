@@ -25,6 +25,7 @@ import { autoEngageGuest, setGuestAutomation, MAX_REMINDERS } from '@/lib/guest-
 import { GUEST_AUTOMATION_ROLES, guestAutomationKinds, guestAutomationTarget } from '@/lib/guest-automation-access'
 import { guestActivity } from '@/lib/guest-autopilot-activity'
 import { getFlightOnlyMark } from '@/lib/b2b-flight-only'
+import { callDigitsFor } from '@/lib/guest-route'
 import type { UserRole } from '@prisma/client'
 
 export const dynamic = 'force-dynamic'
@@ -36,7 +37,7 @@ async function gate(ref: string) {
   if (!GUEST_AUTOMATION_ROLES.includes(role)) return { error: buildApiError('Forbidden', 403) }
   const booking = await prisma.booking.findUnique({
     where: { bookingRef: ref },
-    select: { bookingRef: true, operationCountry: true, contactWhatsapp: true, arrivalDate: true, departureDate: true },
+    select: { bookingRef: true, operationCountry: true, contactWhatsapp: true, agentWhatsapp: true, agentPhone: true, arrivalDate: true, departureDate: true },
   })
   if (!booking) return { error: buildApiError('Booking not found', 404) }
   const userCountry = session.user.country as string | undefined
@@ -48,11 +49,12 @@ async function gate(ref: string) {
   return { session, role, booking }
 }
 
-type GateBooking = { bookingRef: string; operationCountry: string | null; contactWhatsapp: string | null; arrivalDate: Date | null; departureDate: Date | null }
+type GateBooking = { bookingRef: string; operationCountry: string | null; contactWhatsapp: string | null; agentWhatsapp?: string | null; agentPhone?: string | null; arrivalDate: Date | null; departureDate: Date | null }
 
 async function snapshot(b: GateBooking) {
   const bookingRef = b.bookingRef
-  const whatsapp = b.contactWhatsapp
+  // The number the automations actually use — the agent's when routed to the agent.
+  const whatsapp = await callDigitsFor(bookingRef, b) ?? b.contactWhatsapp
   const [switches, journey, svc, onAssign, activity, flightOnly] = await Promise.all([
     getGuestAutoSwitches(bookingRef),
     getEngageJourney(bookingRef),

@@ -42,6 +42,7 @@ import TravellerExperiencePanel from '@/components/bookings/traveller-experience
 import BookingCallTranscripts from '@/components/bookings/booking-call-transcripts'
 import AICallsFeedbackModal from '@/components/bookings/ai-calls-feedback-modal'
 import { IntlPhoneInput, SameAsPhoneChip, ContactReachStrip } from '@/components/bookings/intl-phone-input'
+import { AgentRouteCard } from '@/components/bookings/agent-route-card'
 import { checkPhone, guessCountry, phoneProblem } from '@/lib/phone-intl'
 import GuestWhatsAppHero from '@/components/bookings/guest-whatsapp-hero'
 import GuestAutopilot from '@/components/bookings/guest-autopilot'
@@ -3222,6 +3223,22 @@ Wishing you a wonderful trip! ✈️
                       )}
                     </div>
                   )}
+
+                  {/* Switch: send the guest's automatic messages + AI calls to the agent instead */}
+                  <AgentRouteCard
+                    bookingRef={ref}
+                    agentWhatsapp={canEditContacts ? contactForm.agentWhatsapp : String(booking.agentWhatsapp ?? '')}
+                    agentPhone={canEditContacts ? contactForm.agentPhone : String(booking.agentPhone ?? '')}
+                    savedAgentWhatsapp={(booking.agentWhatsapp as string | null) ?? null}
+                    savedAgentPhone={(booking.agentPhone as string | null) ?? null}
+                    hint={agentPhoneHint}
+                    arrivalDate={booking.arrivalDate as string}
+                    departureDate={booking.departureDate as string}
+                    canEdit={canEditContacts}
+                    reloadKey={contactReachKey}
+                    onChanged={() => setContactReachKey(k => k + 1)}
+                    onOpenAiCalls={async () => { await loadTestMode(); setAiCallsModal(true) }}
+                  />
                 </CardBody>
               </Card>
 

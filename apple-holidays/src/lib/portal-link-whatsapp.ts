@@ -27,6 +27,7 @@ import { normalisePhone, sendViaMetaTemplate } from '@/lib/whatsapp'
 import { portalLinkPath } from '@/lib/portal-link'
 import { guestAutoOffRefs } from '@/lib/guest-auto-switches'
 import { testBookingGuestBlockRefs, isTestBookingForGuestMessages, TEST_BOOKING_GUEST_SKIP } from '@/lib/test-bookings'
+import { messageNumberFor } from '@/lib/guest-route'
 
 /** Drop bookings whose automatic guest messages were turned OFF (OTP-confirmed) or that are test bookings. */
 async function withoutMuted<T extends { bookingRef: string }>(rows: T[]): Promise<T[]> {
@@ -190,14 +191,14 @@ export async function portalMessagePreview(
   const b = await prisma.booking.findUnique({
     where: { bookingRef },
     select: {
-      bookingRef: true, contactWhatsapp: true, contactPhone: true,
+      bookingRef: true, contactWhatsapp: true, contactPhone: true, agentWhatsapp: true, agentPhone: true,
       passengers: { where: { isLead: true }, take: 1, select: { name: true } },
     },
   })
   if (!b) return null
 
   const link = portalLinkUrl(b.bookingRef)
-  if (!normalisePhone(opts.to || b.contactWhatsapp || b.contactPhone || '')) {
+  if (!normalisePhone(opts.to || await messageNumberFor(b.bookingRef, b) || '')) {
     return { text: fillTemplate(PORTAL_BODY_FORWARD, PORTAL_FOOTER_FORWARD, [b.bookingRef, link]), forwardToOps: true }
   }
   const firstName = (b.passengers[0]?.name ?? '').trim().split(/\s+/)[0] || 'there'
@@ -253,7 +254,8 @@ export async function sendPortalLinkForBooking(
   const firstName = (leadName ?? '').trim().split(/\s+/)[0] || 'there'
 
   const override   = opts.to ? normalisePhone(opts.to) : ''
-  const guestPhone = override || normalisePhone(b.contactWhatsapp || b.contactPhone || '')
+  // Routed to the agent (booking page switch) → the agent's number counts as the guest's.
+  const guestPhone = override || normalisePhone(await messageNumberFor(b.bookingRef, b) || '')
 
   // ── Guest reachable: send the stage template straight to them ──────────────
   if (guestPhone) {

@@ -22,6 +22,8 @@ import type { UserRole } from '@prisma/client'
 import { checkPhone, guessCountry, phoneProblem } from '@/lib/phone-intl'
 import { syncAiCallsPhone, type AiCallSync } from '@/lib/contact-reach'
 import { autoEngageGuest, type EngageOutcome } from '@/lib/guest-automation'
+import { isRoutedToAgent } from '@/lib/guest-route'
+import { followCallNumber } from '@/lib/guest-route-sync'
 import { logBookingSave, snapshotChildren } from '@/lib/booking-logs-save'
 import { logBookingEvent } from '@/lib/booking-logs'
 import { syncHotelMealsToAgenda, type HotelMealChange } from '@/lib/agenda-hotel-meal-sync'
@@ -590,7 +592,28 @@ export async function PUT(
   let aiCallsSync: AiCallSync | null = null
   let guestEngage: EngageOutcome | null = null
   const nextWa = cleanPhones.contactWhatsapp
-  if (nextWa && nextWa !== (booking.contactWhatsapp ?? '').replace(/\D/g, '') && checkPhone(nextWa).state === 'valid') {
+  // Routed to the agent (booking page switch): AI calls follow the AGENT's
+  // number, and a guest-number edit must not pull them back to the guest.
+  const routedToAgent = await isRoutedToAgent(params.ref)
+  if (routedToAgent) {
+    const follow = await followCallNumber({
+      bookingRef: params.ref,
+      before: booking, after: updated,
+      routedBefore: true, routedAfter: true,
+      actor: session.user.name || session.user.email || 'booking page',
+    })
+    aiCallsSync = follow.aiCallsSync
+    guestEngage = follow.guestEngage
+    if (aiCallsSync?.result === 'updated') {
+      await logActivity({
+        userId: session.user.id,
+        action: ACTION.BOOKING_UPDATED,
+        entityType: 'Booking',
+        entityId: params.ref,
+        details: { aiCallsPhone: { from: aiCallsSync.from, to: aiCallsSync.to }, routedToAgent: true, role },
+      })
+    }
+  } else if (nextWa && nextWa !== (booking.contactWhatsapp ?? '').replace(/\D/g, '') && checkPhone(nextWa).state === 'valid') {
     aiCallsSync = await syncAiCallsPhone({
       bookingRef: params.ref,
       nextDigits: nextWa,

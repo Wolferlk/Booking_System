@@ -21,6 +21,7 @@ import {
   getBookingBriefingTime,
   briefingTimezone,
 } from '@/lib/customer-whatsapp-automation'
+import { isRoutedToAgent } from '@/lib/guest-route'
 
 /** Service states in which the call service still dials (and so should follow the guest). */
 const LIVE_CALL_STATES = new Set(['active', 'paused'])
@@ -33,6 +34,8 @@ export interface ContactReach {
     status: string | null
     callPhone: string | null
   }
+  /** Booking page switch ON: every automation above goes to the agent's number. */
+  routedToAgent: boolean
 }
 
 async function flag(key: string): Promise<boolean> {
@@ -41,7 +44,7 @@ async function flag(key: string): Promise<boolean> {
 }
 
 export async function getContactReach(b: { bookingRef: string; operationCountry: string | null }): Promise<ContactReach> {
-  const [briefingOn, feedbackOn, defaultTime, override, svc] = await Promise.all([
+  const [briefingOn, feedbackOn, defaultTime, override, svc, routedToAgent] = await Promise.all([
     flag(SETTING_DAILY_BRIEFING),
     flag(SETTING_FEEDBACK_REQUEST),
     getDefaultBriefingTime(),
@@ -50,6 +53,7 @@ export async function getContactReach(b: { bookingRef: string; operationCountry:
       where: { booking_ref: b.bookingRef },
       select: { status: true, call_phone: true, customer_phone: true },
     }).catch(() => null),
+    isRoutedToAgent(b.bookingRef),
   ])
   return {
     briefing: {
@@ -64,6 +68,7 @@ export async function getContactReach(b: { bookingRef: string; operationCountry:
       status: svc?.status ?? null,
       callPhone: svc ? normalizePhone(svc.call_phone || svc.customer_phone) || null : null,
     },
+    routedToAgent,
   }
 }
 

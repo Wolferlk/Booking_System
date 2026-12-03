@@ -30,6 +30,7 @@ import { isTestBookingForGuestMessages, TEST_BOOKING_GUEST_SKIP } from '@/lib/te
 import { isSuperPartner } from '@/lib/super-partners'
 import type { BrandAudience } from '@/lib/customer-branding'
 import { loadTicketFiles } from '@/lib/ticket-files'
+import { contactCandidateOr, messageNumberFor } from '@/lib/guest-route'
 
 // ── Settings ──────────────────────────────────────────────────────────────────
 
@@ -269,7 +270,7 @@ export async function sendTicketsForBooking(
     where: { bookingRef },
     select: {
       id: true, bookingRef: true, status: true, agent: true,
-      contactWhatsapp: true, contactPhone: true,
+      contactWhatsapp: true, contactPhone: true, agentWhatsapp: true, agentPhone: true,
       passengers: { where: { isLead: true }, take: 1, select: { name: true } },
     },
   })
@@ -285,7 +286,7 @@ export async function sendTicketsForBooking(
   if (opts.since) due = due.filter((t) => t.issuedAt >= opts.since!)
   if (!due.length) return { ok: false, sent: 0, files: 0, reason: 'No issued tickets waiting to be sent' }
 
-  const phone = b.contactWhatsapp || b.contactPhone
+  const phone = await messageNumberFor(b.bookingRef, b)
   if (!phone || !normalisePhone(phone)) {
     return { ok: false, sent: 0, files: 0, reason: 'No WhatsApp/phone contact on this booking' }
   }
@@ -369,7 +370,7 @@ export async function runDueTicketSends(force = false): Promise<TicketSweepResul
     where: {
       AND: [await liveBookingWhere()],
       departureDate: { gte: new Date(`${now.date}T00:00:00.000Z`) },
-      OR: [{ contactWhatsapp: { not: null } }, { contactPhone: { not: null } }],
+      OR: await contactCandidateOr(),
       tickets: { some: { ...ISSUED_WHERE, OR: [{ purchasedAt: { gte: since } }, { purchasedAt: null, updatedAt: { gte: since } }] } },
     },
     select: { bookingRef: true },

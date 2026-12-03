@@ -32,6 +32,7 @@ import { guestAutoOffRefs, isGuestAutoOff } from '@/lib/guest-auto-switches'
 import { logBookingEventOnce } from '@/lib/booking-logs'
 import { testBookingRefs, isTestBookingForGuestMessages, TEST_BOOKING_GUEST_SKIP } from '@/lib/test-bookings'
 import { sentViaTempWhatsApp } from '@/lib/temp-wa/dedupe'
+import { contactCandidateOr, messageNumberFor } from '@/lib/guest-route'
 
 // Same fixed-offset convention as /api/cron/driver-notify (UTC+7 Vietnam default)
 const TZ_OFFSET_HOURS = Number(process.env.CUSTOMER_MSG_TZ_OFFSET_HOURS ?? '7')
@@ -470,7 +471,8 @@ async function sendDailyBriefingForBookingInner(
 
   if (opts.dryRun) return { ok: true, message: msg, attachments: attachments.length }
 
-  const phone = opts.test ? opts.to! : (opts.to || b.contactWhatsapp || b.contactPhone)
+  // Routed to the agent (booking page switch) → the agent's number instead.
+  const phone = opts.test ? opts.to! : (opts.to || await messageNumberFor(b.bookingRef, b))
   if (!phone || !normalisePhone(phone)) {
     return { ok: false, reason: 'No WhatsApp/phone contact on this booking' }
   }
@@ -546,10 +548,7 @@ export async function runCustomerDailyBriefing(): Promise<AutomationRunResult> {
       AND: [await liveBookingWhere()],
       arrivalDate:   { lte: dayEnd },
       departureDate: { gte: dayStart },
-      OR: [
-        { contactWhatsapp: { not: null } },
-        { contactPhone:    { not: null } },
-      ],
+      OR: await contactCandidateOr(),
     },
     select: { bookingRef: true },
   })
@@ -599,10 +598,7 @@ export async function runDueCustomerDailyBriefings(): Promise<AutomationRunResul
       AND: [await liveBookingWhere()],
       arrivalDate:   { lte: new Date(`${addDays(utcToday, 2)}T23:59:59.999Z`) },
       departureDate: { gte: new Date(`${addDays(utcToday, -1)}T00:00:00.000Z`) },
-      OR: [
-        { contactWhatsapp: { not: null } },
-        { contactPhone:    { not: null } },
-      ],
+      OR: await contactCandidateOr(),
     },
     select: { bookingRef: true, operationCountry: true, arrivalDate: true, departureDate: true },
   })
@@ -702,7 +698,7 @@ async function sendFeedbackRequestForBookingInner(
 
   if (opts.dryRun) return { ok: true, message: msg }
 
-  const phone = b.contactWhatsapp || b.contactPhone
+  const phone = await messageNumberFor(b.bookingRef, b)
   if (!phone || !normalisePhone(phone)) {
     return { ok: false, reason: 'No WhatsApp/phone contact on this booking' }
   }
@@ -745,10 +741,7 @@ export async function runCustomerFeedbackRequest(): Promise<AutomationRunResult>
       AND: [await liveBookingWhere()],
       departureDate: { gte: dayStart, lte: dayEnd },
       guestFeedback: null,
-      OR: [
-        { contactWhatsapp: { not: null } },
-        { contactPhone:    { not: null } },
-      ],
+      OR: await contactCandidateOr(),
     },
     select: { bookingRef: true },
   })

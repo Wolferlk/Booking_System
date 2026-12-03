@@ -39,6 +39,10 @@ interface Topic {
 }
 interface Chapter {
   id: string; no: string; title: string; route: string; accent: Accent
+  /** Shown instead of `route` when the page needs a booking (e.g. /dashboard/bookings/‹ref›/agenda). */
+  routeLabel?: string
+  /** Button text when `route` is only the way in, not the page itself. */
+  openLabel?: string
   tagline: string; intro: string; topics: Topic[]
 }
 interface Guide {
@@ -47,7 +51,7 @@ interface Guide {
   chapters: Chapter[]
   glossary: { term: string; def: string }[]
 }
-type Accent = 'amber' | 'emerald' | 'sky' | 'violet' | 'green' | 'teal'
+type Accent = 'amber' | 'emerald' | 'sky' | 'violet' | 'green' | 'teal' | 'indigo'
 
 const G = guide as unknown as Guide
 
@@ -58,9 +62,10 @@ const ACCENT: Record<Accent, { grad: string; text: string; soft: string; ring: s
   violet:  { grad: 'from-violet-400 to-violet-700',  text: 'text-violet-700',  soft: 'bg-violet-50',  ring: 'ring-violet-200',  step: 'bg-violet-600',  dot: 'bg-violet-500', bar: 'border-violet-500' },
   green:   { grad: 'from-green-400 to-green-700',    text: 'text-green-700',   soft: 'bg-green-50',   ring: 'ring-green-200',   step: 'bg-green-600',   dot: 'bg-green-500', bar: 'border-green-500' },
   teal:    { grad: 'from-teal-400 to-teal-700',      text: 'text-teal-700',    soft: 'bg-teal-50',    ring: 'ring-teal-200',    step: 'bg-teal-600',    dot: 'bg-teal-500', bar: 'border-teal-500' },
+  indigo:  { grad: 'from-indigo-400 to-indigo-700',  text: 'text-indigo-700',  soft: 'bg-indigo-50',  ring: 'ring-indigo-200',  step: 'bg-indigo-600',  dot: 'bg-indigo-500', bar: 'border-indigo-500' },
 }
 const ICON: Record<string, string> = {
-  'all-bookings': '📄', 'mc-report': '🗓️', 'ops-board': '✅', 'ai-call-bot': '🤖', whatsapp: '💬', 'ai-messages': '📨',
+  'all-bookings': '📄', 'mc-report': '🗓️', 'ops-board': '✅', 'ai-call-bot': '🤖', whatsapp: '💬', 'ai-messages': '📨', 'movement-chart': '🧭',
 }
 /** The WhatsApp inbox is a full-screen portal that the sidebar also opens in a new tab. */
 const opensNewTab = (href: string) => href.startsWith('/dashboard/whatsapp')
@@ -157,7 +162,7 @@ export default function HelpGuidePage() {
           </div>
 
           {/* Chapter cards */}
-          <div className="mt-7 grid grid-cols-2 md:grid-cols-3 xl:grid-cols-6 gap-3">
+          <div className="mt-7 grid grid-cols-2 md:grid-cols-4 xl:grid-cols-7 gap-3">
             {G.chapters.map(ch => (
               <button key={ch.id} onClick={() => go(`ch-${ch.id}`)}
                 className="group flex items-center gap-3 rounded-2xl border border-white/10 bg-white/[.06] p-3 text-left hover:bg-white/[.12] transition-colors">
@@ -211,7 +216,7 @@ export default function HelpGuidePage() {
           {!q && (
             <section className="rounded-3xl bg-slate-900 p-5 lg:p-6 text-white">
               <h2 className="flex items-center gap-2 text-lg font-bold"><Sun className="w-5 h-5 text-yellow-400" /> A day on the desk</h2>
-              <div className="mt-4 grid gap-3 sm:grid-cols-3 lg:grid-cols-6">
+              <div className="mt-4 grid gap-3 sm:grid-cols-4 xl:grid-cols-7">
                 {G.day.map(d => {
                   const ch = G.chapters.find(c => c.id === d.chapter)
                   const a = ACCENT[ch?.accent ?? 'amber']
@@ -238,7 +243,7 @@ export default function HelpGuidePage() {
           {visible.length === 0 && (
             <div className="rounded-2xl border border-dashed border-slate-300 bg-white p-10 text-center">
               <HelpCircle className="mx-auto w-8 h-8 text-slate-300" />
-              <p className="mt-2 text-sm text-slate-500">Nothing in Part 1 matches “{query}”.</p>
+              <p className="mt-2 text-sm text-slate-500">Nothing in the guide matches “{query}”.</p>
             </div>
           )}
 
@@ -252,13 +257,13 @@ export default function HelpGuidePage() {
                   <span className="pointer-events-none absolute -bottom-10 right-2 text-[150px] font-black leading-none opacity-[.15] tracking-tighter">{ch.no}</span>
                   <div className="relative flex flex-wrap items-center gap-2">
                     <span className="rounded-full bg-white/25 px-3 py-1 text-[10px] font-extrabold uppercase tracking-[0.14em]">Chapter {ch.no}</span>
-                    <code className="rounded-lg bg-black/15 px-2.5 py-1 text-[11px]">{ch.route}</code>
+                    <code className="rounded-lg bg-black/15 px-2.5 py-1 text-[11px]">{ch.routeLabel ?? ch.route}</code>
                   </div>
                   <h2 className="relative mt-5 text-3xl font-black tracking-tight">{ICON[ch.id]} {ch.title}</h2>
                   <p className="relative mt-1 max-w-2xl text-sm lg:text-base text-white/90">{ch.tagline}</p>
                   <div className="relative mt-5">
                     <PageLink href={ch.route} className="inline-flex items-center gap-1.5 rounded-xl bg-white px-3.5 py-2 text-sm font-bold text-slate-900 shadow hover:bg-white/90">
-                      Open {ch.title} <ArrowRight className="w-4 h-4" />
+                      {ch.openLabel ?? `Open ${ch.title}`} <ArrowRight className="w-4 h-4" />
                     </PageLink>
                   </div>
                 </div>
@@ -309,7 +314,7 @@ export default function HelpGuidePage() {
                 <BookOpen className="w-8 h-8 text-yellow-400" />
                 <div className="flex-1 min-w-[200px]">
                   <p className="font-bold">Part 2 is coming</p>
-                  <p className="text-sm text-slate-300">Booking page, agenda, tickets and the driver app. Found a wrong step? Tell the OPS system team.</p>
+                  <p className="text-sm text-slate-300">Booking page, tickets and the driver app. Found a wrong step? Tell the OPS system team.</p>
                 </div>
                 <a href={G.pdf} download className="inline-flex items-center gap-2 rounded-xl bg-yellow-400 px-4 py-2 text-sm font-bold text-slate-900 hover:bg-yellow-300">
                   <Download className="w-4 h-4" /> PDF
@@ -352,6 +357,10 @@ const CHEATS: [string, string, string, Accent][] = [
   ['How did today’s AI calls go?', 'AI Call Bot → Calls Overview', '/dashboard/te/ai-call-bot', 'violet'],
   ['Reply to a guest or a driver, listen to a call', 'WhatsApp', '/dashboard/whatsapp', 'green'],
   ['Did yesterday’s WhatsApp reach the guests? Why did one fail?', 'AI Messages', '/dashboard/ai-messages', 'teal'],
+  ['Open a booking’s agenda / movement chart', 'All Bookings → Agenda pill', '/dashboard/bookings', 'indigo'],
+  ['Why is an airport meeting time empty?', 'Movement Chart → Add flights panel', '/dashboard/bookings', 'indigo'],
+  ['Send the chart to the guest with driver details', 'Movement Chart → WhatsApp → With Drivers', '/dashboard/bookings', 'indigo'],
+  ['Brief one driver about one movement', 'Movement Chart → row → WhatsApp', '/dashboard/bookings', 'indigo'],
 ]
 
 function PageLink({ href, className, children }: { href: string; className?: string; children: React.ReactNode }) {

@@ -7,6 +7,7 @@ import { sendAgentConfirmationEmail } from '@/lib/send-agent-email'
 import { generateConfirmationPdf } from '@/lib/generate-booking-pdf'
 import { putUpload } from '@/lib/storage'
 import { emergencyContactsBlockFor } from '@/lib/guest-emergency-contacts'
+import { messageNumberFor, type RouteContacts } from '@/lib/guest-route'
 
 export const dynamic = 'force-dynamic'
 const META_API_VERSION = process.env.WHATSAPP_API_VERSION?.trim() || 'v20.0'
@@ -167,8 +168,8 @@ export async function POST(
   }
 
   // Send Type-1 WhatsApp (confirmation to customer)
-  const waPhone = (booking as { contactWhatsapp?: string | null }).contactWhatsapp
-    ?? (booking as { contactPhone?: string | null }).contactPhone
+  // Routed to the agent (booking page switch) → the agent's number instead.
+  const waPhone = await messageNumberFor(params.ref, booking as unknown as RouteContacts)
   if (waPhone) {
     try {
       const lead = booking.passengers[0]

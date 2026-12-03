@@ -11,6 +11,7 @@ import { mkdir, writeFile } from 'fs/promises'
 import path from 'path'
 import { emergencyContactsBlockFor } from '@/lib/guest-emergency-contacts'
 import { isTestBookingForGuestMessages } from '@/lib/test-bookings'
+import { messageNumberFor, type RouteContacts } from '@/lib/guest-route'
 
 const META_API_VERSION = process.env.WHATSAPP_API_VERSION?.trim() || 'v20.0'
 
@@ -114,9 +115,8 @@ export async function triggerQC1AutoSend(bookingRef: string): Promise<void> {
     console.log(`[QC1] ${bookingRef} is a test booking — guest WhatsApp skipped`)
     return
   }
-  const waPhone =
-    (booking as unknown as { contactWhatsapp?: string | null }).contactWhatsapp ??
-    (booking as unknown as { contactPhone?: string | null }).contactPhone
+  // Routed to the agent (booking page switch) → the agent's number instead.
+  const waPhone = await messageNumberFor(bookingRef, booking as unknown as RouteContacts)
   if (!waPhone) return
 
   try {
@@ -212,9 +212,8 @@ export async function triggerQC2AutoSend(bookingRef: string): Promise<void> {
   })
   if (!booking) return
 
-  const waPhone =
-    (booking as unknown as { contactWhatsapp?: string | null }).contactWhatsapp ??
-    (booking as unknown as { contactPhone?: string | null }).contactPhone
+  // Routed to the agent (booking page switch) → the agent's number instead.
+  const waPhone = await messageNumberFor(bookingRef, booking as unknown as RouteContacts)
   if (!waPhone) return
 
   // Never message a test booking's guest. The email below still follows as before.
