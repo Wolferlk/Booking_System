@@ -44,6 +44,8 @@ interface Chapter {
   /** Button text when `route` is only the way in, not the page itself. */
   openLabel?: string
   tagline: string; intro: string; topics: Topic[]
+  /** Added to the page after the PDF was built — shown with a "not in the PDF yet" badge. */
+  webOnly?: boolean
 }
 interface Guide {
   title: string; part: string; subtitle: string; edition: string; pdf: string
@@ -51,7 +53,7 @@ interface Guide {
   chapters: Chapter[]
   glossary: { term: string; def: string }[]
 }
-type Accent = 'amber' | 'emerald' | 'sky' | 'violet' | 'green' | 'teal' | 'indigo'
+type Accent = 'amber' | 'emerald' | 'sky' | 'violet' | 'green' | 'teal' | 'indigo' | 'rose' | 'cyan' | 'fuchsia' | 'orange'
 
 const G = guide as unknown as Guide
 
@@ -63,9 +65,14 @@ const ACCENT: Record<Accent, { grad: string; text: string; soft: string; ring: s
   green:   { grad: 'from-green-400 to-green-700',    text: 'text-green-700',   soft: 'bg-green-50',   ring: 'ring-green-200',   step: 'bg-green-600',   dot: 'bg-green-500', bar: 'border-green-500' },
   teal:    { grad: 'from-teal-400 to-teal-700',      text: 'text-teal-700',    soft: 'bg-teal-50',    ring: 'ring-teal-200',    step: 'bg-teal-600',    dot: 'bg-teal-500', bar: 'border-teal-500' },
   indigo:  { grad: 'from-indigo-400 to-indigo-700',  text: 'text-indigo-700',  soft: 'bg-indigo-50',  ring: 'ring-indigo-200',  step: 'bg-indigo-600',  dot: 'bg-indigo-500', bar: 'border-indigo-500' },
+  rose:    { grad: 'from-rose-400 to-rose-700',      text: 'text-rose-700',    soft: 'bg-rose-50',    ring: 'ring-rose-200',    step: 'bg-rose-600',    dot: 'bg-rose-500', bar: 'border-rose-500' },
+  cyan:    { grad: 'from-cyan-400 to-cyan-700',      text: 'text-cyan-700',    soft: 'bg-cyan-50',    ring: 'ring-cyan-200',    step: 'bg-cyan-600',    dot: 'bg-cyan-500', bar: 'border-cyan-500' },
+  fuchsia: { grad: 'from-fuchsia-400 to-fuchsia-700', text: 'text-fuchsia-700', soft: 'bg-fuchsia-50', ring: 'ring-fuchsia-200', step: 'bg-fuchsia-600', dot: 'bg-fuchsia-500', bar: 'border-fuchsia-500' },
+  orange:  { grad: 'from-orange-400 to-orange-600',  text: 'text-orange-700',  soft: 'bg-orange-50',  ring: 'ring-orange-200',  step: 'bg-orange-500',  dot: 'bg-orange-500', bar: 'border-orange-500' },
 }
 const ICON: Record<string, string> = {
   'all-bookings': '📄', 'mc-report': '🗓️', 'ops-board': '✅', 'ai-call-bot': '🤖', whatsapp: '💬', 'ai-messages': '📨', 'movement-chart': '🧭',
+  'agenda-report': '🕘', complaints: '🚨', 'vn-driver-sync': '🚗', feedbacks: '👍', notes: '🗒️',
 }
 /** The WhatsApp inbox is a full-screen portal that the sidebar also opens in a new tab. */
 const opensNewTab = (href: string) => href.startsWith('/dashboard/whatsapp')
@@ -162,7 +169,7 @@ export default function HelpGuidePage() {
           </div>
 
           {/* Chapter cards */}
-          <div className="mt-7 grid grid-cols-2 md:grid-cols-4 xl:grid-cols-7 gap-3">
+          <div className="mt-7 grid grid-cols-2 md:grid-cols-4 xl:grid-cols-6 gap-3">
             {G.chapters.map(ch => (
               <button key={ch.id} onClick={() => go(`ch-${ch.id}`)}
                 className="group flex items-center gap-3 rounded-2xl border border-white/10 bg-white/[.06] p-3 text-left hover:bg-white/[.12] transition-colors">
@@ -171,7 +178,7 @@ export default function HelpGuidePage() {
                 </span>
                 <span className="min-w-0">
                   <span className="block truncate text-sm font-semibold">{ICON[ch.id]} {ch.title}</span>
-                  <span className="block text-[11px] text-slate-400">{ch.topics.length} topics</span>
+                  <span className="block text-[11px] text-slate-400">{ch.topics.length} topics{ch.webOnly && <span className="ml-1.5 rounded bg-yellow-400/90 px-1 text-[9px] font-bold uppercase text-slate-900">New</span>}</span>
                 </span>
               </button>
             ))}
@@ -216,7 +223,7 @@ export default function HelpGuidePage() {
           {!q && (
             <section className="rounded-3xl bg-slate-900 p-5 lg:p-6 text-white">
               <h2 className="flex items-center gap-2 text-lg font-bold"><Sun className="w-5 h-5 text-yellow-400" /> A day on the desk</h2>
-              <div className="mt-4 grid gap-3 sm:grid-cols-4 xl:grid-cols-7">
+              <div className="mt-4 grid gap-3 sm:grid-cols-4 xl:grid-cols-8">
                 {G.day.map(d => {
                   const ch = G.chapters.find(c => c.id === d.chapter)
                   const a = ACCENT[ch?.accent ?? 'amber']
@@ -258,6 +265,9 @@ export default function HelpGuidePage() {
                   <div className="relative flex flex-wrap items-center gap-2">
                     <span className="rounded-full bg-white/25 px-3 py-1 text-[10px] font-extrabold uppercase tracking-[0.14em]">Chapter {ch.no}</span>
                     <code className="rounded-lg bg-black/15 px-2.5 py-1 text-[11px]">{ch.routeLabel ?? ch.route}</code>
+                    {ch.webOnly && (
+                      <span className="rounded-full bg-white px-2.5 py-1 text-[10px] font-bold text-slate-800">New · on this page only, not in the PDF yet</span>
+                    )}
                   </div>
                   <h2 className="relative mt-5 text-3xl font-black tracking-tight">{ICON[ch.id]} {ch.title}</h2>
                   <p className="relative mt-1 max-w-2xl text-sm lg:text-base text-white/90">{ch.tagline}</p>
@@ -362,6 +372,13 @@ const CHEATS: [string, string, string, Accent][] = [
   ['Send the chart to the guest with driver details', 'Movement Chart → WhatsApp → With Drivers', '/dashboard/bookings', 'indigo'],
   ['Brief one driver about one movement', 'Movement Chart → row → WhatsApp', '/dashboard/bookings', 'indigo'],
   ['Who edited which agenda — and how much?', 'Agenda Edit Report', '/dashboard/logs/agenda', 'indigo'],
+  ['Did any guest complain today? Who is on it?', 'Complaints', '/dashboard/complaints', 'rose'],
+  ['Who gets complaint emails / the 06:00 brief?', 'Complaints → ⚙ Settings', '/dashboard/complaints', 'rose'],
+  ['Why does a VN movement already have a driver?', 'VN Driver Sync → Log', '/dashboard/checklist-vn/driver-sync', 'cyan'],
+  ['Which VN drivers are waiting to be applied?', 'VN Driver Sync → To review', '/dashboard/checklist-vn/driver-sync', 'cyan'],
+  ['Everything one guest told us, as a PDF', 'Feedbacks → Booking explorer', '/dashboard/feedbacks', 'fuchsia'],
+  ['A feedback report for a list of bookings', 'Feedbacks → Bulk report', '/dashboard/feedbacks', 'fuchsia'],
+  ['Leave a reminder for a teammate (or me)', 'Notes — the icon next to the bell', '/dashboard/notes', 'orange'],
 ]
 
 function PageLink({ href, className, children }: { href: string; className?: string; children: React.ReactNode }) {

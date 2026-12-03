@@ -1,17 +1,58 @@
 {
   "title": "OPS System Guide",
   "part": "Part 1",
-  "subtitle": "The daily desk — All Bookings, MC Report, Ops Board, AI Call Bot, WhatsApp, AI Messages and the Movement Chart",
+  "subtitle": "The daily desk — All Bookings, MC Report, Ops Board, AI Call Bot, WhatsApp, AI Messages, the Movement Chart, Agenda Edit Report, Complaints, VN Driver Sync, Feedbacks and Notes",
   "edition": "December 2026",
   "pdf": "/help/OPS_Guide_Part_1.pdf",
   "day": [
-    { "time": "08:30", "title": "Ops Board", "text": "Check what is still open for today: reconfirmations, call requests, drivers, tickets, QC.", "chapter": "ops-board" },
-    { "time": "09:00", "title": "All Bookings", "text": "See what was created overnight and which tours are on the ground.", "chapter": "all-bookings" },
-    { "time": "09:15", "title": "AI Messages", "text": "Check yesterday's WhatsApp: what failed, what was never seen, who replied.", "chapter": "ai-messages" },
-    { "time": "09:30", "title": "MC Report", "text": "Open tomorrow's movements, assign drivers and mark leisure days.", "chapter": "mc-report" },
-    { "time": "11:00", "title": "Movement charts", "text": "Review the charts the AI built overnight, fill empty airport times, allocate drivers, send the chart.", "chapter": "movement-chart" },
-    { "time": "16:00", "title": "Daily plans", "text": "Preview and send tomorrow's daily WhatsApp plan to the guests.", "chapter": "mc-report" },
-    { "time": "All day", "title": "AI Call Bot + WhatsApp", "text": "Watch call results, read alerts, reply to guests and drivers.", "chapter": "ai-call-bot" }
+    {
+      "time": "06:00",
+      "title": "Complaints brief",
+      "text": "Read yesterday’s complaints mail; open anything still not resolved.",
+      "chapter": "complaints"
+    },
+    {
+      "time": "08:30",
+      "title": "Ops Board",
+      "text": "Check what is still open for today: reconfirmations, call requests, drivers, tickets, QC.",
+      "chapter": "ops-board"
+    },
+    {
+      "time": "09:00",
+      "title": "All Bookings",
+      "text": "See what was created overnight and which tours are on the ground.",
+      "chapter": "all-bookings"
+    },
+    {
+      "time": "09:15",
+      "title": "AI Messages",
+      "text": "Check yesterday's WhatsApp: what failed, what was never seen, who replied.",
+      "chapter": "ai-messages"
+    },
+    {
+      "time": "09:30",
+      "title": "MC Report",
+      "text": "Open tomorrow's movements, assign drivers and mark leisure days.",
+      "chapter": "mc-report"
+    },
+    {
+      "time": "11:00",
+      "title": "Movement charts",
+      "text": "Review the charts the AI built overnight, fill empty airport times, allocate drivers, send the chart.",
+      "chapter": "movement-chart"
+    },
+    {
+      "time": "16:00",
+      "title": "Daily plans",
+      "text": "Preview and send tomorrow's daily WhatsApp plan to the guests.",
+      "chapter": "mc-report"
+    },
+    {
+      "time": "All day",
+      "title": "AI Call Bot + WhatsApp",
+      "text": "Watch call results, read alerts, reply to guests and drivers.",
+      "chapter": "ai-call-bot"
+    }
   ],
   "chapters": [
     {
@@ -108,18 +149,66 @@
           "title": "Everything else on the All Bookings page",
           "lead": "A full tour of the page — what each part is for.",
           "features": [
-            { "icon": "🔎", "name": "Search", "text": "One box for booking ref, VN / IS / SG / MY number, tour ref, agent or passenger name." },
-            { "icon": "🧭", "name": "Deep search", "text": "Searches inside hotels, flights, agenda items and itinerary text. A **Matched in** column shows where it was found." },
-            { "icon": "🏷️", "name": "Status & Agent", "text": "Filter by booking status, and by one or more agents (searchable multi-select)." },
-            { "icon": "🔄", "name": "AS updates", "text": "Bookings refreshed from AppleSystem yesterday, today, in the last 7 days — or **Needs review**. Rows show an **AS updated** badge." },
-            { "icon": "🏨", "name": "Hotel Only / Detailed P&L", "text": "Switches that show only accommodation-only files, or only files that have a Detailed P&L costing sheet." },
-            { "icon": "🌏", "name": "Country", "text": "The sidebar country switch scopes the list, the cards and every count." },
-            { "icon": "⬇️", "name": "Download", "text": "PDF **Full Details**, PDF **Numbers Only**, or **Excel** with 4 sheets (summary, flights, hotels, passengers) — always with your current filters." },
-            { "icon": "💳", "name": "Invoice column", "text": "Read live from Accounts. A dash means the ledger could not be read — not that the booking is unpaid." },
-            { "icon": "☁️", "name": "Fetch from AppleSystem", "text": "Check AppleSystem for new confirmations now, or type a booking ref to import it from OneDrive." },
-            { "icon": "📋", "name": "Agenda column", "text": "Shows whether the tour agenda is ready. Click a row to open the full booking." },
-            { "icon": "↕️", "name": "Sort & page size", "text": "Sort by Arrival, Departure, Created or Last Updated. Show 20, 50, 100 or 200 rows." },
-            { "icon": "🔗", "name": "Share a view", "text": "Filters live in the address bar — copy the link and your colleague sees the same list." }
+            {
+              "icon": "🔎",
+              "name": "Search",
+              "text": "One box for booking ref, VN / IS / SG / MY number, tour ref, agent or passenger name."
+            },
+            {
+              "icon": "🧭",
+              "name": "Deep search",
+              "text": "Searches inside hotels, flights, agenda items and itinerary text. A **Matched in** column shows where it was found."
+            },
+            {
+              "icon": "🏷️",
+              "name": "Status & Agent",
+              "text": "Filter by booking status, and by one or more agents (searchable multi-select)."
+            },
+            {
+              "icon": "🔄",
+              "name": "AS updates",
+              "text": "Bookings refreshed from AppleSystem yesterday, today, in the last 7 days — or **Needs review**. Rows show an **AS updated** badge."
+            },
+            {
+              "icon": "🏨",
+              "name": "Hotel Only / Detailed P&L",
+              "text": "Switches that show only accommodation-only files, or only files that have a Detailed P&L costing sheet."
+            },
+            {
+              "icon": "🌏",
+              "name": "Country",
+              "text": "The sidebar country switch scopes the list, the cards and every count."
+            },
+            {
+              "icon": "⬇️",
+              "name": "Download",
+              "text": "PDF **Full Details**, PDF **Numbers Only**, or **Excel** with 4 sheets (summary, flights, hotels, passengers) — always with your current filters."
+            },
+            {
+              "icon": "💳",
+              "name": "Invoice column",
+              "text": "Read live from Accounts. A dash means the ledger could not be read — not that the booking is unpaid."
+            },
+            {
+              "icon": "☁️",
+              "name": "Fetch from AppleSystem",
+              "text": "Check AppleSystem for new confirmations now, or type a booking ref to import it from OneDrive."
+            },
+            {
+              "icon": "📋",
+              "name": "Agenda column",
+              "text": "Shows whether the tour agenda is ready. Click a row to open the full booking."
+            },
+            {
+              "icon": "↕️",
+              "name": "Sort & page size",
+              "text": "Sort by Arrival, Departure, Created or Last Updated. Show 20, 50, 100 or 200 rows."
+            },
+            {
+              "icon": "🔗",
+              "name": "Share a view",
+              "text": "Filters live in the address bar — copy the link and your colleague sees the same list."
+            }
           ],
           "shot": {
             "src": "bookings-overview.jpg",
@@ -273,13 +362,37 @@
           "title": "Everything else on the MC Report",
           "lead": "The other tools on the page.",
           "features": [
-            { "icon": "⚡", "name": "Quick views", "text": "Arrivals without a driver · Departures without a driver · Late & early flights · Everything unallocated · Missing a time · Kids on board · Leisure days · No driver needed." },
-            { "icon": "🚫", "name": "Requested to cancel", "text": "A panel above the chart lists files waiting for an accounts decision, how long they have waited and how many drivers are already allocated. **Show only these movements** focuses on them." },
-            { "icon": "📊", "name": "Exports", "text": "**CSV**, **Excel** (2 sheets: movements + summary) and **Report Studio** to build a PDF and save it as a template." },
-            { "icon": "✅", "name": "Mark done (Sri Lanka)", "text": "Tick Sri Lanka movements and mark them done — or undo — in bulk." },
-            { "icon": "🧮", "name": "Desk figures", "text": "Budget KM, Actual KM and Package Cost (Sri Lanka), Budget Transfer (SG / MY) — edited in place." },
+            {
+              "icon": "⚡",
+              "name": "Quick views",
+              "text": "Arrivals without a driver · Departures without a driver · Late & early flights · Everything unallocated · Missing a time · Kids on board · Leisure days · No driver needed."
+            },
+            {
+              "icon": "🚫",
+              "name": "Requested to cancel",
+              "text": "A panel above the chart lists files waiting for an accounts decision, how long they have waited and how many drivers are already allocated. **Show only these movements** focuses on them."
+            },
+            {
+              "icon": "📊",
+              "name": "Exports",
+              "text": "**CSV**, **Excel** (2 sheets: movements + summary) and **Report Studio** to build a PDF and save it as a template."
+            },
+            {
+              "icon": "✅",
+              "name": "Mark done (Sri Lanka)",
+              "text": "Tick Sri Lanka movements and mark them done — or undo — in bulk."
+            },
+            {
+              "icon": "🧮",
+              "name": "Desk figures",
+              "text": "Budget KM, Actual KM and Package Cost (Sri Lanka), Budget Transfer (SG / MY) — edited in place."
+            },
             { "icon": "🏦", "name": "Supplier", "text": "Link the Accounts supplier this movement is paid to." },
-            { "icon": "🧪", "name": "Test & cancelled files", "text": "Hidden by default. Show them from the smart filters when you need them." },
+            {
+              "icon": "🧪",
+              "name": "Test & cancelled files",
+              "text": "Hidden by default. Show them from the smart filters when you need them."
+            },
             { "icon": "🔗", "name": "Shareable links", "text": "Smart filters live in the address bar." }
           ]
         }
@@ -326,12 +439,30 @@
           "title": "Read each status — messages, calls, tickets, drivers, call requests, reconfirmation",
           "lead": "What each column tells you, and how to read its count pop-up.",
           "statusList": [
-            { "name": "Driver Details — daily messages count", "text": "The daily plan WhatsApp (with driver details) for each booking: **Daily at HH:MM**, **sent** or **waiting**, and **Next batch in …**. Click the title for the count: Sent · Scheduled · Scheduled with a warning · Sending now · Not sent (missed) · Auto-send off · Nothing to send, and how many movements have a driver." },
-            { "name": "CS Calls D1·D2·D3 — daily call status", "text": "Customer-service calls for each tour day: AI on-tour calls plus calls logged by the desk, and how many tour days were called. Pop-up: Pass / Pending." },
-            { "name": "Tickets & Tickets Sent", "text": "**Tickets** shows issued / total (e.g. 3/4). **Tickets Sent** shows the tickets sent to the guest's WhatsApp: All sent · Sent as links (guest outside the 24h window) · Part sent · Waiting to send · None issued yet · No tickets." },
-            { "name": "Driver / Vendor — allocation done or not", "text": "Green when every transfer has a driver or vendor, amber with x / y when some are missing, red when none. Hotel Only files are N/A." },
-            { "name": "Call Request", "text": "The WhatsApp permission to call the guest: request sent → guest tapped **Allow** → call scheduled. Without permission the AI Call Bot cannot dial." },
-            { "name": "Reconfirm", "text": "Client confirmation or a pre-tour call. The pop-up shows Client confirmed, Pre-tour call logged and **D-10 deadline missed**." }
+            {
+              "name": "Driver Details — daily messages count",
+              "text": "The daily plan WhatsApp (with driver details) for each booking: **Daily at HH:MM**, **sent** or **waiting**, and **Next batch in …**. Click the title for the count: Sent · Scheduled · Scheduled with a warning · Sending now · Not sent (missed) · Auto-send off · Nothing to send, and how many movements have a driver."
+            },
+            {
+              "name": "CS Calls D1·D2·D3 — daily call status",
+              "text": "Customer-service calls for each tour day: AI on-tour calls plus calls logged by the desk, and how many tour days were called. Pop-up: Pass / Pending."
+            },
+            {
+              "name": "Tickets & Tickets Sent",
+              "text": "**Tickets** shows issued / total (e.g. 3/4). **Tickets Sent** shows the tickets sent to the guest's WhatsApp: All sent · Sent as links (guest outside the 24h window) · Part sent · Waiting to send · None issued yet · No tickets."
+            },
+            {
+              "name": "Driver / Vendor — allocation done or not",
+              "text": "Green when every transfer has a driver or vendor, amber with x / y when some are missing, red when none. Hotel Only files are N/A."
+            },
+            {
+              "name": "Call Request",
+              "text": "The WhatsApp permission to call the guest: request sent → guest tapped **Allow** → call scheduled. Without permission the AI Call Bot cannot dial."
+            },
+            {
+              "name": "Reconfirm",
+              "text": "Client confirmation or a pre-tour call. The pop-up shows Client confirmed, Pre-tour call logged and **D-10 deadline missed**."
+            }
           ],
           "shot": {
             "src": "ops-colstats.jpg",
@@ -365,11 +496,23 @@
           "title": "Everything else on the Ops Board",
           "lead": "",
           "features": [
-            { "icon": "📈", "name": "Column pop-ups", "text": "Every column title (Booking, Lead Pax, Day, Pax, Movement…) opens counts: channel, country, top agents, file handlers, guest contact on file, trip stage, group size." },
+            {
+              "icon": "📈",
+              "name": "Column pop-ups",
+              "text": "Every column title (Booking, Lead Pax, Day, Pax, Movement…) opens counts: channel, country, top agents, file handlers, guest contact on file, trip stage, group size."
+            },
             { "icon": "🟢", "name": "All clear", "text": "When nothing is outstanding in the window the board says so." },
             { "icon": "🏨", "name": "Hotel Only", "text": "Every check is N/A, so these files count as ready." },
-            { "icon": "❌", "name": "Cancelled", "text": "Shown so you can see what happened, but left out of every count. **Cancelled in AppleSystem** is tagged." },
-            { "icon": "📥", "name": "CSV / Excel", "text": "Flat CSV of the rows on screen, or the styled Excel workbook." },
+            {
+              "icon": "❌",
+              "name": "Cancelled",
+              "text": "Shown so you can see what happened, but left out of every count. **Cancelled in AppleSystem** is tagged."
+            },
+            {
+              "icon": "📥",
+              "name": "CSV / Excel",
+              "text": "Flat CSV of the rows on screen, or the styled Excel workbook."
+            },
             { "icon": "🔁", "name": "Refresh", "text": "Rebuild the board with the latest data." }
           ]
         }
@@ -427,14 +570,42 @@
           "title": "Everything else on the AI Call Bot page",
           "lead": "One tab per job.",
           "features": [
-            { "icon": "🛠️", "name": "Setup & Service", "text": "**Register Booking for AI Calls**: booking ref, customer phone, schedule mode (Agenda or Interval), daily call time, retry gap, Pre-trip Reconfirmation (days before arrival) and Post-tour (days after departure). Then send the **WhatsApp Approval**." },
-            { "icon": "📅", "name": "Per-booking schedule", "text": "Day-by-day call list: Call now, Skip, Edit, Delete, **Add Extra Day Call**, Reset Status." },
-            { "icon": "⭐", "name": "Experience", "text": "Average trip rating, would recommend, reached home safely, change requests — and a Booking Experience Lookup." },
-            { "icon": "📞", "name": "Call Log & Transcripts", "text": "Every connected call with its full transcript, filter by booking and call kind." },
-            { "icon": "🚨", "name": "Alerts", "text": "Complaints, change requests, safety flags and low ratings — checked every minute. Open → Acknowledged → Resolved with a resolution note." },
-            { "icon": "🎯", "name": "Custom Jobs", "text": "Campaigns (reusable call scripts — Generate with AI) and Jobs for any call about anything." },
+            {
+              "icon": "🛠️",
+              "name": "Setup & Service",
+              "text": "**Register Booking for AI Calls**: booking ref, customer phone, schedule mode (Agenda or Interval), daily call time, retry gap, Pre-trip Reconfirmation (days before arrival) and Post-tour (days after departure). Then send the **WhatsApp Approval**."
+            },
+            {
+              "icon": "📅",
+              "name": "Per-booking schedule",
+              "text": "Day-by-day call list: Call now, Skip, Edit, Delete, **Add Extra Day Call**, Reset Status."
+            },
+            {
+              "icon": "⭐",
+              "name": "Experience",
+              "text": "Average trip rating, would recommend, reached home safely, change requests — and a Booking Experience Lookup."
+            },
+            {
+              "icon": "📞",
+              "name": "Call Log & Transcripts",
+              "text": "Every connected call with its full transcript, filter by booking and call kind."
+            },
+            {
+              "icon": "🚨",
+              "name": "Alerts",
+              "text": "Complaints, change requests, safety flags and low ratings — checked every minute. Open → Acknowledged → Resolved with a resolution note."
+            },
+            {
+              "icon": "🎯",
+              "name": "Custom Jobs",
+              "text": "Campaigns (reusable call scripts — Generate with AI) and Jobs for any call about anything."
+            },
             { "icon": "⚡", "name": "Quick Call & Call History", "text": "Call a guest now, and see every call made." },
-            { "icon": "💬", "name": "AI Chat Bot, WhatsApp Auto, Feedback", "text": "The WhatsApp chat bot, automatic WhatsApp sends, and every feedback form." }
+            {
+              "icon": "💬",
+              "name": "AI Chat Bot, WhatsApp Auto, Feedback",
+              "text": "The WhatsApp chat bot, automatic WhatsApp sends, and every feedback form."
+            }
           ]
         }
       ]
@@ -534,11 +705,7 @@
           "shot": {
             "src": "wa-call.jpg",
             "caption": "AI call card with recording and transcript",
-            "callouts": [
-              "Call type and result",
-              "Recording player — play, seek, speed, download",
-              "Transcript and guest mood"
-            ]
+            "callouts": ["Call type and result", "Recording player — play, seek, speed, download", "Transcript and guest mood"]
           }
         }
       ]
@@ -579,10 +746,7 @@
               "One message — click it to open the WhatsApp chat"
             ]
           },
-          "try": {
-            "label": "Open AI Messages",
-            "href": "/dashboard/ai-messages"
-          }
+          "try": { "label": "Open AI Messages", "href": "/dashboard/ai-messages" }
         },
         {
           "id": "msg-status",
@@ -593,10 +757,7 @@
               "name": "Seen (blue ticks)",
               "text": "The person opened the message. The time it was seen is shown next to it."
             },
-            {
-              "name": "Delivered",
-              "text": "It reached their phone but they have not opened it yet."
-            },
+            { "name": "Delivered", "text": "It reached their phone but they have not opened it yet." },
             {
               "name": "Sent",
               "text": "WhatsApp accepted it, but no delivery receipt has come back yet. If it stays like this for hours, the phone may be off or out of signal."
@@ -609,14 +770,8 @@
               "name": "Failed",
               "text": "WhatsApp could not deliver it. The reason is shown in red with Meta's error code (for example 131047 = more than 24 hours since the guest wrote, 131026 = the number is not on WhatsApp)."
             },
-            {
-              "name": "Retried",
-              "text": "It failed and was sent again as a new message — look for the new one."
-            },
-            {
-              "name": "Replied",
-              "text": "The person wrote back within 24 hours of this message."
-            }
+            { "name": "Retried", "text": "It failed and was sent again as a new message — look for the new one." },
+            { "name": "Replied", "text": "The person wrote back within 24 hours of this message." }
           ]
         },
         {
@@ -814,10 +969,22 @@
           },
           "statusList": [
             { "name": "🔵 Blue strip — Private transfer / Private tour", "text": "A private car for this family only." },
-            { "name": "🟢 Green strip — SIC tour / SIC transfer", "text": "Seat-in-coach, shared with other guests. Shows **Time From → Time To**." },
-            { "name": "🟣 Purple strip — Transfer + ticket / Internal tour", "text": "Transport plus an entrance ticket, or a tour run by our own team." },
-            { "name": "🟠 Orange / 🩵 Teal — Meal, spa and combined services", "text": "Transfer + meal, meal coupon, transfer + spa, private transfer + SIC tour." },
-            { "name": "🟡 Amber — Accommodation · ⚪ Grey — Own arrangement", "text": "Hotel nights, or the guests travel on their own. A custom type typed by the desk also shows in grey." }
+            {
+              "name": "🟢 Green strip — SIC tour / SIC transfer",
+              "text": "Seat-in-coach, shared with other guests. Shows **Time From → Time To**."
+            },
+            {
+              "name": "🟣 Purple strip — Transfer + ticket / Internal tour",
+              "text": "Transport plus an entrance ticket, or a tour run by our own team."
+            },
+            {
+              "name": "🟠 Orange / 🩵 Teal — Meal, spa and combined services",
+              "text": "Transfer + meal, meal coupon, transfer + spa, private transfer + SIC tour."
+            },
+            {
+              "name": "🟡 Amber — Accommodation · ⚪ Grey — Own arrangement",
+              "text": "Hotel nights, or the guests travel on their own. A custom type typed by the desk also shows in grey."
+            }
           ]
         },
         {
@@ -950,26 +1117,125 @@
           }
         },
         {
-          "id": "mv-report",
-          "title": "Agenda Edit Report — who changed which chart, and what every number means",
-          "lead": "Admin sidebar → **Agenda Edit Report** (next to Booking Logs), or **/dashboard/logs/agenda**. It counts the History entries of every Movement Chart, so you can see who worked on which agenda and how much. It only reads — it never changes a chart.",
-          "steps": [
-            "**Pick the period.** The page opens on the **last 7 days**. Use **Today**, **7 days**, **30 days**, **90 days**, or type **From** and **To**. Leave **To** empty to mean up to now. The longest period is **92 days** — a longer one is cut, with an amber note.",
-            "**Narrow it down (optional).** **Person** finds any name that contains what you type (nim → Nimal Perera). **Booking ref** finds refs that start with what you type (VN43 → every VN43… file). The filters are kept in the address bar, so you can copy the link and send it.",
-            "**Read the five cards** — they count everything in the period (see the list below).",
-            "**By person** — one row per person, most active first. Click a name to see only that person.",
-            "**Agendas edited** — one row per booking, most recently edited first. Click a row to open its **full agenda history** (what changed, from → to, who and when). **Agenda ↗** opens the chart in a new tab.",
-            "The small **Filter ref, guest, person…** box only filters the booking list on screen — the cards and By person do not change. **Export CSV** downloads the booking list as it is shown.",
-            "Switch on **Include automatic changes** to also count what the system did by itself (see below). An extra **Automatic** column appears.",
-            "**Full Booking Logs** (top right) opens the raw log of every section, not only agendas."
+          "id": "mv-auto",
+          "title": "What changes the chart by itself — and how to spot it",
+          "lead": "Several things update a Movement Chart in the background. None of them overwrite what a person typed — but it helps to know why a value appeared.",
+          "features": [
+            {
+              "icon": "🤖",
+              "name": "AI builds new charts",
+              "text": "About **1 minute** after a booking is created, the AI builds its chart. The violet **Built automatically by AI** banner stays until someone saves. Review times and points before you reconfirm."
+            },
+            {
+              "icon": "✈️",
+              "name": "Late flights fill airport times",
+              "text": "When a flight is added after the chart was built, **empty** airport meeting times are filled from Settings → Airport Pickup Timings. A time someone typed is never changed."
+            },
+            {
+              "icon": "🛫",
+              "name": "Airport exceptions",
+              "text": "Some airports have their own buffer (for example PQC or SGN). When one was used, the editor shows an amber **XXX Airport rule** chip next to the time — that is why it differs from the general rule."
+            },
+            {
+              "icon": "🍳",
+              "name": "Hotel meal plan → chart",
+              "text": "Change a hotel’s **Meal Plan** on the booking page and the hotel nights on the chart follow it. Meals typed by hand on a movement stay as they are. Old bookings are not back-filled."
+            },
+            {
+              "icon": "🚗",
+              "name": "VN Driver Sync (Vietnam)",
+              "text": "Drivers from the VN team’s Excel are written onto movements that have **no driver** (see chapter 10). A driver you picked from the directory or typed is never replaced."
+            },
+            {
+              "icon": "🎫",
+              "name": "Ticket Only movements (Vietnam)",
+              "text": "For Ticket Only lines the sheet’s vendor goes on the **Tour Vendor**, not the driver. The guest’s day plan then shows **🎫 Ticket contact: name (number)**."
+            },
+            {
+              "icon": "📗",
+              "name": "Excel MC feed",
+              "text": "Vietnam movements are sent to the Excel MC workbook and read back. Its changes appear in History as automatic and are counted under **Automatic** in the Agenda Edit Report."
+            },
+            {
+              "icon": "🕘",
+              "name": "How to check",
+              "text": "Open **🕘 History** on the chart: every automatic change is listed with **System**, **Excel MC** or the sync as the name, with the old and new value."
+            }
           ],
-          "statusList": [
-            { "name": "📄 Bookings edited — 334", "text": "How many **different booking files** had at least one counted change in the period. A booking edited 20 times by 3 people is still **1**." },
-            { "name": "👥 People — 13", "text": "How many **different people** made those changes. With **Include automatic changes** on, System and Excel MC also appear as names." },
-            { "name": "💾 Chart saves — 623", "text": "How many times someone pressed **Save changes** on a Movement Chart (the first save that creates a chart counts too). **One press = 1**, however much changed." },
-            { "name": "✏️ Movement edits — 536", "text": "How many times the **details of an existing movement** were changed — time, location, from, meal plan, details — or one movement was edited on its own (for example the meet time on the MC Report, or OPS AI). A save that changes 5 fields on 3 movements counts as **1** edit, and it also counts **1** chart save. A save that only adds or removes rows counts as a save, not an edit." },
-            { "name": "🚗 Driver / vendor changes — 447", "text": "How many times someone **assigned, changed or removed** a driver, transport vendor, guide, tour vendor or the vehicle / plate — **one per movement**. Assigning the same driver to 8 movements = **8**. It counts from the Assign window, the × on a driver chip and a chart save that changed who drives." },
-            { "name": "🤖 Automatic (only with the switch on)", "text": "Changes nobody typed: the AI building a chart, airport times filled from flights, the VN Excel auto-update and the Excel MC feed. **Excel MC Generate** saves also land here, because the lines came from the Excel. Runs that changed nothing are never counted." }
+          "tips": [
+            "Want to know **who** changed a chart, not only what? Use the **Agenda Edit Report** (chapter 08) — it lists every person and every save across all bookings."
+          ]
+        },
+        {
+          "id": "mv-more",
+          "title": "Everything else on the Movement Chart",
+          "lead": "The smaller tools that save a phone call.",
+          "features": [
+            {
+              "icon": "🕘",
+              "name": "History",
+              "text": "The clock icon next to Download PDF. A drawer lists every create, edit, delete and assignment on this chart — when and by whom. For all bookings at once, use the **Agenda Edit Report** (chapter 08)."
+            },
+            {
+              "icon": "🗺️",
+              "name": "Journey map",
+              "text": "Under the movements: the chart drawn on a real map — every hotel, airport and tour as a pin, with the car, coach or boat on each leg."
+            },
+            {
+              "icon": "🍴",
+              "name": "Meal-need badge",
+              "text": "Meal rows show how many guests have a meal need. Hover the badge for the list."
+            },
+            {
+              "icon": "👨‍✈️",
+              "name": "Driver profile",
+              "text": "Click a blue driver chip for the photo, licence, phone and vehicle photos (inside and outside)."
+            },
+            {
+              "icon": "✏️",
+              "name": "Pax counts",
+              "text": "Edit mode → Passengers → **Edit**: change adults, children and infants for the whole booking."
+            },
+            {
+              "icon": "📦",
+              "name": "Unplaced includes",
+              "text": "After an amendment, includes that lost their movement are listed at the top — place them on a row or discard them."
+            },
+            {
+              "icon": "🔁",
+              "name": "Re-assign",
+              "text": "**Re-assign** on an allocated row opens the same window with the current driver, vendor, guide and rate already filled."
+            },
+            {
+              "icon": "🔒",
+              "name": "Who can do what",
+              "text": "Booking, Ground, TE, Accounts and admins can edit. Only Ground and admins assign drivers. Everyone can download and send."
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "agenda-report",
+      "no": "08",
+      "title": "Agenda Edit Report",
+      "route": "/dashboard/logs/agenda",
+      "accent": "indigo",
+      "webOnly": true,
+      "tagline": "Who changed which Movement Chart, how much — and exactly what they changed.",
+      "intro": "The Agenda Edit Report counts the **History** entries of every Movement Chart, for every booking, in one place. It answers questions like “who worked on VN43518 yesterday?”, “how many charts did the Ground Team allocate this week?” and “did anyone save this chart after the flight changed?”. It **only reads** — nothing on this page can change a chart. Find it in the admin sidebar next to **Booking Logs**, or open **/dashboard/logs/agenda**.",
+      "topics": [
+        {
+          "id": "ar-open",
+          "title": "Open the report and pick the period",
+          "lead": "The page opens on the **last 7 days**, for every person and every booking you are allowed to see.",
+          "steps": [
+            "Click **Agenda Edit Report** in the sidebar (admins), or the link on **Booking Logs**.",
+            "**Pick the period:** **Today**, **7 days**, **30 days**, **90 days** — or type **From** and **To**. Leave **To** empty to mean “up to now”.",
+            "The longest period is **92 days**. A longer one is cut to 92 days and an amber note tells you.",
+            "**Person** finds any name that contains what you type — **nim** finds Nimal Perera.",
+            "**Booking ref** finds refs that **start with** what you type — **VN43** finds every VN43… file.",
+            "Everything you pick is kept in the address bar. Copy the link and send it — the other person sees the same report."
           ],
           "shot": {
             "src": "agenda-report.jpg",
@@ -985,11 +1251,82 @@
               "Filter the list, Refresh, Export CSV"
             ]
           },
+          "tips": ["Country scope applies: a Vietnam user only sees Vietnam bookings, an all-country admin sees everything."]
+        },
+        {
+          "id": "ar-cards",
+          "title": "The five totals — what every number counts",
+          "lead": "The five cards always count the **whole period** with the Person / Booking ref filters you picked. The small list filter further down does not change them.",
+          "statusList": [
+            {
+              "name": "📄 Bookings edited — 334",
+              "text": "How many **different booking files** had at least one counted change in the period. A booking edited 20 times by 3 people is still **1**."
+            },
+            {
+              "name": "👥 People — 13",
+              "text": "How many **different people** made those changes. With **Include automatic changes** on, System and Excel MC also appear as names."
+            },
+            {
+              "name": "💾 Chart saves — 623",
+              "text": "How many times someone pressed **Save changes** on a Movement Chart (the first save that creates a chart counts too). **One press = 1**, however much changed."
+            },
+            {
+              "name": "✏️ Movement edits — 536",
+              "text": "How many times the **details of an existing movement** were changed — time, location, from, meal plan, details — or one movement was edited on its own (for example the meet time on the MC Report, or OPS AI). A save that changes 5 fields on 3 movements counts as **1** edit, and it also counts **1** chart save. A save that only adds or removes rows counts as a save, not an edit."
+            },
+            {
+              "name": "🚗 Driver / vendor changes — 447",
+              "text": "How many times someone **assigned, changed or removed** a driver, transport vendor, guide, tour vendor or the vehicle / plate — **one per movement**. Assigning the same driver to 8 movements = **8**. It counts from the Assign window, the × on a driver chip and a chart save that changed who drives."
+            },
+            {
+              "name": "🤖 Automatic (only with the switch on)",
+              "text": "Changes nobody typed: the AI building a chart, airport times filled from flights, the VN Excel auto-update and the Excel MC feed. **Excel MC Generate** saves also land here, because the lines came from the Excel. Runs that changed nothing are never counted."
+            }
+          ],
+          "tips": [
+            "Add the person columns together and you get the card totals for saves, edits and driver / vendor. The **Bookings** column does **not** add up to Bookings edited, because several people often work on the same file."
+          ]
+        },
+        {
+          "id": "ar-people",
+          "title": "By person — who did the work",
+          "lead": "One row per person, the most active first.",
+          "steps": [
+            "Columns: **Bookings** (different files touched), **Chart saves**, **Movement edits**, **Driver / vendor** changes and **Last edit**.",
+            "Click a **name** to show only that person — the cards and the booking list follow.",
+            "Click the name again (or clear **Person**) to go back to everybody.",
+            "With **Include automatic changes** on, an extra **Automatic** column appears and **System** / **Excel MC** show up as rows."
+          ],
           "tips": [
             "**Reading By person:** Nimal Perera · Bookings **178** · Chart saves **317** · Movement edits **239** · Driver / vendor **85** means Nimal touched 178 different charts, pressed Save 317 times, changed movement details 239 times and set or changed drivers 85 times.",
-            "A person who shows **0 movement edits** but many **driver / vendor** changes (for example 0 · 170) is allocating drivers, not changing the plan — that is normal for the Ground Team.",
-            "Add the person columns together and you get the card totals for saves, edits and driver / vendor. The **Bookings** column does **not** add up to Bookings edited, because several people often work on the same file.",
+            "A person who shows **0 movement edits** but many **driver / vendor** changes (for example 0 · 170) is allocating drivers, not changing the plan — that is normal for the Ground Team."
+          ]
+        },
+        {
+          "id": "ar-bookings",
+          "title": "Agendas edited — open one booking’s full history",
+          "lead": "One row per booking, the most recently edited first.",
+          "steps": [
+            "Each row shows the **Booking** and guest, **Arrival**, **Saves**, **Edits**, **Driver / vendor**, who edited it (**Name ×n** = how many changes) and **Last edited**.",
+            "**Click the row** (the ⌄ arrow) to open its history: every entry with time, person and what changed — **Meeting time: 10:00 → 10:15**, **Driver: — → Nguyen Van Minh**, **8 movements, no movements added or removed**.",
+            "**Agenda ↗** opens that Movement Chart in a new tab, so you can check the change.",
+            "The **Filter ref, guest, person…** box only filters this list on screen.",
+            "**Refresh** reloads; **Export CSV** downloads the list exactly as shown — handy for a weekly summary."
+          ],
+          "tips": [
             "In the booking list a **—** means 0. **Saves 3 · Edits 1 · Driver / vendor 5** reads: saved 3 times, details changed once, 5 driver changes."
+          ]
+        },
+        {
+          "id": "ar-auto",
+          "title": "Include automatic changes — and the raw Booking Logs",
+          "lead": "By default the report counts only what **people** did.",
+          "steps": [
+            "Switch on **🤖 Include automatic changes** to also count what the system did by itself: the AI building a chart, airport times filled from flights, the VN Excel auto-update and the Excel MC feed.",
+            "An **Automatic** column appears, and the cards include those changes too.",
+            "**Excel MC Generate** saves land under Automatic, because the lines came from the Excel.",
+            "Runs that changed nothing are never counted.",
+            "**🕘 Full Booking Logs** (top right) opens the raw log of every section of every booking, not only agendas."
           ],
           "warn": [
             "Days are counted in **UTC**. An edit made in Sri Lanka before 5:30 AM — or in Vietnam before 7:00 AM — is counted on the **previous** day.",
@@ -997,21 +1334,533 @@
             "In a very busy long period you may see Very many entries in this range — only the most recent are counted. Pick a shorter period for exact totals."
           ],
           "try": { "label": "Open the Agenda Edit Report (last 7 days)", "href": "/dashboard/logs/agenda" }
+        }
+      ]
+    },
+    {
+      "id": "complaints",
+      "no": "09",
+      "title": "Complaints",
+      "route": "/dashboard/complaints",
+      "accent": "rose",
+      "webOnly": true,
+      "tagline": "Every guest complaint — from AI calls, feedback forms and WhatsApp chats — on one live board.",
+      "intro": "A guest can complain in three places: on an **AI call**, on the **feedback form**, or in a **WhatsApp chat**. The Complaints page collects all three into one board, every **2 minutes**, so nothing waits unseen. Each complaint moves **Open → Acknowledged → Resolved**, the owning team gets an **instant email + WhatsApp**, and at **06:00** the team and the boss receive a morning brief of yesterday with how every complaint was resolved.",
+      "topics": [
+        {
+          "id": "cp-board",
+          "title": "Read the board — today first",
+          "lead": "The page opens on **today**. The dark banner is the day at a glance; the columns below are the work.",
+          "steps": [
+            "**The radar** — the date you are looking at and how many complaints are still waiting for someone.",
+            "**Total · Open · In progress · Resolved · Time to ack.** Click Open, In progress or Resolved to filter the board. **Time to ack** is the median time from the complaint to the first acknowledge.",
+            "**% resolved** — the ring fills as complaints are closed.",
+            "**Instant alerts** and **Morning brief** show if they are on. Click either to open the settings.",
+            "**Scan now** checks all three channels at once instead of waiting for the next 2-minute check. ⚙ opens the settings.",
+            "**Pulse of the day** — one bar per hour, coloured by severity. A tall red bar means something went wrong at that time.",
+            "**Channel cards** — All, **AI Calls**, **Feedback Forms**, **WhatsApp Chats**, each with its count and how many are resolved. Click one to see only that channel.",
+            "**Filters** — Today / Yesterday / 7 days / 30 days or your own dates, search (booking, guest, phone, words), status, severity, team, and board ▦ / list ☰ view.",
+            "**Still open from earlier days** — complaints from before this window that nobody closed. Click to unfold them.",
+            "**A complaint card** — channel, severity, **×2** when the guest said it again, how long ago, the guest’s own words and the owning team. **Acknowledge** right on the card."
+          ],
+          "shot": {
+            "src": "cmp-board.jpg",
+            "caption": "Complaints — today",
+            "callouts": [
+              "Today, and how many are still waiting",
+              "Total · Open · In progress · Resolved · Time to ack — click to filter",
+              "% resolved",
+              "Instant alerts and Morning brief — on or off",
+              "**Scan now**, and ⚙ settings",
+              "Pulse of the day — complaints per hour by severity",
+              "Channel cards — click one to filter",
+              "Dates, search, status, severity, team, board / list",
+              "Still open from earlier days",
+              "A card — the timer ring turns red when it waits too long"
+            ]
+          },
+          "statusList": [
+            {
+              "name": "🔥 Needs attention (Open)",
+              "text": "Nobody has picked it up yet. The little ring on the card fills up and turns **red** after **15 min** (high), **1 hour** (medium) or **4 hours** (low)."
+            },
+            { "name": "👁 In progress (Acknowledged)", "text": "Someone said “I’m on it”. Their name shows on the card." },
+            {
+              "name": "✓ Resolved",
+              "text": "Closed, with a note saying what was done. The note shows in green on the card and in the morning brief."
+            }
+          ],
+          "tips": [
+            "The board refreshes by itself every minute. A new complaint pops up as a message at the top right — click **Open** on it."
+          ]
         },
         {
-          "id": "mv-more",
-          "title": "Everything else on the Movement Chart",
-          "lead": "The smaller tools that save a phone call.",
+          "id": "cp-sources",
+          "title": "Where complaints come from",
+          "lead": "You never type a complaint in. The system finds them in the three channels every 2 minutes.",
           "features": [
-            { "icon": "🕘", "name": "History", "text": "The clock icon next to Download PDF. A drawer lists every create, edit, delete and assignment on this chart — when and by whom. The full report for all bookings is **Agenda Edit Report**." },
-            { "icon": "🗺️", "name": "Journey map", "text": "Under the movements: the chart drawn on a real map — every hotel, airport and tour as a pin, with the car, coach or boat on each leg." },
-            { "icon": "🍴", "name": "Meal-need badge", "text": "Meal rows show how many guests have a meal need. Hover the badge for the list." },
-            { "icon": "👨‍✈️", "name": "Driver profile", "text": "Click a blue driver chip for the photo, licence, phone and vehicle photos (inside and outside)." },
-            { "icon": "✏️", "name": "Pax counts", "text": "Edit mode → Passengers → **Edit**: change adults, children and infants for the whole booking." },
-            { "icon": "📦", "name": "Unplaced includes", "text": "After an amendment, includes that lost their movement are listed at the top — place them on a row or discard them." },
-            { "icon": "🔁", "name": "Re-assign", "text": "**Re-assign** on an allocated row opens the same window with the current driver, vendor, guide and rate already filled." },
-            { "icon": "🔒", "name": "Who can do what", "text": "Booking, Ground, TE, Accounts and admins can edit. Only Ground and admins assign drivers. Everyone can download and send." }
+            {
+              "icon": "🤖",
+              "name": "AI calls",
+              "text": "Every **alert** the AI Call Bot raises on a reconfirmation, on-ground or post-tour call becomes a complaint, with the guest’s words. Same alert as on the AI Call Bot page."
+            },
+            {
+              "icon": "📋",
+              "name": "Feedback forms",
+              "text": "A form becomes a complaint when **any area is rated POOR**, or the **overall experience is AVERAGE or POOR**. The card shows which areas, and the remarks as the guest’s words."
+            },
+            {
+              "icon": "💬",
+              "name": "WhatsApp chats",
+              "text": "New guest messages are read by AI. Only **real complaints** become cards — thanks, greetings, flight details and driver logistics are ignored."
+            },
+            {
+              "icon": "🔁",
+              "name": "Said it again",
+              "text": "If the same guest complains about the same thing again within **12 hours**, it is added to the open complaint (**×2**, **×3**…) instead of a new card."
+            },
+            {
+              "icon": "🎯",
+              "name": "Severity",
+              "text": "**High** — safety, stranded, missed transfer, very angry. **Medium** — a clear service failure. **Low** — mild unhappiness."
+            },
+            {
+              "icon": "🧪",
+              "name": "Test bookings",
+              "text": "Bookings in the test register are skipped — they never create complaints."
+            }
           ]
+        },
+        {
+          "id": "cp-work",
+          "title": "Open a complaint — acknowledge, fix, resolve",
+          "lead": "Click any card. The whole story opens on the right.",
+          "steps": [
+            "**The header** — channel, category, title, booking, guest and phone, severity, “said 2×” and how long ago.",
+            "**The tracker** — Raised → Acknowledged → Resolved, with times and names.",
+            "**What the guest said** — their exact words. For a form, a bar per rated area instead.",
+            "**Conversation around it** — for WhatsApp, the chat 12 hours before to 24 hours after. **Reply on WhatsApp** opens that chat; **Booking** opens the booking.",
+            "**Owning team** — change the team, or press **Alert team now** to email + WhatsApp it to them again.",
+            "**Timeline** — every step: raised, alerted (to whom, email ✓, WhatsApp ok/failed), said again, acknowledged, notes, resolved.",
+            "**Act** — press **Acknowledge** as soon as you take it. When it is fixed, write **what was done** and press **Resolve**. **Add note** keeps a note without changing the status. A resolved complaint can be **Reopened**."
+          ],
+          "shot": {
+            "src": "cmp-drawer.jpg",
+            "caption": "One complaint, opened",
+            "callouts": [
+              "Channel, title, booking, guest, severity",
+              "Raised → Acknowledged → Resolved",
+              "The guest’s own words",
+              "The WhatsApp conversation around it",
+              "Owning team · **Alert team now**",
+              "Timeline — alerts, repeats, notes",
+              "Note · **Acknowledge** · **Resolve** · Add note"
+            ]
+          },
+          "tips": [
+            "Acknowledge first, fix second. The morning brief shows the boss **how long** it took to acknowledge — a quick acknowledge tells the team someone has it.",
+            "Write the resolution for someone who was not there: **Called the driver, guest picked up at 09:35, apologised, free dinner on day 3** — not just “done”."
+          ],
+          "warn": [
+            "For an **AI-call** complaint, Acknowledge and Resolve also update the alert on the AI Call Bot. If the call server is down you see a warning — the complaint is still saved here."
+          ]
+        },
+        {
+          "id": "cp-teams",
+          "title": "Teams & routing — who owns which complaint",
+          "lead": "⚙ Settings → **Teams & routing**. TE and admins can change it; everyone else can read it.",
+          "steps": [
+            "**Add team** — give it a name and a colour.",
+            "Add the team’s **emails** and **WhatsApp numbers** (comma-separated, numbers with country code).",
+            "Pick what the team owns: **Categories** (Hotel, Transport, Driver / Guide, Food, Activity, Timing, Payment, Service, General), **Countries** and **Channels**. Leave a row empty to mean **any**.",
+            "Mark one team as **Fallback** — it gets everything no other team matches.",
+            "Press **Save**."
+          ],
+          "shot": {
+            "src": "cmp-settings.jpg",
+            "caption": "Settings — Teams & routing",
+            "callouts": [
+              "Teams & routing · Instant alerts · Morning digest · WhatsApp AI",
+              "A team — name and colour",
+              "Emails and WhatsApp numbers",
+              "Categories, countries and channels it owns",
+              "The fallback team",
+              "**Save**"
+            ]
+          },
+          "tips": [
+            "Order matters: a complaint goes to the **first** team whose rules match. Put specific teams (VN Ground Ops: Vietnam + Transport) above general ones (TE Desk: any)."
+          ]
+        },
+        {
+          "id": "cp-alerts",
+          "title": "Instant alerts — the team hears about it in 2 minutes",
+          "lead": "⚙ Settings → **Instant alerts**.",
+          "steps": [
+            "Switch on **Alert the team the moment a complaint comes in**.",
+            "Pick the **minimum severity**: everything, medium and high, or high only.",
+            "Choose **Email**, **WhatsApp** or both. Add **Always CC** addresses (for example the TE manager).",
+            "Save. From then on each new complaint is emailed and WhatsApped to its team with a link straight to it."
+          ],
+          "statusList": [
+            {
+              "name": "The email",
+              "text": "Severity, channel, category, booking, guest and phone, the guest’s words, the details, and an **Open & acknowledge** button."
+            },
+            {
+              "name": "The WhatsApp",
+              "text": "🔴 / 🟠 / 🔵 by severity, the title, booking and guest, the guest’s words and the link."
+            }
+          ],
+          "warn": [
+            "WhatsApp only delivers a free-text message to a staff number that **messaged our business number in the last 24 hours**. Ask the team to send “hi” to the number once a day — or ask the system team to set up the approved alert template.",
+            "Complaints that were already **3 hours old** when found never trigger an alert, so switching alerts on does not replay yesterday."
+          ]
+        },
+        {
+          "id": "cp-digest",
+          "title": "The 06:00 morning brief — yesterday, for the team and the boss",
+          "lead": "⚙ Settings → **Morning digest**. One email every morning about **yesterday**.",
+          "steps": [
+            "Switch it on and set the time (default **06:00**, Asia/Colombo).",
+            "**Send to every team’s emails** sends it to all teams. Add more people under **To**.",
+            "Put the boss / management under **Boss (CC)**.",
+            "Optional: **WhatsApp summary to** — a short text version (totals, what still needs action, the link).",
+            "**Preview yesterday’s mail** shows it now. **Test send** sends it only to the address you type. **Send to all now** sends the real one immediately."
+          ],
+          "shot": {
+            "src": "cmp-digest.jpg",
+            "caption": "The morning brief email",
+            "callouts": [
+              "The day, a one-line verdict, % resolved and median times",
+              "Complaints · Resolved · Acknowledged · Still open · High",
+              "By channel and by team, plus the top issue",
+              "Every complaint — who resolved it and how, or “nobody has picked this up”",
+              "Still open from earlier days",
+              "Open the Complaints board"
+            ]
+          },
+          "tips": [
+            "The brief is sent once a day. If the server was down at 06:00 it is sent as soon as it is back (up to 6 hours late)."
+          ],
+          "try": { "label": "Open Complaints", "href": "/dashboard/complaints" }
+        }
+      ]
+    },
+    {
+      "id": "vn-driver-sync",
+      "no": "10",
+      "title": "VN Driver Sync",
+      "route": "/dashboard/checklist-vn/driver-sync",
+      "accent": "cyan",
+      "webOnly": true,
+      "tagline": "The VN team’s Movement Chart Excel → the driver on every Vietnam movement, every 15 minutes.",
+      "intro": "The Vietnam team keeps its drivers in a **Movement Chart workbook** on OneDrive. VN Driver Sync reads that workbook every **15 minutes**, finds the matching movement in OPS for each line, and writes the driver and phone number onto it — so the MC Report, the guest’s daily plan and the driver messages all have the driver without anyone typing it twice. It **only reads** the Excel, and it **never replaces** a driver someone picked or typed in OPS.",
+      "topics": [
+        {
+          "id": "vs-overview",
+          "title": "The top of the page — status at a glance",
+          "lead": "Open **VN Driver Sync** in the sidebar.",
+          "steps": [
+            "**Last sweep** and **Sheet read** — when the Excel was last read and how many rows it had.",
+            "**Open sheet** opens the workbook. **Sync all now** runs a sweep immediately (people with edit rights).",
+            "**The seven counters** — click one to show only those movements (see the list below).",
+            "**The safety line** — what the sync is and is not allowed to write.",
+            "**Sweeps** — every run: when, how (every 15 min / Sync now / on open), how long, and what it did. Admins can **Undo run** to put back everything that run wrote.",
+            "**Settings** (admins) — **Mode**, **AI for close calls**, **Fill guest contact**, the workbook link, how often and how far ahead."
+          ],
+          "shot": {
+            "src": "vns-overview.jpg",
+            "caption": "VN Driver Sync — overview",
+            "callouts": [
+              "When the Excel was last read",
+              "Open sheet · **Sync all now**",
+              "The seven counters — click to filter",
+              "What the sync may and may not write",
+              "Sweeps — every run, with Undo run",
+              "Settings — Mode, AI, guest contact, timing"
+            ]
+          },
+          "statusList": [
+            { "name": "Applied", "text": "The sync wrote this driver and it is still there." },
+            { "name": "Matches", "text": "The movement already has what the sheet says — nothing to do." },
+            {
+              "name": "To review",
+              "text": "A likely match the sync did not write on its own. **Check it and press Apply.**"
+            },
+            {
+              "name": "Kept yours",
+              "text": "Someone set a different driver in OPS by hand. Theirs stays; you can choose **Replace driver**."
+            },
+            {
+              "name": "No number",
+              "text": "The sheet names a vendor but has **no phone number** — nothing is written. Add the number in the Excel."
+            },
+            {
+              "name": "Sheet changed",
+              "text": "The sync wrote a driver, then the Excel line was removed or changed. It is left as it is — check it."
+            },
+            {
+              "name": "Ignored",
+              "text": "Someone told the sync to leave this movement alone. **Review again** brings it back."
+            }
+          ]
+        },
+        {
+          "id": "vs-review",
+          "title": "Review a match — Apply, Ignore, Undo",
+          "lead": "The **Movements** tab lists every movement the sync has an opinion on. Start with **To review**.",
+          "steps": [
+            "**Tabs:** **Movements**, **Sheet rows not placed** (Excel lines with a number that match no movement — usually a date or booking code that differs) and **Log** (every write, with from → to and who).",
+            "**Pick the days:** **Movement day** or **Arrival day**, then **Today**, **Tomorrow**, a day chip, **Next 7 days** or a date range. **More filters**: driver now, confidence (Sure / Likely / No match), matched by (Rules / AI / By hand), phone on sheet, minimum match %, sort.",
+            "**Each card** compares the **Excel line** (left) with the **OPS movement** (right): route, service, meeting time — amber when the sheet’s time differs.",
+            "**Now / Sheet** — the driver on the movement now, the Excel text, and **Guests see …** — exactly what the guest’s daily plan will show.",
+            "**Apply driver** writes it. **Wrong match? Fix** lets you pick by hand. **Ignore** leaves the movement alone. On an applied card, **Undo** puts back what was there before.",
+            "**Bulk:** tick cards (or **Select all ready to apply on this page**) and press **Apply N selected** or **Ignore selected**. Each one is written exactly like its own Apply."
+          ],
+          "shot": {
+            "src": "vns-card.jpg",
+            "caption": "Movements tab — one card to review",
+            "callouts": [
+              "Movements · Sheet rows not placed · Log",
+              "Movement day / Arrival day, day chips, search, More filters",
+              "The card — booking, day, status, match %",
+              "The Excel line it matched",
+              "Driver now → what the guest will see",
+              "**Apply driver** · Wrong match? Fix · Ignore",
+              "Bulk apply"
+            ]
+          },
+          "tips": [
+            "The guest and the agent see only the **driver’s name and number** — never the vendor company name in the sheet."
+          ]
+        },
+        {
+          "id": "vs-fix",
+          "title": "Wrong match? Fix it by hand — pin",
+          "lead": "Sometimes two lines look alike (two transfers the same day). Press **Wrong match? Fix** on the card.",
+          "steps": [
+            "Left: **pick the right Excel line** — the lines of this booking, best fit first, with a match %.",
+            "Amber hints help: **Line #418 fits this movement better — 94% vs 78%. Try it →**",
+            "Right: **or pick the right movement** — the booking’s days (Day 1, Day 2…), **No driver yet** or **All**.",
+            "The footer shows exactly what will happen: line → movement, match %, and **Driver none → guests see Mr Hung**.",
+            "Press **Pin & apply**. **Back to the sync’s guess** undoes your picks before saving; **Cancel** closes."
+          ],
+          "shot": {
+            "src": "vns-fix.jpg",
+            "caption": "Fixing a match",
+            "callouts": [
+              "Pick the Excel line — best fit first",
+              "A hint that another line fits better",
+              "Or pick the movement — by day",
+              "What will be written · **Pin & apply**"
+            ]
+          },
+          "tips": [
+            "A pinned pair **stays put**: later sweeps keep that line on that movement and follow it if the Excel text changes, and match the rest of the booking around it. The card shows **📌 Picked by hand**."
+          ]
+        },
+        {
+          "id": "vs-rules",
+          "title": "The safety rules, Ticket Only lines and settings",
+          "lead": "What the sync will and will not do.",
+          "features": [
+            {
+              "icon": "🛡️",
+              "name": "Never overwrites people",
+              "text": "It writes only when the movement has **no driver** or still holds what the sync itself wrote. A driver from the directory or typed by hand becomes **Kept yours**."
+            },
+            { "icon": "📅", "name": "Today onwards only", "text": "Past movements are never touched." },
+            {
+              "icon": "📞",
+              "name": "No number, no write",
+              "text": "A sheet text without a phone number is never written (except Ticket Only — below)."
+            },
+            {
+              "icon": "🎫",
+              "name": "Ticket Only",
+              "text": "For **Ticket Only** movements the sheet’s vendor goes on the **Tour Vendor**, even without a number. The day plan shows **🎫 Ticket contact: name (number)**."
+            },
+            {
+              "icon": "🕘",
+              "name": "Meeting times stay in OPS",
+              "text": "**Fill meeting time** is off: times are set in OPS and never taken from the sheet. The card only shows the difference in amber."
+            },
+            {
+              "icon": "📱",
+              "name": "Fill guest contact",
+              "text": "If a booking has **no contact at all**, the guest phone from “Name of guests” is filled — that booking then gets the guest WhatsApps."
+            },
+            {
+              "icon": "⚙️",
+              "name": "Mode",
+              "text": "**Auto** — sure matches are written, the rest wait. **Suggest** — nothing is written, everything waits. **Off** — no sweeps."
+            },
+            {
+              "icon": "✨",
+              "name": "AI for close calls",
+              "text": "When the rules cannot decide between lines, AI decides — once per booking, then remembered."
+            }
+          ],
+          "warn": [
+            "**The Movement Chart cannot be read** (red box): the workbook link is wrong or not shared. In OneDrive open the Excel → **Share** → **Copy link** (people in Aahaas can view) and paste it in Settings → Workbook link."
+          ],
+          "try": { "label": "Open VN Driver Sync", "href": "/dashboard/checklist-vn/driver-sync" }
+        }
+      ]
+    },
+    {
+      "id": "feedbacks",
+      "no": "11",
+      "title": "Feedbacks",
+      "route": "/dashboard/feedbacks",
+      "accent": "fuchsia",
+      "webOnly": true,
+      "tagline": "Everything a guest ever told us — per booking, or one report across many.",
+      "intro": "Feedbacks puts every guest signal for a booking in one **dossier**: the AI reconfirmation, on-ground and post-tour calls (with transcripts), the guest feedback form, complaints raised on calls, desk-saved notes, the contact log, the call schedule and the experience reports sent to the agent — with one **experience score**. The **Bulk report** does the same for a whole list of bookings. The page only reads; nothing here changes a booking.",
+      "topics": [
+        {
+          "id": "fb-find",
+          "title": "Find a booking — search and filters",
+          "lead": "**Booking explorer** tab (the default).",
+          "steps": [
+            "Type in the search box: **IS48375**, a guest name, an agent or a destination.",
+            "Press **Filters** for more: **Travel dates** (On tour / Arriving / Departing, with presets like Today, Last 7 days, This month), **Booking created** dates, **Feedback received** (Any, None, Reconfirmation call, On-ground call, Post-tour call, Feedback form, Desk note, Complaint, **Open complaint**, **High severity**), **Status**, **Channel** B2B / B2C, **Country** and **Sort**.",
+            "The list shows each booking with its health band (**At risk**, **Watch**, **Good**, **Excellent**) and coloured dots for the kinds of feedback it has.",
+            "The footer shows **N of total** — press **Show more** for more rows.",
+            "Click a booking to open its dossier on the right."
+          ],
+          "shot": {
+            "src": "fb-explorer.jpg",
+            "caption": "Booking explorer",
+            "callouts": [
+              "Booking explorer · Bulk report",
+              "Search, and **Filters** (with a count when some are on)",
+              "Travel dates and the kind of feedback received",
+              "The bookings — health band and feedback dots",
+              "The dossier — experience score and band",
+              "Download PDF · PDF without transcripts · Refresh",
+              "Calls, sentiment, service checks, complaints, post-tour, channels",
+              "Every AI call response — open the transcript"
+            ]
+          },
+          "tips": [
+            "Your filters are remembered on this computer. **Clear all** resets them.",
+            "Looking for unhappy guests? Filters → **Open complaint** or **High severity**, Travel dates → **On tour**."
+          ]
+        },
+        {
+          "id": "fb-dossier",
+          "title": "Read the dossier — and the experience score",
+          "lead": "One booking, everything it told us, top to bottom.",
+          "steps": [
+            "**Experience score** (0–100) and its **band**. The card lists what pushed it up or down, and points taken off for open complaints.",
+            "**Six counters:** Calls logged (x/y scheduled done), Positive vs negative, Service checks (hotel / meals / driver / vehicle answered good or bad), Complaints (still open), Post-tour rating /10 and would-recommend, and **Channels** — how many of the 5 channels produced feedback.",
+            "**AI call responses** — each call with its type, sentiment, summary and the ✓ / ✗ service checks. Open the **transcript** to read the whole call.",
+            "**Guest feedback form**, **Complaints & urgent asks**, **Desk-saved feedback**, **Contact log**, **Call schedule** and **Experience reports** follow.",
+            "**Download PDF** for the full dossier, or **PDF without transcripts** for a short one to send."
+          ],
+          "statusList": [
+            { "name": "Excellent", "text": "Every channel came back strong." },
+            { "name": "Good", "text": "A solid trip, nothing outstanding." },
+            { "name": "Watch", "text": "Mixed signals — worth a read." },
+            { "name": "At risk", "text": "Negative feedback or an **open complaint**. Act on these first." },
+            { "name": "No data", "text": "No feedback captured yet." }
+          ]
+        },
+        {
+          "id": "fb-bulk",
+          "title": "Bulk report — one report across many bookings",
+          "lead": "**Bulk report** tab. Great for an agent review or a month-end summary.",
+          "steps": [
+            "Paste the **booking references** — one per line, or a whole IS-number column straight from Excel.",
+            "Tick **Include full call transcripts** only if you need them (slower, much bigger PDF).",
+            "Press **Generate** to see the report on screen, or go straight to **Download PDF** / **CSV**.",
+            "**The summary** — bookings found (and any not found), with feedback vs silent, calls, open complaints, forms, post-tour average, would recommend, at risk.",
+            "**Distribution** — sentiment, call mix and health as bars. **Complaint categories** — what guests complained about.",
+            "**Needs attention** — low scores and open complaints, with the reason. Then **every booking in detail**."
+          ],
+          "shot": {
+            "src": "fb-bulk.jpg",
+            "caption": "Bulk report",
+            "callouts": [
+              "Paste the booking references",
+              "Include transcripts (optional)",
+              "**Generate** · Download PDF · CSV",
+              "The batch totals",
+              "Distribution — sentiment, health",
+              "Needs attention"
+            ]
+          },
+          "try": { "label": "Open Feedbacks", "href": "/dashboard/feedbacks" }
+        }
+      ]
+    },
+    {
+      "id": "notes",
+      "no": "12",
+      "title": "Notes",
+      "route": "/dashboard/notes",
+      "accent": "orange",
+      "webOnly": true,
+      "tagline": "Sticky notes for a teammate — or for future you — with reminders that pop up on any page.",
+      "intro": "Notes is the sticky-note icon in the top bar, **left of the bell**, on every page. Leave a short note for one person, a whole team or yourself — optionally tied to a booking — and choose when it **fades** away and when a **reminder** should pop up. The full wall is at **Notes** in the sidebar (/dashboard/notes).",
+      "topics": [
+        {
+          "id": "nt-read",
+          "title": "The Notes icon and your notes",
+          "lead": "The violet number on the icon = notes for you that you have not read. It rings while a reminder is due.",
+          "steps": [
+            "Click the **🗒️ icon** to open your notes; **Notes** in the sidebar opens the same notes as a full page.",
+            "**+ Write a note** starts a new one.",
+            "Tabs: **For me**, **Unread**, **Urgent & important**, **Pinned**, **Reminders**, **Sent**, **Done**, **All**. Search finds notes by words, people or booking refs.",
+            "Each note shows who wrote it, priority (**Urgent** / **Important**), **NEW** if unread, the booking ref and when it fades.",
+            "On a note: **✓ Mark done**, **☺ React** (👍 ✅ 🙏 👀 🔥 ❤️), **⏰ Remind me**, **📌 Pin to top**, **↩ Reply** to the writer, and **⋯** for Hide (or, on your own notes, change fade time and delete).",
+            "**Reminder card** — when a reminder is due it pops up on whatever page you are on and stays until you press **Done**, snooze **10m / 1h / 4h**, or **Open**.",
+            "**New note card** — the first time a new note for you arrives it peeks in for a few seconds."
+          ],
+          "shot": {
+            "src": "notes-popover.jpg",
+            "caption": "Notes — the icon, the board and pop-ups",
+            "callouts": [
+              "The Notes icon — unread count",
+              "**+ Write a note**",
+              "For me · Unread · Urgent & important · Pinned · Reminders · Sent · Done · All",
+              "A note — writer, priority, NEW, booking, fade time",
+              "Done · React · Remind me · Pin · Reply · More",
+              "A due reminder — Done, snooze or Open",
+              "A new note peeking in"
+            ]
+          }
+        },
+        {
+          "id": "nt-write",
+          "title": "Write a note — who, what, how long, remind when",
+          "lead": "The editor looks like the sticky note it will become.",
+          "steps": [
+            "**For** — search people or teams (Ground Team, TE…), pick **Me** for a note to yourself, or **Everyone**.",
+            "Write a **title** (optional) and the **note**. Add a **booking ref** (optional) so it can be found by the ref.",
+            "Pick a **colour** and a **priority**: Normal, Important or **Urgent**.",
+            "**Fades in** — 4 hours, 1 day, **2 days** (default), 1 week, 1 month, **Never** or Pick… a date.",
+            "**Remind** — in 15 min, 1 hour, 3 hours, today 5:00 PM, tomorrow 9:00 AM or Pick… — and choose **who gets the reminder** (everyone on the note, or only some).",
+            "Press **Send note** (or **Ctrl + Enter**). A note only for you says **Save note**."
+          ],
+          "shot": {
+            "src": "notes-composer.jpg",
+            "caption": "Writing a note",
+            "callouts": [
+              "For — people, teams, Me, Everyone",
+              "Title, note and booking ref",
+              "Colour and priority",
+              "Fades in · Remind · who gets the reminder",
+              "**Send note**"
+            ]
+          },
+          "tips": [
+            "A faded note leaves the readers’ lists, but you still see it under **Sent** and can extend it. A reminder still fires even after its note faded.",
+            "Deleting your note removes it for everyone it was sent to. **Hide from my notes** only hides it for you."
+          ],
+          "try": { "label": "Open the Notes board", "href": "/dashboard/notes" }
         }
       ]
     }
@@ -1021,20 +1870,74 @@
     { "term": "Movement", "def": "One agenda item: a pickup, transfer, tour or drop. One row on the MC Report." },
     { "term": "Leisure Day", "def": "A free day — the guests are on their own and no driver is allocated." },
     { "term": "SIC", "def": "Seat-in-coach — a shared tour, not a private car." },
-    { "term": "Hotel Only", "def": "Accommodation only — no agenda, drivers, tickets, flights, reconfirmation or QC." },
-    { "term": "B2B / B2C", "def": "B2B = agent bookings (email, OneDrive, AppleSystem). B2C = Aahaas storefront orders." },
+    {
+      "term": "Hotel Only",
+      "def": "Accommodation only — no agenda, drivers, tickets, flights, reconfirmation or QC."
+    },
+    {
+      "term": "B2B / B2C",
+      "def": "B2B = agent bookings (email, OneDrive, AppleSystem). B2C = Aahaas storefront orders."
+    },
     { "term": "AS", "def": "AppleSystem — the source system the bookings come from." },
     { "term": "D-7 / D-10", "def": "7 or 10 days before arrival. Reconfirmation should be done by D-10." },
-    { "term": "QC1 / QC2", "def": "The two quality rounds. QC1 = client confirmed + drivers + tickets. QC2 = final check before the full details pack." },
-    { "term": "24h window", "def": "WhatsApp only delivers free text within 24 hours of the guest's last message. Outside it, send a template." },
-    { "term": "Call Request", "def": "WhatsApp permission to call the guest. The AI Call Bot needs it before it can dial." },
+    {
+      "term": "QC1 / QC2",
+      "def": "The two quality rounds. QC1 = client confirmed + drivers + tickets. QC2 = final check before the full details pack."
+    },
+    {
+      "term": "24h window",
+      "def": "WhatsApp only delivers free text within 24 hours of the guest's last message. Outside it, send a template."
+    },
+    {
+      "term": "Call Request",
+      "def": "WhatsApp permission to call the guest. The AI Call Bot needs it before it can dial."
+    },
     { "term": "Daily plan", "def": "The WhatsApp message with the next day's movements and driver details." },
-    { "term": "Seen / Delivered", "def": "Seen = blue ticks, the person opened it. Delivered = it reached the phone but is not opened yet." },
-    { "term": "Movement Chart / Agenda", "def": "The day-by-day plan of one booking. Every row is a movement; the MC Report, PDF, driver app and daily plans read from it." },
-    { "term": "Meeting time", "def": "When the driver meets the guest. Airport rows take it from the flight plus the buffer in Settings → Airport Pickup Timings." },
-    { "term": "PVT / SIC", "def": "PVT = private car for this family. SIC = seat-in-coach, shared with other guests (has a time from → to)." },
-    { "term": "Tour Vendor / Guide", "def": "A local partner who runs a tour or ticketed activity, and the tour guide — shown as chips next to the driver." },
+    {
+      "term": "Seen / Delivered",
+      "def": "Seen = blue ticks, the person opened it. Delivered = it reached the phone but is not opened yet."
+    },
+    {
+      "term": "Movement Chart / Agenda",
+      "def": "The day-by-day plan of one booking. Every row is a movement; the MC Report, PDF, driver app and daily plans read from it."
+    },
+    {
+      "term": "Meeting time",
+      "def": "When the driver meets the guest. Airport rows take it from the flight plus the buffer in Settings → Airport Pickup Timings."
+    },
+    {
+      "term": "PVT / SIC",
+      "def": "PVT = private car for this family. SIC = seat-in-coach, shared with other guests (has a time from → to)."
+    },
+    {
+      "term": "Tour Vendor / Guide",
+      "def": "A local partner who runs a tour or ticketed activity, and the tour guide — shown as chips next to the driver."
+    },
     { "term": "MMT Cost", "def": "The driver rate we pay for a movement. Desk only — never shown to the guest." },
-    { "term": "Template", "def": "Message wording approved by Meta — the only kind of message that reaches someone outside the 24h window." }
+    {
+      "term": "Template",
+      "def": "Message wording approved by Meta — the only kind of message that reaches someone outside the 24h window."
+    },
+    {
+      "term": "Complaint",
+      "def": "An unhappy guest signal from an AI call alert, a poor feedback form or a WhatsApp message. Lives on the Complaints page."
+    },
+    {
+      "term": "Acknowledge / Resolve",
+      "def": "Acknowledge = “I’m on it”. Resolve = fixed, with a note saying what was done. Both are timed for the morning brief."
+    },
+    {
+      "term": "Owning team",
+      "def": "The team a complaint is routed to by category, country and channel. It gets the instant email + WhatsApp."
+    },
+    {
+      "term": "Pinned (VN Driver Sync)",
+      "def": "An Excel line matched to a movement by hand. Later sweeps keep it there."
+    },
+    {
+      "term": "Experience score",
+      "def": "0–100 per booking on the Feedbacks page, built from calls, forms and complaints. Bands: Excellent, Good, Watch, At risk."
+    },
+    { "term": "Fade", "def": "When a note disappears from its readers’ lists. Default 2 days." }
   ]
 }
