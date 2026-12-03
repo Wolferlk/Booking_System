@@ -19,6 +19,7 @@ import {
   Smartphone, Monitor, History, Tag, Search, Palette, CheckCircle2, AlertTriangle, RefreshCw,
   Sparkles, Clock, Filter, Zap, Download, Save, Lock, Power, Hash,
 } from 'lucide-react'
+import { createPortal } from 'react-dom'
 import { toast } from 'sonner'
 import { cn } from '@/lib/utils'
 import { SERVICE_TYPE_VALUES, SERVICE_TYPE_LABELS } from '@/lib/service-types'
@@ -232,7 +233,13 @@ export default function AutomateButton({ view }: { view: McCurrentView }) {
         Automate
         {live > 0 && <span className={cn('text-[10px] font-bold rounded-full px-1.5', failing ? 'bg-red-100 text-red-700' : 'bg-emerald-100 text-emerald-700')}>{live}</span>}
       </button>
-      {open && <AutomationStudio view={view} initial={list} onClose={() => { setOpen(false); void refresh() }} onList={setList} />}
+      {/* Portalled to <body>: the page header is sticky with a backdrop blur, which
+          makes it the containing block for `fixed` children and clipped the studio
+          to the header's height. */}
+      {open && typeof document !== 'undefined' && createPortal(
+        <AutomationStudio view={view} initial={list} onClose={() => { setOpen(false); void refresh() }} onList={setList} />,
+        document.body,
+      )}
     </>
   )
 }
@@ -464,7 +471,7 @@ function AutomationStudio({ view, initial, onClose, onList }: {
 
   // ── Render ────────────────────────────────────────────────────────────────
   return (
-    <div className="fixed inset-0 z-[60] flex items-stretch justify-center bg-slate-900/50 backdrop-blur-sm p-3 md:p-5" onMouseDown={e => { if (e.target === e.currentTarget) onClose() }}>
+    <div className="fixed inset-0 z-[100] flex items-stretch justify-center bg-slate-900/50 backdrop-blur-sm p-3 md:p-5" onMouseDown={e => { if (e.target === e.currentTarget) onClose() }}>
       <div className="relative flex flex-col w-full max-w-[1600px] bg-slate-50 rounded-2xl shadow-2xl overflow-hidden">
 
         {/* ── Top bar ─────────────────────────────────────────────────────── */}
