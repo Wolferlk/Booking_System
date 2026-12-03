@@ -2,6 +2,7 @@ import { NextRequest } from 'next/server'
 import { getServerSession } from 'next-auth'
 import { authOptions } from '@/lib/auth'
 import { prisma } from '@/lib/prisma'
+import { refsByChecklistAgentRef } from '@/lib/booking-agent-ref-search'
 import { buildApiError, buildApiSuccess, getCancellationDeadline } from '@/lib/utils'
 import { hasPermission, canSeeAllCountries } from '@/lib/rbac'
 import { detectCountryFromBookingIdentifiers, countryScope, userCountryScope, isInCountryScope } from '@/lib/country-detection'
@@ -83,7 +84,8 @@ async function refsMatchingSpaceInsensitive(term: string): Promise<string[]> {
        OR REPLACE(agentBookingId, ' ', '') LIKE ${like}
     LIMIT 500
   `
-  return rows.map(r => r.bookingRef)
+  // Plus the agent's own ID as the VN Excel checklist holds it (Make My Trip NL…).
+  return [...rows.map(r => r.bookingRef), ...(await refsByChecklistAgentRef(term))]
 }
 
 export async function GET(req: NextRequest) {

@@ -9,6 +9,7 @@ import { isTripState, tripStateWhere } from '@/lib/trip-state'
 import { bookingSourceWhere } from '@/lib/booking-source'
 import { isQuickFilter, quickFilterWhere } from '@/lib/booking-quick-filters'
 import { testBookingWhere } from '@/lib/test-bookings'
+import { refsByChecklistAgentRef } from '@/lib/booking-agent-ref-search'
 import { explicitDateRange, isBookingDateFilter, periodDateRange } from '@/lib/booking-date-window'
 import * as XLSX from 'xlsx'
 import type { UserRole } from '@prisma/client'
@@ -81,9 +82,16 @@ export async function GET(req: NextRequest) {
     }
   }
 
+  // Make My Trip NL… agent IDs live only on the VN Excel checklist — same rule as the list.
+  const agentRefMatches = async (term: string) => {
+    const refs = await refsByChecklistAgentRef(term)
+    return refs.length ? [{ bookingRef: { in: refs } }] : []
+  }
+
   if (search) {
     andClauses.push({
       OR: [
+        ...(await agentRefMatches(search)),
         { bookingRef:     { contains: search } },
         { agent:          { contains: search } },
         { fileHandler:    { contains: search } },
@@ -97,6 +105,7 @@ export async function GET(req: NextRequest) {
   if (refSearch) {
     andClauses.push({
       OR: [
+        ...(await agentRefMatches(refSearch)),
         { bookingRef:     { contains: refSearch } },
         { isNumber:       { contains: refSearch } },
         { agentBookingId: { contains: refSearch } },
@@ -107,6 +116,7 @@ export async function GET(req: NextRequest) {
   if (contentSearch) {
     andClauses.push({
       OR: [
+        ...(await agentRefMatches(contentSearch)),
         { bookingRef:     { contains: contentSearch } },
         { agent:          { contains: contentSearch } },
         { isNumber:       { contains: contentSearch } },

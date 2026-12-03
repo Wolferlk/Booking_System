@@ -6,7 +6,7 @@ import {
   DAILY_UPDATE_ROLES, parseDailyUpdateQuery, fetchDailyUpdateRows, sortDailyUpdateRows,
   countCreatedToday,
 } from '@/lib/daily-update'
-import { buildDailyUpdatePdf } from '@/lib/daily-update-pdf'
+import { buildDailyUpdatePdf, DAILY_UPDATE_PDF_ROWS } from '@/lib/daily-update-pdf'
 import type { UserRole } from '@prisma/client'
 
 export const dynamic = 'force-dynamic'
@@ -29,13 +29,21 @@ export async function GET(req: NextRequest) {
   const q = parseDailyUpdateQuery(req.nextUrl.searchParams)
   const now = new Date()
 
+  let rows: Awaited<ReturnType<typeof fetchDailyUpdateRows>>
+  let bookedToday: number
   try {
     // Capped below the sheet's own limit: a PDF is a printout, and 800 rows is
     // already 30-odd pages of it.
-    const [rows, bookedToday] = await Promise.all([
-      fetchDailyUpdateRows(q, scope, 800, now).then(r => sortDailyUpdateRows(r, q)),
+    ;[rows, bookedToday] = await Promise.all([
+      fetchDailyUpdateRows(q, scope, DAILY_UPDATE_PDF_ROWS, now).then(r => sortDailyUpdateRows(r, q)),
       countCreatedToday(q, scope, now),
     ])
+  } catch (error) {
+    console.error('[daily-update/export-pdf]', error)
+    return buildApiError(error instanceof Error ? error.message : 'Failed to load the daily update sheet', 500)
+  }
+
+  try {
     const pdf = await buildDailyUpdatePdf(rows, q, now, {
       generatedBy: session.user.name ?? null,
       bookedToday,
@@ -50,7 +58,10 @@ export async function GET(req: NextRequest) {
       },
     })
   } catch (error) {
-    console.error('[daily-update/export-pdf]', error)
-    return buildApiError(error instanceof Error ? error.message : 'Failed to generate the daily update PDF', 500)
+    // The data loaded, so this is Chromium: missing, the wrong CPU (x64 payload
+    // on an arm64 host), or failed to start. 503 tells the page to make the
+    // same PDF in the user's browser from the HTML sheet instead.
+    console.error('[daily-update/export-pdf] no PDF engine:', error instanceof Error ? error.message : error)
+    return buildApiError('PDF rendering is unavailable on this server', 503)
   }
 }

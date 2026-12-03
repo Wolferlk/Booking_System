@@ -1500,6 +1500,8 @@ export default function DailyUpdateSheet() {
   const [showAdvanced, setShowAdvanced] = useState(false)
   const [onlyMissing, setOnlyMissing] = useState(false)
   const [downloading, setDownloading] = useState<'xlsx' | 'pdf' | 'html' | null>(null)
+  /** Set once the server answers "no PDF engine" — later PDFs skip straight to the browser path. */
+  const serverPdfDown = useRef(false)
 
   const patch = useCallback((next: Partial<Filters>) => {
     setFilters(f => ({ ...f, ...next }))
@@ -1550,11 +1552,42 @@ export default function DailyUpdateSheet() {
   const download = useCallback(async (kind: 'xlsx' | 'pdf' | 'html') => {
     setDownloading(kind)
     try {
+      const stamp = new Date().toISOString().slice(0, 10)
+
+      // PDF made in the browser from the HTML sheet — used when the server has
+      // no working Chromium (arm64 host + x64-only @sparticuz/chromium → 503).
+      const browserPdf = async () => {
+        const res = await fetch(`/api/daily-update/export-html?${query}&for=pdf`, { cache: 'no-store' })
+        if (!res.ok) {
+          const json = await res.json().catch(() => ({}))
+          throw new Error(json?.error ?? `Export failed (${res.status})`)
+        }
+        const { htmlToPagedPdfDownload } = await import('@/lib/html-document-pdf')
+        const at = new Date().toLocaleString('en-GB', {
+          day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false,
+        })
+        await htmlToPagedPdfDownload(await res.text(), `daily-update-${stamp}.pdf`, {
+          landscape: true,
+          footer: `Apple Holidays MMT - Daily Update Sheet - ${at}`,
+        })
+        toast.success('PDF sheet downloaded')
+      }
+
+      if (kind === 'pdf' && serverPdfDown.current) {
+        await browserPdf()
+        return
+      }
+
       const url =
         kind === 'xlsx' ? `/api/daily-update/export?${query}`
         : kind === 'pdf' ? `/api/daily-update/export-pdf?${query}`
         : `/api/daily-update/export-html?${query}`
       const res = await fetch(url, { cache: 'no-store' })
+      if (kind === 'pdf' && res.status === 503) {
+        serverPdfDown.current = true
+        await browserPdf()
+        return
+      }
       if (!res.ok) {
         const json = await res.json().catch(() => ({}))
         throw new Error(json?.error ?? `Export failed (${res.status})`)
@@ -1563,7 +1596,7 @@ export default function DailyUpdateSheet() {
       const href = URL.createObjectURL(blob)
       const a = document.createElement('a')
       a.href = href
-      a.download = `daily-update-${new Date().toISOString().slice(0, 10)}.${kind}`
+      a.download = `daily-update-${stamp}.${kind}`
       document.body.appendChild(a)
       a.click()
       a.remove()

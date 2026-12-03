@@ -12,6 +12,9 @@ import { launchBrowser } from '@/lib/html-to-pdf'
 import { buildDailyUpdateHtml, type HtmlOptions } from '@/lib/daily-update-html'
 import type { DailyUpdateQuery, DailyUpdateRow } from '@/lib/daily-update'
 
+/** Row cap for a PDF (server or in-browser): a printout, not the full sheet. */
+export const DAILY_UPDATE_PDF_ROWS = 800
+
 /** Page furniture Chromium draws outside the document's own margins. */
 function footerTemplate(now: Date): string {
   const stamp = now.toLocaleString('en-GB', {

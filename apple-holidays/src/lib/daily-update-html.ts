@@ -225,6 +225,9 @@ function rowHtml(r: DailyUpdateRow, index: number): string {
   </tr>`
 }
 
+/** Twelve fixed columns plus one per call kind — the bands and the empty row span them all. */
+const COLUMN_COUNT = 12 + CALL_KINDS.length
+
 const HEAD_ROW: string = `
   <tr>
     <th class="c-idx">#</th>
@@ -268,7 +271,7 @@ export function buildDailyUpdateHtml(
 
   const band = (title: string, cls: string, count: number) => `
     <tr class="band ${cls}">
-      <td colspan="14">${esc(title)} <span class="band-count">${count}</span></td>
+      <td colspan="${COLUMN_COUNT}">${esc(title)} <span class="band-count">${count}</span></td>
     </tr>`
 
   const kpi = (label: string, value: number, cls: string) => `
@@ -286,7 +289,7 @@ export function buildDailyUpdateHtml(
   ].join(' &nbsp;·&nbsp; ')
 
   const body = rows.length === 0
-    ? '<tr><td colspan="14" class="empty">No bookings match the current filters.</td></tr>'
+    ? `<tr><td colspan="${COLUMN_COUNT}" class="empty">No bookings match the current filters.</td></tr>`
     : band(
         `${DATE_FIELD_LABELS[q.dateField]} — ${fmtDate(start.toISOString())} to ${fmtDate(end.toISOString())}`,
         'band-win', rows.length,

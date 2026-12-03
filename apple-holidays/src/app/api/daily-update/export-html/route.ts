@@ -7,6 +7,7 @@ import {
   countCreatedToday,
 } from '@/lib/daily-update'
 import { buildDailyUpdateHtml } from '@/lib/daily-update-html'
+import { DAILY_UPDATE_PDF_ROWS } from '@/lib/daily-update-pdf'
 import type { UserRole } from '@prisma/client'
 
 export const dynamic = 'force-dynamic'
@@ -31,11 +32,14 @@ export async function GET(req: NextRequest) {
 
   const q = parseDailyUpdateQuery(req.nextUrl.searchParams)
   const inline = req.nextUrl.searchParams.get('view') === '1'
+  // `for=pdf`: the page is turning this into a PDF in the browser (server has
+  // no Chromium) — same row cap as the server-made PDF.
+  const forPdf = req.nextUrl.searchParams.get('for') === 'pdf'
   const now = new Date()
 
   try {
     const [rows, bookedToday] = await Promise.all([
-      fetchDailyUpdateRows(q, scope, 1500, now).then(r => sortDailyUpdateRows(r, q)),
+      fetchDailyUpdateRows(q, scope, forPdf ? DAILY_UPDATE_PDF_ROWS : 1500, now).then(r => sortDailyUpdateRows(r, q)),
       countCreatedToday(q, scope, now),
     ])
     const html = buildDailyUpdateHtml(rows, q, now, {
