@@ -34,6 +34,17 @@ async function tick(reason: string): Promise<void> {
       console.log(`[ReportScheduler] ${reason} — AI call report: ${callReport.status}${callReport.reason ? ` (${callReport.reason})` : ''}`)
     }
 
+    // Complaints morning digest (default 06:00) — off until enabled in its settings.
+    const digest = await import('@/lib/complaints/digest')
+      .then(m => m.runDueComplaintDigest())
+      .catch(err => {
+        console.error('[ReportScheduler] complaints digest error:', err instanceof Error ? err.message : err)
+        return null
+      })
+    if (digest) {
+      console.log(`[ReportScheduler] ${reason} — complaints digest: ${digest.status}${digest.reason ? ` (${digest.reason})` : ''}`)
+    }
+
     const result = await runDueSchedules()
     if (result.fired.length) {
       for (const r of result.fired) {

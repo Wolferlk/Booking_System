@@ -14,7 +14,7 @@ import {
   PlaneTakeoff, Search, CornerDownLeft, SearchX, ShoppingBag, MailCheck, MailPlus, Inbox,
   ChevronDown, Zap, BellRing, Sparkles, Store, BedDouble, MessagesSquare, CalendarDays, Wallet, Banknote,
   Gauge, ReceiptText, FileMinus2, FileSpreadsheet, Building2, CalendarCheck2, ThumbsUp, Compass,
-  Database, ListChecks, Smartphone, BookOpen, Construction, MessageSquareText, StickyNote,
+  Database, ListChecks, Smartphone, BookOpen, Construction, MessageSquareText, StickyNote, Siren,
 } from 'lucide-react'
 import { cn, getInitials } from '@/lib/utils'
 import { ROLE_LABELS } from '@/lib/rbac'
@@ -41,7 +41,7 @@ const ICON_MAP: Record<string, React.ComponentType<{ className?: string }>> = {
   XCircle, PackagePlus, CalendarClock, PlaneTakeoff, ShoppingBag, MailCheck, MailPlus, Inbox,
   Sparkles, Store, BedDouble, MessagesSquare, CalendarDays, Wallet, Banknote,
   Gauge, ReceiptText, FileMinus2, FileSpreadsheet, Building2, CalendarCheck2, ThumbsUp, Compass,
-  Database, ListChecks, Zap, Smartphone, BellRing, History, MessageSquareText, StickyNote,
+  Database, ListChecks, Zap, Smartphone, BellRing, History, MessageSquareText, StickyNote, Siren,
 }
 
 // The WhatsApp inbox is its own full-screen portal (no persistent sidebar), so
@@ -69,6 +69,11 @@ const AI_MESSAGES_NAV_ITEM = { label: 'AI Messages', href: '/dashboard/ai-messag
 const AI_MESSAGES_ROLES: readonly string[] = [
   'BT_USER', 'GT_USER', 'GT_VN_USER', 'TE_USER', 'GT_TE_USER', 'AC_USER', 'SUPER_ADMIN', 'ULTRA_SUPER_ADMIN',
 ]
+
+// Complaints hub — AI-call, feedback-form and WhatsApp complaints on one board.
+// The WhatsApp desks minus GT_VN_USER (its middleware allowlist is deliberately short).
+const COMPLAINTS_NAV_ITEM = { label: 'Complaints', href: '/dashboard/complaints', icon: 'Siren' }
+const COMPLAINTS_ROLES: readonly string[] = AI_MESSAGES_ROLES.filter(r => r !== 'GT_VN_USER')
 
 const NAV_ITEMS: Record<UserRole, { label: string; href: string; icon: string; badge?: string; danger?: boolean; external?: boolean }[]> = {
   BT_USER: [
@@ -443,6 +448,7 @@ const QUICK_ACCESS_HREFS = [
   '/dashboard/whatsapp',
   '/dashboard/te/ai-call-bot',
   '/dashboard/ai-messages',
+  '/dashboard/complaints',
   '/dashboard/srilanka/driver-allocation',
   '/dashboard/ground/drivers',
   '/dashboard/ground/vendors',
@@ -666,7 +672,8 @@ export default function Sidebar() {
     // A role that cannot be messaged is a role nobody can ask a question of.
     // CLIENT is the one exception — external users get the portal, not staff chat.
     if (!role || role === 'CLIENT') return items
-    const base = AI_MESSAGES_ROLES.includes(role) ? [...items, AI_MESSAGES_NAV_ITEM] : items
+    const withMessages = AI_MESSAGES_ROLES.includes(role) ? [...items, AI_MESSAGES_NAV_ITEM] : items
+    const base = COMPLAINTS_ROLES.includes(role) ? [...withMessages, COMPLAINTS_NAV_ITEM] : withMessages
     // Mail Box settings, likewise appended rather than repeated across the role
     // arrays — the desks that maintain templates and the agent directory are
     // defined once in `lib/mailbox/access.ts`, and editing ten arrays to add a

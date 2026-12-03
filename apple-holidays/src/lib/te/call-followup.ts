@@ -122,6 +122,11 @@ async function patchAlert(id: number, body: Record<string, unknown>): Promise<bo
   } catch { return false }
 }
 
+/** Same call-server alert PATCH, for the Complaints hub (never a direct DB write). */
+export function patchTeAlert(id: number, body: Record<string, unknown>): Promise<boolean> {
+  return patchAlert(id, body)
+}
+
 /** The alerts that belong to one answered call (same matching rule as the board). */
 async function alertsForCall(scheduleId: bigint | null, conversationId: string | null) {
   if (scheduleId != null) {

@@ -39,11 +39,19 @@ export async function GET(req: NextRequest) {
       return null
     })
 
+  // Complaints morning digest — same tick, own once-a-day claim.
+  const complaintsDigest = await import('@/lib/complaints/digest')
+    .then(m => m.runDueComplaintDigest())
+    .catch(err => {
+      console.error('[AutoReportCron] complaints digest failed:', err instanceof Error ? err.message : err)
+      return null
+    })
+
   try {
     const result = await runDueSchedules()
 
     if (result.masterSwitchOff) {
-      return NextResponse.json({ ok: true, skipped: true, reason: 'auto reports paused', callReport })
+      return NextResponse.json({ ok: true, skipped: true, reason: 'auto reports paused', callReport, complaintsDigest })
     }
 
     if (result.fired.length) {

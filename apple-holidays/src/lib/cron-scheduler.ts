@@ -534,6 +534,13 @@ export function startCronJobs() {
   // writes are caught at once by a Prisma hook; this 5-min sweep is the net.
   void startAgendaFlightTimeTask()
 
+  // Complaints hub: every 2 min pull new AI-call alerts, poor feedback forms and
+  // AI-detected WhatsApp complaints into ops_complaints; page the owning team
+  // when Settings → Auto alerts is on (default off). Idle until its tables exist.
+  void import('./complaints/scheduler')
+    .then(m => m.startComplaintScheduler())
+    .catch(err => console.error('[Scheduler] complaints sweep error:', err instanceof Error ? err.message : err))
+
   // Auto mail reading and the OneDrive auto-poll are hard-disabled in code
   // (see automation-switches.ts) — don't even schedule their ticks, so no
   // repeating "disabled" noise ends up in the logs.
