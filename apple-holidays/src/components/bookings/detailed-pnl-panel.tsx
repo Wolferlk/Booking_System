@@ -88,6 +88,103 @@ const SECTIONS: Array<[keyof Totals & keyof LineCounts, string, string]> = [
   ['others',    'Others',         '#eb6834'],
 ]
 
+/* ------------------------------------------------------------ Excel reading
+
+   SheetJS's own table_to_sheet strips the tags out of each cell and glues the
+   text together, so a total with its arithmetic under it ("1,234.00" over
+   "450.00 × 3N") landed in Excel as the string "1,234.00450.00 × 3N", rate
+   chips as "45.0045.00×2", and no amount was a number. These helpers read the
+   rendered sheet cell by cell instead: the figure goes in the cell as a real
+   number, the arithmetic and sub-lines go to a Notes column. */
+
+type XCell = string | number | { t: 'n'; v: number; z: string } | null
+type XRow = XCell[]
+
+const squash = (s: string | null | undefined) => String(s ?? '').replace(/\s+/g, ' ').trim()
+
+/** Text of a node with a space at every element boundary, so chips don't run together. */
+function spacedText(node: Node): string {
+  const parts: string[] = []
+  const walk = (n: Node) => {
+    if (n.nodeType === 3) parts.push(n.textContent ?? '')
+    else n.childNodes.forEach(walk)
+  }
+  walk(node)
+  return squash(parts.join(' '))
+}
+
+/** "1,234.00" / "1,234.00 USD" / "4" → number; anything else stays text. */
+function asNumber(text: string): XCell {
+  const m = text.match(/^(-?[\d,]*\.?\d+)(?:\s+[A-Z]{3})?$/)
+  if (!m) return text
+  const v = Number(m[1].replace(/,/g, ''))
+  if (!Number.isFinite(v)) return text
+  return m[1].includes('.') ? { t: 'n', v, z: '#,##0.00' } : v
+}
+
+/** One rendered cell → its value plus whatever explanatory lines sat under it. */
+function readCell(el: Element): { value: XCell; notes: string[] } {
+  const c = el.cloneNode(true) as HTMLElement
+  const notes: string[] = []
+  const subs: string[] = []
+  c.querySelectorAll('.dt-calc').forEach(n => { const t = spacedText(n); if (t) notes.push(t); n.remove() })
+  c.querySelectorAll('.dt-sub').forEach(n => { const t = spacedText(n); if (t) subs.push(t); n.remove() })
+  c.querySelectorAll('.dt-idx').forEach(n => { n.textContent = `${squash(n.textContent)}.` })
+  c.querySelectorAll('.pill').forEach(n => { const t = squash(n.textContent); n.textContent = t ? `(${t})` : '' })
+  // Rate chips: one rate per night, then the room/head count.
+  c.querySelectorAll('.occ').forEach(n => {
+    const rates = Array.from(n.querySelectorAll('.r')).map(r => squash(r.textContent))
+    const count = squash(n.querySelector('.n')?.textContent)
+    n.textContent = `${rates.join(' / ')} × ${count}`
+  })
+  const text = spacedText(c)
+  const value = asNumber(text)
+  if (typeof value === 'string') {
+    // A date under "Day 2", a child rate under the adult one: part of the cell.
+    return { value: [text, ...subs].filter(Boolean).join(' — ') || null, notes }
+  }
+  return { value, notes: [...subs, ...notes] }
+}
+
+/**
+ * One section table → rows, header first, with a trailing Notes column. Spanned
+ * cells are padded so totals stay under the Total column.
+ */
+function readTable(table: HTMLTableElement): XRow[] {
+  const headCells = Array.from(table.querySelectorAll('thead th'))
+  const width = headCells.reduce((a, th) => a + (Number(th.getAttribute('colspan')) || 1), 0)
+  const out: XRow[] = []
+  table.querySelectorAll('tr').forEach(tr => {
+    const row: XRow = []
+    const notes: string[] = []
+    const isHead = tr.parentElement?.tagName === 'THEAD'
+    if (tr.classList.contains('dt-info')) notes.push('Priced under another section — not in this total')
+    Array.from(tr.children).forEach(cell => {
+      const r = readCell(cell)
+      row.push(r.value)
+      notes.push(...r.notes)
+      for (let k = 1; k < (Number(cell.getAttribute('colspan')) || 1); k++) row.push(null)
+    })
+    while (row.length < width) row.push(null)
+    if (isHead) row.push('Notes')
+    else if (notes.length) row.push(notes.join('; '))
+    out.push(row)
+  })
+  return out
+}
+
+/** Column widths sized to content, capped so a long note doesn't make a 300-char column. */
+function colWidths(rows: XRow[]): Array<{ wch: number }> {
+  const w: number[] = []
+  for (const row of rows) {
+    row.forEach((v, i) => {
+      const s = v == null ? '' : typeof v === 'object' ? v.v.toLocaleString('en-US', { minimumFractionDigits: 2 }) : String(v)
+      w[i] = Math.max(w[i] ?? 8, Math.min(s.length + 2, 60))
+    })
+  }
+  return w.map(wch => ({ wch }))
+}
+
 export default function DetailedPnlPanel({
   bookingRef, role, inline = false, autoCreateTickets = false, onTicketsCreated, onAvailability,
 }: Props) {
@@ -285,9 +382,12 @@ export default function DetailedPnlPanel({
   }
 
   /**
-   * Excel gets one worksheet per section of the sheet, read off the rendered
-   * tables. SheetJS reads from a live DOM node, so the markup is mounted
-   * off-screen for the length of the export and then removed.
+   * Excel opens on the whole detailed sheet as one worksheet, top to bottom as
+   * the full-screen view shows it — header, fact box, cost split, every section
+   * table with its total, and the per-person / profit block. After it come the
+   * section totals summary and one tab per section. Everything is read off the
+   * rendered markup (mounted in a detached node) so the workbook can't drift
+   * from the screen.
    */
   async function downloadExcel() {
     setDownloadOpen(false)
@@ -295,14 +395,73 @@ export default function DetailedPnlPanel({
     if (!d) return
     setDownloading(true)
     const host = document.createElement('div')
-    host.style.cssText = 'position:fixed;left:-10000px;top:0;width:1400px'
     host.innerHTML = d.html
-    document.body.appendChild(host)
     try {
       const XLSX = await import('xlsx')
       const wb = XLSX.utils.book_new()
 
-      // Summary first: the totals the panel shows above the sheet.
+      /* ---- the full detailed report on one sheet ---- */
+      const report: XRow[] = []
+      const title = squash(host.querySelector('.dt-head .dt-id')?.textContent) || d.source.isNumber || bookingRef
+      report.push([`Detailed P&L — ${title}`])
+      const chips = Array.from(host.querySelectorAll('.dt-head .dt-chip')).map(c => squash(c.textContent)).filter(Boolean)
+      if (chips.length) report.push([chips.join('  ·  ')])
+      report.push(['Booking', bookingRef])
+      if (d.source.quotationNo) report.push(['Quotation No', d.source.quotationNo])
+      if (d.source.revision != null) report.push(['Revision', d.source.revision])
+      report.push([])
+
+      // Fact box
+      host.querySelectorAll('.cs-fact').forEach(f => {
+        const l = squash(f.querySelector('.l')?.textContent)
+        const v = spacedText(f.querySelector('.v') ?? document.createTextNode(''))
+        if (l) report.push([l, asNumber(v)])
+      })
+
+      // Where the cost sits
+      const flow = Array.from(host.querySelectorAll('.dt-flow .dtf-item'))
+      if (flow.length) {
+        report.push([], ['WHERE THE COST SITS'], ['Section', `Amount (${d.currency})`, 'Share'])
+        flow.forEach(it => report.push([
+          squash(it.querySelector('.nm')?.textContent),
+          asNumber(squash(it.querySelector('.am')?.textContent)),
+          squash(it.querySelector('.pc')?.textContent),
+        ]))
+      }
+
+      // Every section, in screen order
+      const sectionTabs: Array<{ name: string; rows: XRow[] }> = []
+      host.querySelectorAll<HTMLElement>('.dt-block').forEach((block, i) => {
+        const head = block.querySelector('.dt-block-head')
+        const label = squash(head?.querySelector('.t')?.textContent) || `Section ${i + 1}`
+        const sub = squash(head?.querySelector('.sub-total')?.textContent)
+        const table = block.querySelector('table')
+        const rows: XRow[] = table
+          ? readTable(table)
+          : [[squash(block.querySelector('.dt-empty')?.textContent) || 'No line items returned for this section.']]
+        const note = spacedText(block.querySelector('.dt-note') ?? document.createTextNode(''))
+        if (note) rows.push([], [note])
+
+        report.push([], [label.toUpperCase(), sub ? `Subtotal: ${sub}` : null], ...rows)
+        sectionTabs.push({ name: label, rows })
+      })
+
+      // Per-person costs, Total Tour Cost, Without Markup, Profit
+      const result = Array.from(host.querySelectorAll('.cs-result tr'))
+      if (result.length) {
+        report.push([], ['RESULT'])
+        result.forEach(tr => {
+          const tds = Array.from(tr.querySelectorAll('td'))
+          if (tds.length >= 2) report.push([squash(tds[0].textContent), asNumber(squash(tds[1].textContent))])
+        })
+        report.push(['Margin', `${d.totals.margin.toFixed(1)}%`])
+      }
+
+      const reportWs = XLSX.utils.aoa_to_sheet(report)
+      reportWs['!cols'] = colWidths(report.filter(r => r.length > 2))
+      XLSX.utils.book_append_sheet(wb, reportWs, 'Detailed P&L')
+
+      // Section totals at a glance, as the panel shows them above the sheet.
       const summary: (string | number)[][] = [
         ['Detailed P&L', d.source.isNumber ?? bookingRef],
         ['Booking', bookingRef],
@@ -317,20 +476,21 @@ export default function DetailedPnlPanel({
         ['Without Markup', '', d.totals.cost],
         ['Profit', `${d.totals.margin.toFixed(1)}%`, d.totals.profit],
       ]
-      XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(summary), 'Summary')
+      const summaryWs = XLSX.utils.aoa_to_sheet(summary)
+      summaryWs['!cols'] = [{ wch: 22 }, { wch: 10 }, { wch: 18 }]
+      XLSX.utils.book_append_sheet(wb, summaryWs, 'Summary')
 
-      // One sheet per section table, named after the section heading.
-      const used = new Set(['Summary'])
-      host.querySelectorAll<HTMLElement>('.dt-block').forEach((block, i) => {
-        const table = block.querySelector('table')
-        if (!table) return
-        const raw = (block.querySelector('.dt-block-head .t')?.textContent ?? `Section ${i + 1}`).trim()
+      // One tab per section, the same rows as on the full sheet.
+      const used = new Set(['Detailed P&L', 'Summary'])
+      sectionTabs.forEach(({ name: raw, rows }, i) => {
         // Excel sheet names: 31 chars, no []:*?/\, and unique in the workbook.
         let name = (raw.replace(/[\\/?*[\]:]/g, ' ').trim() || `Section ${i + 1}`).slice(0, 28)
         let n = 2
         while (used.has(name)) name = `${name.slice(0, 26)} ${n++}`
         used.add(name)
-        XLSX.utils.book_append_sheet(wb, XLSX.utils.table_to_sheet(table), name)
+        const ws = XLSX.utils.aoa_to_sheet(rows)
+        ws['!cols'] = colWidths(rows)
+        XLSX.utils.book_append_sheet(wb, ws, name)
       })
 
       XLSX.writeFile(wb, `${downloadName()}.xlsx`)
@@ -338,7 +498,6 @@ export default function DetailedPnlPanel({
     } catch (err) {
       toast.error(err instanceof Error ? err.message : 'Excel export failed')
     } finally {
-      host.remove()
       setDownloading(false)
     }
   }
@@ -425,7 +584,7 @@ export default function DetailedPnlPanel({
                         >
                           <FileSpreadsheet className="w-3.5 h-3.5 text-emerald-600" />
                           Excel (.xlsx)
-                          <span className="ml-auto text-[10px] font-normal text-slate-400">1 tab per section</span>
+                          <span className="ml-auto text-[10px] font-normal text-slate-400">full sheet + tabs</span>
                         </button>
                         <button
                           role="menuitem"
