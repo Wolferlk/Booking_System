@@ -12,6 +12,7 @@ import LastMinuteAlert from '@/components/layout/last-minute-alert'
 import LastMinutePanel from '@/components/layout/last-minute-panel'
 import B2cAmendmentChip from '@/components/layout/b2c-amendment-chip'
 import ChatHeaderButton from '@/components/chat/chat-header-button'
+import NotesHeaderButton from '@/components/notes/notes-header-button'
 import type { UserRole } from '@prisma/client'
 
 interface HeaderProps {
@@ -66,6 +67,10 @@ export default function Header({ title, subtitle, actions }: HeaderProps) {
           {/* Aahaas B2C bookings amended in the store (old bookings re-opened)
               that nobody has checked yet. Renders nothing when there are none. */}
           <B2cAmendmentChip />
+
+          {/* Staff notes — sticky notes between the team (or to yourself),
+              with fade times and reminders. Quiet until the notes SQL is applied. */}
+          <NotesHeaderButton />
 
           {/* Live traveller-experience alerts (complaints raised on AI calls) */}
           <NotificationsBell />

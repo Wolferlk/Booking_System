@@ -14,7 +14,7 @@ import {
   PlaneTakeoff, Search, CornerDownLeft, SearchX, ShoppingBag, MailCheck, MailPlus, Inbox,
   ChevronDown, Zap, BellRing, Sparkles, Store, BedDouble, MessagesSquare, CalendarDays, Wallet, Banknote,
   Gauge, ReceiptText, FileMinus2, FileSpreadsheet, Building2, CalendarCheck2, ThumbsUp, Compass,
-  Database, ListChecks, Smartphone, BookOpen, Construction, MessageSquareText,
+  Database, ListChecks, Smartphone, BookOpen, Construction, MessageSquareText, StickyNote,
 } from 'lucide-react'
 import { cn, getInitials } from '@/lib/utils'
 import { ROLE_LABELS } from '@/lib/rbac'
@@ -41,7 +41,7 @@ const ICON_MAP: Record<string, React.ComponentType<{ className?: string }>> = {
   XCircle, PackagePlus, CalendarClock, PlaneTakeoff, ShoppingBag, MailCheck, MailPlus, Inbox,
   Sparkles, Store, BedDouble, MessagesSquare, CalendarDays, Wallet, Banknote,
   Gauge, ReceiptText, FileMinus2, FileSpreadsheet, Building2, CalendarCheck2, ThumbsUp, Compass,
-  Database, ListChecks, Zap, Smartphone, BellRing, History, MessageSquareText,
+  Database, ListChecks, Zap, Smartphone, BellRing, History, MessageSquareText, StickyNote,
 }
 
 // The WhatsApp inbox is its own full-screen portal (no persistent sidebar), so
@@ -58,6 +58,9 @@ const MAILBOX_NAV_ITEM = { label: 'Mail Box', href: '/dashboard/admin/mail-box',
 // Help Guide — the desk handbook (read-only, no data). Appended for every staff
 // role, like Chat, rather than repeated across the role arrays.
 const HELP_NAV_ITEM = { label: 'Help Guide', href: '/dashboard/help', icon: 'BookOpen' }
+
+// Notes board — the full page behind the header Notes icon. Every staff role.
+const NOTES_NAV_ITEM = { label: 'Notes', href: '/dashboard/notes', icon: 'StickyNote' }
 
 // AI Messages — every WhatsApp message sent, with status / template / reason.
 // Same roles as the WhatsApp inbox (lib/whatsapp.ts WHATSAPP_STAFF_ROLES —
@@ -662,8 +665,8 @@ export default function Sidebar() {
     // defined once in `lib/mailbox/access.ts`, and editing ten arrays to add a
     // link is ten chances to widen the wrong role by accident.
     return canManageMailbox(role)
-      ? [...base, MAILBOX_NAV_ITEM, CHAT_NAV_ITEM, HELP_NAV_ITEM]
-      : [...base, CHAT_NAV_ITEM, HELP_NAV_ITEM]
+      ? [...base, MAILBOX_NAV_ITEM, CHAT_NAV_ITEM, NOTES_NAV_ITEM, HELP_NAV_ITEM]
+      : [...base, CHAT_NAV_ITEM, NOTES_NAV_ITEM, HELP_NAV_ITEM]
   }, [role])
   const { countryFilter, setCountryFilter, canFilter, allowedCountries } = useCountryFilter()
   const { isCollapsed, isPinned, isMobileOpen, toggleCollapse, setHovered, closeMobile } = useSidebar()

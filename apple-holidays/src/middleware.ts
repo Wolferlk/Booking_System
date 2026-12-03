@@ -43,6 +43,7 @@ const GT_VN_ALLOWED_PAGES = [
   '/dashboard/whatsapp',          // WhatsApp inbox — the desk answers guests here
   '/dashboard/ai-messages',       // AI Messages — every WhatsApp sent, status / template / reason (read-only)
   '/dashboard/help',              // Help Guide — read-only desk handbook for the pages above
+  '/dashboard/notes',             // Notes board — the page behind the header Notes icon
 ] as const
 
 /**
