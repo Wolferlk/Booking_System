@@ -278,9 +278,23 @@ export async function readLogs(o: ReadLogsOpts): Promise<{ entries: LogEntry[]; 
         title = 'AI-call number updated'
         changes = [{ field: 'AI-call phone', from: p.from ?? null, to: p.to ?? null }]
       } else if (Array.isArray(d.fields)) {
-        const fields = (d.fields as string[]).filter(f => f !== 'role')
+        // Two shapes live in this column: plain field names from manual edits,
+        // and { field, from, to } objects from the Apple System full sync
+        // (as_full_sync). Calling humanField() on an object threw, which
+        // crashed the whole /api/logs response with an empty body.
+        const raw = d.fields as unknown[]
+        const objs = raw.filter((f): f is { field: unknown; from?: unknown; to?: unknown } =>
+          !!f && typeof f === 'object' && 'field' in (f as object))
+        const fields = raw
+          .map(f => typeof f === 'string' ? f : objs.includes(f as never) ? String((f as { field: unknown }).field ?? '') : '')
+          .filter(f => f && f !== 'role')
+        const val = (v: unknown) => v == null ? null : typeof v === 'string' ? v.slice(0, 300) : JSON.stringify(v).slice(0, 300)
+        if (objs.length) changes = objs.map(o => ({ field: humanField(String(o.field ?? '')), from: val(o.from), to: val(o.to) }))
         section = sectionOfFields(fields)
-        title = `Edited ${fields.slice(0, 4).map(humanField).join(', ')}${fields.length > 4 ? ` +${fields.length - 4}` : ''}`
+        const verb = d.op === 'as_full_sync' ? 'Apple System sync updated' : 'Edited'
+        title = fields.length
+          ? `${verb} ${fields.slice(0, 4).map(humanField).join(', ')}${fields.length > 4 ? ` +${fields.length - 4}` : ''}`
+          : d.op === 'as_full_sync' ? 'Apple System sync (no field changes)' : 'Edited'
       } else if (r.action === 'BOOKING_CREATED') { title = 'Booking created'; tone = 'create' }
       else if (r.action === 'BOOKING_DELETED') { title = 'Booking deleted'; tone = 'delete' }
       if (!want(section)) continue
@@ -430,7 +444,7 @@ export async function readLogs(o: ReadLogsOpts): Promise<{ entries: LogEntry[]; 
   if (q && !qRef) {
     const needle = q.toLowerCase()
     all = all.filter(e => [e.title, e.detail, e.reason, e.actor, e.bookingRef, ...(e.changes ?? []).flatMap(c => [c.field, c.from, c.to])]
-      .some(v => v && v.toLowerCase().includes(needle)))
+      .some(v => v != null && String(v).toLowerCase().includes(needle)))
   }
   if (o.tone === 'fail') all = all.filter(e => e.tone === 'fail' || e.tone === 'skip')
   all.sort((a, b) => b.at.localeCompare(a.at))

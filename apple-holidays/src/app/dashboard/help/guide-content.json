@@ -712,7 +712,7 @@
             "**Booking Details** — Tour Ref, **IS Number**, **CNTL No.**, Agent and Agent ID, with the country flag and destination on the right.",
             "**Vehicle & Driver** — on the left the vehicle that was **sold**: **Vehicle quoted (AppleSystem)** with the vehicle name, code, pax and km, plus the **Rate per km · Bata · Paging** from the quote — or **Vehicle sold (Aahaas store)** for B2C. On the right the **drivers, vehicles and plates assigned** on this chart, and a **0/8 movements assigned** counter. Press **Refresh** after assigning.",
             "**Passengers** — click to open: name, **LEAD** tag, adult / child, child ages and **Meal Preference** (with any special note). While editing, **Edit** changes the pax counts.",
-            "**Meal needs strip** — the green band under Passengers (for example *2 guests with meal needs · Anika: Vegetarian · Rohan: No beef*) stays visible even when the card is closed. Meal movements carry a matching 🍴 badge, so whoever books the restaurant sees it.",
+            "**Meal needs strip** — the green band under Passengers (for example 2 guests with meal needs · Anika: Vegetarian · Rohan: No beef) stays visible even when the card is closed. Meal movements carry a matching 🍴 badge, so whoever books the restaurant sees it.",
             "**Flights** — flight no., date, from / to and times. These feed the airport meeting times (see 07.4).",
             "**Accommodation** — hotel, city, check-in / out, nights, room and meal plan. **Emergency Contacts** — names and numbers in red."
           ],
@@ -763,8 +763,8 @@
           "title": "Airport meeting times and flights",
           "lead": "Airport rows take their meeting time from the flight — landing time plus a buffer for an arrival, departure time minus a buffer for a drop.",
           "steps": [
-            "If a flight is missing, the chart shows a grey panel: **2 airport meeting times are still empty — Add flights**, with each empty row (for example *15 Dec · CMB Airport — no flight on this date yet*).",
-            "Add the flight on the booking. The empty times **fill in by themselves** and the panel turns green: *UL 225 lands 1:35 PM + 45 min → meet 2:20 PM*. Those rows show a small **✈ from flight** chip.",
+            "If a flight is missing, the chart shows a grey panel: **2 airport meeting times are still empty — Add flights**, with each empty row (for example 15 Dec · CMB Airport — no flight on this date yet).",
+            "Add the flight on the booking. The empty times **fill in by themselves** and the panel turns green: UL 225 lands 1:35 PM + 45 min → meet 2:20 PM. Those rows show a small **✈ from flight** chip.",
             "If the flight is there but the time is still empty, press **Fill now** (or **Apply to chart** while you are editing — nothing is saved behind your back).",
             "If a driver was briefed **before** the time existed, the panel tells you so — resend the brief from the movement's WhatsApp button.",
             "In edit mode, an airport row shows the **linked flight** box: **Arrival flight** / **Departure flight**, the flight line, and **Suggested meeting 2:20 PM · 45 min after landing**. Click **Use as meeting time**, **Add to details** (writes the flight wording into Details) or **Remove from details**.",
@@ -791,10 +791,10 @@
           "lead": "Each card is one movement. The coloured strip on the left tells you the service type before you read a word.",
           "steps": [
             "**First line:** date · location, the **service type** badge, the meal plan, **Meet: 10:15 AM** — and for SIC tours the **time range** (8:00 AM – 5:30 PM).",
-            "**Route:** *From →* **To / Activity** — the destination, or the full activity / package name.",
+            "**Route:** From → **To / Activity** — the destination, or the full activity / package name.",
             "**Flight line** (indigo ✈) on airport rows, with the meet or pickup time worked out from it.",
             "**Details & Timings** — click to open what the driver will read: pickup point, drop point, timings, inclusions.",
-            "**Who runs it:** a blue driver chip (name · phone · vehicle · plate · rate) — click it for the driver's photo, licence and vehicle photos. A violet chip is a **transport vendor** (*Awaiting driver* until the vendor names one). Indigo **Guide** and teal **Tour Vendor** chips sit beside it.",
+            "**Who runs it:** a blue driver chip (name · phone · vehicle · plate · rate) — click it for the driver's photo, licence and vehicle photos. A violet chip is a **transport vendor** (Awaiting driver until the vendor names one). Indigo **Guide** and teal **Tour Vendor** chips sit beside it.",
             "**No-driver marks:** 🌴 **Leisure Day**, 🏨 **Hotel Only** and **No driver needed** show as a badge and a coloured bar — those rows need nobody.",
             "On the right: the **WhatsApp** button for this movement and **Assign Driver** / **Re-assign**."
           ],
@@ -826,8 +826,8 @@
           "lead": "Click **Edit agenda**. Every movement opens as a small form. Nothing is saved until you press **Save changes**.",
           "steps": [
             "**Date** and **Meeting Time** — the time picker shows AM / PM, so 3:45 PM reads the same on every desk.",
-            "**Service Type** — type to search or pick from the list. A type that is not in the list is saved as typed (amber note: *Custom type — saved as typed and added to the list*) and offered to everyone from then on. SIC types add **Time From** and **Time To**.",
-            "**Meal Plan** — type **BL** to find *Breakfast, Lunch*. A new plan is saved as typed and added to the list.",
+            "**Service Type** — type to search or pick from the list. A type that is not in the list is saved as typed (amber note: Custom type — saved as typed and added to the list) and offered to everyone from then on. SIC types add **Time From** and **Time To**.",
+            "**Meal Plan** — type **BL** to find Breakfast, Lunch. A new plan is saved as typed and added to the list.",
             "**Location**, **From** and **To / Activity** — pick from the suggestions or type anything. The counter turns amber after 400 characters.",
             "**Details / Timings (Pickup & Drop)** — type it, or use **Refresh API** (the latest official description from AppleSystem, or the Aahaas admin product text for a B2C booking) or **AI Describe** (the AI writes it from the movement and the real flight).",
             "**Insert stop:** hover between two cards and click **＋ Insert stop** — the new row takes the date and service type of the row above and starts where that one ended. **Add Movement Item** at the bottom adds one at the end.",
@@ -857,11 +857,11 @@
           "title": "Assign a driver, a vendor, a guide — or mark that no driver is needed",
           "lead": "Ground Team and admins. The assignment saves on its own — you do not need Save changes for it.",
           "steps": [
-            "Click **Assign Driver** on the movement. The **Assign Driver** window opens with *Availability check for 03 Dec 2026*.",
+            "Click **Assign Driver** on the movement. The **Assign Driver** window opens with Availability check for 03 Dec 2026.",
             "If guides or tour vendors are switched on for this country, pick a **Guide** and / or a **Tour Vendor** at the top (from the directory, or type a name and phone).",
             "**Driver** tab: search by name, phone or plate. Each driver shows the photo, vehicle and plate. A red **BUSY VN43490** tag means the driver already works another booking that day.",
             "**Vendor** tab: pick the transport vendor, then a driver from that vendor's fleet — or type the driver's name, phone, vehicle type and plate yourself.",
-            "**💰 Driver Rate (MMT Cost)** — click a rate chip from the P&L (for example *Airport transfer · 25*) or type it, and choose the currency.",
+            "**💰 Driver Rate (MMT Cost)** — click a rate chip from the P&L (for example Airport transfer · 25) or type it, and choose the currency.",
             "Press **Save Assignment**. The chip appears on the row and **Drivers x/y allocated** goes up. **Remove Assignment** (bottom left) clears everyone from the movement.",
             "**No driver needed?** In edit mode use **It's Leisure Day** (free day), **Hotel Only** (accommodation or the guest's own transport) or **No Driver Needed** (a tour vendor, the hotel or a partner covers it). They switch each other off, and the row leaves the driver count.",
             "**Remove just the driver:** click the small **×** next to the chip → **Remove driver?** → **Remove**. It saves at once; the guide and tour vendor stay."
@@ -894,8 +894,8 @@
             "Choose **PDF** or **Word**, and **With Drivers** or **Without Drivers** (names, phones and vehicles in the file or not).",
             "WhatsApp: the number is digits only, with country code, no + (94771234567). Add an optional one-line note (up to 280 characters).",
             "**PDF sends immediately** on the approved template **aahaas_booking_details** — no 24-hour window, no waiting for a reply. **Word always delivers:** inside the 24-hour window the guest gets the .docx; outside it they get the PDF with a download link to the Word file.",
-            "Email: check the **Subject** (*Tour Confirmation — VN43518*) and add an extra note if you want. Then press **Send PDF via WhatsApp** / **Send Word via Email**.",
-            "**One movement:** press the green **WhatsApp** button on a row. Tick who gets it — **Driver**, **Transport Vendor**, **Guide**, **Tour Vendor** — or **＋ Add number**. The preview shows exactly what lands on their phone (the *Movement Briefing*). Add a **Note from operations** and **Send**."
+            "Email: check the **Subject** (Tour Confirmation — VN43518) and add an extra note if you want. Then press **Send PDF via WhatsApp** / **Send Word via Email**.",
+            "**One movement:** press the green **WhatsApp** button on a row. Tick who gets it — **Driver**, **Transport Vendor**, **Guide**, **Tour Vendor** — or **＋ Add number**. The preview shows exactly what lands on their phone (the Movement Briefing). Add a **Note from operations** and **Send**."
           ],
           "shot": {
             "src": "agenda-send.jpg",
@@ -933,10 +933,10 @@
           "steps": [
             "On a **VN** booking click **Excel MC Generate**. OPS reads this booking's rows from the **(VN TEAM) Movement Chart** workbook — drivers included.",
             "The review panel lists every line, day by day: **New**, **Changed**, **Same** or **Only in OPS** (in the chart but not in the Excel). Filter **Needs action / All rows / Same**.",
-            "Choose **Merge — keep OPS-only rows** (the default) or **Mirror the sheet**, which also ticks the *Only in OPS* rows for removal so the chart becomes exactly the Excel. Fine-tune with **Tick all**, **Only Excel updates** and **Untick all**.",
+            "Choose **Merge — keep OPS-only rows** (the default) or **Mirror the sheet**, which also ticks the Only in OPS rows for removal so the chart becomes exactly the Excel. Fine-tune with **Tick all**, **Only Excel updates** and **Untick all**.",
             "The footer shows the result before you commit: **+1 add · 1 update (2 fields) · −1 remove · 9 movements after**. Press **Load into editor** to check it on the chart first (then **Save changes**), or **Confirm & save** to save straight away.",
             "Once a chart has been saved from the Excel, the button keeps watching: **Sheet updated · 3** means the desk edited the workbook since. When an admin switches **auto-update** on, OPS follows the Excel every few minutes, and edits made in OPS are kept.",
-            "**Includes** (VN SIC Transfer / Private Tour): pick what the movement is made of — *Halong cruise, lunch, kayak* — from the Vietnam product sheet. Each include becomes a separate payable for Accounts and shows as a chip on the row."
+            "**Includes** (VN SIC Transfer / Private Tour): pick what the movement is made of — Halong cruise, lunch, kayak — from the Vietnam product sheet. Each include becomes a separate payable for Accounts and shows as a chip on the row."
           ],
           "shot": {
             "src": "agenda-excel.jpg",
@@ -954,8 +954,8 @@
           "title": "Agenda Edit Report — who changed which chart, and what every number means",
           "lead": "Admin sidebar → **Agenda Edit Report** (next to Booking Logs), or **/dashboard/logs/agenda**. It counts the History entries of every Movement Chart, so you can see who worked on which agenda and how much. It only reads — it never changes a chart.",
           "steps": [
-            "**Pick the period.** The page opens on the **last 7 days**. Use **Today**, **7 days**, **30 days**, **90 days**, or type **From** and **To**. Leave **To** empty to mean *up to now*. The longest period is **92 days** — a longer one is cut, with an amber note.",
-            "**Narrow it down (optional).** **Person** finds any name that *contains* what you type (*nim* → Nimal Perera). **Booking ref** finds refs that *start with* what you type (*VN43* → every VN43… file). The filters are kept in the address bar, so you can copy the link and send it.",
+            "**Pick the period.** The page opens on the **last 7 days**. Use **Today**, **7 days**, **30 days**, **90 days**, or type **From** and **To**. Leave **To** empty to mean up to now. The longest period is **92 days** — a longer one is cut, with an amber note.",
+            "**Narrow it down (optional).** **Person** finds any name that contains what you type (nim → Nimal Perera). **Booking ref** finds refs that start with what you type (VN43 → every VN43… file). The filters are kept in the address bar, so you can copy the link and send it.",
             "**Read the five cards** — they count everything in the period (see the list below).",
             "**By person** — one row per person, most active first. Click a name to see only that person.",
             "**Agendas edited** — one row per booking, most recently edited first. Click a row to open its **full agenda history** (what changed, from → to, who and when). **Agenda ↗** opens the chart in a new tab.",
@@ -965,7 +965,7 @@
           ],
           "statusList": [
             { "name": "📄 Bookings edited — 334", "text": "How many **different booking files** had at least one counted change in the period. A booking edited 20 times by 3 people is still **1**." },
-            { "name": "👥 People — 13", "text": "How many **different people** made those changes. With **Include automatic changes** on, *System* and *Excel MC* also appear as names." },
+            { "name": "👥 People — 13", "text": "How many **different people** made those changes. With **Include automatic changes** on, System and Excel MC also appear as names." },
             { "name": "💾 Chart saves — 623", "text": "How many times someone pressed **Save changes** on a Movement Chart (the first save that creates a chart counts too). **One press = 1**, however much changed." },
             { "name": "✏️ Movement edits — 536", "text": "How many times the **details of an existing movement** were changed — time, location, from, meal plan, details — or one movement was edited on its own (for example the meet time on the MC Report, or OPS AI). A save that changes 5 fields on 3 movements counts as **1** edit, and it also counts **1** chart save. A save that only adds or removes rows counts as a save, not an edit." },
             { "name": "🚗 Driver / vendor changes — 447", "text": "How many times someone **assigned, changed or removed** a driver, transport vendor, guide, tour vendor or the vehicle / plate — **one per movement**. Assigning the same driver to 8 movements = **8**. It counts from the Assign window, the × on a driver chip and a chart save that changed who drives." },
@@ -988,13 +988,13 @@
           "tips": [
             "**Reading By person:** Nimal Perera · Bookings **178** · Chart saves **317** · Movement edits **239** · Driver / vendor **85** means Nimal touched 178 different charts, pressed Save 317 times, changed movement details 239 times and set or changed drivers 85 times.",
             "A person who shows **0 movement edits** but many **driver / vendor** changes (for example 0 · 170) is allocating drivers, not changing the plan — that is normal for the Ground Team.",
-            "Add the person columns together and you get the card totals for saves, edits and driver / vendor. The **Bookings** column does **not** add up to *Bookings edited*, because several people often work on the same file.",
+            "Add the person columns together and you get the card totals for saves, edits and driver / vendor. The **Bookings** column does **not** add up to Bookings edited, because several people often work on the same file.",
             "In the booking list a **—** means 0. **Saves 3 · Edits 1 · Driver / vendor 5** reads: saved 3 times, details changed once, 5 driver changes."
           ],
           "warn": [
             "Days are counted in **UTC**. An edit made in Sri Lanka before 5:30 AM — or in Vietnam before 7:00 AM — is counted on the **previous** day.",
             "These are counts of **actions**, not of work quality. One careful save can fix 10 movements; ten quick saves can fix one. Open the booking row to see what actually changed.",
-            "In a very busy long period you may see *Very many entries in this range — only the most recent are counted*. Pick a shorter period for exact totals."
+            "In a very busy long period you may see Very many entries in this range — only the most recent are counted. Pick a shorter period for exact totals."
           ],
           "try": { "label": "Open the Agenda Edit Report (last 7 days)", "href": "/dashboard/logs/agenda" }
         },

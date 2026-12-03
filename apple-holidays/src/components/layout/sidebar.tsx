@@ -425,6 +425,7 @@ const UNDER_DEVELOPMENT_HREFS = new Set<string>([
   '/dashboard/proforma',
   '/dashboard/agent-digest',
   '/dashboard/trans-reconsultation',
+  '/dashboard/chat', // no data shows yet — parked 2026-12-03
 ])
 
 /** The day-to-day links, in the order they should appear when pinned. */

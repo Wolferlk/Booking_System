@@ -69,8 +69,11 @@ function LogsView() {
   const load = useCallback(async () => {
     setLoading(true); setError(null)
     try {
-      const j = await (await fetch(`/api/logs?${params}`)).json()
-      if (!j.success) throw new Error(j.error ?? 'Could not load logs')
+      const res = await fetch(`/api/logs?${params}`)
+      const text = await res.text()
+      let j: { success?: boolean; error?: string; data?: { entries: LogEntry[]; nextBefore: string | null } }
+      try { j = text ? JSON.parse(text) : {} } catch { j = {} }
+      if (!j.success || !j.data) throw new Error(j.error ?? `Could not load logs (server returned ${res.status}${text ? '' : ', empty response'})`)
       setEntries(j.data.entries); setNext(j.data.nextBefore)
     } catch (e) { setError(e instanceof Error ? e.message : 'Could not load logs') } finally { setLoading(false) }
   }, [params])

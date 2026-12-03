@@ -11,7 +11,6 @@ import NotificationsBell from '@/components/layout/notifications-bell'
 import LastMinuteAlert from '@/components/layout/last-minute-alert'
 import LastMinutePanel from '@/components/layout/last-minute-panel'
 import B2cAmendmentChip from '@/components/layout/b2c-amendment-chip'
-import ChatHeaderButton from '@/components/chat/chat-header-button'
 import NotesHeaderButton from '@/components/notes/notes-header-button'
 import type { UserRole } from '@prisma/client'
 
@@ -50,9 +49,8 @@ export default function Header({ title, subtitle, actions }: HeaderProps) {
         <div className="flex items-center gap-2 sm:gap-3 flex-shrink-0">
           {actions}
 
-          {/* Internal chat, shared with the Accounts system. Renders nothing on
-              routes outside the dashboard shell, where the store is not mounted. */}
-          <ChatHeaderButton />
+          {/* Internal chat button removed from the header 2026-12-03 — Chat is
+              parked under Under Development in the sidebar until it shows data. */}
 
           {/* Bookings sold inside D-4 that nobody has picked up yet. Renders its
               own chip only when there is something outstanding, and carries the

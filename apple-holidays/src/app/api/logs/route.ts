@@ -35,6 +35,9 @@ export async function GET(req: NextRequest) {
   const before = sp.get('before')
   // Default window: the last 7 days, so an empty search stays light on the live DB.
   const from = day(sp.get('from')) ?? (sp.get('ref') || sp.get('q') ? null : new Date(Date.now() - 7 * 86_400_000))
+  // A thrown error here used to reach the browser as an empty 500, which the
+  // page reported as "Unexpected end of JSON input". Return the real message.
+  try {
   const data = await readLogs({
     bookingRef: sp.get('ref')?.trim().toUpperCase() || null,
     section: isLogSection(section) ? section : null,
@@ -51,4 +54,8 @@ export async function GET(req: NextRequest) {
     },
   })
   return buildApiSuccess(data)
+  } catch (e) {
+    console.error('[api/logs] readLogs failed', e)
+    return buildApiError(`Could not load logs: ${e instanceof Error ? e.message : String(e)}`, 500)
+  }
 }
