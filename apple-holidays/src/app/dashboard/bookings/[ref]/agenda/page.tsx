@@ -31,6 +31,7 @@ import { resolveIsHotelOnly, resolveNoDriverNeeded, NO_DRIVER_NEEDED_LABEL } fro
 import type { UserRole } from '@prisma/client'
 import LogoSpinner from '@/components/shared/logo-spinner'
 import JourneyMap from '@/components/bookings/journey-map'
+import BookingVehicleCard from '@/components/bookings/booking-vehicle-card'
 import { ComboInput } from '@/components/ui/combo-input'
 import { TimeInput } from '@/components/ui/time-input'
 import { MEAL_PLAN_OPTIONS, seedSuggestions, mergeSuggestions, mealPlanFullName } from '@/lib/agenda-suggestions'
@@ -372,6 +373,8 @@ interface BookingDetails {
   cntlNumber?: string | null
   tourDestination?: string | null
   operationCountry?: string | null
+  /** Hotel Only booking — no transport sold or needed. */
+  hotelOnly?: boolean | null
   contactEmail?: string | null
   contactPhone?: string | null
   contactWhatsapp?: string | null
@@ -2028,6 +2031,10 @@ export default function AgendaPage() {
                 </div>
               </div>
             </Card>
+
+            {/* Vehicle & Driver — same card as the booking page: the vehicle quoted
+                (AppleSystem) / sold (Aahaas store) and the drivers assigned. */}
+            <BookingVehicleCard bookingRef={ref} hotelOnly={!!booking.hotelOnly} className="" />
 
             {/* Passengers */}
             {booking.passengers.length > 0 && (

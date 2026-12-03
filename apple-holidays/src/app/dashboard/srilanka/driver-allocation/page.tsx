@@ -236,6 +236,81 @@ function advanceRefFor(b: SLBooking): string | null {
  */
 const ADVANCE_CHUNK = 60
 
+/**
+ * Bookings per "vehicle quoted / sold" lookup. Smaller than the advance chunk:
+ * a booking whose quoted vehicle is not stored in OPS yet costs one AppleSystem
+ * quote read (once — it is then saved), so the column fills a few rows at a time.
+ */
+const SOLD_VEHICLE_CHUNK = 20
+
+/** The vehicle a booking was sold on — same data as the booking page's card, never rates. */
+interface SoldVehicle {
+  source: 'applesystem' | 'b2c-transport' | 'b2c-lifestyle'
+  code: string | null
+  label: string
+  typeId: number | null
+  paxMin: number | null
+  paxMax: number | null
+  basis: string | null
+  resolved: boolean
+}
+interface SoldVehicles { bookingRef: string; channel: string; quoted: SoldVehicle[]; notes: string[] }
+
+const SOLD_SOURCE_LABEL: Record<SoldVehicle['source'], string> = {
+  'applesystem': 'AS quote',
+  'b2c-transport': 'Aahaas chauffeur',
+  'b2c-lifestyle': 'Aahaas transfer',
+}
+
+/**
+ * Under the vehicle picker: what the client was actually sold — the AppleSystem
+ * quote's vehicle (e.g. "VAN (Ford Transit) (8 - 8)") or the Aahaas store's.
+ * The picker is OPS's own allocation; this line is the reference to allocate against.
+ */
+function SoldVehicleInfo({ sold, loading }: { sold: SoldVehicles | undefined; loading: boolean }) {
+  if (!sold) {
+    return loading
+      ? <p className="mt-1.5 flex items-center gap-1 text-[10px] text-slate-600"><Loader2 className="w-2.5 h-2.5 animate-spin" />quoted vehicle…</p>
+      : null
+  }
+  // Same vehicle sold on several transfers — show it once.
+  const seen = new Set<string>()
+  const rows = sold.quoted.filter(v => {
+    const k = `${v.source}|${v.label.toLowerCase()}`
+    if (seen.has(k)) return false
+    seen.add(k)
+    return true
+  })
+  if (!rows.length) {
+    return sold.notes.length
+      ? <p title={sold.notes.join(' ')} className="mt-1.5 flex items-center gap-1 text-[10px] text-amber-500/70"><AlertTriangle className="w-2.5 h-2.5" />quote vehicle unreadable</p>
+      : <p className="mt-1.5 text-[10px] text-slate-700">No vehicle quoted</p>
+  }
+  return (
+    <div className="mt-1.5 space-y-1 max-w-[230px]">
+      {rows.slice(0, 3).map((v, i) => {
+        const pax = v.paxMin != null && v.paxMax != null ? (v.paxMin === v.paxMax ? `${v.paxMax} pax` : `${v.paxMin}–${v.paxMax} pax`) : null
+        return (
+          <div key={`${v.source}-${v.code ?? i}-${i}`}
+            title={`Vehicle ${sold.channel === 'b2c' ? 'sold (Aahaas store)' : 'quoted (AppleSystem)'}${v.code ? ` · code ${v.code}${v.typeId != null ? ` · type ${v.typeId}` : ''}` : ''}`}
+            className="rounded-lg border border-sky-500/20 bg-sky-500/5 px-2 py-1">
+            <p className={cn('flex items-start gap-1 text-[11px] font-semibold leading-tight', v.resolved ? 'text-sky-200' : 'text-amber-300')}>
+              <Car className="w-3 h-3 mt-px flex-shrink-0 text-sky-400/70" />{v.label}
+            </p>
+            <p className="mt-0.5 flex flex-wrap items-center gap-1 text-[9px] font-bold uppercase tracking-wide">
+              <span className="text-sky-400/80">{SOLD_SOURCE_LABEL[v.source]}</span>
+              {v.code && <span className="text-slate-500 normal-case">#{v.code}{v.typeId != null ? ` · type ${v.typeId}` : ''}</span>}
+              {pax && <span className="text-emerald-400/80 normal-case">{pax}</span>}
+              {v.basis && <span className="text-violet-300/80">{v.basis === 'sic' ? 'SIC' : 'Private'}</span>}
+            </p>
+          </div>
+        )
+      })}
+      {rows.length > 3 && <p className="text-[10px] text-slate-500">+{rows.length - 3} more — see booking page</p>}
+    </div>
+  )
+}
+
 function fmt(dt: string) {
   return new Date(dt).toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' })
 }
@@ -1505,7 +1580,68 @@ export default function SriLankaDriverAllocationPage() {
     askedRefs.current.clear()
     setAdvances({})
     setAdvanceNotice(null)
+    // The quoted vehicle reloads with it.
+    soldRun.current += 1
+    soldAsked.current.clear()
+    setSoldVehicles({})
   }, [])
+
+  // ── Vehicle quoted / sold (same as the booking page's Vehicle & Driver card) ─
+  //
+  // Same progressive pattern as the advances: after the board paints, only the
+  // rows on screen, a chunk at a time, each chunk merged as it lands.
+  const [soldVehicles, setSoldVehicles] = useState<Record<string, SoldVehicles>>({})
+  const [soldLoading, setSoldLoading] = useState(false)
+  const soldAsked = useRef<Set<string>>(new Set())
+  const soldRun = useRef(0)
+  const soldInFlight = useRef(0)
+
+  const soldRefs = useMemo(
+    () => displayBookings.filter(b => !b.hotelOnly).map(b => b.bookingRef),
+    [displayBookings],
+  )
+
+  const loadSoldVehicles = useCallback(async (refs: string[], run: number) => {
+    if (refs.length === 0) return
+    soldInFlight.current += 1
+    setSoldLoading(true)
+    try {
+      for (let i = 0; i < refs.length; i += SOLD_VEHICLE_CHUNK) {
+        if (soldRun.current !== run) return
+        const chunk = refs.slice(i, i + SOLD_VEHICLE_CHUNK)
+        const res = await fetch('/api/bookings/sold-vehicles', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ refs: chunk }),
+        })
+        if (!res.ok) throw new Error(`Vehicle lookup failed (${res.status})`)
+        const json = await res.json()
+        const batch: SoldVehicles[] = json.data?.vehicles ?? []
+        if (soldRun.current !== run) return
+        setSoldVehicles(prev => {
+          const next = { ...prev }
+          for (const v of batch) next[v.bookingRef] = v
+          // A ref the server skipped (out of scope / gone) — stop the spinner.
+          for (const r of chunk) if (!next[r]) next[r] = { bookingRef: r, channel: 'other', quoted: [], notes: [] }
+          return next
+        })
+      }
+    } catch (err) {
+      if (soldRun.current !== run) return
+      console.error('[sold vehicles]', err)
+      // Refs stay marked as asked; Refresh is the retry.
+    } finally {
+      soldInFlight.current = Math.max(0, soldInFlight.current - 1)
+      if (soldInFlight.current === 0) setSoldLoading(false)
+    }
+  }, [])
+
+  useEffect(() => {
+    const pending = soldRefs.filter(r => !soldAsked.current.has(r))
+    if (pending.length === 0) return
+    for (const r of pending) soldAsked.current.add(r)
+    void loadSoldVehicles(pending, soldRun.current)
+  }, [soldRefs, loadSoldVehicles])
 
   // ── Active filter count ───────────────────────────────────────────────────
 
@@ -1980,7 +2116,10 @@ export default function SriLankaDriverAllocationPage() {
                               🏨 No transport
                             </span>
                           ) : (
-                            <VehicleSelector current={effectiveVehicleType(b)} onChange={v => handleVehicleChange(b, v)} />
+                            <>
+                              <VehicleSelector current={effectiveVehicleType(b)} onChange={v => handleVehicleChange(b, v)} />
+                              <SoldVehicleInfo sold={soldVehicles[b.bookingRef]} loading={soldLoading} />
+                            </>
                           )}
                         </td>
 

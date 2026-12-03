@@ -6,6 +6,7 @@ import { guestEmergencyContactsFor } from './guest-emergency-contacts'
 import type { ResolvedEmergencyContact } from './emergency-contacts'
 import { loadVoucherFiles, readStoredUpload, publicFileUrl, sniffFile, type VoucherFile } from './voucher-files'
 import { guestDriver } from '@/lib/guest-driver'
+import { guestVehicleLines } from './booking-vehicles'
 
 /**
  * The two customer documents sent from "Send via WhatsApp":
@@ -227,6 +228,12 @@ async function buildPdf(booking: any, full: boolean): Promise<Buffer> {
   const emergencyContacts: ResolvedEmergencyContact[] = await guestEmergencyContactsFor(booking)
   const agendaItems: any[] = booking.tourAgenda?.items ?? []
   const crewByDay = full ? await buildCrewByDay(agendaItems) : new Map<string, CrewCard[]>()
+  // The vehicle TYPE the guest was sold (AppleSystem quote / Aahaas store) —
+  // same as the booking page's "Vehicle quoted", never a code, rate or bata.
+  // Empty (row left out) for Hotel Only files or when it cannot be read in time.
+  const vehicleLines: string[] = booking?.hotelOnly || !booking?.bookingRef
+    ? []
+    : await guestVehicleLines(String(booking.bookingRef)).catch(() => [])
 
   const tickets: any[] = full
     ? (booking.tickets ?? []).filter((t: any) => t.activated === true || t.fileUrl || t.reference)
@@ -334,6 +341,7 @@ async function buildPdf(booking: any, full: boolean): Promise<Buffer> {
         if (nights > 0) infoRow('Duration', `${nights} night${nights === 1 ? '' : 's'} / ${nights + 1} days`)
       }
       infoRow('Passengers', `${booking.paxAdults ?? 0} Adults, ${booking.paxChildren ?? 0} Children`)
+      infoRow(vehicleLines.length > 1 ? 'Vehicle Types' : 'Vehicle Type', vehicleLines.join(',  '))
       infoRow('Agent Booking ID', booking.agentBookingId)
 
       // ── 2. Agent / Tour Operator ────────────────────────────────────────

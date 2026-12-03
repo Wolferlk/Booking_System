@@ -421,45 +421,142 @@ export async function getBookingVehicleSummary(
   const withDriver = needing.filter(i => !!(i.assignment && (i.assignment.driverId || text(i.assignment.driverName))))
 
   // Channel + sold vehicle.
-  let channel: BookingVehicleSummary['channel'] = 'other'
+  const sold = await soldVehiclesFor(booking, !!opts.refresh)
+  notes.push(...sold.notes)
+
+  // Copies, never the cached objects — the cache serves users with P&L access too.
+  const shown = sold.quoted.map(({ rates, ...rest }) => (opts.includeRates && rates ? { ...rest, rates: { ...rates } } : rest))
+
+  return {
+    bookingRef: booking.bookingRef,
+    channel: sold.channel,
+    quoted: shown,
+    crew,
+    movementsNeedingDriver: needing.length,
+    movementsWithDriver: withDriver.length,
+    notes,
+  }
+}
+
+// ── Sold vehicle only (no crew) ──────────────────────────────────────────────
+// Shared by the booking card above, the Sri Lanka Driver Allocation board,
+// the agenda page and the guest Tour Confirmation PDF.
+
+type SoldVehicleBooking = {
+  id: string
+  bookingRef: string
+  isNumber: string | null
+  agent: string | null
+  operationCountry: string | null
+}
+
+/** B2C store vehicles change rarely; the board asks for many bookings at once. */
+const b2cCache = new Map<number, { at: number; value: QuotedVehicle[] }>()
+
+async function soldVehiclesFor(
+  booking: SoldVehicleBooking,
+  refresh: boolean,
+): Promise<{ channel: BookingVehicleSummary['channel']; quoted: QuotedVehicle[]; notes: string[] }> {
+  const notes: string[] = []
   const quoted: QuotedVehicle[] = []
   const isB2c = await isB2cOriginBooking(booking.id, booking.agent).catch(() => false)
 
   if (isB2c) {
-    channel = 'b2c'
     const base = Number(/^\d+$/.test(booking.bookingRef) ? booking.bookingRef : booking.isNumber)
     if (!Number.isInteger(base) || base <= 0) {
       notes.push('Cannot tell which Aahaas store order this booking came from.')
     } else if (!isB2cConfigured()) {
       notes.push('The Aahaas store database is not configured on this server.')
     } else {
-      try {
-        const { liveOrderId } = await resolveLiveOrderId(base)
-        quoted.push(...(await b2cQuotedVehicles(liveOrderId)))
-      } catch (err) {
-        notes.push(`Aahaas store vehicles could not be read: ${(err as Error)?.message ?? 'unknown error'}`)
+      const hit = b2cCache.get(base)
+      if (!refresh && hit && Date.now() - hit.at < QUOTE_TTL_MS) {
+        quoted.push(...hit.value)
+      } else {
+        try {
+          const { liveOrderId } = await resolveLiveOrderId(base)
+          const value = await b2cQuotedVehicles(liveOrderId)
+          b2cCache.set(base, { at: Date.now(), value })
+          quoted.push(...value)
+        } catch (err) {
+          notes.push(`Aahaas store vehicles could not be read: ${(err as Error)?.message ?? 'unknown error'}`)
+        }
       }
     }
-  } else {
-    const lookupRef = (booking.isNumber || '').trim() || booking.bookingRef
-    if (APPLE_REF.test(lookupRef)) {
-      channel = 'applesystem'
-      const { vehicle, note } = await appleQuotedVehicle(booking.bookingRef, lookupRef, booking.operationCountry ?? null, !!opts.refresh)
-      if (vehicle) quoted.push(vehicle)
-      if (note) notes.push(note)
-    }
+    return { channel: 'b2c', quoted, notes }
   }
 
-  // Copies, never the cached objects — the cache serves users with P&L access too.
-  const shown = quoted.map(({ rates, ...rest }) => (opts.includeRates && rates ? { ...rest, rates: { ...rates } } : rest))
+  const lookupRef = (booking.isNumber || '').trim() || booking.bookingRef
+  if (!APPLE_REF.test(lookupRef)) return { channel: 'other', quoted, notes }
+  const { vehicle, note } = await appleQuotedVehicle(booking.bookingRef, lookupRef, booking.operationCountry ?? null, refresh)
+  if (vehicle) quoted.push(vehicle)
+  if (note) notes.push(note)
+  return { channel: 'applesystem', quoted, notes }
+}
 
-  return {
-    bookingRef: booking.bookingRef,
-    channel,
-    quoted: shown,
-    crew,
-    movementsNeedingDriver: needing.length,
-    movementsWithDriver: withDriver.length,
-    notes,
+export interface SoldVehicles {
+  bookingRef: string
+  channel: BookingVehicleSummary['channel']
+  /** Never carries rates. */
+  quoted: QuotedVehicle[]
+  notes: string[]
+}
+
+/**
+ * The vehicle each booking was sold / quoted on — no crew, never rates.
+ * Read-only apart from the same one-row `booking_quoted_vehicles` save the
+ * booking card does. Bookings are read a few at a time so a long list does not
+ * flood AppleSystem or the store; one booking failing never fails the rest.
+ */
+export async function getSoldVehiclesForRefs(refs: string[], opts: { concurrency?: number } = {}): Promise<SoldVehicles[]> {
+  const unique = Array.from(new Set(refs.map(r => String(r ?? '').trim()).filter(Boolean)))
+  if (!unique.length) return []
+  const bookings = await prisma.booking.findMany({
+    where: { bookingRef: { in: unique } },
+    select: { id: true, bookingRef: true, isNumber: true, agent: true, operationCountry: true },
+  })
+  const out: SoldVehicles[] = []
+  let next = 0
+  const worker = async () => {
+    while (next < bookings.length) {
+      const b = bookings[next++]
+      try {
+        const sold = await soldVehiclesFor(b, false)
+        out.push({ bookingRef: b.bookingRef, channel: sold.channel, quoted: sold.quoted.map(({ rates: _r, ...rest }) => rest), notes: sold.notes })
+      } catch (err) {
+        out.push({ bookingRef: b.bookingRef, channel: 'other', quoted: [], notes: [`Vehicle could not be read: ${(err as Error)?.message ?? 'unknown error'}`] })
+      }
+    }
+  }
+  await Promise.all(Array.from({ length: Math.max(1, Math.min(opts.concurrency ?? 4, bookings.length)) }, worker))
+  return out
+}
+
+/**
+ * Guest-facing vehicle line(s) for the Tour Confirmation — the vehicle TYPE
+ * only (name, never a code, rate or bata). AppleSystem names that could not be
+ * resolved from the catalogue ("AppleSystem vehicle #981") are left out.
+ * Never throws; gives up after `timeoutMs` so a slow AppleSystem never holds a PDF.
+ */
+export async function guestVehicleLines(bookingRef: string, timeoutMs = 12_000): Promise<string[]> {
+  let timer: ReturnType<typeof setTimeout> | undefined
+  try {
+    const work = getSoldVehiclesForRefs([bookingRef], { concurrency: 1 }).catch(() => [] as SoldVehicles[])
+    const giveUp = new Promise<SoldVehicles[]>(resolve => { timer = setTimeout(() => resolve([]), timeoutMs) })
+    const [sold] = await Promise.race([work, giveUp])
+    const seen = new Set<string>()
+    const lines: string[] = []
+    for (const v of sold?.quoted ?? []) {
+      if (!v.resolved) continue
+      const line = v.source === 'applesystem' ? (v.name ?? v.label) : v.label
+      const key = line.trim().toLowerCase()
+      if (!key || seen.has(key)) continue
+      seen.add(key)
+      lines.push(line.trim())
+    }
+    return lines.slice(0, 4)
+  } catch {
+    return []
+  } finally {
+    if (timer) clearTimeout(timer)
   }
 }

@@ -128,7 +128,7 @@ function CrewRow({ c }: { c: AssignedCrew }) {
   )
 }
 
-export default function BookingVehicleCard({ bookingRef, hotelOnly = false }: { bookingRef: string; hotelOnly?: boolean }) {
+export default function BookingVehicleCard({ bookingRef, hotelOnly = false, className = 'mt-4' }: { bookingRef: string; hotelOnly?: boolean; className?: string }) {
   const [data, setData] = useState<BookingVehicleSummary | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [loading, setLoading] = useState(true)
@@ -156,7 +156,7 @@ export default function BookingVehicleCard({ bookingRef, hotelOnly = false }: { 
   const assigned = data?.movementsWithDriver ?? 0
 
   return (
-    <div className="mt-4 rounded-xl border border-sky-200 bg-gradient-to-r from-sky-50 via-white to-emerald-50/40 overflow-hidden">
+    <div className={cn(className, 'rounded-xl border border-sky-200 bg-gradient-to-r from-sky-50 via-white to-emerald-50/40 overflow-hidden')}>
       <div className="flex items-center justify-between gap-3 px-4 py-2.5 border-b border-sky-100">
         <p className="text-[10px] uppercase tracking-wider text-sky-600 font-semibold flex items-center gap-1.5">
           <Bus className="w-3.5 h-3.5" /> Vehicle &amp; Driver
