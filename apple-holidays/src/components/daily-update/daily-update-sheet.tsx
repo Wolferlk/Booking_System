@@ -1485,7 +1485,7 @@ function FeedbackFormModal({
 
 export default function DailyUpdateSheet() {
   const { data: session } = useSession()
-  const { canFilter } = useCountryFilter()
+  const { canFilter, countryFilter } = useCountryFilter()
 
   const [filters, setFilters] = useState<Filters>(DEFAULT_FILTERS)
   const [searchDraft, setSearchDraft] = useState('')
@@ -1504,6 +1504,14 @@ export default function DailyUpdateSheet() {
   const patch = useCallback((next: Partial<Filters>) => {
     setFilters(f => ({ ...f, ...next }))
   }, [])
+
+  // Follow the sidebar country buttons (All / VN / LK / SG / MY / SG & MY).
+  // The sheet used to ignore them, so only the Country dropdown filtered. The
+  // dropdown still works and wins until the sidebar is clicked again.
+  useEffect(() => {
+    if (!canFilter) return
+    patch({ country: countryFilter === 'ALL' ? '' : countryFilter })
+  }, [canFilter, countryFilter, patch])
 
   // Debounce the search box so typing a booking ref does not fire a query per key.
   useEffect(() => {

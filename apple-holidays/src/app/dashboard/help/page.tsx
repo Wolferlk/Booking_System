@@ -361,6 +361,7 @@ const CHEATS: [string, string, string, Accent][] = [
   ['Why is an airport meeting time empty?', 'Movement Chart → Add flights panel', '/dashboard/bookings', 'indigo'],
   ['Send the chart to the guest with driver details', 'Movement Chart → WhatsApp → With Drivers', '/dashboard/bookings', 'indigo'],
   ['Brief one driver about one movement', 'Movement Chart → row → WhatsApp', '/dashboard/bookings', 'indigo'],
+  ['Who edited which agenda — and how much?', 'Agenda Edit Report', '/dashboard/logs/agenda', 'indigo'],
 ]
 
 function PageLink({ href, className, children }: { href: string; className?: string; children: React.ReactNode }) {

@@ -221,6 +221,19 @@ export function countryClause(scope: SessionScope, override: string): Prisma.Boo
     return allowed ? { operationCountry: { in: allowed as never } } : null
   }
   if (!override || override === 'ALL') return null
+  // An explicit Singapore or Malaysia pick means that country alone: its own
+  // value plus legacy SINGAPORE_MALAYSIA files whose ref carries the matching
+  // prefix (same split as the Ops Board / MC Report). countryScope() would
+  // widen either one to the whole SG/MY group, so MY showed SG and vice versa.
+  if (override === 'SINGAPORE' || override === 'MALAYSIA') {
+    const prefix = override === 'SINGAPORE' ? 'SG' : 'MY'
+    return {
+      OR: [
+        { operationCountry: override as never },
+        { operationCountry: 'SINGAPORE_MALAYSIA' as never, bookingRef: { startsWith: prefix } },
+      ],
+    }
+  }
   const expanded = countryScope(override)
   return expanded && expanded.length > 1
     ? { operationCountry: { in: expanded as never } }
