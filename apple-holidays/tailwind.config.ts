@@ -5,6 +5,8 @@ const config: Config = {
     './src/pages/**/*.{js,ts,jsx,tsx,mdx}',
     './src/components/**/*.{js,ts,jsx,tsx,mdx}',
     './src/app/**/*.{js,ts,jsx,tsx,mdx}',
+    // Staff Notes keeps its colour/priority class maps here (shared client + server).
+    './src/lib/notes/**/*.{js,ts,jsx,tsx}',
   ],
   theme: {
     extend: {

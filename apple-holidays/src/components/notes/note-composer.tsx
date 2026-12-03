@@ -177,9 +177,9 @@ export default function NoteComposer({
               </button>
             </div>
 
-            <div className="grid md:grid-cols-[1.05fr_1fr]">
+            <div className="grid md:grid-cols-[minmax(0,1.05fr)_minmax(0,1fr)]">
               {/* Left: the sticky itself */}
-              <div className="p-5 bg-slate-50/60 border-b md:border-b-0 md:border-r border-slate-100 space-y-4">
+              <div className="min-w-0 p-5 bg-slate-50/60 border-b md:border-b-0 md:border-r border-slate-100 space-y-4">
                 <motion.div
                   layout
                   className={cn('relative rounded-2xl border p-4 shadow-[0_10px_30px_-12px_rgba(15,23,42,0.25)] transition-colors', style.card)}
@@ -190,7 +190,7 @@ export default function NoteComposer({
                     value={title}
                     onChange={e => setTitle(e.target.value.slice(0, 160))}
                     placeholder="Title (optional)"
-                    className={cn('w-full bg-transparent text-base font-bold placeholder:text-slate-400/80 outline-none', style.ink)}
+                    className={cn('border-0 p-0 shadow-none focus:ring-0 focus:outline-none w-full bg-transparent text-base font-bold placeholder:text-slate-400/80', style.ink)}
                   />
                   <textarea
                     ref={bodyRef}
@@ -198,16 +198,16 @@ export default function NoteComposer({
                     onChange={e => setBody(e.target.value.slice(0, NOTE_BODY_MAX))}
                     placeholder="Write your note…"
                     rows={7}
-                    className={cn('mt-2 w-full resize-none bg-transparent text-sm leading-relaxed placeholder:text-slate-400/80 outline-none', style.ink)}
+                    className={cn('border-0 p-0 shadow-none focus:ring-0 focus:outline-none mt-2 w-full resize-none bg-transparent text-sm leading-relaxed placeholder:text-slate-400/80', style.ink)}
                   />
-                  <div className="flex items-center justify-between text-[10px] text-slate-500/80">
-                    <span className="flex items-center gap-1">
+                  <div className="flex items-center justify-between gap-2 text-[10px] text-slate-500/80 border-t border-black/5 pt-2">
+                    <span className="flex items-center gap-1 min-w-0">
                       <Hash className="w-3 h-3" />
                       <input
                         value={bookingRef}
                         onChange={e => setBookingRef(e.target.value.toUpperCase().slice(0, 64))}
                         placeholder="Booking ref (optional)"
-                        className="bg-transparent outline-none font-mono w-36 placeholder:font-sans"
+                        className="border-0 p-0 shadow-none focus:ring-0 focus:outline-none bg-transparent font-mono text-[11px] w-40 placeholder:font-sans"
                       />
                     </span>
                     <span>{body.length}/{NOTE_BODY_MAX}</span>
@@ -257,7 +257,7 @@ export default function NoteComposer({
               </div>
 
               {/* Right: who, how long, remind */}
-              <div className="p-5 space-y-5">
+              <div className="min-w-0 p-5 space-y-5">
                 {/* To */}
                 <section>
                   <div className="flex items-center justify-between mb-1.5">
@@ -303,11 +303,11 @@ export default function NoteComposer({
                         value={query}
                         onChange={e => setQuery(e.target.value)}
                         placeholder="Search people or teams…"
-                        className="flex-1 text-xs outline-none bg-transparent"
+                        className="border-0 p-0 shadow-none focus:ring-0 focus:outline-none flex-1 min-w-0 text-xs bg-transparent"
                       />
                     </div>
                     {roles.length > 1 && (
-                      <div className="flex gap-1 px-2 py-1.5 overflow-x-auto border-b border-slate-100 scrollbar-none">
+                      <div className="flex gap-1 px-2 py-1.5 overflow-x-auto border-b border-slate-100" style={{ scrollbarWidth: 'none' }}>
                         {['ALL', ...roles].map(r => (
                           <button
                             key={r}

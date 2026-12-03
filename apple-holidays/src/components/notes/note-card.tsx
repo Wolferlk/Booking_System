@@ -347,7 +347,7 @@ export default function NoteCard({
                   <input
                     type="datetime-local" value={customAt} min={toLocalInput(new Date())}
                     onChange={e => setCustomAt(e.target.value)}
-                    className="flex-1 text-[11px] border border-slate-200 rounded-md px-1.5 py-1"
+                    className="flex-1 min-w-0 text-[11px] border border-slate-200 rounded-md px-1.5 py-1"
                   />
                   <button
                     disabled={!customAt || !!busy || (note.isAuthor && !onlySelf && !remindTargets.length)}
@@ -386,7 +386,7 @@ export default function NoteCard({
                   <input
                     type="datetime-local" value={customAt} min={toLocalInput(new Date())}
                     onChange={e => setCustomAt(e.target.value)}
-                    className="flex-1 text-[11px] border border-slate-200 rounded-md px-1.5 py-1"
+                    className="flex-1 min-w-0 text-[11px] border border-slate-200 rounded-md px-1.5 py-1"
                   />
                   <button
                     disabled={!customAt || !!busy}

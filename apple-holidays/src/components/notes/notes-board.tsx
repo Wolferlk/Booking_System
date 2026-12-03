@@ -196,7 +196,7 @@ export default function NotesBoard({
         <div className={cn('relative mt-2.5 flex items-center gap-2', !compact && 'flex-wrap')}>
           <div className={cn('flex items-center gap-2 px-2.5 py-1.5 rounded-xl bg-white/80 border border-slate-200/80', compact ? 'flex-1' : 'w-full sm:w-72')}>
             <Search className="w-3.5 h-3.5 text-slate-400" />
-            <input value={query} onChange={e => setQuery(e.target.value)} placeholder="Search notes, people, booking refs…" className="flex-1 text-xs bg-transparent outline-none" />
+            <input value={query} onChange={e => setQuery(e.target.value)} placeholder="Search notes, people, booking refs…" className="border-0 p-0 shadow-none focus:ring-0 focus:outline-none flex-1 min-w-0 text-xs bg-transparent" />
           </div>
           {!compact && (
             <div className="flex flex-wrap gap-1.5">
