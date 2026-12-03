@@ -9,7 +9,7 @@ import { isTripState, tripStateWhere } from '@/lib/trip-state'
 import { bookingSourceWhere } from '@/lib/booking-source'
 import { isQuickFilter, quickFilterWhere } from '@/lib/booking-quick-filters'
 import { testBookingWhere } from '@/lib/test-bookings'
-import { refsByChecklistAgentRef } from '@/lib/booking-agent-ref-search'
+import { refsByAgentRef } from '@/lib/booking-agent-ref-search'
 import { explicitDateRange, isBookingDateFilter, periodDateRange } from '@/lib/booking-date-window'
 import * as XLSX from 'xlsx'
 import type { UserRole } from '@prisma/client'
@@ -82,9 +82,9 @@ export async function GET(req: NextRequest) {
     }
   }
 
-  // Make My Trip NL… agent IDs live only on the VN Excel checklist — same rule as the list.
+  // Agent IDs (NL…) kept off the booking row — same rule as the list.
   const agentRefMatches = async (term: string) => {
-    const refs = await refsByChecklistAgentRef(term)
+    const refs = await refsByAgentRef(term)
     return refs.length ? [{ bookingRef: { in: refs } }] : []
   }
 
