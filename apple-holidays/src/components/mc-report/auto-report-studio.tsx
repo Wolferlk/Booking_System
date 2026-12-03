@@ -299,7 +299,10 @@ function AutomationStudio({ view, initial, onClose, onList }: {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose() }
     window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
+    // The page behind must not scroll while the studio is open.
+    const prev = document.body.style.overflow
+    document.body.style.overflow = 'hidden'
+    return () => { window.removeEventListener('keydown', onKey); document.body.style.overflow = prev }
   }, [onClose])
 
   const dirty = !!draft && (draft.id === '' || editable(draft) !== saved)
@@ -471,7 +474,7 @@ function AutomationStudio({ view, initial, onClose, onList }: {
 
   // ── Render ────────────────────────────────────────────────────────────────
   return (
-    <div className="fixed inset-0 z-[100] flex items-stretch justify-center bg-slate-900/50 backdrop-blur-sm p-3 md:p-5" onMouseDown={e => { if (e.target === e.currentTarget) onClose() }}>
+    <div className="fixed left-0 top-0 z-[100] flex h-[100dvh] w-screen items-stretch justify-center bg-slate-900/50 backdrop-blur-sm p-3 md:p-5" style={{ position: 'fixed', inset: 0 }} onMouseDown={e => { if (e.target === e.currentTarget) onClose() }}>
       <div className="relative flex flex-col w-full max-w-[1600px] bg-slate-50 rounded-2xl shadow-2xl overflow-hidden">
 
         {/* ── Top bar ─────────────────────────────────────────────────────── */}
