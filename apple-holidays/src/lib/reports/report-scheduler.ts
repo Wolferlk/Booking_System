@@ -45,6 +45,17 @@ async function tick(reason: string): Promise<void> {
       console.log(`[ReportScheduler] ${reason} — complaints digest: ${digest.status}${digest.reason ? ` (${digest.reason})` : ''}`)
     }
 
+    // MC Report automations (MC Report → Automate) — nothing fires unless one is switched on.
+    const mcAuto = await import('@/lib/mc-auto-report/runner')
+      .then(m => m.runDueMcAutomations())
+      .catch(err => {
+        console.error('[ReportScheduler] MC automations error:', err instanceof Error ? err.message : err)
+        return []
+      })
+    for (const r of mcAuto) {
+      console.log(`[ReportScheduler] ${reason} — MC automation "${r.name}": ${r.status}${r.reason ? ` (${r.reason})` : ''}`)
+    }
+
     const result = await runDueSchedules()
     if (result.fired.length) {
       for (const r of result.fired) {

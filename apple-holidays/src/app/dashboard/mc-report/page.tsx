@@ -39,6 +39,8 @@ import {
 import type { McSheetRow } from '@/lib/mc-report-workbook'
 import ReportStudio, { downloadMcPdf, type SavedTemplate } from '@/components/mc-report/report-studio'
 import TestSendStudio, { type TestSendRow } from '@/components/mc-report/test-send-studio'
+import AutomateButton from '@/components/mc-report/auto-report-studio'
+import { rowMatchesDeep } from '@/lib/mc-report-deep-search'
 import { SupplierPicker, type PickedSupplier } from '@/components/suppliers/supplier-picker'
 import {
   DEFAULT_CONFIG, describeFilters,
@@ -293,28 +295,7 @@ const QUICK_RANGES = [
 
 // ─── Deep search helpers ──────────────────────────────────────────────────────
 
-function rowMatchesDeep(row: MCRow, q: string): boolean {
-  return [
-    row.location, row.fromPoint, row.toPoint, row.details,
-    row.mealPlan, row.meetingTime, row.vendor, row.driverName,
-    row.guideName, row.tourVendorName,
-    row.vehicleType, row.vehiclePlate, row.leadGuest, row.leadGuestPhone, row.guestWhatsapp, row.agent,
-    row.vnCode, row.isNumber, row.agentBookingId,
-    row.vehicleTypeHint?.value,
-    (row.flights ?? []).map(f => `${f.flightNo} ${f.fromApt} ${f.toApt} ${f.airline ?? ''}`).join(' ') || null,
-    mealPrefsText(row.mealPrefs) || null,
-    bookingRequestsText(row.bookingRequests) || null,
-    row.mcDetails?.specialRequest != null ? String(row.mcDetails.specialRequest) : null,
-    // Searchable by name: typing "hotel only" pulls up every accommodation-only
-    // file, which is the fastest way to answer "who has no tour this week?"
-    row.isHotelOnlyBooking ? 'hotel only booking accommodation only' : null,
-    // Same trick for the approval queue: "cancel pending" pulls up every file
-    // waiting on accounts, and the reason text is searchable with it.
-    isCancelPendingRow(row)
-      ? `requested to cancel cancel pending cancellation approval ${row.cancelReason ?? ''} ${row.cancelRequestedBy ?? ''}`
-      : null,
-  ].some(v => v?.toLowerCase().includes(q))
-}
+// rowMatchesDeep lives in src/lib/mc-report-deep-search.ts — shared with MC automations.
 
 function getSnippet(text: string, query: string, pad = 30): string {
   const idx = text.toLowerCase().indexOf(query.toLowerCase())
@@ -2098,6 +2079,8 @@ export default function MCReportPage() {
               Report Studio
               {templates.length > 0 && <span className="text-[10px] font-bold bg-brand-100 text-brand-700 rounded-full px-1.5">{templates.length}</span>}
             </button>
+
+            <AutomateButton view={{ deepSearch, search, serviceType: svcFilter, country: localCountry, adv, range: activeRange }} />
 
             {/* Export dropdown */}
             <div className="relative" ref={exportMenuRef}>

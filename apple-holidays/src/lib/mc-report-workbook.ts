@@ -88,6 +88,12 @@ export interface McExportOptions {
   dateTo: string
   /** Plain words for any search / filters behind `rows`. */
   filterLabel: string
+  /** Extra tabs placed straight after the Overview (MC automations' keyword tabs). */
+  leadTabs?: (plan: SheetPlan) => void
+  /** Extra blocks drawn on the Overview, under the KPI tiles. */
+  overviewExtra?: (c: Canvas) => void
+  /** Overview banner kicker / title override. */
+  banner?: { kicker: string; title: string }
 }
 
 const pax = (r: McSheetRow) => r.adults + r.children
@@ -98,7 +104,7 @@ const tint = (r: McSheetRow): string | null =>
   r.cancelled ? P.cancelled : r.cancelPending ? P.pendingWash : r.done ? P.okWash : r.hotelOnlyBooking ? P.hotelWash : r.leisure ? P.zebra : null
 
 /** The full movement chart, as the CSV carried it — typed and coloured. */
-function movementCols(): Col<McSheetRow>[] {
+export function movementCols(): Col<McSheetRow>[] {
   return [
     { header: 'Date', width: 12, kind: 'date', value: r => r.date },
     { header: 'Tour ref', width: 13, value: r => r.ref },
@@ -153,7 +159,7 @@ function movementCols(): Col<McSheetRow>[] {
 }
 
 /** Pick named columns from the full set, in the order given. */
-function pick(headers: string[]): Col<McSheetRow>[] {
+export function pick(headers: string[]): Col<McSheetRow>[] {
   const all = movementCols()
   return headers.map(h => all.find(c => c.header === h)!).filter(Boolean)
 }
@@ -170,11 +176,12 @@ function loadMeasures(): Measure<McSheetRow>[] {
   ]
 }
 
-export function buildMcWorkbook({ rows, dateFrom, dateTo, filterLabel }: McExportOptions) {
+export function buildMcWorkbook({ rows, dateFrom, dateTo, filterLabel, leadTabs, overviewExtra, banner }: McExportOptions) {
   const label = dateFrom || dateTo ? `${dateFrom ? shortDay(dateFrom) : '…'} → ${dateTo ? shortDay(dateTo) : '…'}` : 'All dates'
   const wb = newWorkbook(`MC Report — ${label}`)
   const gen = `Exported ${new Date().toLocaleString('en-GB', { dateStyle: 'medium', timeStyle: 'short' })}`
   const plan = new SheetPlan()
+  leadTabs?.(plan)
 
   const sorted = [...rows].sort((a, b) => a.date.localeCompare(b.date) || (a.time || '99').localeCompare(b.time || '99') || a.ref.localeCompare(b.ref))
   const live = sorted.filter(r => !r.cancelled)
@@ -387,7 +394,7 @@ export function buildMcWorkbook({ rows, dateFrom, dateTo, filterLabel }: McExpor
 
   // ── Overview
   const c = new Canvas(wb, 'Overview', { tab: P.deep })
-  c.banner('AppleHolidays Operations · MC Report', `Movement Chart — ${label}`,
+  c.banner(banner?.kicker ?? 'AppleHolidays Operations · MC Report', banner?.title ?? `Movement Chart — ${label}`,
     `${gen}${filterLabel ? `   ·   Filters: ${filterLabel}` : ''}   ·   ${sorted.length} rows exported`)
   const arrivals = runs.filter(r => r.flow.startsWith('Arrival')).length
   const departures = runs.filter(r => r.flow.endsWith('eparture')).length
@@ -399,6 +406,8 @@ export function buildMcWorkbook({ rows, dateFrom, dateTo, filterLabel }: McExpor
     { label: 'Done', value: live.filter(r => r.done).length, note: 'ticked off by the desk', color: P.green },
     { label: 'Cancelled', value: cancels.length, note: `${cancels.filter(r => r.cancelPending).length} awaiting accounts`, color: P.amber },
   ])
+
+  overviewExtra?.(c)
 
   c.title('Focus')
   c.callout(needs.length ? 'critical' : 'good', `${needs.length} without anyone on them`, needs.length

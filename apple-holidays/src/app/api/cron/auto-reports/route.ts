@@ -47,11 +47,19 @@ export async function GET(req: NextRequest) {
       return null
     })
 
+  // MC Report automations — same tick, each claims its own day.
+  const mcAutomations = await import('@/lib/mc-auto-report/runner')
+    .then(m => m.runDueMcAutomations())
+    .catch(err => {
+      console.error('[AutoReportCron] MC automations failed:', err instanceof Error ? err.message : err)
+      return null
+    })
+
   try {
     const result = await runDueSchedules()
 
     if (result.masterSwitchOff) {
-      return NextResponse.json({ ok: true, skipped: true, reason: 'auto reports paused', callReport, complaintsDigest })
+      return NextResponse.json({ ok: true, skipped: true, reason: 'auto reports paused', callReport, complaintsDigest, mcAutomations })
     }
 
     if (result.fired.length) {
@@ -64,6 +72,7 @@ export async function GET(req: NextRequest) {
       fired: result.fired.length,
       outcomes: result.fired,
       callReport,
+      mcAutomations,
     })
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err)
