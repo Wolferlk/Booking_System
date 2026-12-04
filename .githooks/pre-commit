@@ -1,0 +1,203 @@
+#!/usr/bin/env bash
+#
+# DATA-SAFETY PRE-COMMIT CHECK  (OPS System + ERP System)
+#
+# Every commit — by a person, the auto-commit tool or Claude — passes through
+# this. It looks only at what the commit ADDS or REMOVES, and takes any file
+# that could remove tables, columns or data OUT of the commit. Those files stay
+# in the working folder, untouched, for someone to fix; the rest of the commit
+# goes ahead. If nothing safe is left, the commit is stopped.
+#
+# Why: on 2026-12-04 a deploy ran a Prisma schema push and dropped five live
+# tables with their rows. The owner's rule since then: no commit may carry
+# anything that removes a table or harms data.
+#
+# What it catches (added lines only; comment lines are ignored):
+#   SQL / code   DROP TABLE|DATABASE|SCHEMA|COLUMN, ALTER TABLE … DROP <column>,
+#                RENAME TABLE|COLUMN, ALTER TABLE … RENAME, TRUNCATE,
+#                DELETE FROM / UPDATE … without WHERE (in .sql files)
+#   Prisma       db push, --accept-data-loss, --force-reset, migrate reset,
+#                deleteMany() / deleteMany({}), dropDatabase, .drop()
+#                schema.prisma: a model or field removed, or a @map/@@map changed
+#   Laravel      migrate:fresh|reset|refresh|rollback, db:wipe, db:seed,
+#                ->truncate(), and in a migration's up(): Schema::drop*,
+#                dropColumn, renameColumn, Schema::rename
+#   Files        an already-committed migration edited or deleted
+#                (database/migrations, prisma/migrations), a prisma/sql file
+#                deleted, any .env / credentials file
+#
+# A line that is safe on purpose can carry the marker   safe-db-guard: allow
+# Everything it does is logged to .git/data-guard.log.
+
+set -u
+
+ALLOW='safe-db-guard: allow'
+ROOT="$(git rev-parse --show-toplevel)"
+GITDIR="$(git rev-parse --git-dir)"
+LOG="$GITDIR/data-guard.log"
+
+declare -A BAD=()          # path -> reasons
+flag() { BAD["$1"]="${BAD[$1]:-}${BAD[$1]:+; }$2"; }
+
+is_comment() {
+  local t="${1#"${1%%[![:space:]]*}"}"
+  case "$t" in
+    --*|'#'*|//*|'*'*|/\**|'<!--'*|'"""'*|"'''"*) return 0 ;;
+  esac
+  return 1
+}
+
+added_lines() {   # added lines of one staged file, without the leading +
+  git diff --cached -U0 --no-color -- "$1" | grep -E '^\+' | grep -vE '^\+\+\+ ' | sed 's/^+//'
+}
+
+# Patterns kept in variables so bash never mis-parses their special characters.
+RE_DROP='DROP[[:space:]]+(TABLE|DATABASE|SCHEMA|COLUMN)([[:space:]]|$)'
+RE_ALTER_DROP='ALTER[[:space:]]+TABLE.*[[:space:]]DROP[[:space:]]+([A-Z_`]+)'
+RE_RENAME='RENAME[[:space:]]+(TABLE|COLUMN)([[:space:]]|$)'
+RE_ALTER_RENAME='ALTER[[:space:]]+TABLE.*[[:space:]]RENAME[[:space:]]'
+RE_TRUNC='TRUNCATE[[:space:]]+(TABLE[[:space:]]+)?[`A-Za-z_]'
+RE_TRUNC_LC='truncate[[:space:]]+table[[:space:]]'
+RE_DELETE='DELETE[[:space:]]+([A-Z0-9_`]+[[:space:]]+)?FROM'
+RE_UPDATE='^[[:space:]]*UPDATE[[:space:]].*[[:space:]]SET[[:space:]]'
+RE_PUSH='prisma[[:space:]]+db[[:space:]]+push'
+RE_MRESET='prisma[[:space:]]+migrate[[:space:]]+reset'
+RE_DELMANY='deleteMany\([[:space:]]*(\{[[:space:]]*\})?[[:space:]]*\)'
+RE_DROPDB='(dropDatabase\(|\.drop\(\))'
+RE_ARTISAN='(migrate:fresh|migrate:reset|migrate:refresh|migrate:rollback|db:wipe|db:seed)'
+RE_PHPTRUNC='->truncate\(\)'
+# One quick search per file; only lines that mention one of these are examined.
+PREFILTER='drop|rename|truncate|delete|update|push|accept-data-loss|force-reset|migrate|db:wipe|db:seed'
+
+check_line() {    # file, ext, line
+  local f="$1" ext="$2" l="$3" u
+  [[ "$l" == *"$ALLOW"* ]] && return
+  is_comment "$l" && return
+  u="${l^^}"
+
+  # Table / column removal and renames — any code or SQL file.
+  if [[ "$u" =~ $RE_DROP ]]; then flag "$f" "DROP ${BASH_REMATCH[1]}: ${l:0:120}"; fi
+  if [[ "$u" =~ $RE_ALTER_DROP ]]; then
+    case "${BASH_REMATCH[1]}" in INDEX|KEY|FOREIGN|PRIMARY|CONSTRAINT|CHECK) ;; *) flag "$f" "ALTER TABLE … DROP: ${l:0:120}" ;; esac
+  fi
+  if [[ "$u" =~ $RE_RENAME ]] || [[ "$u" =~ $RE_ALTER_RENAME ]]; then flag "$f" "RENAME: ${l:0:120}"; fi
+  if [[ "$l" =~ $RE_TRUNC ]] || [[ "$l" =~ $RE_TRUNC_LC ]]; then flag "$f" "TRUNCATE: ${l:0:120}"; fi
+
+  # Unfiltered deletes / updates — SQL files only (code often spans lines).
+  if [[ "$ext" == sql ]]; then
+    if [[ "$u" =~ $RE_DELETE ]] && [[ "$u" != *WHERE* ]]; then flag "$f" "DELETE without WHERE: ${l:0:120}"; fi
+    if [[ "$u" =~ $RE_UPDATE ]] && [[ "$u" != *WHERE* ]]; then flag "$f" "UPDATE without WHERE: ${l:0:120}"; fi
+  fi
+
+  # Prisma / ORM wipes.
+  if [[ "$l" =~ $RE_PUSH ]] || [[ "$l" == *"--accept-data-loss"* ]] || [[ "$l" == *"--force-reset"* ]] || [[ "$l" =~ $RE_MRESET ]]; then flag "$f" "Prisma schema push/reset: ${l:0:120}"; fi
+  if [[ "$l" =~ $RE_DELMANY ]]; then flag "$f" "deleteMany with no filter: ${l:0:120}"; fi
+  if [[ "$l" =~ $RE_DROPDB ]]; then flag "$f" "drop(): ${l:0:120}"; fi
+
+  # Laravel commands that wipe or rewind data.
+  if [[ "$l" =~ $RE_ARTISAN ]]; then flag "$f" "artisan ${BASH_REMATCH[1]}: ${l:0:120}"; fi
+  if [[ "$ext" == php ]] && [[ "$l" =~ $RE_PHPTRUNC ]]; then flag "$f" "->truncate(): ${l:0:120}"; fi
+}
+
+check_migration_up() {   # Laravel migration: destructive calls inside up() only
+  local f="$1" body
+  body="$(git show ":$f" 2>/dev/null | awk '/function[[:space:]]+up[[:space:]]*\(/{on=1} /function[[:space:]]+down[[:space:]]*\(/{on=0} on')"
+  while IFS= read -r l; do
+    [[ "$l" == *"$ALLOW"* ]] && continue
+    is_comment "$l" && continue
+    if [[ "$l" =~ (Schema::drop|Schema::dropIfExists|dropColumn|renameColumn|Schema::rename|dropColumns) ]]; then
+      flag "$f" "migration up(): ${BASH_REMATCH[1]}: ${l:0:120}"
+    fi
+  done <<< "$body"
+}
+
+check_prisma_schema() {  # removed models / fields / table or column mappings
+  local f="$1" diff removed_models added_models removed_fields added_fields name
+  diff="$(git diff --cached -U0 --no-color -- "$f")"
+  removed_models="$(printf '%s\n' "$diff" | sed -nE 's/^-[[:space:]]*model[[:space:]]+([A-Za-z0-9_]+).*/\1/p' | sort -u)"
+  added_models="$(printf '%s\n' "$diff" | sed -nE 's/^\+[[:space:]]*model[[:space:]]+([A-Za-z0-9_]+).*/\1/p' | sort -u)"
+  for name in $removed_models; do
+    grep -qx "$name" <<< "$added_models" || flag "$f" "model $name removed from schema.prisma (a push would DROP its table)"
+  done
+  removed_fields="$(printf '%s\n' "$diff" | grep -E '^-[[:space:]]+[A-Za-z_][A-Za-z0-9_]*[[:space:]]+[A-Za-z]' | grep -vE '^-[[:space:]]*(model|enum|//)' | sed -nE 's/^-[[:space:]]+([A-Za-z_][A-Za-z0-9_]*).*/\1/p' | sort -u)"
+  added_fields="$(printf '%s\n' "$diff" | grep -E '^\+[[:space:]]+[A-Za-z_][A-Za-z0-9_]*[[:space:]]+[A-Za-z]' | sed -nE 's/^\+[[:space:]]+([A-Za-z_][A-Za-z0-9_]*).*/\1/p' | sort -u)"
+  for name in $removed_fields; do
+    grep -qx "$name" <<< "$added_fields" || flag "$f" "field $name removed from schema.prisma (a push would DROP that column)"
+  done
+  # A table/column mapping that disappears without coming back = rename or drop.
+  while IFS= read -r name; do
+    [[ -z "$name" ]] && continue
+    printf '%s\n' "$diff" | grep -E '^\+' | grep -qF "\"$name\"" && continue
+    flag "$f" "table/column mapping \"$name\" removed from schema.prisma (a push would rename/drop it)"
+  done <<< "$(printf '%s\n' "$diff" | grep -E '^-' | grep -oE '@@?map\("[^"]+"\)' | sed -E 's/.*\("([^"]+)"\)/\1/' | sort -u)"
+}
+
+# ── Staged deletions / edits of migration history ────────────────────────────
+while IFS= read -r -d '' status && IFS= read -r -d '' path; do
+  case "$status" in
+    D)
+      case "$path" in
+        *database/migrations/*|*prisma/migrations/*) flag "$path" "already-committed migration deleted" ;;
+        *prisma/sql/*.sql) flag "$path" "prisma/sql file deleted (it is the record of a live change)" ;;
+      esac ;;
+    M)
+      case "$path" in
+        *database/migrations/*.php|*prisma/migrations/*.sql) flag "$path" "already-committed migration edited (write a new one instead)" ;;
+      esac ;;
+  esac
+done < <(git diff --cached --name-status -z --diff-filter=DM --no-renames)
+
+# ── Added / changed files ────────────────────────────────────────────────────
+while IFS= read -r -d '' path; do
+  base="${path##*/}"
+  case "$base" in
+    .env|.env.*|*.env)
+      case "$base" in .env.example|.env.sample|.env.template) ;; *) flag "$path" "environment/credentials file" ;; esac
+      continue ;;
+  esac
+  case "$path" in .githooks/*) continue ;; esac   # this checker names the patterns itself
+
+  ext="${base##*.}"; ext="$(printf '%s' "$ext" | tr '[:upper:]' '[:lower:]')"
+  case "$ext" in
+    sql|sh|bash|js|mjs|cjs|ts|mts|cts|tsx|jsx|php|py|ps1|yml|yaml|json|prisma) ;;
+    *) continue ;;
+  esac
+
+  if [[ "$ext" == prisma ]]; then check_prisma_schema "$path"; fi
+  if [[ "$ext" == php && "$path" == *database/migrations/* ]]; then check_migration_up "$path"; fi
+
+  while IFS= read -r line; do
+    check_line "$path" "$ext" "$line"
+  done < <(added_lines "$path" | grep -iE "$PREFILTER")
+done < <(git diff --cached --name-only -z --diff-filter=ACMR)
+
+# ── Verdict ──────────────────────────────────────────────────────────────────
+[[ ${#BAD[@]} -eq 0 ]] && exit 0
+
+{
+  echo
+  echo "================ DATA-SAFETY CHECK: files taken OUT of this commit ================"
+  for p in "${!BAD[@]}"; do
+    echo "  ✖ $p"
+    echo "      ${BAD[$p]}"
+  done
+  echo
+  echo "  They are still in your working folder, unchanged. Remove the harmful part, or"
+  echo "  if a line is safe on purpose add the comment:  $ALLOW"
+  echo "==================================================================================="
+} >&2
+
+{
+  echo "[$(date -u '+%Y-%m-%d %H:%M:%S UTC')] unstaged ${#BAD[@]} file(s)"
+  for p in "${!BAD[@]}"; do echo "  $p :: ${BAD[$p]}"; done
+} >> "$LOG" 2>/dev/null
+
+for p in "${!BAD[@]}"; do
+  git reset -q -- "$p" 2>/dev/null || git rm -q --cached -- "$p" 2>/dev/null
+done
+
+if git diff --cached --quiet; then
+  echo "Nothing safe left to commit — commit stopped." >&2
+  exit 1
+fi
+exit 0
