@@ -10,7 +10,7 @@ import {
   Eye, CreditCard, X, Zap, Sparkles, Hotel, Ticket as TicketIcon,
   Anchor, Activity, MapPin, Plane, Printer, Pencil, Trash2,
   Car, Users, Utensils, Phone, Coffee, Moon, Sun, Sparkle, HardDrive,
-  Store, Ban, Undo2, Power,
+  Store, Ban, Undo2, Power, Footprints,
 } from 'lucide-react'
 import Header from '@/components/layout/header'
 import { Card } from '@/components/ui/card'
@@ -27,6 +27,7 @@ import TicketApprovalPanel from '@/components/tickets/ticket-approval-panel'
 import TicketFilesPanel, { type TicketExtraFile } from '@/components/tickets/ticket-files-panel'
 import PortalIssueDesk from '@/components/tickets/portal-issue-desk'
 import { NO_TICKETS_LABEL, NO_TICKETS_DONE } from '@/lib/no-tickets'
+import { ON_GROUND_LABEL, ON_GROUND_BY_TEAM, onGroundBlocker } from '@/lib/ticket-on-ground'
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -95,7 +96,21 @@ interface Ticket {
   approvalNote: string | null
   approvalPaidAt: string | null
   approvalPaidRef: string | null
+  // On Ground — bought at the venue by the Traveller Experience team, so no
+  // ticket is issued from the office. See `@/lib/ticket-on-ground`.
+  onGround?: boolean
+  onGroundBy?: string | null
+  onGroundAt?: string | null
+  onGroundNote?: string | null
 }
+
+/** One-tap reasons for the On Ground dialog — typed often, worded once. */
+const ON_GROUND_REASONS = [
+  'Paid at the gate by the TE team',
+  'Guide buys on the day',
+  'Included at the venue — pay on arrival',
+  'Walk-in only — cannot be pre-booked',
+]
 
 /** One row of the shared portal registry, as /api/portals returns it. */
 /** The No Tickets decision as the API reports it, plus whether this user may change it. */
@@ -306,6 +321,14 @@ export default function TicketsPage() {
   const canCreate   = ['GT_USER', 'GT_VN_USER', 'SUPER_ADMIN', 'ULTRA_SUPER_ADMIN'].includes(role)
   const canPurchase = ['GT_USER', 'GT_VN_USER', 'SUPER_ADMIN', 'ULTRA_SUPER_ADMIN'].includes(role)
   const canUpload   = ['GT_USER', 'GT_VN_USER', 'SUPER_ADMIN', 'ULTRA_SUPER_ADMIN'].includes(role)
+  // The TE team buys on the ground, so it may mark On Ground as well as GT.
+  const canOnGround = canPurchase || ['TE_USER', 'GT_TE_USER'].includes(role)
+
+  // ── On Ground mark ────────────────────────────────────────────────────────
+  // `ids` is one ticket from its card or several from the selection bar.
+  const [onGroundModal,  setOnGroundModal]  = useState<{ ids: string[]; on: boolean } | null>(null)
+  const [onGroundNote,   setOnGroundNote]   = useState('')
+  const [onGroundSaving, setOnGroundSaving] = useState(false)
 
   // ── "No Tickets" mark ─────────────────────────────────────────────────────
   // Some bookings sell nothing at all. Without a decision recorded, this page
@@ -453,6 +476,49 @@ export default function TicketsPage() {
       const json = await res.json()
       if (json.success) setTickets(json.data)
     } finally { setLoading(false) }
+  }
+
+  function openOnGround(ids: string[], on: boolean) {
+    setOnGroundNote('')
+    setOnGroundModal({ ids, on })
+  }
+
+  async function saveOnGround() {
+    if (!onGroundModal) return
+    setOnGroundSaving(true)
+    const { ids, on } = onGroundModal
+    const failed: string[] = []
+    let lastMessage = ''
+    // One at a time: each ticket is checked on its own (portal hold, Accounts
+    // approval), and a refusal on one must not hide the others' result.
+    for (const id of ids) {
+      try {
+        const res  = await fetch(`/api/tickets/${id}/on-ground`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ onGround: on, note: onGroundNote }),
+        })
+        const json = await res.json()
+        if (!json.success) throw new Error(json.error ?? 'Could not save')
+        lastMessage = json.message ?? ''
+      } catch (e) {
+        const name = tickets.find(t => t.id === id)?.type ?? id
+        failed.push(`${name}: ${e instanceof Error ? e.message : 'failed'}`)
+      }
+    }
+    const done = ids.length - failed.length
+    if (done > 0) {
+      toast.success(ids.length === 1 && lastMessage
+        ? lastMessage
+        : on
+          ? `${done} ticket${done > 1 ? 's' : ''} marked ${ON_GROUND_LABEL} — purchased by the TE team`
+          : `${done} ticket${done > 1 ? 's' : ''} back to Draft`)
+    }
+    failed.forEach(f => toast.error(f))
+    setOnGroundSaving(false)
+    setOnGroundModal(null)
+    setSelectedIds(new Set())
+    load()
   }
 
   async function loadNoTickets() {
@@ -953,6 +1019,11 @@ export default function TicketsPage() {
   const active    = tickets.filter(t => t.activated)
   const purchased = active.filter(t => t.status !== 'DRAFT').length
   const pending   = active.filter(t => t.status === 'DRAFT').length
+  const onGroundCount = tickets.filter(t => t.onGround).length
+  // What the ticket pack prints: On Ground tickets only when a file was uploaded.
+  const printable = active.filter(t => t.status !== 'DRAFT' && (!t.onGround || t.fileUrl)).length
+  // Selected tickets that can still go On Ground — the bulk button's count.
+  const selectedForOnGround = tickets.filter(t => selectedIds.has(t.id) && !onGroundBlocker(t)).map(t => t.id)
 
   // Separate meals from others in active list
   const mealTickets  = active.filter(t => effectiveCat(t) === 'MEALS')
@@ -966,7 +1037,7 @@ export default function TicketsPage() {
     <div>
       <Header
         title={`Tickets & Vouchers — ${ref}`}
-        subtitle={`${active.length} active · ${purchased} purchased · ${pending} pending · ${inactive.length} pending activation`}
+        subtitle={`${active.length} active · ${purchased} purchased${onGroundCount ? ` (${onGroundCount} on ground)` : ''} · ${pending} pending · ${inactive.length} pending activation`}
         actions={
           <div className="flex items-center gap-2 flex-wrap">
             {canCreate && apiAvailable && (
@@ -984,14 +1055,14 @@ export default function TicketsPage() {
                 {apiSource === 'b2c' ? 'Create Tickets from Store Order' : 'Create Tickets from API'}
               </button>
             )}
-            {purchased > 0 && (
+            {printable > 0 && (
               <Link
                 href={`/print/tickets/${ref}`}
                 target="_blank"
                 className="btn btn-secondary btn-sm"
                 title="Prints purchased tickets only — drafts are excluded"
               >
-                <Printer className="w-4 h-4" /> Print Tickets ({purchased})
+                <Printer className="w-4 h-4" /> Print Tickets ({printable})
               </Link>
             )}
             {/* The mark is only offered where it can be true: a booking that
@@ -1091,6 +1162,16 @@ export default function TicketsPage() {
                   : <Upload className="w-3.5 h-3.5" />}
                 Add Receipt ({selectedIds.size})
               </button>
+              {canOnGround && selectedForOnGround.length > 0 && (
+                <button
+                  onClick={() => openOnGround(selectedForOnGround, true)}
+                  className="btn btn-sm flex items-center gap-1.5 bg-teal-600 border border-teal-700 text-white hover:bg-teal-700 text-xs"
+                  title="Bought at the venue by the Traveller Experience team — mark these as purchased without issuing a ticket"
+                >
+                  <Footprints className="w-3.5 h-3.5" />
+                  {ON_GROUND_LABEL} ({selectedForOnGround.length})
+                </button>
+              )}
               <button
                 onClick={deleteSelected}
                 disabled={bulkDeleting}
@@ -1192,6 +1273,15 @@ export default function TicketsPage() {
                       )}
                     </div>
                     <div className="flex items-center gap-1.5 flex-shrink-0">
+                      {canOnGround && !onGroundBlocker(t) && (
+                        <button
+                          onClick={() => openOnGround([t.id], true)}
+                          className="btn btn-sm flex items-center gap-1.5 bg-teal-50 text-teal-700 border border-teal-300 hover:bg-teal-100"
+                          title={`Bought at the venue by the ${ON_GROUND_BY_TEAM} — activates it and marks it purchased in one step`}
+                        >
+                          <Footprints className="w-3.5 h-3.5" /> {ON_GROUND_LABEL}
+                        </button>
+                      )}
                       {canCreate && (
                         <button onClick={() => openEdit(t)} className="btn btn-secondary btn-sm" title="Edit">
                           <Pencil className="w-3.5 h-3.5" />
@@ -1323,9 +1413,10 @@ export default function TicketsPage() {
                         )}
                         <div className="flex items-center gap-2 mt-1.5 flex-wrap">
                           <span className={`text-[9px] font-bold px-1.5 py-0.5 rounded uppercase ${
-                            t.status === 'PURCHASED' || t.status === 'PAID'
+                            t.onGround ? 'bg-teal-100 text-teal-700'
+                              : t.status === 'PURCHASED' || t.status === 'PAID'
                               ? 'bg-emerald-100 text-emerald-700' : 'bg-amber-100 text-amber-700'
-                          }`}>{t.status}</span>
+                          }`}>{t.onGround ? `${t.status} · on ground` : t.status}</span>
                           {payOk && t.pnlLine?.paymentRefNumber && (
                             <span className="text-[10px] text-slate-400 font-mono">#{t.pnlLine.paymentRefNumber}</span>
                           )}
@@ -1392,11 +1483,20 @@ export default function TicketsPage() {
                             <div className="flex items-center gap-2 flex-wrap">
                               <p className="font-semibold text-slate-900">{t.type}</p>
                               <CatChip cat={cat} />
+                              {t.onGround ? (
+                                <span
+                                  className="badge border text-[11px] bg-teal-50 text-teal-700 border-teal-200 inline-flex items-center gap-1"
+                                  title={`Purchased on the ground by the ${ON_GROUND_BY_TEAM} — no ticket issued from the office`}
+                                >
+                                  <Footprints className="w-3 h-3" /> PURCHASED · {ON_GROUND_LABEL.toUpperCase()}
+                                </span>
+                              ) : (
                               <span className={`badge border text-[11px] ${
                                 t.status === 'PURCHASED' || t.status === 'PAID'
                                   ? 'bg-emerald-50 text-emerald-700 border-emerald-100'
                                   : 'bg-amber-50 text-amber-700 border-amber-100'
                               }`}>{t.status}</span>
+                              )}
                             </div>
                             {t.supplier && <p className="text-xs text-slate-500 mt-0.5">{t.supplier}</p>}
                             {t.agendaItem && (
@@ -1409,6 +1509,39 @@ export default function TicketsPage() {
                             )}
                           </div>
                         </div>
+
+                        {/* On Ground — who decided, when and why, plus the way back. */}
+                        {t.onGround && (
+                          <div className="mt-3 rounded-xl border border-teal-200 bg-gradient-to-r from-teal-50 via-emerald-50/60 to-white px-3.5 py-2.5 flex items-start gap-3">
+                            <div className="w-8 h-8 rounded-lg bg-teal-600 text-white flex items-center justify-center flex-shrink-0 shadow-sm">
+                              <Footprints className="w-4 h-4" />
+                            </div>
+                            <div className="flex-1 min-w-0">
+                              <p className="text-xs font-semibold text-teal-900">
+                                Bought on the ground by the {ON_GROUND_BY_TEAM}
+                              </p>
+                              <p className="text-[11px] text-teal-800/80 leading-snug">
+                                No ticket is issued from the office — no portal, no Accounts approval, nothing to send the guest.
+                              </p>
+                              {t.onGroundNote && (
+                                <p className="text-[11px] text-teal-900 italic mt-0.5">“{t.onGroundNote}”</p>
+                              )}
+                              <p className="text-[10px] text-teal-700/70 mt-0.5">
+                                {t.onGroundBy && <>Marked by <span className="font-semibold">{t.onGroundBy}</span></>}
+                                {t.onGroundAt && <> · {formatDate(t.onGroundAt)}</>}
+                              </p>
+                            </div>
+                            {canOnGround && (
+                              <button
+                                onClick={() => openOnGround([t.id], false)}
+                                className="text-[11px] font-semibold text-teal-700 hover:text-teal-900 flex items-center gap-1 flex-shrink-0"
+                                title="Undo — back to Draft so the office issues it"
+                              >
+                                <Undo2 className="w-3 h-3" /> Undo
+                              </button>
+                            )}
+                          </div>
+                        )}
 
                         {/* Transfer details block */}
                         {isTransfer(t) && (t.transferType || t.vehicleType || t.driverName) && (
@@ -1475,7 +1608,11 @@ export default function TicketsPage() {
                         {portalsInUse && (
                           <div className="mt-3 pt-3 border-t border-slate-100">
                             <p className="text-[10px] text-slate-400 uppercase tracking-wide">Bought through</p>
-                            {t.portalName ? (
+                            {t.onGround ? (
+                              <p className="text-xs mt-0.5 text-teal-700 flex items-center gap-1">
+                                <Footprints className="w-3 h-3" /> On the ground — no portal needed
+                              </p>
+                            ) : t.portalName ? (
                               <div className="flex items-center gap-2 mt-0.5 flex-wrap">
                                 <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-indigo-700 bg-indigo-50 border border-indigo-200 px-2.5 py-1 rounded-lg">
                                   <Store className="w-3 h-3" /> {t.portalName}
@@ -1563,6 +1700,23 @@ export default function TicketsPage() {
                             </button>
                           )
                         })()}
+                        {canOnGround && t.status === 'DRAFT' && !portalDesk.byTicket[t.id] && (() => {
+                          // The other way a ticket gets bought: at the venue,
+                          // by the TE team. Says why when it cannot be used.
+                          const why = onGroundBlocker(t)
+                          return (
+                            <button
+                              onClick={() => openOnGround([t.id], true)}
+                              disabled={!!why}
+                              title={why ?? `Bought at the venue by the ${ON_GROUND_BY_TEAM} — mark as purchased without issuing a ticket`}
+                              className={`btn btn-sm flex items-center gap-1.5 ${why
+                                ? 'btn-secondary opacity-50 cursor-not-allowed'
+                                : 'bg-teal-50 text-teal-700 border border-teal-300 hover:bg-teal-100'}`}
+                            >
+                              <Footprints className="w-3.5 h-3.5" /> {ON_GROUND_LABEL}
+                            </button>
+                          )
+                        })()}
                         {canCreate && (
                           <button onClick={() => openEdit(t)} className="btn btn-secondary btn-sm" title="Edit">
                             <Pencil className="w-3.5 h-3.5" />
@@ -1619,6 +1773,111 @@ export default function TicketsPage() {
           </Card>
         )}
       </div>
+
+      {/* ── On Ground confirmation ─────────────────────────────────────────
+          Shows exactly which tickets move and what that changes, so nobody
+          takes it for a cosmetic label. */}
+      <Modal
+        open={!!onGroundModal}
+        onClose={() => !onGroundSaving && setOnGroundModal(null)}
+        title={onGroundModal?.on
+          ? `Mark ${onGroundModal.ids.length === 1 ? 'this ticket' : `${onGroundModal.ids.length} tickets`} ${ON_GROUND_LABEL}?`
+          : 'Undo On Ground?'}
+        footer={
+          <>
+            <button onClick={() => setOnGroundModal(null)} disabled={onGroundSaving} className="btn btn-secondary">
+              Cancel
+            </button>
+            <button
+              onClick={saveOnGround}
+              disabled={onGroundSaving}
+              className={`btn text-white flex items-center gap-1.5 disabled:opacity-60 ${
+                onGroundModal?.on ? 'bg-teal-600 border border-teal-700 hover:bg-teal-700' : 'bg-slate-700 border border-slate-800 hover:bg-slate-800'
+              }`}
+            >
+              {onGroundSaving
+                ? <Loader2 className="w-4 h-4 animate-spin" />
+                : onGroundModal?.on ? <Footprints className="w-4 h-4" /> : <Undo2 className="w-4 h-4" />}
+              {onGroundModal?.on ? 'Confirm — bought on the ground' : 'Back to Draft'}
+            </button>
+          </>
+        }
+      >
+        {onGroundModal && (
+          <div className="space-y-4">
+            {onGroundModal.on ? (
+              <div className="rounded-xl bg-gradient-to-br from-teal-50 to-emerald-50 border border-teal-200 p-4 flex gap-3">
+                <div className="w-9 h-9 rounded-xl bg-teal-600 text-white flex items-center justify-center shrink-0">
+                  <Footprints className="w-5 h-5" />
+                </div>
+                <div className="text-sm">
+                  <p className="font-semibold text-teal-900">The {ON_GROUND_BY_TEAM} buys this at the venue.</p>
+                  <ul className="text-teal-800 mt-1 space-y-0.5 text-[13px] list-disc pl-4">
+                    <li>Status becomes <span className="font-semibold">PURCHASED</span> — QC, the Ops Board and the daily report count it as done.</li>
+                    <li>No portal, no Accounts approval, no ticket file is needed{directIssue ? '' : ' (G3/G4 are not asked)'}.</li>
+                    <li>It is left out of the guest ticket WhatsApp and the printed ticket pack.</li>
+                  </ul>
+                </div>
+              </div>
+            ) : (
+              <div className="rounded-xl border border-slate-200 bg-slate-50 p-4 text-sm text-slate-700">
+                The ticket goes back to <span className="font-semibold">DRAFT</span> and the office issues it the normal way —
+                portal, Accounts approval and receipt all apply again.
+              </div>
+            )}
+
+            {/* The tickets this touches — named, not counted. */}
+            <div className="rounded-xl border border-slate-200 divide-y divide-slate-100 max-h-48 overflow-y-auto">
+              {onGroundModal.ids.map(id => {
+                const t = tickets.find(x => x.id === id)
+                if (!t) return null
+                return (
+                  <div key={id} className="flex items-center gap-2.5 px-3 py-2">
+                    <CatIcon cat={effectiveCat(t)} className="w-3.5 h-3.5 text-slate-400" />
+                    <span className="text-sm text-slate-800 flex-1 min-w-0 truncate">{t.type}</span>
+                    {t.agendaItem && <span className="text-[11px] text-slate-400 shrink-0">{formatDate(t.agendaItem.date)}</span>}
+                    <span className="text-[11px] text-slate-500 shrink-0">× {t.qty}</span>
+                    {t.portalName && onGroundModal.on && (
+                      <span className="text-[10px] text-amber-700 bg-amber-50 border border-amber-200 rounded px-1.5 py-0.5 shrink-0" title="The portal picked for this ticket is cleared, so Accounts does not expect to pay it">
+                        clears {t.portalName}
+                      </span>
+                    )}
+                  </div>
+                )
+              })}
+            </div>
+
+            <label className="block">
+              <span className="text-xs font-semibold text-slate-500 uppercase tracking-wide">Reason (optional)</span>
+              {onGroundModal.on && (
+                <div className="flex flex-wrap gap-1.5 mt-1.5">
+                  {ON_GROUND_REASONS.map(r => (
+                    <button
+                      key={r}
+                      type="button"
+                      onClick={() => setOnGroundNote(r)}
+                      className={`text-[11px] px-2 py-1 rounded-full border transition-colors ${
+                        onGroundNote === r
+                          ? 'bg-teal-600 text-white border-teal-700'
+                          : 'bg-white text-slate-600 border-slate-200 hover:border-teal-300 hover:text-teal-700'
+                      }`}
+                    >
+                      {r}
+                    </button>
+                  ))}
+                </div>
+              )}
+              <textarea
+                value={onGroundNote}
+                onChange={e => setOnGroundNote(e.target.value)}
+                rows={2}
+                placeholder={onGroundModal.on ? 'e.g. Guide pays the entrance at Cu Chi on the day' : 'Why does the office need to issue it after all?'}
+                className="mt-2 w-full rounded-lg border border-slate-200 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-teal-300"
+              />
+            </label>
+          </div>
+        )}
+      </Modal>
 
       {/* ── "No Tickets" confirmation ───────────────────────────────────────
           Not an "are you sure?" — it says what the mark changes downstream, so

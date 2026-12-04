@@ -967,6 +967,15 @@ model Ticket {
   vehicleNumber     String?
   driverName        String?
   driverPhone       String?
+  // On Ground — the Traveller Experience team buys this ticket at the venue,
+  // so no ticket is issued from the office. Marking it sets status PURCHASED
+  // (every readiness/QC check reads it as done) and skips the portal and
+  // Accounts gates. See `src/lib/ticket-on-ground.ts`.
+  // Created by prisma/sql/2026-12-04-ticket-on-ground.sql — never `db push`.
+  onGround          Boolean      @default(false)
+  onGroundBy        String?
+  onGroundAt        DateTime?
+  onGroundNote      String?      @db.Text
   // Where this ticket was bought. MY/SG/VN buy through resellers (Cebu, Global
   // Tix, Travel Vago, Be My Guest) or from an agent, and Accounts pays whoever
   // that was — Payable 1.0 reads these columns back onto its payable line.
@@ -1012,6 +1021,7 @@ model Ticket {
   @@index([pnlLineId], map: "tickets_pnlLineId_fkey")
   @@index([portalName], map: "tickets_portalName_idx")
   @@index([approvalStatus], map: "tickets_approvalStatus_idx")
+  @@index([onGround], map: "tickets_onGround_idx")
   @@map("tickets")
 }
 

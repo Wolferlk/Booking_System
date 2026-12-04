@@ -35,7 +35,7 @@ import type { ReadinessState } from '@/lib/booking-readiness'
 import {
   CountUp, ProgressRing, SegmentBar, StateLegend, StatePill, STATE_STYLE,
   FOCUS_META, ReconfirmFacetBar, reconfirmState, reconfirmText, reconfirmDetail,
-  callState, callText, callDetail, qcTick,
+  callState, callText, callDetail, qcTick, stateForFocus,
   type FocusKey,
 } from './ops-board-parts'
 import {
@@ -543,9 +543,24 @@ export default function OperationsBoardPage() {
       ['calls', callState],
       ['driver', (r: OpsDayRow) => r.driver.state],
       ['tickets', (r: OpsDayRow) => r.tickets.state],
-      ['qc', (r: OpsDayRow) => r.qc.state],
+      // QC as two gauges, one per round: a day where 30 files cleared QC1 and
+      // none QC2 read "0/41" on a single both-rounds gauge.
+      ['qc1', (r: OpsDayRow) => stateForFocus('qc1', r)],
+      ['qc2', (r: OpsDayRow) => stateForFocus('qc2', r)],
     ] as [FocusKey, (r: OpsDayRow) => ReadinessState][])
       .map(([key, pick]) => ({ key, ...FOCUS_META[key], ...tally(pick) }))
+  }, [liveVisible])
+
+  /**
+   * The QC hand-off between the two gauges: of the files QC applies to, how
+   * many have not started, are between rounds, or are fully signed off.
+   */
+  const qcFlow = useMemo(() => {
+    const scoped = liveVisible.filter(r => r.qc.state !== 'NA')
+    const none   = scoped.filter(r => r.qc.stage === 'NONE').length
+    const mid    = scoped.filter(r => r.qc.stage === 'QC1').length
+    const both   = scoped.filter(r => r.qc.stage === 'QC2').length
+    return { none, mid, both, total: scoped.length }
   }, [liveVisible])
 
   const readyCount = liveVisible.filter(r => r.ready).length
@@ -1220,7 +1235,7 @@ export default function OperationsBoardPage() {
         </AnimatePresence>
 
         {/* ── Readiness gauges ────────────────────────────────────────────── */}
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5 gap-4">
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6 gap-4">
           {gauges.map((g, i) => (
             <motion.button
               key={g.key}
@@ -1241,8 +1256,17 @@ export default function OperationsBoardPage() {
                 </ProgressRing>
                 <div className="min-w-0 flex-1">
                   <div className="flex items-center gap-1.5">
-                    <g.icon className="w-3.5 h-3.5 text-slate-400 flex-shrink-0" />
+                    <g.icon className={cn('w-3.5 h-3.5 flex-shrink-0',
+                      g.key === 'qc1' ? 'text-indigo-500' : g.key === 'qc2' ? 'text-violet-500' : 'text-slate-400')} />
                     <span className="text-sm font-bold text-slate-900 truncate">{g.label}</span>
+                    {(g.key === 'qc1' || g.key === 'qc2') && (
+                      // Two-step track: which round this card is, at a glance.
+                      <span className="ml-auto mr-4 flex items-center gap-0.5" aria-hidden>
+                        <span className={cn('w-1.5 h-1.5 rounded-full', g.key === 'qc1' ? 'bg-indigo-500 ring-2 ring-indigo-100' : 'bg-indigo-300')} />
+                        <span className="w-3 h-px bg-slate-300" />
+                        <span className={cn('w-1.5 h-1.5 rounded-full', g.key === 'qc2' ? 'bg-violet-500 ring-2 ring-violet-100' : 'bg-slate-200')} />
+                      </span>
+                    )}
                   </div>
                   <p className="text-[11px] text-slate-400 mt-0.5 leading-snug pr-4">{g.hint}</p>
                   <div className="mt-2 space-y-1.5">
@@ -1263,6 +1287,21 @@ export default function OperationsBoardPage() {
                         <span className="text-emerald-600 font-semibold">All clear</span>
                       )}
                     </div>
+                    {/* The hand-off between the rounds — what each card passes
+                        on to, or is waiting on from, the other. */}
+                    {g.key === 'qc1' && qcFlow.total > 0 && (
+                      <p className="text-[10px] text-indigo-600/90 font-medium">
+                        → {qcFlow.mid + qcFlow.both} handed on to QC2
+                        {qcFlow.none > 0 && <span className="text-slate-400 font-normal"> · {qcFlow.none} not started</span>}
+                      </p>
+                    )}
+                    {g.key === 'qc2' && qcFlow.total > 0 && (
+                      <p className="text-[10px] text-violet-600/90 font-medium">
+                        {qcFlow.mid > 0
+                          ? <>⏳ {qcFlow.mid} cleared QC1 · waiting here</>
+                          : <>{qcFlow.both} fully signed off</>}
+                      </p>
+                    )}
                   </div>
                 </div>
               </div>

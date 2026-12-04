@@ -51,7 +51,10 @@ export default function PrintTicketsPage() {
       if (ticketRes.success) {
         setTickets((ticketRes.data as StubTicket[])
           .filter(t => (t as { activated?: boolean }).activated !== false)
-          .filter(t => isPurchasedTicket(t.status)))
+          .filter(t => isPurchasedTicket(t.status))
+          // Bought at the venue by the TE team — no ticket to print, unless
+          // they uploaded what they were given.
+          .filter(t => !(t as { onGround?: boolean }).onGround || !!(t as { fileUrl?: string | null }).fileUrl))
       }
       if (bookingRes.success) setBooking(bookingRes.data)
     }).finally(() => setLoading(false))

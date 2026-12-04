@@ -9,7 +9,7 @@
  */
 import { useEffect, useRef, useState } from 'react'
 import { motion, useReducedMotion } from 'framer-motion'
-import { Check, Minus, AlertTriangle, Clock, Car, PhoneCall, Ticket, ShieldCheck, Users, PlaneLanding, PlaneTakeoff, MessageCircle } from 'lucide-react'
+import { Check, Minus, AlertTriangle, Clock, Car, PhoneCall, Ticket, ShieldCheck, BadgeCheck, Users, PlaneLanding, PlaneTakeoff, MessageCircle } from 'lucide-react'
 import { cn, formatDate } from '@/lib/utils'
 import type { ReadinessState } from '@/lib/booking-readiness'
 import type { OpsDayRow } from '@/lib/reports/ops-day-data'
@@ -22,7 +22,7 @@ import { FLIGHT_ONLY_LABEL } from '@/lib/flight-only'
 
 /** Which reduced-checklist mark a row carries — `hotelOnly` covers both. */
 const markLabel = (r: { flightOnly?: boolean }) => (r.flightOnly ? FLIGHT_ONLY_LABEL : HOTEL_ONLY_LABEL)
-import { reconfirmState, callState } from '@/lib/reports/ops-board-states'
+import { reconfirmState, callState, qcRoundState } from '@/lib/reports/ops-board-states'
 import { RECONFIRM_DUE_DAYS, delaySummary } from '@/lib/reconfirm-delay-shared'
 
 // ─── Shared vocabulary ────────────────────────────────────────────────────────
@@ -217,7 +217,7 @@ export function SegmentBar({
  * routing bug.
  */
 export type FocusKey =
-  | 'reconfirm' | 'calls' | 'driver' | 'tickets' | 'qc'
+  | 'reconfirm' | 'calls' | 'driver' | 'tickets' | 'qc' | 'qc1' | 'qc2'
   | 'onground' | 'arrivals' | 'departures'
 
 export const FOCUS_META: Record<FocusKey, {
@@ -232,6 +232,10 @@ export const FOCUS_META: Record<FocusKey, {
   driver:     { label: 'Driver / Vendor', hint: 'Every transfer has a driver or vendor',  icon: Car,          kind: 'check' },
   tickets:    { label: 'Tickets Issued',    hint: 'Every active ticket purchased or paid',  icon: Ticket,       kind: 'check' },
   qc:         { label: 'QC1 / QC2',         hint: 'Both quality rounds signed off',         icon: ShieldCheck,  kind: 'check' },
+  // The two rounds on their own — the board shows each as its own gauge, since
+  // "0/41 both rounds" hides how many files have already cleared the first.
+  qc1:        { label: 'QC1',               hint: 'First quality round signed off',         icon: ShieldCheck,  kind: 'check' },
+  qc2:        { label: 'QC2',               hint: 'Final quality round signed off',         icon: BadgeCheck,   kind: 'check' },
   onground:   { label: 'On Ground',         hint: 'Every tour running in the window',       icon: Users,        kind: 'movement' },
   arrivals:   { label: 'Arrivals',          hint: 'Tours starting in the window',          icon: PlaneLanding, kind: 'movement' },
   departures: { label: 'Departures',        hint: 'Guests leaving in the window',           icon: PlaneTakeoff, kind: 'movement' },
@@ -311,6 +315,25 @@ export function callDetail(r: OpsDayRow): string {
   return parts.join(' · ')
 }
 
+/** One QC round as cell text: passed, waiting on the round before, or not passed. */
+export function qcRoundText(r: OpsDayRow, round: 1 | 2): string {
+  const s = qcRoundState(r, round)
+  if (s === 'NA') return r.qc.short
+  if (s === 'DONE') return `QC${round} pass`
+  return round === 2 && r.qc.stage === 'QC1' ? 'QC1 done · QC2 due' : 'Not passed'
+}
+
+/** One QC round, explained. */
+export function qcRoundDetail(r: OpsDayRow, round: 1 | 2): string {
+  const s = qcRoundState(r, round)
+  if (s === 'NA') return r.qc.detail
+  if (s === 'DONE') return round === 1 && r.qc.stage === 'QC1'
+    ? 'QC1 signed off — QC2 is next'
+    : `QC${round} signed off`
+  if (round === 2 && r.qc.stage === 'QC1') return 'QC1 is done — waiting on the final QC2 round'
+  return round === 2 ? 'QC1 not passed yet, so QC2 cannot start' : 'First quality round not signed off yet'
+}
+
 /** QC1 and QC2 are shown as two separate ticks; both come off the one stage. */
 export function qcTick(r: OpsDayRow, round: 1 | 2): ReadinessState {
   if (r.qc.stage === 'QC2') return 'DONE'
@@ -326,6 +349,8 @@ export function stateForFocus(focus: FocusKey, r: OpsDayRow): ReadinessState {
     case 'driver': return r.driver.state
     case 'tickets': return r.tickets.state
     case 'qc': return r.qc.state
+    case 'qc1': return qcRoundState(r, 1)
+    case 'qc2': return qcRoundState(r, 2)
     default: return r.ready ? 'DONE' : 'PENDING'
   }
 }
@@ -338,6 +363,8 @@ export function textForFocus(focus: FocusKey, r: OpsDayRow): string {
     case 'driver': return r.driver.short
     case 'tickets': return r.tickets.short
     case 'qc': return r.qc.short
+    case 'qc1': return qcRoundText(r, 1)
+    case 'qc2': return qcRoundText(r, 2)
     default: return r.ready ? 'Ready' : 'Outstanding'
   }
 }
@@ -350,6 +377,8 @@ export function detailForFocus(focus: FocusKey, r: OpsDayRow): string {
     case 'driver': return r.driver.detail
     case 'tickets': return r.tickets.detail
     case 'qc': return r.qc.detail
+    case 'qc1':
+    case 'qc2': return qcRoundDetail(r, focus === 'qc1' ? 1 : 2)
     default: return r.ready ? 'Nothing outstanding' : `Outstanding: ${r.outstanding.join(', ')}`
   }
 }

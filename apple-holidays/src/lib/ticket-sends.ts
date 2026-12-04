@@ -142,6 +142,9 @@ export async function readLedgers(refs: string[]): Promise<Map<string, TicketLed
 const ISSUED_WHERE: Prisma.TicketWhereInput = {
   activated: true,
   status: { in: [...ISSUED_STATUSES] },
+  // On Ground tickets (ticket-on-ground.ts) are bought at the venue — there is
+  // no document to send the guest.
+  onGround: false,
 }
 
 interface IssuedTicket {
@@ -413,7 +416,7 @@ export async function loadTicketSendStatus(
     const today = nowInTz(TICKET_SENDS_TZ).date
     const tickets = await prisma.ticket.findMany({
       where: { bookingId: { in: bookings.map((b) => b.id) }, activated: true },
-      select: { id: true, bookingId: true, status: true, fileUrl: true, agendaItem: { select: { date: true } } },
+      select: { id: true, bookingId: true, status: true, fileUrl: true, onGround: true, agendaItem: { select: { date: true } } },
     })
     const extra = await loadTicketFiles(tickets.filter((t) => !t.fileUrl).map((t) => t.id))
     const ledgers = await readLedgers(bookings.map((b) => b.bookingRef))
@@ -425,6 +428,8 @@ export async function loadTicketSendStatus(
       const s = out.get(ref)!
       const date = t.agendaItem?.date ? t.agendaItem.date.toISOString().slice(0, 10) : null
       const mark = ledgers.get(ref)?.[t.id]
+      // Bought at the venue by the TE team: neither owed a file nor sendable.
+      if (t.onGround) continue
       const issued = (ISSUED_STATUSES as readonly string[]).includes(t.status) && (!!t.fileUrl || !!extra[t.id]?.length)
       if (!issued) { if (!date || date >= today) s.notIssued++; continue }
       // A past movement's ticket no longer needs sending — unless it was sent.

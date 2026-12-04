@@ -254,7 +254,8 @@ export const STATUS_CLAUSE: Record<TicketStatusFilter, Prisma.TicketWhereInput |
   active:             { activated: true, status: 'DRAFT' },
   purchased:          { status: { in: ['PURCHASED', 'PAID'] } },
   issued:             { NOT: { fileUrl: null } },
-  not_issued:         { fileUrl: null, status: { in: ['PURCHASED', 'PAID'] } },
+  // On Ground tickets are bought at the venue — never owed a ticket file.
+  not_issued:         { fileUrl: null, status: { in: ['PURCHASED', 'PAID'] }, onGround: false },
   awaiting_approval:  { approvalStatus: 'pending' },
 }
 
