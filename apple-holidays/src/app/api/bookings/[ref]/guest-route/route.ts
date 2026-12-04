@@ -92,7 +92,10 @@ export async function PUT(req: NextRequest, { params }: { params: { ref: string 
   if (before.messages === next.messages && before.calls === next.calls) return out(false)
 
   // Newly reaching the agent needs a number to reach them on.
-  const newlyToAgent = (next.messages !== 'guest' && before.messages === 'guest') || (next.calls === 'agent' && before.calls !== 'agent')
+  const newlyToAgent =
+    (next.messages === 'agent' && before.messages !== 'agent') ||   // agent-only cuts the guest off
+    (next.messages === 'both' && before.messages === 'guest') ||
+    (next.calls === 'agent' && before.calls !== 'agent')
   if (newlyToAgent && !agentDigits) {
     return buildApiError('Save an agent WhatsApp or phone number with its country code first')
   }

@@ -8,7 +8,7 @@
  *                       request, tickets, trip-portal link, QC confirmation)
  *   AI calls            Guest · Agent          (call-permission request + AI
  *                       calls; the call service holds one number per booking)
- * Default is Guest + Guest. Server side: lib/guest-route.ts +
+ * Default is messages Both + calls Guest. Server side: lib/guest-route.ts +
  * /api/bookings/[ref]/guest-route.
  *
  * While anything goes to the agent it shows the same "This number powers"
@@ -106,7 +106,7 @@ export function AgentRouteCard({
       .then(r => r.json())
       .then(j => {
         if (!alive || !j?.success) return
-        const r = (j.data.route ?? (j.data.routed ? { messages: 'agent', calls: 'agent' } : { messages: 'guest', calls: 'guest' })) as Route
+        const r = (j.data.route ?? (j.data.routed ? { messages: 'agent', calls: 'agent' } : { messages: 'both', calls: 'guest' })) as Route
         setRoute(r)
         setDraft(null)
       })
@@ -157,8 +157,9 @@ export function AgentRouteCard({
   }
 
   // Can't newly pick the agent without a saved number; keeping what's already set is fine.
+  // Agent-only needs a number (it cuts the guest off); 'both' with no agent number still reaches the guest.
   const msgDisabled = (id: MessageRoute) =>
-    id !== 'guest' && route?.messages === 'guest' ? blockAgent : null
+    (id === 'agent' && route?.messages !== 'agent') || (id === 'both' && route?.messages === 'guest') ? blockAgent : null
   const callDisabled = (id: CallRoute) =>
     id === 'agent' && route?.calls !== 'agent' ? blockAgent : null
 

@@ -14,9 +14,10 @@
  *             only follow one of the two.
  *
  * Stored as a SystemSetting row `guest_route_agent:<REF>`:
- *   no row / "false"          guest + guest (the default)
+ *   no row                    messages both + calls guest (the default, 2026-12-04)
+ *   "false"                   guest + guest (the old switch turned off)
  *   "true"                    agent + agent (the old on/off switch, still honoured)
- *   {"messages":…,"calls":…}  anything else
+ *   {"messages":…,"calls":…}  anything else (guest + guest is stored explicitly)
  * No schema change, no SQL.
  *
  * A side set to 'agent' with no usable agent number gets nothing: the senders
@@ -33,7 +34,7 @@ export type MessageRoute = 'guest' | 'agent' | 'both'
 export type CallRoute = 'guest' | 'agent'
 export interface GuestRoute { messages: MessageRoute; calls: CallRoute }
 
-export const DEFAULT_GUEST_ROUTE: GuestRoute = { messages: 'guest', calls: 'guest' }
+export const DEFAULT_GUEST_ROUTE: GuestRoute = { messages: 'both', calls: 'guest' }
 
 const MESSAGE_ROUTES: readonly MessageRoute[] = ['guest', 'agent', 'both']
 const CALL_ROUTES: readonly CallRoute[] = ['guest', 'agent']
@@ -46,12 +47,13 @@ const keyOf = (ref: string) => GUEST_ROUTE_AGENT_PREFIX + ref.trim().toUpperCase
 export function parseGuestRoute(value: string | null | undefined): GuestRoute {
   const v = String(value ?? '').trim()
   if (v === 'true') return { messages: 'agent', calls: 'agent' }
+  if (v === 'false') return { messages: 'guest', calls: 'guest' }
   if (!v.startsWith('{')) return { ...DEFAULT_GUEST_ROUTE }
   try {
     const j = JSON.parse(v) as Record<string, unknown>
     return {
-      messages: isMessageRoute(j.messages) ? j.messages : 'guest',
-      calls: isCallRoute(j.calls) ? j.calls : 'guest',
+      messages: isMessageRoute(j.messages) ? j.messages : DEFAULT_GUEST_ROUTE.messages,
+      calls: isCallRoute(j.calls) ? j.calls : DEFAULT_GUEST_ROUTE.calls,
     }
   } catch {
     return { ...DEFAULT_GUEST_ROUTE }
@@ -70,8 +72,8 @@ export async function getGuestRoute(bookingRef: string): Promise<GuestRoute> {
 
 export async function setGuestRoute(bookingRef: string, route: GuestRoute): Promise<void> {
   const key = keyOf(bookingRef)
-  if (route.messages === 'guest' && route.calls === 'guest') {
-    // Narrow: the one key for this booking.
+  if (route.messages === DEFAULT_GUEST_ROUTE.messages && route.calls === DEFAULT_GUEST_ROUTE.calls) {
+    // Back to the default. Narrow: the one key for this booking.
     await prisma.systemSetting.deleteMany({ where: { key } })
     return
   }
@@ -84,28 +86,18 @@ export async function callsGoToAgent(bookingRef: string): Promise<boolean> {
   return (await getGuestRoute(bookingRef)).calls === 'agent'
 }
 
-/** Booking refs (upper-case) whose automatic messages reach the agent, for sweep candidate filters. */
-export async function messagesToAgentRefs(): Promise<string[]> {
-  const rows = await prisma.systemSetting.findMany({
-    where: { key: { startsWith: GUEST_ROUTE_AGENT_PREFIX } },
-    select: { key: true, value: true },
-  }).catch(() => [])
-  return rows
-    .filter(r => messagesReachAgent(parseGuestRoute(r.value)))
-    .map(r => r.key.slice(GUEST_ROUTE_AGENT_PREFIX.length))
-}
-
 /**
- * The "has a reachable contact" OR-clause for sweeps: the guest's numbers as
- * before, plus any booking whose messages also go to its agent (those are
- * judged per booking when the send runs).
+ * The "has a reachable contact" OR-clause for sweeps: a guest number or an
+ * agent number. Messages reach the agent by default ('both'), so any booking
+ * with either can be sent to; who actually gets a copy is judged per booking
+ * by messageTargetsFor() when the send runs.
  */
 export async function contactCandidateOr(): Promise<Prisma.BookingWhereInput[]> {
-  const toAgent = await messagesToAgentRefs()
   return [
     { contactWhatsapp: { not: null } },
     { contactPhone: { not: null } },
-    ...(toAgent.length ? [{ bookingRef: { in: toAgent } }] : []),
+    { agentWhatsapp: { not: null } },
+    { agentPhone: { not: null } },
   ]
 }
 

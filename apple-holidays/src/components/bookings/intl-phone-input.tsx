@@ -315,7 +315,7 @@ export function ContactReachStrip({
   }
 
   // Agent Contact card decides who gets what: mute the rows that skip this number.
-  const route = reach?.route ?? { messages: 'guest' as const, calls: 'guest' as const }
+  const route = reach?.route ?? { messages: 'both' as const, calls: 'guest' as const }
   const msgsHere = audience === 'agent' ? route.messages !== 'guest' : route.messages !== 'agent'
   const callsHere = audience === 'agent' ? route.calls === 'agent' : route.calls === 'guest'
   const other = audience === 'agent' ? 'guest' : 'agent'
