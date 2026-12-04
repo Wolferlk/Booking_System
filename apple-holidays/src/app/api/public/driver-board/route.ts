@@ -164,7 +164,7 @@ export async function POST(req: NextRequest) {
   try {
     if (body.action === 'request') {
       if (!body.tripKey || !/^[BM]:[A-Za-z0-9_-]{6,64}$/.test(body.tripKey)) return fail('Unknown trip')
-      const result = await requestTrip(party, body.tripKey, body.note)
+      const result = await requestTrip(party, body.tripKey, body.note, 'LINK')
       return NextResponse.json({ success: true, data: { mode: result.mode, claim: { ...result.claim, partyPhone: null } }, message: result.message })
     }
     if (body.action === 'withdraw') {

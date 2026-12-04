@@ -20,11 +20,13 @@ import { toast } from 'sonner'
 import {
   AlertTriangle, ArrowRight, BellRing, CalendarClock, Car, Check, CheckCircle2, ChevronDown,
   Clock, Copy, ExternalLink, Inbox, KeyRound, Link2, Loader2, Mail, MapPin, MessageCircle,
-  RefreshCw, Route, Search, Send, Settings2, ShieldCheck, Sparkles, Timer, UserPlus, Users,
+  RefreshCw, Route, Search, Send, Settings2, ShieldCheck, Smartphone, Sparkles, Timer, User, UserPlus, Users,
   X, Zap,
 } from 'lucide-react'
 import Button from '@/components/ui/button'
 import { CountryFlag } from '@/components/ui/country-flag'
+import LiveMonitor from '@/components/driver-auto/live-monitor'
+import PartyDrawer, { ViaBadge } from '@/components/driver-auto/party-drawer'
 import { cn } from '@/lib/utils'
 import {
   CLAIM_STATUS_META, DA_COUNTRY_META, HORIZON_CHOICES, claimFileNo, fmtDaysAway, fmtTripDay,
@@ -99,6 +101,8 @@ export default function DriverAutoPage() {
   const [assignFor, setAssignFor] = useState<OpenTrip | null>(null)
   const [showSettings, setShowSettings] = useState(false)
   const [allowed, setAllowed] = useState<DaCountry[]>(ALL_TABS)
+  /** Driver / vendor whose app usage & history drawer is open ('d-<id>' | 'v-<id>'). */
+  const [partyOpen, setPartyOpen] = useState<string | null>(null)
 
   const data = cache[tab]
 
@@ -169,6 +173,18 @@ export default function DriverAutoPage() {
       toast.error((e as Error).message)
     }
   }, [])
+
+  /** Morning-message switch for one party (drawer). `on` = it is currently excluded and should be included. */
+  const toggleMessage = useCallback(async (key: string, on: boolean) => {
+    try {
+      const { message } = await api('/api/driver-auto/links', { method: 'POST', body: JSON.stringify({ partyKey: key, action: on ? 'include' : 'exclude' }) })
+      toast.success(message ?? 'Saved')
+      void refresh()
+    } catch (e) {
+      toast.error((e as Error).message)
+      throw e
+    }
+  }, [refresh])
 
   const meta = DA_COUNTRY_META[tab]
   const cs = data?.settings.countries[tab]
@@ -293,13 +309,19 @@ export default function DriverAutoPage() {
           <div className="grid gap-4 xl:grid-cols-[minmax(0,1fr)_400px]">
             <OpenTrips data={data} onAssign={setAssignFor} />
             <div className="space-y-4">
-              <RequestsInbox data={data} onChanged={() => void refresh()} />
+              <RequestsInbox data={data} onChanged={() => void refresh()} onOpenParty={setPartyOpen} />
               <MorningPanel data={data} country={tab} onSettings={saveSettings} onSent={() => void refresh()} />
             </div>
           </div>
 
-          <PartiesTable data={data} country={tab} onChanged={() => void refresh()} />
+          <LiveMonitor country={tab} onOpenParty={setPartyOpen} />
+
+          <PartiesTable data={data} country={tab} onChanged={() => void refresh()} onOpenParty={setPartyOpen} />
         </>
+      )}
+
+      {partyOpen && (
+        <PartyDrawer partyKey={partyOpen} onClose={() => setPartyOpen(null)} onToggleMessage={toggleMessage} />
       )}
 
       {assignFor && data && (
@@ -583,17 +605,22 @@ function Chip({ icon: Icon, children }: { icon?: React.ComponentType<{ className
 
 // ── Get Bookings (requests) ──────────────────────────────────────────────────
 
-function RequestsInbox({ data, onChanged }: { data: Overview; onChanged: () => void }) {
+function RequestsInbox({ data, onChanged, onOpenParty }: { data: Overview; onChanged: () => void; onOpenParty: (key: string) => void }) {
   const [busy, setBusy] = useState<string | null>(null)
   const [showHistory, setShowHistory] = useState(false)
   const [q, setQ] = useState('')
+  const [source, setSource] = useState<'ALL' | 'APP' | 'LINK'>('ALL')
+  const [review, setReview] = useState<string | null>(null)
   // Search: file no., booking ref, driver / vendor name or phone, route, dates.
   const needle = q.trim().toLowerCase()
-  const matches = (c: ClaimView) => !needle || [
+  const matches = (c: ClaimView) => (source === 'ALL' || c.via === source) && (!needle || [
     claimFileNo(c), c.bookingRef, c.partyName, c.partyPhone, c.snapshot?.title, c.snapshot?.route,
     fmtTripDay(c.tripDate), c.tripDate, c.driverNote,
-  ].filter(Boolean).join(' ').toLowerCase().includes(needle)
-  const allPending = data.claims.filter(c => c.status === 'PENDING')
+  ].filter(Boolean).join(' ').toLowerCase().includes(needle))
+  const pendingAll = data.claims.filter(c => c.status === 'PENDING')
+  const appCount = pendingAll.filter(c => c.via === 'APP').length
+  const linkCount = pendingAll.filter(c => c.via === 'LINK').length
+  const allPending = pendingAll.filter(c => source === 'ALL' || c.via === source)
   const pending = allPending.filter(matches)
   const history = data.claims.filter(c => c.status !== 'PENDING').filter(matches).slice(0, 30)
 
@@ -631,7 +658,16 @@ function RequestsInbox({ data, onChanged }: { data: Overview; onChanged: () => v
             <Inbox className="h-4 w-4 text-amber-500" /> Get Bookings
             <span className={cn('rounded-full px-2 py-0.5 text-[11px] font-bold', allPending.length ? 'bg-amber-400 text-amber-950' : 'bg-slate-100 text-slate-500')}>{needle ? `${pending.length} / ${allPending.length}` : allPending.length}</span>
           </h2>
-          <p className="text-[11px] text-slate-500">Driver requests waiting for approval</p>
+          <p className="text-[11px] text-slate-500">Driver requests waiting for approval — from the app and the WhatsApp link</p>
+          <div className="mt-1.5 flex gap-1">
+            {([['ALL', 'All', pendingAll.length], ['APP', 'App', appCount], ['LINK', 'Link', linkCount]] as const).map(([id, label, n]) => (
+              <button key={id} onClick={() => setSource(id)}
+                      className={cn('flex items-center gap-1 rounded-md px-2 py-0.5 text-[10px] font-bold ring-1',
+                        source === id ? 'bg-slate-900 text-white ring-slate-900' : 'bg-white text-slate-500 ring-slate-200 hover:bg-slate-50')}>
+                {id === 'APP' && <Smartphone className="h-3 w-3" />}{id === 'LINK' && <Link2 className="h-3 w-3" />}{label} <span className="opacity-70">{n}</span>
+              </button>
+            ))}
+          </div>
         </div>
         <div className="relative w-56">
           <Search className="pointer-events-none absolute left-2 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
@@ -682,7 +718,8 @@ function RequestsInbox({ data, onChanged }: { data: Overview; onChanged: () => v
                           <span className={cn('rounded px-1 py-px text-[9px] font-bold', c.partyType === 'DRIVER' ? 'bg-emerald-100 text-emerald-700' : 'bg-sky-100 text-sky-700')}>
                             {c.partyType === 'DRIVER' ? 'DRIVER' : 'VENDOR'}
                           </span>
-                          <span className="truncate">{c.partyName}</span>
+                          <button onClick={() => onOpenParty(c.partyKey)} title="App usage & history" className="truncate hover:text-emerald-700 hover:underline">{c.partyName}</button>
+                          <ViaBadge via={c.via} />
                         </div>
                         <div className="text-[10px] text-slate-400">requested {ago(c.createdAt)}{c.partyPhone ? ` · ${c.partyPhone}` : ''}</div>
                       </div>
@@ -709,6 +746,11 @@ function RequestsInbox({ data, onChanged }: { data: Overview; onChanged: () => v
                   </div>
                 ))}
               </div>
+              <button onClick={() => setReview(r => (r === head.tripKey ? null : head.tripKey))}
+                      className="mt-2 flex items-center gap-1 text-[11px] font-semibold text-slate-500 hover:text-slate-800">
+                <ChevronDown className={cn('h-3.5 w-3.5 transition-transform', review === head.tripKey && 'rotate-180')} /> Review trip
+              </button>
+              {review === head.tripKey && <ClaimReview claim={head} />}
             </div>
           )
         })}
@@ -726,7 +768,7 @@ function RequestsInbox({ data, onChanged }: { data: Overview; onChanged: () => v
               return (
                 <li key={c.id} className="flex items-center justify-between gap-2 px-4 py-2 text-[11px]">
                   <div className="min-w-0">
-                    <div className="truncate font-semibold text-slate-700">{claimFileNo(c)} · {c.partyName}</div>
+                    <div className="flex items-center gap-1 truncate font-semibold text-slate-700">{claimFileNo(c)} · {c.partyName} <ViaBadge via={c.via} /></div>
                     <div className="truncate text-[10px] text-slate-400">
                       {fmtTripDay(c.tripDate)} · {c.decidedByName ?? '—'} · {ago(c.decidedAt ?? c.createdAt)}
                       {c.notifyResult ? ` · ${c.notifyResult}` : ''}
@@ -740,6 +782,43 @@ function RequestsInbox({ data, onChanged }: { data: Overview; onChanged: () => v
         )}
       </div>
     </section>
+  )
+}
+
+/** What the driver asked for — the trip as it was on their board when they tapped Request. */
+function ClaimReview({ claim: c }: { claim: ClaimView }) {
+  const s = c.snapshot
+  const legs = (s?.legs ?? []) as OpenTrip['legs']
+  return (
+    <div className="mt-2 space-y-2 rounded-lg bg-white p-2.5 text-[11px] ring-1 ring-slate-200">
+      <div className="flex flex-wrap items-center justify-between gap-1">
+        <a href={`/dashboard/bookings/${encodeURIComponent(c.bookingRef)}`} target="_blank" rel="noreferrer"
+           className="flex items-center gap-1 font-semibold text-emerald-700 hover:underline">
+          Open booking {c.bookingRef} <ExternalLink className="h-3 w-3" />
+        </a>
+        <span className="text-slate-400">as seen {ago(c.createdAt)}</span>
+      </div>
+      {s?.title && <div className="font-semibold text-slate-800">{s.title}</div>}
+      <div className="flex flex-wrap gap-1">
+        {s?.pax != null && <Chip icon={Users}>{s.paxAdults ?? s.pax}A{s.paxChildren ? ` · ${s.paxChildren}C` : ''}</Chip>}
+        {s?.days != null && s.days > 1 && <Chip icon={CalendarClock}>{s.days} days</Chip>}
+        {s?.vehicleType && <Chip icon={Car}>{s.vehicleType}</Chip>}
+        {s?.agent && <Chip>{s.agent}</Chip>}
+        {s?.leadGuest && <Chip icon={User}>{s.leadGuest}</Chip>}
+      </div>
+      {legs.length > 0 ? (
+        <ol className="max-h-56 space-y-0.5 overflow-y-auto border-t border-slate-100 pt-1.5">
+          {legs.map(l => (
+            <li key={l.agendaItemId} className={cn('flex gap-2', !l.driven && 'text-slate-400 line-through decoration-slate-300')}>
+              <span className="w-16 shrink-0 font-semibold text-slate-600">{fmtTripDay(l.date).replace(/^\w+ /, '')}</span>
+              <span className="w-10 shrink-0 tabular-nums text-slate-400">{l.time ?? ''}</span>
+              <span className="min-w-0">{l.from || l.location}{l.to ? ` → ${l.to}` : ''}</span>
+            </li>
+          ))}
+        </ol>
+      ) : <div className="text-slate-400">{s?.route ?? 'No movement chart on the request.'}</div>}
+      {c.stillOpen === false && <div className="rounded-md bg-amber-50 px-2 py-1 font-semibold text-amber-800">The chart or allocation changed after this request — check the booking before approving.</div>}
+    </div>
   )
 }
 
@@ -861,13 +940,37 @@ function MorningPanel({ data, country, onSettings, onSent }: {
 
 // ── Drivers & links ──────────────────────────────────────────────────────────
 
-function PartiesTable({ data, country, onChanged }: { data: Overview; country: DaCountry; onChanged: () => void }) {
+function PartiesTable({ data, country, onChanged, onOpenParty }: { data: Overview; country: DaCountry; onChanged: () => void; onOpenParty: (key: string) => void }) {
   const [q, setQ] = useState('')
   const [busy, setBusy] = useState<string | null>(null)
+  const [appFilter, setAppFilter] = useState<'ALL' | 'ON_APP' | 'NOT_APP'>('ALL')
   const list = useMemo(() => {
     const s = q.trim().toLowerCase()
-    return data.parties.filter(p => !s || [p.name, p.phone, p.email, p.vehicle].filter(Boolean).join(' ').toLowerCase().includes(s))
-  }, [data.parties, q])
+    return data.parties
+      .filter(p => appFilter === 'ALL' || (appFilter === 'ON_APP' ? p.appStatus === 'ON_APP' : p.appStatus !== 'ON_APP'))
+      .filter(p => !s || [p.name, p.phone, p.email, p.vehicle].filter(Boolean).join(' ').toLowerCase().includes(s))
+  }, [data.parties, q, appFilter])
+  const onCount = list.filter(p => !p.excluded).length
+  const allOn = list.length > 0 && onCount === list.length
+  const onApp = data.parties.filter(p => p.appStatus === 'ON_APP').length
+
+  /** Switch the morning message on / off for every row in the current (filtered) list. */
+  const switchAll = async (on: boolean) => {
+    const keys = list.filter(p => p.excluded === on).map(p => p.key)
+    if (!keys.length) return
+    const scope = q.trim() || appFilter !== 'ALL' ? `the ${keys.length} listed driver(s)/vendor(s)` : `all ${keys.length} driver(s)/vendor(s) in ${DA_COUNTRY_META[country].label}`
+    if (!window.confirm(`Switch the morning message ${on ? 'ON' : 'OFF'} for ${scope}?`)) return
+    setBusy('*')
+    try {
+      const { message } = await api('/api/driver-auto/links', { method: 'POST', body: JSON.stringify({ partyKeys: keys, action: on ? 'include_many' : 'exclude_many' }) })
+      toast.success(message ?? 'Saved')
+      onChanged()
+    } catch (e) {
+      toast.error((e as Error).message)
+    } finally {
+      setBusy(null)
+    }
+  }
 
   const linkAction = async (p: PartyView, action: 'rotate' | 'exclude' | 'include') => {
     if (action === 'rotate' && !window.confirm(`Issue a new link for ${p.name}? The link they have now stops working.`)) return
@@ -902,14 +1005,41 @@ function PartiesTable({ data, country, onChanged }: { data: Overview; country: D
       <header className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 p-4">
         <div>
           <h2 className="flex items-center gap-2 text-sm font-bold text-slate-900"><KeyRound className="h-4 w-4 text-emerald-600" /> Drivers &amp; personal links</h2>
-          <p className="text-[11px] text-slate-500">Each link is signed for one driver/vendor. Reset it if a link is shared — the old one stops working at once.</p>
+          <p className="text-[11px] text-slate-500">Each link is signed for one driver/vendor. Reset it if a link is shared — the old one stops working at once. Click a name for app usage &amp; history.</p>
         </div>
-        <div className="relative">
-          <Search className="absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
-          <input value={q} onChange={e => setQ(e.target.value)} placeholder="Search driver / vendor…"
-                 className="w-56 rounded-lg border border-slate-300 py-1.5 pl-8 pr-2 text-xs focus:border-emerald-500 focus:ring-2 focus:ring-emerald-500" />
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="flex gap-1">
+            {([['ALL', `All ${data.parties.length}`], ['ON_APP', `On app ${onApp}`], ['NOT_APP', `Not on app ${data.parties.length - onApp}`]] as const).map(([id, label]) => (
+              <button key={id} onClick={() => setAppFilter(id)}
+                      className={cn('rounded-md px-2 py-1 text-[10px] font-bold ring-1', appFilter === id ? 'bg-slate-900 text-white ring-slate-900' : 'bg-white text-slate-500 ring-slate-200 hover:bg-slate-50')}>
+                {label}
+              </button>
+            ))}
+          </div>
+          <div className="relative">
+            <Search className="absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
+            <input value={q} onChange={e => setQ(e.target.value)} placeholder="Search driver / vendor…"
+                   className="w-56 rounded-lg border border-slate-300 py-1.5 pl-8 pr-2 text-xs focus:border-emerald-500 focus:ring-2 focus:ring-emerald-500" />
+          </div>
         </div>
       </header>
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 bg-slate-50/60 px-4 py-2 text-[11px]">
+        <span className="text-slate-600">
+          Morning message: <b className="text-emerald-700">{onCount} on</b> · <b className="text-slate-700">{list.length - onCount} off</b>
+          {(q.trim() || appFilter !== 'ALL') && <span className="text-slate-400"> (in this filtered list)</span>}
+        </span>
+        <div className="flex items-center gap-2">
+          <button disabled={busy === '*' || onCount === list.length} onClick={() => void switchAll(true)}
+                  className="rounded-lg border border-emerald-200 bg-white px-2.5 py-1 font-semibold text-emerald-700 hover:bg-emerald-50 disabled:opacity-40">All ON</button>
+          <button disabled={busy === '*' || onCount === 0} onClick={() => void switchAll(false)}
+                  className="rounded-lg border border-rose-200 bg-white px-2.5 py-1 font-semibold text-rose-700 hover:bg-rose-50 disabled:opacity-40">All OFF</button>
+          <label className="flex items-center gap-2 font-semibold text-slate-600">
+            Switch all
+            <Toggle size="sm" on={allOn} disabled={busy === '*' || list.length === 0} onChange={v => void switchAll(v)} />
+          </label>
+          {busy === '*' && <Loader2 className="h-3.5 w-3.5 animate-spin text-slate-400" />}
+        </div>
+      </div>
       <div className="overflow-x-auto">
         <table className="w-full text-left text-xs">
           <thead className="bg-slate-50 text-[10px] uppercase tracking-wider text-slate-500">
@@ -917,6 +1047,7 @@ function PartiesTable({ data, country, onChanged }: { data: Overview; country: D
               <th className="px-4 py-2 font-semibold">Name</th>
               <th className="px-3 py-2 font-semibold">Vehicle</th>
               <th className="px-3 py-2 font-semibold">Reach</th>
+              <th className="px-3 py-2 font-semibold">App</th>
               <th className="px-3 py-2 font-semibold">Last morning message</th>
               <th className="px-3 py-2 font-semibold">Gets message</th>
               <th className="px-4 py-2 text-right font-semibold">Link</th>
@@ -928,7 +1059,7 @@ function PartiesTable({ data, country, onChanged }: { data: Overview; country: D
                 <td className="px-4 py-2">
                   <div className="flex items-center gap-1.5 font-semibold text-slate-800">
                     <span className={cn('rounded px-1 py-px text-[9px] font-bold', p.type === 'DRIVER' ? 'bg-emerald-100 text-emerald-700' : 'bg-sky-100 text-sky-700')}>{p.type === 'DRIVER' ? 'D' : 'V'}</span>
-                    <span className="min-w-0 max-w-[260px] truncate" title={p.name}>{p.name}</span>
+                    <button onClick={() => onOpenParty(p.key)} className="min-w-0 max-w-[260px] truncate text-left hover:text-emerald-700 hover:underline" title={`${p.name} — app usage & history`}>{p.name}</button>
                   </div>
                 </td>
                 <td className="px-3 py-2 text-slate-500">{p.vehicle ?? '—'}{p.capacity ? <span className="ml-1 text-slate-400">({p.capacity} seats)</span> : null}</td>
@@ -938,6 +1069,15 @@ function PartiesTable({ data, country, onChanged }: { data: Overview; country: D
                     <Mail className={cn('h-3.5 w-3.5', p.email ? 'text-sky-600' : 'text-slate-300')} />
                   </div>
                 </td>
+                <td className="px-3 py-2">
+                  {p.appStatus === 'ON_APP'
+                    ? <span className="inline-flex items-center gap-1 rounded-md bg-violet-50 px-1.5 py-0.5 text-[10px] font-bold text-violet-700 ring-1 ring-violet-200" title={p.appLastSeenAt ? `Last seen ${new Date(p.appLastSeenAt).toLocaleString('en-GB')}` : undefined}>
+                        <Smartphone className="h-3 w-3" />{p.appLastSeenAt ? ago(p.appLastSeenAt) : 'On app'}
+                      </span>
+                    : p.appStatus === 'CODE_SENT'
+                      ? <span className="rounded-md bg-amber-50 px-1.5 py-0.5 text-[10px] font-bold text-amber-700 ring-1 ring-amber-200">Code sent</span>
+                      : <span className="text-[10px] text-slate-300">—</span>}
+                </td>
                 <td className="px-3 py-2 text-slate-500">
                   {p.lastSentAt ? <>{ago(p.lastSentAt)} <span className={cn('ml-1 rounded px-1 text-[9px] font-bold', p.lastSendStatus === 'sent' ? 'bg-emerald-50 text-emerald-700' : 'bg-rose-50 text-rose-700')}>{p.lastSendStatus}</span></> : '—'}
                 </td>
@@ -946,6 +1086,7 @@ function PartiesTable({ data, country, onChanged }: { data: Overview; country: D
                 </td>
                 <td className="px-4 py-2">
                   <div className="flex items-center justify-end gap-1">
+                    <IconBtn title="App usage & history" onClick={() => onOpenParty(p.key)}><User className="h-3.5 w-3.5" /></IconBtn>
                     <IconBtn title="Copy link" onClick={() => { void navigator.clipboard?.writeText(p.link ?? ''); toast.success('Link copied') }}><Copy className="h-3.5 w-3.5" /></IconBtn>
                     <IconBtn title="Open board as this driver" onClick={() => window.open(p.link, '_blank', 'noopener')}><ExternalLink className="h-3.5 w-3.5" /></IconBtn>
                     <IconBtn title="Send this driver today's link now" disabled={busy === p.key || data.setupRequired} onClick={() => void sendOne(p)}><Send className="h-3.5 w-3.5" /></IconBtn>
@@ -955,7 +1096,7 @@ function PartiesTable({ data, country, onChanged }: { data: Overview; country: D
               </tr>
             ))}
             {list.length === 0 && (
-              <tr><td colSpan={6} className="px-4 py-10 text-center text-slate-400">No active drivers or vendors registered for {DA_COUNTRY_META[country].label}.</td></tr>
+              <tr><td colSpan={7} className="px-4 py-10 text-center text-slate-400">No active drivers or vendors registered for {DA_COUNTRY_META[country].label}.</td></tr>
             )}
           </tbody>
         </table>

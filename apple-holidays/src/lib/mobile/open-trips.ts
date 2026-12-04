@@ -126,7 +126,7 @@ export async function openTripAction(p: ResolvedParty, body: { action?: string; 
   try {
     if (body.action === 'request') {
       if (!body.tripKey || !/^[BM]:[A-Za-z0-9_-]{6,64}$/.test(body.tripKey)) throw new MobileError('Unknown trip')
-      const r = await requestTrip(p, body.tripKey, body.note)
+      const r = await requestTrip(p, body.tripKey, body.note, 'APP')
       return buildApiSuccess({ mode: r.mode, claim: { ...r.claim, partyPhone: null } }, r.message)
     }
     if (body.action === 'withdraw') {

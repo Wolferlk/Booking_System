@@ -26,7 +26,7 @@ import {
 } from './server'
 import {
   DA_COUNTRY_META, fileNumberOf, fmtTripDay, isDaCountry, partyKey,
-  type ClaimStatus, type ClaimView, type OpenTrip, type PartyType,
+  type ClaimStatus, type ClaimVia, type ClaimView, type OpenTrip, type PartyType,
 } from './shared'
 
 export class DaError extends Error {
@@ -62,6 +62,10 @@ export function toClaimView(c: ClaimRow): ClaimView {
     createdAt: c.createdAt.toISOString(),
     notifyResult: c.notifyResult,
     snapshot: (c.snapshot as Partial<OpenTrip> | null) ?? null,
+    via: (() => {
+      const v = (c.snapshot as { via?: unknown } | null)?.via
+      return v === 'APP' || v === 'LINK' ? v : null
+    })(),
   }
 }
 
@@ -155,7 +159,7 @@ export interface RequestResult {
 }
 
 /** A driver/vendor asks for (or, with approval off, takes) one open trip. */
-export async function requestTrip(party: ResolvedParty, tripKey: string, note?: string | null): Promise<RequestResult> {
+export async function requestTrip(party: ResolvedParty, tripKey: string, note?: string | null, via?: ClaimVia): Promise<RequestResult> {
   if (!party.isActive) throw new DaError('Your profile is not active. Please contact operations.', 403, 'inactive')
   if (party.type === 'DRIVER' && party.vendorId) {
     throw new DaError(`You drive for ${party.vendorName ?? 'a vehicle vendor'} — your trips are given to you by them.`, 403, 'vendor_driver')
@@ -212,7 +216,7 @@ export async function requestTrip(party: ResolvedParty, tripKey: string, note?: 
       country: trip.country,
       tripDate: new Date(`${trip.startDate}T00:00:00.000Z`),
       tripEndDate: new Date(`${trip.endDate}T00:00:00.000Z`),
-      snapshot: { ...publicTrip(trip), leadGuest: trip.leadGuest ?? null, agent: trip.agent ?? null } as unknown as Prisma.InputJsonValue,
+      snapshot: { ...publicTrip(trip), leadGuest: trip.leadGuest ?? null, agent: trip.agent ?? null, via: via ?? null } as unknown as Prisma.InputJsonValue,
       partyType: party.type,
       partyId: party.id,
       partyName: party.name,

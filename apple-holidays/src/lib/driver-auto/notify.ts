@@ -130,12 +130,43 @@ export async function partyViews(country: DaCountry, settings: DaSettings): Prom
   } catch (err) {
     if (!isDaTableMissing(err)) throw err
   }
+
+  // Who uses the Aahaas app (read-only; empty when the mobile tables are not there).
+  const app = new Map<string, { status: 'ON_APP' | 'CODE_SENT' | 'NOT_JOINED'; lastSeenAt: string | null }>()
+  const driverIds = parties.filter(p => p.type === 'DRIVER').map(p => p.id)
+  const vendorIds = parties.filter(p => p.type === 'VENDOR').map(p => p.id)
+  const [accounts, codes, vendorsReg] = await Promise.all([
+    driverIds.length
+      ? prisma.mobileDriverAccount.findMany({ where: { driverId: { in: driverIds } }, select: { driverId: true, passwordHash: true, lastLoginAt: true, lastSeenAt: true } }).catch(() => [])
+      : Promise.resolve([]),
+    driverIds.length
+      ? prisma.mobileOtp.findMany({ where: { driverId: { in: driverIds }, createdAt: { gte: new Date(Date.now() - 7 * 86_400_000) } }, select: { driverId: true } }).catch(() => [])
+      : Promise.resolve([]),
+    vendorIds.length
+      ? prisma.vehicleVendor.findMany({ where: { id: { in: vendorIds } }, select: { id: true, isRegistered: true, password: true } })
+      : Promise.resolve([]),
+  ])
+  const codeSet = new Set(codes.map(c => c.driverId))
+  for (const a of accounts) {
+    const joined = !!a.passwordHash || !!a.lastLoginAt
+    app.set(partyKey('DRIVER', a.driverId), {
+      status: joined ? 'ON_APP' : codeSet.has(a.driverId) ? 'CODE_SENT' : 'NOT_JOINED',
+      lastSeenAt: (a.lastSeenAt ?? a.lastLoginAt)?.toISOString() ?? null,
+    })
+  }
+  for (const id of driverIds) {
+    if (!app.has(partyKey('DRIVER', id))) app.set(partyKey('DRIVER', id), { status: codeSet.has(id) ? 'CODE_SENT' : 'NOT_JOINED', lastSeenAt: null })
+  }
+  for (const v of vendorsReg) app.set(partyKey('VENDOR', v.id), { status: v.isRegistered && v.password ? 'ON_APP' : 'NOT_JOINED', lastSeenAt: null })
+
   return parties.map(p => ({
     key: p.key, type: p.type, id: p.id, name: p.name, phone: p.phone, email: p.email,
     country: p.country, vehicle: p.vehicle, capacity: p.capacity,
     excluded: settings.excluded.includes(p.key),
     lastSentAt: last.get(p.key)?.at.toISOString() ?? null,
     lastSendStatus: last.get(p.key)?.status ?? null,
+    appStatus: app.get(p.key)?.status ?? 'NOT_JOINED',
+    appLastSeenAt: app.get(p.key)?.lastSeenAt ?? null,
     link: boardUrl(p.key, settings),
   }))
 }

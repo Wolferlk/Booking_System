@@ -59,6 +59,9 @@ export const CLAIM_STATUS_META: Record<ClaimStatus, { label: string; tone: strin
 
 export const WON_STATUSES: ClaimStatus[] = ['APPROVED', 'AUTO_ASSIGNED']
 
+/** APP = the Aahaas driver / vendor app; LINK = the personal WhatsApp trip-board link. */
+export type ClaimVia = 'APP' | 'LINK'
+
 /** Per-country switches. Defaults are the safe ones: approve first, send nothing. */
 export interface DaCountrySettings {
   /** true → every request waits for staff. false → first request is assigned directly. */
@@ -180,6 +183,12 @@ export interface ClaimView {
   createdAt: string
   notifyResult: string | null
   snapshot: Partial<OpenTrip> | null
+  /**
+   * Where the request was made: the Aahaas app (signed in) or the WhatsApp
+   * link board. Kept inside `snapshot.via` (no column); null for requests made
+   * before it was recorded.
+   */
+  via?: ClaimVia | null
   /** Staff-only: other trips this party already drives on overlapping dates. */
   clashes?: string[]
   /** Staff-only: vehicle seats vs pax. null = unknown. */
@@ -203,6 +212,9 @@ export interface PartyView {
   excluded: boolean
   lastSentAt: string | null
   lastSendStatus: string | null
+  /** Aahaas app: DRIVER has a driver-app account / VENDOR registered with a password. */
+  appStatus?: 'ON_APP' | 'CODE_SENT' | 'NOT_JOINED'
+  appLastSeenAt?: string | null
   /** Staff-only full link, so it can be copied and shared by hand. */
   link?: string
 }
