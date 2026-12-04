@@ -1,20 +1,27 @@
 /**
- * "Send guest automations to the agent" — a per-booking switch.
+ * Who gets a booking's guest automations: the guest, the agent, or both.
  *
- * Some agents (e.g. Make My Trip) want every automatic message for their guest
- * to come to them instead of the traveller. When the switch is ON for a
- * booking, the daily trip plan, feedback request, ticket sends, trip-portal
- * link, QC confirmation, the call-permission request and AI calls all use the
- * AGENT's WhatsApp (falling back to the agent phone) instead of the guest's.
+ * Some agents (e.g. Make My Trip) want their guest's automatic messages to
+ * reach them too, or instead of the traveller. Staff set it per booking on the
+ * Agent Contact card, separately for:
  *
- * Stored as a SystemSetting row (`guest_route_agent:<REF>` = "true"), the same
- * way the per-booking briefing time and guest-auto switches are, so no schema
- * change is needed. OFF (no row) is the default: nothing changes for a booking
- * until staff turn it on.
+ *   messages  'guest' | 'agent' | 'both'
+ *             daily trip plan, feedback request, ticket sends, trip-portal
+ *             link, QC confirmation. 'both' sends one copy to each number.
+ *   calls     'guest' | 'agent'
+ *             the call-permission request, its reminders and AI calls. The
+ *             AI-call service (TE) holds ONE phone per booking, so calls can
+ *             only follow one of the two.
  *
- * When routed and the agent has no usable number, the senders get null and
- * skip. They never fall back to the guest: staff asked for the guest not to be
- * contacted directly.
+ * Stored as a SystemSetting row `guest_route_agent:<REF>`:
+ *   no row / "false"          guest + guest (the default)
+ *   "true"                    agent + agent (the old on/off switch, still honoured)
+ *   {"messages":…,"calls":…}  anything else
+ * No schema change, no SQL.
+ *
+ * A side set to 'agent' with no usable agent number gets nothing: the senders
+ * skip rather than fall back to the guest. With 'both', a missing number on one
+ * side never stops the copy to the other.
  */
 import type { Prisma } from '@prisma/client'
 import { prisma } from '@/lib/prisma'
@@ -22,42 +29,83 @@ import { checkPhone } from '@/lib/phone-intl'
 
 export const GUEST_ROUTE_AGENT_PREFIX = 'guest_route_agent:'
 
+export type MessageRoute = 'guest' | 'agent' | 'both'
+export type CallRoute = 'guest' | 'agent'
+export interface GuestRoute { messages: MessageRoute; calls: CallRoute }
+
+export const DEFAULT_GUEST_ROUTE: GuestRoute = { messages: 'guest', calls: 'guest' }
+
+const MESSAGE_ROUTES: readonly MessageRoute[] = ['guest', 'agent', 'both']
+const CALL_ROUTES: readonly CallRoute[] = ['guest', 'agent']
+
+export const isMessageRoute = (v: unknown): v is MessageRoute => MESSAGE_ROUTES.includes(v as MessageRoute)
+export const isCallRoute = (v: unknown): v is CallRoute => CALL_ROUTES.includes(v as CallRoute)
+
 const keyOf = (ref: string) => GUEST_ROUTE_AGENT_PREFIX + ref.trim().toUpperCase()
 
-export async function isRoutedToAgent(bookingRef: string): Promise<boolean> {
-  const row = await prisma.systemSetting.findUnique({ where: { key: keyOf(bookingRef) } }).catch(() => null)
-  return row?.value === 'true'
-}
-
-export async function setRoutedToAgent(bookingRef: string, on: boolean): Promise<void> {
-  const key = keyOf(bookingRef)
-  if (on) {
-    await prisma.systemSetting.upsert({ where: { key }, update: { value: 'true' }, create: { key, value: 'true' } })
-  } else {
-    await prisma.systemSetting.deleteMany({ where: { key } })
+export function parseGuestRoute(value: string | null | undefined): GuestRoute {
+  const v = String(value ?? '').trim()
+  if (v === 'true') return { messages: 'agent', calls: 'agent' }
+  if (!v.startsWith('{')) return { ...DEFAULT_GUEST_ROUTE }
+  try {
+    const j = JSON.parse(v) as Record<string, unknown>
+    return {
+      messages: isMessageRoute(j.messages) ? j.messages : 'guest',
+      calls: isCallRoute(j.calls) ? j.calls : 'guest',
+    }
+  } catch {
+    return { ...DEFAULT_GUEST_ROUTE }
   }
 }
 
-/** Booking refs (upper-case) routed to their agent, for sweep candidate filters. */
-export async function routedToAgentRefs(): Promise<string[]> {
+export const messagesReachGuest = (r: GuestRoute) => r.messages !== 'agent'
+export const messagesReachAgent = (r: GuestRoute) => r.messages !== 'guest'
+/** Anything at all goes to the agent's number. */
+export const usesAgent = (r: GuestRoute) => messagesReachAgent(r) || r.calls === 'agent'
+
+export async function getGuestRoute(bookingRef: string): Promise<GuestRoute> {
+  const row = await prisma.systemSetting.findUnique({ where: { key: keyOf(bookingRef) } }).catch(() => null)
+  return parseGuestRoute(row?.value)
+}
+
+export async function setGuestRoute(bookingRef: string, route: GuestRoute): Promise<void> {
+  const key = keyOf(bookingRef)
+  if (route.messages === 'guest' && route.calls === 'guest') {
+    // Narrow: the one key for this booking.
+    await prisma.systemSetting.deleteMany({ where: { key } })
+    return
+  }
+  const value = JSON.stringify({ messages: route.messages, calls: route.calls })
+  await prisma.systemSetting.upsert({ where: { key }, update: { value }, create: { key, value } })
+}
+
+/** True when AI calls (and the call-permission request) go to the agent. */
+export async function callsGoToAgent(bookingRef: string): Promise<boolean> {
+  return (await getGuestRoute(bookingRef)).calls === 'agent'
+}
+
+/** Booking refs (upper-case) whose automatic messages reach the agent, for sweep candidate filters. */
+export async function messagesToAgentRefs(): Promise<string[]> {
   const rows = await prisma.systemSetting.findMany({
-    where: { key: { startsWith: GUEST_ROUTE_AGENT_PREFIX }, value: 'true' },
-    select: { key: true },
+    where: { key: { startsWith: GUEST_ROUTE_AGENT_PREFIX } },
+    select: { key: true, value: true },
   }).catch(() => [])
-  return rows.map(r => r.key.slice(GUEST_ROUTE_AGENT_PREFIX.length))
+  return rows
+    .filter(r => messagesReachAgent(parseGuestRoute(r.value)))
+    .map(r => r.key.slice(GUEST_ROUTE_AGENT_PREFIX.length))
 }
 
 /**
  * The "has a reachable contact" OR-clause for sweeps: the guest's numbers as
- * before, plus any booking routed to its agent (those are judged per booking
- * when the send runs).
+ * before, plus any booking whose messages also go to its agent (those are
+ * judged per booking when the send runs).
  */
 export async function contactCandidateOr(): Promise<Prisma.BookingWhereInput[]> {
-  const routed = await routedToAgentRefs()
+  const toAgent = await messagesToAgentRefs()
   return [
     { contactWhatsapp: { not: null } },
     { contactPhone: { not: null } },
-    ...(routed.length ? [{ bookingRef: { in: routed } }] : []),
+    ...(toAgent.length ? [{ bookingRef: { in: toAgent } }] : []),
   ]
 }
 
@@ -73,11 +121,27 @@ const filled = (v: string | null | undefined) => {
   return t && t !== '—' && t !== '-' ? t : null
 }
 
-/** Raw number automatic messages go to (WhatsApp first, then phone), as stored. */
-export function pickMessageNumber(b: RouteContacts, routed: boolean): string | null {
-  return routed
-    ? filled(b.agentWhatsapp) ?? filled(b.agentPhone)
-    : filled(b.contactWhatsapp) ?? filled(b.contactPhone)
+export interface MessageTarget {
+  who: 'guest' | 'agent'
+  /** Raw number as stored (WhatsApp first, then phone). */
+  phone: string
+}
+
+/**
+ * Every number an automatic message goes to, guest first, as stored. Two
+ * copies never go to the same digits (agent and guest sharing one number).
+ */
+export function pickMessageTargets(b: RouteContacts, route: MessageRoute): MessageTarget[] {
+  const out: MessageTarget[] = []
+  const add = (who: 'guest' | 'agent', phone: string | null) => {
+    if (!phone) return
+    const d = phone.replace(/\D/g, '')
+    if (!d || out.some(t => t.phone.replace(/\D/g, '') === d)) return
+    out.push({ who, phone })
+  }
+  if (route !== 'agent') add('guest', filled(b.contactWhatsapp) ?? filled(b.contactPhone))
+  if (route !== 'guest') add('agent', filled(b.agentWhatsapp) ?? filled(b.agentPhone))
+  return out
 }
 
 /**
@@ -85,8 +149,8 @@ export function pickMessageNumber(b: RouteContacts, routed: boolean): string | n
  * null. The guest path keeps today's rule (guest WhatsApp only); the agent
  * path takes the agent WhatsApp, else the agent phone.
  */
-export function pickCallDigits(b: RouteContacts, routed: boolean): string | null {
-  const candidates = routed ? [b.agentWhatsapp, b.agentPhone] : [b.contactWhatsapp]
+export function pickCallDigits(b: RouteContacts, toAgent: boolean): string | null {
+  const candidates = toAgent ? [b.agentWhatsapp, b.agentPhone] : [b.contactWhatsapp]
   for (const c of candidates) {
     const v = checkPhone(c)
     if (v.state === 'valid') return v.digits
@@ -94,12 +158,18 @@ export function pickCallDigits(b: RouteContacts, routed: boolean): string | null
   return null
 }
 
-/** Looks the switch up, then picks the message number. */
-export async function messageNumberFor(bookingRef: string, b: RouteContacts): Promise<string | null> {
-  return pickMessageNumber(b, await isRoutedToAgent(bookingRef))
+/** Looks the setting up, then lists the message targets. */
+export async function messageTargetsFor(bookingRef: string, b: RouteContacts): Promise<MessageTarget[]> {
+  return pickMessageTargets(b, (await getGuestRoute(bookingRef)).messages)
 }
 
-/** Looks the switch up, then picks the AI-call digits. */
+/** Looks the setting up, then picks the AI-call digits. */
 export async function callDigitsFor(bookingRef: string, b: RouteContacts): Promise<string | null> {
-  return pickCallDigits(b, await isRoutedToAgent(bookingRef))
+  return pickCallDigits(b, await callsGoToAgent(bookingRef))
+}
+
+/** One line for "who" in logs and toasts. */
+export function describeRoute(r: GuestRoute): string {
+  const m = r.messages === 'both' ? 'guest + agent' : r.messages
+  return `messages → ${m}, AI calls → ${r.calls}`
 }

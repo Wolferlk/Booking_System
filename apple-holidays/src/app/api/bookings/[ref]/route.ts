@@ -22,7 +22,7 @@ import type { UserRole } from '@prisma/client'
 import { checkPhone, guessCountry, phoneProblem } from '@/lib/phone-intl'
 import { syncAiCallsPhone, type AiCallSync } from '@/lib/contact-reach'
 import { autoEngageGuest, type EngageOutcome } from '@/lib/guest-automation'
-import { isRoutedToAgent } from '@/lib/guest-route'
+import { callsGoToAgent } from '@/lib/guest-route'
 import { followCallNumber } from '@/lib/guest-route-sync'
 import { logBookingSave, snapshotChildren } from '@/lib/booking-logs-save'
 import { logBookingEvent } from '@/lib/booking-logs'
@@ -592,9 +592,9 @@ export async function PUT(
   let aiCallsSync: AiCallSync | null = null
   let guestEngage: EngageOutcome | null = null
   const nextWa = cleanPhones.contactWhatsapp
-  // Routed to the agent (booking page switch): AI calls follow the AGENT's
+  // AI calls set to the agent (Agent Contact card): they follow the AGENT's
   // number, and a guest-number edit must not pull them back to the guest.
-  const routedToAgent = await isRoutedToAgent(params.ref)
+  const routedToAgent = await callsGoToAgent(params.ref)
   if (routedToAgent) {
     const follow = await followCallNumber({
       bookingRef: params.ref,

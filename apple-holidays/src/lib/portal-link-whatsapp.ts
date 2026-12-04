@@ -27,7 +27,7 @@ import { normalisePhone, sendViaMetaTemplate } from '@/lib/whatsapp'
 import { portalLinkPath } from '@/lib/portal-link'
 import { guestAutoOffRefs } from '@/lib/guest-auto-switches'
 import { testBookingGuestBlockRefs, isTestBookingForGuestMessages, TEST_BOOKING_GUEST_SKIP } from '@/lib/test-bookings'
-import { messageNumberFor } from '@/lib/guest-route'
+import { messageTargetsFor } from '@/lib/guest-route'
 
 /** Drop bookings whose automatic guest messages were turned OFF (OTP-confirmed) or that are test bookings. */
 async function withoutMuted<T extends { bookingRef: string }>(rows: T[]): Promise<T[]> {
@@ -198,7 +198,7 @@ export async function portalMessagePreview(
   if (!b) return null
 
   const link = portalLinkUrl(b.bookingRef)
-  if (!normalisePhone(opts.to || await messageNumberFor(b.bookingRef, b) || '')) {
+  if (!normalisePhone(opts.to || (await messageTargetsFor(b.bookingRef, b))[0]?.phone || '')) {
     return { text: fillTemplate(PORTAL_BODY_FORWARD, PORTAL_FOOTER_FORWARD, [b.bookingRef, link]), forwardToOps: true }
   }
   const firstName = (b.passengers[0]?.name ?? '').trim().split(/\s+/)[0] || 'there'
@@ -254,33 +254,41 @@ export async function sendPortalLinkForBooking(
   const firstName = (leadName ?? '').trim().split(/\s+/)[0] || 'there'
 
   const override   = opts.to ? normalisePhone(opts.to) : ''
-  // Routed to the agent (booking page switch) → the agent's number counts as the guest's.
-  const guestPhone = override || normalisePhone(await messageNumberFor(b.bookingRef, b) || '')
+  // Agent Contact card: the guest, the agent, or both get the link.
+  const phones = override
+    ? [override]
+    : [...new Set((await messageTargetsFor(b.bookingRef, b)).map(t => normalisePhone(t.phone)).filter(Boolean))]
 
-  // ── Guest reachable: send the stage template straight to them ──────────────
-  if (guestPhone) {
-    try {
-      const result = await sendViaMetaTemplate({
-        to:           guestPhone,
-        templateName: cfg.template,
-        lang:         TEMPLATE_LANG,
-        bodyParams:   [firstName, b.bookingRef, link],
-      })
-      if (!result) {
-        return { ok: false, reason: 'WHATSAPP_ACCESS_TOKEN / WHATSAPP_PHONE_NUMBER_ID not configured on this server' }
+  // ── Someone reachable: send the stage template straight to them ────────────
+  if (phones.length) {
+    const sentTo: string[] = []
+    const errors: string[] = []
+    for (const phone of phones) {
+      try {
+        const result = await sendViaMetaTemplate({
+          to:           phone,
+          templateName: cfg.template,
+          lang:         TEMPLATE_LANG,
+          bodyParams:   [firstName, b.bookingRef, link],
+        })
+        if (!result) {
+          return { ok: false, reason: 'WHATSAPP_ACCESS_TOKEN / WHATSAPP_PHONE_NUMBER_ID not configured on this server' }
+        }
+        sentTo.push(phone)
+        await logSend({
+          bookingRef:  b.bookingRef,
+          phone,
+          tag:         cfg.tag,
+          body:        `[${cfg.label} portal link] Sent ${link} to ${firstName} (${phone}) via template ${cfg.template}.`,
+          senderLabel: leadName ?? 'Guest',
+          result:      result.template,
+        })
+      } catch (err) {
+        errors.push(`${phone}: ${err instanceof Error ? err.message : String(err)}`)
       }
-      await logSend({
-        bookingRef:  b.bookingRef,
-        phone:       guestPhone,
-        tag:         cfg.tag,
-        body:        `[${cfg.label} portal link] Sent ${link} to ${firstName} (${guestPhone}) via template ${cfg.template}.`,
-        senderLabel: leadName ?? 'Guest',
-        result:      result.template,
-      })
-      return { ok: true, sentTo: [guestPhone], usedFallback: false, link }
-    } catch (err) {
-      return { ok: false, reason: err instanceof Error ? err.message : String(err) }
     }
+    if (!sentTo.length) return { ok: false, reason: errors.join('; ') }
+    return { ok: true, sentTo, usedFallback: false, link }
   }
 
   // ── No guest/tourist number: ask the ops numbers to pass the link on ───────

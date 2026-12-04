@@ -7,7 +7,7 @@ import { sendAgentConfirmationEmail } from '@/lib/send-agent-email'
 import { generateConfirmationPdf } from '@/lib/generate-booking-pdf'
 import { putUpload } from '@/lib/storage'
 import { emergencyContactsBlockFor } from '@/lib/guest-emergency-contacts'
-import { messageNumberFor, type RouteContacts } from '@/lib/guest-route'
+import { messageTargetsFor, type RouteContacts } from '@/lib/guest-route'
 
 export const dynamic = 'force-dynamic'
 const META_API_VERSION = process.env.WHATSAPP_API_VERSION?.trim() || 'v20.0'
@@ -168,9 +168,10 @@ export async function POST(
   }
 
   // Send Type-1 WhatsApp (confirmation to customer)
-  // Routed to the agent (booking page switch) → the agent's number instead.
-  const waPhone = await messageNumberFor(params.ref, booking as unknown as RouteContacts)
-  if (waPhone) {
+  // Agent Contact card: the guest, the agent, or both get it.
+  const waPhones = (await messageTargetsFor(params.ref, booking as unknown as RouteContacts))
+    .map(t => t.phone.replace(/\D/g, '')).filter(Boolean)
+  if (waPhones.length) {
     try {
       const lead = booking.passengers[0]
       const firstName = (lead?.name ?? 'Guest').split(' ')[0]
@@ -206,27 +207,35 @@ Thank you! 🙏
       const pdfFilename = `AppleHolidays-${params.ref}-TourConfirmation-${Date.now()}.pdf`
       await putUpload(`whatsapp/${pdfFilename}`, pdfBuffer, 'application/pdf')
 
-      const normPhone = waPhone.replace(/\D/g, '')
-      await sendWhatsAppMessage({
-        to: normPhone,
-        name: lead?.name ?? 'Guest',
-        message,
-        pdfBuffer,
-        pdfFilename,
-      })
+      const failures: string[] = []
+      let sentCount = 0
+      for (const normPhone of waPhones) {
+        try {
+          await sendWhatsAppMessage({
+            to: normPhone,
+            name: lead?.name ?? 'Guest',
+            message,
+            pdfBuffer,
+            pdfFilename,
+          })
+          sentCount++
+          await prisma.whatsAppMessage.create({
+            data: {
+              bookingRef: params.ref,
+              phone:      normPhone,
+              direction:  'outbound',
+              body:       message,
+              status:     'sent',
+              senderName: 'QC Auto-Send',
+            },
+          })
+        } catch (err) {
+          failures.push(`+${normPhone}: ${err instanceof Error ? err.message : String(err)}`)
+        }
+      }
+      if (!sentCount) throw new Error(failures.join('; '))
 
-      await prisma.whatsAppMessage.create({
-        data: {
-          bookingRef: params.ref,
-          phone:      normPhone,
-          direction:  'outbound',
-          body:       message,
-          status:     'sent',
-          senderName: 'QC Auto-Send',
-        },
-      })
-
-      results.whatsapp = 'sent'
+      results.whatsapp = failures.length ? `sent to ${sentCount} of ${waPhones.length} (${failures.join('; ')})` : 'sent'
       await prisma.booking.update({
         where: { bookingRef: params.ref },
         data: {

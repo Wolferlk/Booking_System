@@ -30,7 +30,7 @@ import { isTestBookingForGuestMessages, TEST_BOOKING_GUEST_SKIP } from '@/lib/te
 import { isSuperPartner } from '@/lib/super-partners'
 import type { BrandAudience } from '@/lib/customer-branding'
 import { loadTicketFiles } from '@/lib/ticket-files'
-import { contactCandidateOr, messageNumberFor } from '@/lib/guest-route'
+import { contactCandidateOr, messageTargetsFor } from '@/lib/guest-route'
 
 // ── Settings ──────────────────────────────────────────────────────────────────
 
@@ -289,47 +289,60 @@ export async function sendTicketsForBooking(
   if (opts.since) due = due.filter((t) => t.issuedAt >= opts.since!)
   if (!due.length) return { ok: false, sent: 0, files: 0, reason: 'No issued tickets waiting to be sent' }
 
-  const phone = await messageNumberFor(b.bookingRef, b)
-  if (!phone || !normalisePhone(phone)) {
+  // Agent Contact card: the guest, the agent, or both get the tickets.
+  const phones = (await messageTargetsFor(b.bookingRef, b)).map(t => t.phone).filter(p => normalisePhone(p))
+  if (!phones.length) {
     return { ok: false, sent: 0, files: 0, reason: 'No WhatsApp/phone contact on this booking' }
   }
 
-  // Inside the window the files go as photos/PDFs; outside it media is dropped
-  // by Meta, so the text carries a link per file instead.
-  const windowOpen = await isWithin24hWindow(phone)
-  const mode: 'media' | 'links' = windowOpen ? 'media' : 'links'
   const leadName = b.passengers[0]?.name ?? null
-  const msg = formatTicketsMessage({ bookingRef, leadName, tickets: due, withLinks: !windowOpen })
   const fileCount = due.reduce((s, t) => s + t.files.length, 0)
-  if (opts.dryRun) return { ok: true, sent: due.length, files: fileCount, mode, message: msg }
+
+  // Inside the window the files go as photos/PDFs; outside it media is dropped
+  // by Meta, so the text carries a link per file instead. Judged per number.
+  if (opts.dryRun) {
+    const windowOpen = await isWithin24hWindow(phones[0])
+    const msg = formatTicketsMessage({ bookingRef, leadName, tickets: due, withLinks: !windowOpen })
+    return { ok: true, sent: due.length, files: fileCount, mode: windowOpen ? 'media' : 'links', message: msg }
+  }
 
   const audience: BrandAudience = isSuperPartner(b.agent, await getSuperPartners()) ? 'superPartnerGuest' : 'guest'
   const tag = `${TAG_TICKETS_SENT} ${leadName ?? 'Guest'}`
-  const sent = await deliverToGuest({ phone, text: msg, guestName: leadName, bookingRef, tag, audience })
-  if (!sent.ok) return { ok: false, sent: 0, files: fileCount, reason: sent.reason ?? 'WhatsApp send failed', message: msg }
+  let mode: 'media' | 'links' | null = null
+  let msg = ''
+  const failures: string[] = []
+  for (const phone of phones) {
+    const windowOpen = await isWithin24hWindow(phone)
+    const text = formatTicketsMessage({ bookingRef, leadName, tickets: due, withLinks: !windowOpen })
+    msg ||= text
+    const sent = await deliverToGuest({ phone, text, guestName: leadName, bookingRef, tag, audience })
+    if (!sent.ok) { failures.push(sent.reason ?? 'WhatsApp send failed'); continue }
+    if (!mode) { mode = windowOpen ? 'media' : 'links'; msg = text }
 
-  await prisma.whatsAppMessage.create({
-    data: {
-      bookingRef, phone: normalisePhone(phone), direction: 'outbound', body: msg,
-      waMessageId: sent.waMessageId, status: 'sent', senderName: tag,
-    },
-  })
+    await prisma.whatsAppMessage.create({
+      data: {
+        bookingRef, phone: normalisePhone(phone), direction: 'outbound', body: text,
+        waMessageId: sent.waMessageId, status: 'sent', senderName: tag,
+      },
+    })
 
-  if (windowOpen) {
-    for (const t of due) {
-      for (const f of t.files) {
-        try {
-          await sendWhatsAppMedia(phone, f.url, f.kind, {
-            caption: `🎫 ${t.label}${t.reference ? ` · Ref ${t.reference}` : ''} — ${bookingRef}`,
-            filename: f.name,
-            audience,
-          })
-        } catch (err) {
-          console.error(`[TicketSends] media failed for ${bookingRef}/${t.id}:`, err)
+    if (windowOpen) {
+      for (const t of due) {
+        for (const f of t.files) {
+          try {
+            await sendWhatsAppMedia(phone, f.url, f.kind, {
+              caption: `🎫 ${t.label}${t.reference ? ` · Ref ${t.reference}` : ''} — ${bookingRef}`,
+              filename: f.name,
+              audience,
+            })
+          } catch (err) {
+            console.error(`[TicketSends] media failed for ${bookingRef}/${t.id}:`, err)
+          }
         }
       }
     }
   }
+  if (!mode) return { ok: false, sent: 0, files: fileCount, reason: failures.join('; ') || 'WhatsApp send failed', message: msg }
 
   const at = new Date().toISOString()
   const by = opts.by ?? 'Automatic (daily ticket send)'

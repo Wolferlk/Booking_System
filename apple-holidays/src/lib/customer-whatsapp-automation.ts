@@ -32,7 +32,7 @@ import { guestAutoOffRefs, isGuestAutoOff } from '@/lib/guest-auto-switches'
 import { logBookingEventOnce } from '@/lib/booking-logs'
 import { testBookingRefs, isTestBookingForGuestMessages, TEST_BOOKING_GUEST_SKIP } from '@/lib/test-bookings'
 import { sentViaTempWhatsApp } from '@/lib/temp-wa/dedupe'
-import { contactCandidateOr, messageNumberFor } from '@/lib/guest-route'
+import { contactCandidateOr, messageTargetsFor } from '@/lib/guest-route'
 
 // Same fixed-offset convention as /api/cron/driver-notify (UTC+7 Vietnam default)
 const TZ_OFFSET_HOURS = Number(process.env.CUSTOMER_MSG_TZ_OFFSET_HOURS ?? '7')
@@ -471,9 +471,12 @@ async function sendDailyBriefingForBookingInner(
 
   if (opts.dryRun) return { ok: true, message: msg, attachments: attachments.length }
 
-  // Routed to the agent (booking page switch) → the agent's number instead.
-  const phone = opts.test ? opts.to! : (opts.to || await messageNumberFor(b.bookingRef, b))
-  if (!phone || !normalisePhone(phone)) {
+  // Agent Contact card: the guest, the agent, or both get the plan.
+  const phones = (opts.test || opts.to)
+    ? [opts.to!]
+    : (await messageTargetsFor(b.bookingRef, b)).map(t => t.phone)
+  const targets = phones.filter(p => p && normalisePhone(p))
+  if (!targets.length) {
     return { ok: false, reason: 'No WhatsApp/phone contact on this booking' }
   }
 
@@ -482,41 +485,49 @@ async function sendDailyBriefingForBookingInner(
 
   const guestName = b.passengers[0]?.name ?? 'Guest'
   const tag = `${opts.test ? TAG_DAILY_BRIEFING_TEST : TAG_DAILY_BRIEFING} ${guestName}`
-  const sent = await deliverToGuest({
-    phone, text: body, guestName: b.passengers[0]?.name ?? null, bookingRef: b.bookingRef, tag, audience: brandAudience,
-  })
-  if (!sent.ok) return { ok: false, reason: sent.reason, message: body }
+  let anyOk = false
+  let unconfirmed = false
+  const failures: string[] = []
+  for (const phone of targets) {
+    const sent = await deliverToGuest({
+      phone, text: body, guestName: b.passengers[0]?.name ?? null, bookingRef: b.bookingRef, tag, audience: brandAudience,
+    })
+    if (!sent.ok) { failures.push(sent.reason ?? 'send failed'); continue }
+    anyOk = true
+    if (sent.unconfirmed) unconfirmed = true
 
-  // Logged as the plan itself (not the template wording) — alreadySentForDay
-  // and the booking's customer panel both read this body. Test copies carry
-  // their own tag, so neither of those ever counts them.
-  await prisma.whatsAppMessage.create({
-    data: {
-      bookingRef:  b.bookingRef,
-      phone:       normalisePhone(phone),
-      direction:   'outbound',
-      body,
-      waMessageId: sent.waMessageId,
-      status:      'sent',
-      senderName:  tag,
-    },
-  })
+    // Logged as the plan itself (not the template wording) — alreadySentForDay
+    // and the booking's customer panel both read this body. Test copies carry
+    // their own tag, so neither of those ever counts them.
+    await prisma.whatsAppMessage.create({
+      data: {
+        bookingRef:  b.bookingRef,
+        phone:       normalisePhone(phone),
+        direction:   'outbound',
+        body,
+        waMessageId: sent.waMessageId,
+        status:      'sent',
+        senderName:  tag,
+      },
+    })
 
-  // Best-effort: send each ticket/voucher file as a photo/document. A media
-  // failure never fails the briefing — the text (with ticket refs) is already out.
-  for (const att of attachments) {
-    try {
-      await sendWhatsAppMedia(phone, att.url, att.kind, {
-        caption:  att.caption,
-        filename: att.filename,
-        audience: brandAudience,
-      })
-    } catch (err) {
-      console.error(`[CustomerBriefing] media send failed for ${b.bookingRef}:`, err)
+    // Best-effort: send each ticket/voucher file as a photo/document. A media
+    // failure never fails the briefing — the text (with ticket refs) is already out.
+    for (const att of attachments) {
+      try {
+        await sendWhatsAppMedia(phone, att.url, att.kind, {
+          caption:  att.caption,
+          filename: att.filename,
+          audience: brandAudience,
+        })
+      } catch (err) {
+        console.error(`[CustomerBriefing] media send failed for ${b.bookingRef}:`, err)
+      }
     }
   }
+  if (!anyOk) return { ok: false, reason: failures.join('; '), message: body }
 
-  return { ok: true, message: msg, unconfirmed: sent.unconfirmed, attachments: attachments.length }
+  return { ok: true, message: msg, unconfirmed, attachments: attachments.length }
 }
 
 /** First real phone number among the candidates ("—" and blanks are placeholders). */
@@ -698,28 +709,34 @@ async function sendFeedbackRequestForBookingInner(
 
   if (opts.dryRun) return { ok: true, message: msg }
 
-  const phone = await messageNumberFor(b.bookingRef, b)
-  if (!phone || !normalisePhone(phone)) {
+  // Agent Contact card: the guest, the agent, or both get the request.
+  const targets = (await messageTargetsFor(b.bookingRef, b)).filter(t => normalisePhone(t.phone))
+  if (!targets.length) {
     return { ok: false, reason: 'No WhatsApp/phone contact on this booking' }
   }
 
   const tag = `${TAG_FEEDBACK_REQUEST} ${b.passengers[0]?.name ?? 'Guest'}`
-  const sent = await deliverToGuest({
-    phone, text: msg, guestName: b.passengers[0]?.name ?? null, bookingRef: b.bookingRef, tag,
-  })
-  if (!sent.ok) return { ok: false, reason: sent.reason, message: msg }
-
-  await prisma.whatsAppMessage.create({
-    data: {
-      bookingRef:  b.bookingRef,
-      phone:       normalisePhone(phone),
-      direction:   'outbound',
-      body:        msg,
-      waMessageId: sent.waMessageId,
-      status:      'sent',
-      senderName:  tag,
-    },
-  })
+  let anyOk = false
+  const failures: string[] = []
+  for (const { phone } of targets) {
+    const sent = await deliverToGuest({
+      phone, text: msg, guestName: b.passengers[0]?.name ?? null, bookingRef: b.bookingRef, tag,
+    })
+    if (!sent.ok) { failures.push(sent.reason ?? 'send failed'); continue }
+    anyOk = true
+    await prisma.whatsAppMessage.create({
+      data: {
+        bookingRef:  b.bookingRef,
+        phone:       normalisePhone(phone),
+        direction:   'outbound',
+        body:        msg,
+        waMessageId: sent.waMessageId,
+        status:      'sent',
+        senderName:  tag,
+      },
+    })
+  }
+  if (!anyOk) return { ok: false, reason: failures.join('; '), message: msg }
   return { ok: true, message: msg }
 }
 

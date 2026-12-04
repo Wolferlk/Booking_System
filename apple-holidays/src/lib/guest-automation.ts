@@ -28,7 +28,7 @@ import { normalizePhone, teGet, tePatch, tePost } from '@/lib/te/te-api'
 import { markApproved, recordApprovalRequest } from '@/lib/te/call-approvals'
 import { deliverToGuest } from '@/lib/customer-whatsapp-automation'
 import { normalisePhone } from '@/lib/whatsapp'
-import { isRoutedToAgent, pickCallDigits } from '@/lib/guest-route'
+import { callsGoToAgent, pickCallDigits } from '@/lib/guest-route'
 import { isTestBookingForGuestMessages } from '@/lib/test-bookings'
 import { FLIGHT_ONLY_SKIP, isB2bFlightOnly } from '@/lib/b2b-flight-only'
 import {
@@ -121,10 +121,10 @@ export async function autoEngageGuest(p: {
   if (b.status === 'CANCELLED' || b.status === 'PENDING_CANCELLATION') return skip('booking is cancelled')
   if (b.departureDate.toISOString().slice(0, 10) < today()) return skip('trip is over')
 
-  // Routed to the agent (booking page switch) → ask / register the agent's number.
-  const routed = await isRoutedToAgent(b.bookingRef)
+  // AI calls set to the agent (Agent Contact card) → ask / register the agent's number.
+  const routed = await callsGoToAgent(b.bookingRef)
   const phone = pickCallDigits(b, routed)
-  if (!phone) return skip(routed ? 'routed to agent, but the agent has no WhatsApp/phone with a country code' : 'no guest WhatsApp with a country code')
+  if (!phone) return skip(routed ? 'AI calls set to the agent, but the agent has no WhatsApp/phone with a country code' : 'no guest WhatsApp with a country code')
 
   const existing = await getEngageJourney(b.bookingRef)
   if (existing && existing.phone === phone && !p.force) {
@@ -223,7 +223,7 @@ export async function runGuestApprovalReminders(): Promise<ReminderSweepResult> 
       })
       if (!b || b.status === 'CANCELLED' || b.status === 'PENDING_CANCELLATION') { await close('stopped', 'booking cancelled'); continue }
       if (b.departureDate.toISOString().slice(0, 10) < today()) { await close('stopped', 'trip is over'); continue }
-      if (pickCallDigits(b, await isRoutedToAgent(bookingRef)) !== j.phone) { await close('stopped', 'guest number changed'); continue }
+      if (pickCallDigits(b, await callsGoToAgent(bookingRef)) !== j.phone) { await close('stopped', 'call number changed'); continue }
       if ((await getGuestAutoSwitches(bookingRef)).calls === false) { await close('stopped', 'AI calls turned off'); continue }
       if (j.approval.stage === 'failed' && !j.approval.requestedAt) { await close('stopped', 'approval request could not be sent'); continue }
       // Test booking: no reminders while marked (left open, so releasing the mark resumes them).

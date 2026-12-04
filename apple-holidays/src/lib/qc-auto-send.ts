@@ -11,7 +11,7 @@ import { mkdir, writeFile } from 'fs/promises'
 import path from 'path'
 import { emergencyContactsBlockFor } from '@/lib/guest-emergency-contacts'
 import { isTestBookingForGuestMessages } from '@/lib/test-bookings'
-import { messageNumberFor, type RouteContacts } from '@/lib/guest-route'
+import { messageTargetsFor, type RouteContacts } from '@/lib/guest-route'
 
 const META_API_VERSION = process.env.WHATSAPP_API_VERSION?.trim() || 'v20.0'
 
@@ -115,9 +115,10 @@ export async function triggerQC1AutoSend(bookingRef: string): Promise<void> {
     console.log(`[QC1] ${bookingRef} is a test booking — guest WhatsApp skipped`)
     return
   }
-  // Routed to the agent (booking page switch) → the agent's number instead.
-  const waPhone = await messageNumberFor(bookingRef, booking as unknown as RouteContacts)
-  if (!waPhone) return
+  // Agent Contact card: the guest, the agent, or both get it.
+  const waPhones = (await messageTargetsFor(bookingRef, booking as unknown as RouteContacts))
+    .map(t => t.phone.replace(/\D/g, '')).filter(Boolean)
+  if (!waPhones.length) return
 
   try {
     const lead      = booking.passengers[0]
@@ -156,25 +157,31 @@ Thank you! 🙏
     await mkdir(uploadDir, { recursive: true })
     await writeFile(path.join(uploadDir, pdfFilename), pdfBuffer)
 
-    const normPhone = waPhone.replace(/\D/g, '')
-    await sendWhatsAppMessage({ to: normPhone, name: lead?.name ?? 'Guest', message, pdfBuffer, pdfFilename })
-
-    await Promise.all([
-      prisma.whatsAppMessage.create({
-        data: {
-          bookingRef,
-          phone:      normPhone,
-          direction:  'outbound',
-          body:       message,
-          status:     'sent',
-          senderName: 'QC1 Auto-Send',
-        },
-      }),
-      prisma.booking.update({
+    let anySent = false
+    for (const normPhone of waPhones) {
+      try {
+        await sendWhatsAppMessage({ to: normPhone, name: lead?.name ?? 'Guest', message, pdfBuffer, pdfFilename })
+        anySent = true
+        await prisma.whatsAppMessage.create({
+          data: {
+            bookingRef,
+            phone:      normPhone,
+            direction:  'outbound',
+            body:       message,
+            status:     'sent',
+            senderName: 'QC1 Auto-Send',
+          },
+        })
+      } catch (err) {
+        console.error(`[QC1] WhatsApp failed for ${bookingRef} → ${normPhone}:`, err)
+      }
+    }
+    if (anySent) {
+      await prisma.booking.update({
         where: { bookingRef },
         data: { qcPassedAt: booking.qcPassedAt ?? now, qcAutoWaSentAt: now },
-      }),
-    ])
+      })
+    }
   } catch (err) {
     console.error(`[QC1] WhatsApp failed for ${bookingRef}:`, err)
   }
@@ -212,9 +219,10 @@ export async function triggerQC2AutoSend(bookingRef: string): Promise<void> {
   })
   if (!booking) return
 
-  // Routed to the agent (booking page switch) → the agent's number instead.
-  const waPhone = await messageNumberFor(bookingRef, booking as unknown as RouteContacts)
-  if (!waPhone) return
+  // Agent Contact card: the guest, the agent, or both get it.
+  const waPhones = (await messageTargetsFor(bookingRef, booking as unknown as RouteContacts))
+    .map(t => t.phone.replace(/\D/g, '')).filter(Boolean)
+  if (!waPhones.length) return
 
   // Never message a test booking's guest. The email below still follows as before.
   const isTest = await isTestBookingForGuestMessages(bookingRef)
@@ -248,34 +256,42 @@ Wishing you a wonderful trip! ✈️
 *${teamName}*`
 
   if (!isTest) try {
-    const normPhone   = waPhone.replace(/\D/g, '')
     const pdfBuffer   = await generateFullDetailsPdf(booking)
     const pdfFilename = `AppleHolidays-${bookingRef}-FullDetails-${Date.now()}.pdf`
     const uploadDir   = path.join(process.cwd(), 'public', 'uploads', 'whatsapp')
     await mkdir(uploadDir, { recursive: true })
     await writeFile(path.join(uploadDir, pdfFilename), pdfBuffer)
 
-    await sendWhatsAppMessage({
-      to: normPhone, name: lead?.name ?? 'Guest', message,
-      pdfBuffer, pdfFilename,
-      pdfCaption: 'Apple Holidays — Full Tour Details & Vouchers',
-    })
+    let anySent = false
+    for (const normPhone of waPhones) {
+      try {
+        await sendWhatsAppMessage({
+          to: normPhone, name: lead?.name ?? 'Guest', message,
+          pdfBuffer, pdfFilename,
+          pdfCaption: 'Apple Holidays — Full Tour Details & Vouchers',
+        })
+        anySent = true
+        await prisma.whatsAppMessage.create({
+          data: {
+            bookingRef,
+            phone:      normPhone,
+            direction:  'outbound',
+            body:       message,
+            status:     'sent',
+            senderName: 'QC2 Auto-Send',
+          },
+        })
+      } catch (err) {
+        console.error(`[QC2] WhatsApp failed for ${bookingRef} → ${normPhone}:`, err)
+      }
+    }
 
-    await prisma.whatsAppMessage.create({
-      data: {
-        bookingRef,
-        phone:      normPhone,
-        direction:  'outbound',
-        body:       message,
-        status:     'sent',
-        senderName: 'QC2 Auto-Send',
-      },
-    })
-
-    await prisma.booking.update({
-      where: { bookingRef },
-      data: { qcPassedAt: booking.qcPassedAt ?? now },
-    })
+    if (anySent) {
+      await prisma.booking.update({
+        where: { bookingRef },
+        data: { qcPassedAt: booking.qcPassedAt ?? now },
+      })
+    }
   } catch (err) {
     console.error(`[QC2] WhatsApp failed for ${bookingRef}:`, err)
   }
