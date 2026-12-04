@@ -217,8 +217,8 @@ export interface Reach {
   briefing: { enabled: boolean; time: string; override: string | null; timezone: string }
   feedback: { enabled: boolean }
   aiCalls: { registered: boolean; status: string | null; callPhone: string | null }
-  /** Booking switch: all automations go to the agent's number instead of the guest's. */
-  routedToAgent?: boolean
+  /** Agent Contact card: who gets the messages and who gets the AI calls. */
+  route?: { messages: 'guest' | 'agent' | 'both'; calls: 'guest' | 'agent' }
 }
 
 const TZ_LABEL: Record<string, string> = {
@@ -245,7 +245,7 @@ export function ContactReachStrip({
   departureDate?: string | null
   reloadKey?: number
   onOpenAiCalls?: () => void
-  /** Whose number this strip describes. The agent strip only shows while routed to the agent. */
+  /** Whose number this strip describes. The agent strip only shows while something goes to the agent. */
   audience?: 'guest' | 'agent'
 }) {
   const [reach, setReach] = useState<Reach | null>(null)
@@ -314,18 +314,25 @@ export function ContactReachStrip({
     }
   }
 
-  // Guest strip while the booking is routed to the agent: nothing reaches this number.
-  const sentToAgent = audience === 'guest' && Boolean(reach?.routedToAgent)
-  if (sentToAgent) {
+  // Agent Contact card decides who gets what: mute the rows that skip this number.
+  const route = reach?.route ?? { messages: 'guest' as const, calls: 'guest' as const }
+  const msgsHere = audience === 'agent' ? route.messages !== 'guest' : route.messages !== 'agent'
+  const callsHere = audience === 'agent' ? route.calls === 'agent' : route.calls === 'guest'
+  const other = audience === 'agent' ? 'guest' : 'agent'
+  if (reach) {
     for (const r of rows) {
+      const isCall = r.title === 'AI calls'
+      if (isCall ? callsHere : msgsHere) continue
       r.state = 'off'
-      r.chip = 'Sent to agent'
+      r.chip = `Goes to ${other}`
       r.action = undefined
-      if (r.title === 'AI calls') r.sub = reach?.aiCalls.callPhone ? `Dialling the agent (+${reach.aiCalls.callPhone})` : 'Goes to the agent'
+      if (isCall) r.sub = reach.aiCalls.callPhone ? `Dialling the ${other} (+${reach.aiCalls.callPhone})` : `Goes to the ${other}`
     }
   }
-  const live = ready && !sentToAgent
+  const nothingHere = Boolean(reach) && !msgsHere && !callsHere
+  const live = ready && !nothingHere
   const who = audience === 'agent' ? 'agent' : 'guest'
+  const alsoCopied = route.messages === 'both'
 
   const okCount = rows.filter(r => r.state === 'ok').length
 
@@ -334,7 +341,7 @@ export function ContactReachStrip({
       <div className="flex items-center gap-2 mb-2">
         <span className={`relative flex w-2 h-2`}>
           {live && <span className="absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-60 animate-ping" />}
-          <span className={`relative inline-flex w-2 h-2 rounded-full ${live ? 'bg-emerald-500' : sentToAgent ? 'bg-slate-300' : 'bg-amber-400'}`} />
+          <span className={`relative inline-flex w-2 h-2 rounded-full ${live ? 'bg-emerald-500' : nothingHere ? 'bg-slate-300' : 'bg-amber-400'}`} />
         </span>
         <p className="text-[11px] font-semibold text-slate-600 uppercase tracking-wide flex items-center gap-1">
           <Zap className="w-3 h-3" /> This number powers
@@ -345,7 +352,7 @@ export function ContactReachStrip({
 
       <ol className="relative ml-1 space-y-2">
         {/* the "wire" from the number to each automation */}
-        <span aria-hidden className={`absolute left-[11px] top-2 bottom-2 w-px ${live ? 'bg-gradient-to-b from-emerald-300 to-emerald-100' : sentToAgent ? 'border-l border-dashed border-slate-200' : 'border-l border-dashed border-amber-300'}`} />
+        <span aria-hidden className={`absolute left-[11px] top-2 bottom-2 w-px ${live ? 'bg-gradient-to-b from-emerald-300 to-emerald-100' : nothingHere ? 'border-l border-dashed border-slate-200' : 'border-l border-dashed border-amber-300'}`} />
         {rows.map(r => {
           const Icon = r.icon
           const dot =
@@ -381,10 +388,10 @@ export function ContactReachStrip({
 
       {reach && (
         <p className="mt-2 text-[10px] text-slate-400">
-          {sentToAgent
-            ? 'Routed to the agent (Agent Contact card): this number gets no automatic messages or AI calls.'
+          {nothingHere
+            ? `Set on the Agent Contact card: everything goes to the ${other}, this number gets no automatic messages or AI calls.`
             : ready
-              ? `${okCount} of ${rows.length} automations will reach the ${who} on this number.`
+              ? `${okCount} of ${rows.length} automations will reach the ${who} on this number.${alsoCopied && msgsHere ? ` The ${other} gets a copy of each message too.` : ''}`
               : 'Fix the number above and every automation picks it up automatically.'}
         </p>
       )}

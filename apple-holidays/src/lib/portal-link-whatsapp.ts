@@ -257,7 +257,7 @@ export async function sendPortalLinkForBooking(
   // Agent Contact card: the guest, the agent, or both get the link.
   const phones = override
     ? [override]
-    : [...new Set((await messageTargetsFor(b.bookingRef, b)).map(t => normalisePhone(t.phone)).filter(Boolean))]
+    : Array.from(new Set((await messageTargetsFor(b.bookingRef, b)).map(t => normalisePhone(t.phone)).filter(Boolean)))
 
   // ── Someone reachable: send the stage template straight to them ────────────
   if (phones.length) {

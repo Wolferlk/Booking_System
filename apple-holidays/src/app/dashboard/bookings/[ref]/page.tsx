@@ -3280,7 +3280,7 @@ Wishing you a wonderful trip! ✈️
                     </div>
                   )}
 
-                  {/* Switch: send the guest's automatic messages + AI calls to the agent instead */}
+                  {/* Who gets the guest automations: guest, agent or both (messages) / guest or agent (AI calls) */}
                   <AgentRouteCard
                     bookingRef={ref}
                     agentWhatsapp={canEditContacts ? contactForm.agentWhatsapp : String(booking.agentWhatsapp ?? '')}
