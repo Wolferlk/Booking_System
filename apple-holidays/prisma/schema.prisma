@@ -1668,6 +1668,7 @@ model tbl_te_feedback {
   conversation_id String?   @db.VarChar(128)
   created_at      DateTime  @default(now()) @db.Timestamp(0)
 
+  @@unique([schedule_id], map: "uk_schedule")
   @@index([schedule_id], map: "idx_schedule")
   @@index([service_id, created_at], map: "idx_service")
   @@index([conversation_id], map: "idx_conversation")
@@ -4532,4 +4533,130 @@ model TeCallFollowUp {
   @@index([bookingRef], map: "te_call_followups_ref_idx")
   @@index([status, updatedAt], map: "te_call_followups_status_idx")
   @@map("te_call_followups")
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Raw-SQL tables, listed here ONLY so that a schema push can never drop them
+// again (one did on 2026-12-04 and they lost their rows). The app reads and
+// writes them with raw SQL; nothing uses these models. Columns, defaults and
+// index names mirror the SQL exactly — change the SQL file and this together.
+// Created by prisma/sql/2026-12-04-restore-dropped-tables.sql (originally
+// 2026-12-03-ops-complaints.sql, 2026-12-03-staff-notes.sql and the AI-call
+// server's traveller-experience.repository.js) — never `db push`.
+// ─────────────────────────────────────────────────────────────────────────────
+
+model ops_complaints {
+  id             String    @id @db.VarChar(36)
+  sourceKey      String    @db.VarChar(191)
+  source         String    @db.VarChar(12)
+  bookingRef     String?   @db.VarChar(64)
+  guestName      String?   @db.VarChar(255)
+  phone          String?   @db.VarChar(32)
+  country        String?   @db.VarChar(32)
+  category       String    @default("general") @db.VarChar(32)
+  severity       String    @default("medium") @db.VarChar(8)
+  title          String    @db.VarChar(255)
+  details        String?   @db.Text
+  quote          String?   @db.Text
+  team           String?   @db.VarChar(64)
+  status         String    @default("OPEN") @db.VarChar(16)
+  raisedAt       DateTime  @db.DateTime(3)
+  ackById        String?   @db.VarChar(64)
+  ackByName      String?   @db.VarChar(255)
+  ackAt          DateTime? @db.DateTime(3)
+  ackNote        String?   @db.Text
+  resolvedById   String?   @db.VarChar(64)
+  resolvedByName String?   @db.VarChar(255)
+  resolvedAt     DateTime? @db.DateTime(3)
+  resolutionNote String?   @db.Text
+  repeatCount    Int       @default(1)
+  notifyState    String?   @db.VarChar(16)
+  notifiedAt     DateTime? @db.DateTime(3)
+  notifyLog      Json?
+  createdAt      DateTime  @default(now()) @db.DateTime(3)
+  updatedAt      DateTime  @default(now()) @db.DateTime(3)
+
+  @@unique([sourceKey], map: "uk_ops_complaints_source")
+  @@index([raisedAt], map: "idx_ops_complaints_raised")
+  @@index([status, raisedAt], map: "idx_ops_complaints_status")
+  @@index([bookingRef], map: "idx_ops_complaints_booking")
+  @@index([phone, raisedAt], map: "idx_ops_complaints_phone")
+  @@index([notifyState], map: "idx_ops_complaints_notify")
+}
+
+model ops_complaint_events {
+  id          String   @id @db.VarChar(36)
+  complaintId String   @db.VarChar(36)
+  kind        String   @db.VarChar(24)
+  byId        String?  @db.VarChar(64)
+  byName      String?  @db.VarChar(255)
+  note        String?  @db.Text
+  meta        Json?
+  createdAt   DateTime @default(now()) @db.DateTime(3)
+
+  @@index([complaintId, createdAt], map: "idx_ops_complaint_events")
+}
+
+model staff_notes {
+  id         String    @id @db.VarChar(191)
+  authorId   String    @db.VarChar(191)
+  authorName String    @db.VarChar(191)
+  title      String?   @db.VarChar(160)
+  body       String    @db.Text
+  color      String    @default("amber") @db.VarChar(16)
+  priority   String    @default("NORMAL") @db.VarChar(16)
+  bookingRef String?   @db.VarChar(64)
+  expiresAt  DateTime? @db.DateTime(3)
+  deletedAt  DateTime? @db.DateTime(3)
+  createdAt  DateTime  @default(now()) @db.DateTime(3)
+  updatedAt  DateTime  @default(now()) @db.DateTime(3)
+
+  @@index([authorId, createdAt], map: "staff_notes_author_idx")
+  @@index([expiresAt], map: "staff_notes_expires_idx")
+}
+
+model staff_note_recipients {
+  id                String    @id @db.VarChar(191)
+  noteId            String    @db.VarChar(191)
+  userId            String    @db.VarChar(191)
+  userName          String    @db.VarChar(191)
+  readAt            DateTime? @db.DateTime(3)
+  doneAt            DateTime? @db.DateTime(3)
+  pinnedAt          DateTime? @db.DateTime(3)
+  hiddenAt          DateTime? @db.DateTime(3)
+  reaction          String?   @db.VarChar(16)
+  remindAt          DateTime? @db.DateTime(3)
+  reminderFiredAt   DateTime? @db.DateTime(3)
+  reminderSetByName String?   @db.VarChar(191)
+  createdAt         DateTime  @default(now()) @db.DateTime(3)
+  updatedAt         DateTime  @default(now()) @db.DateTime(3)
+
+  @@unique([noteId, userId], map: "staff_note_recipients_note_user_key")
+  @@index([userId, hiddenAt], map: "staff_note_recipients_user_idx")
+  @@index([remindAt, reminderFiredAt], map: "staff_note_recipients_remind_idx")
+}
+
+/// Owned by the AI-call server (it creates this table at startup too).
+model tbl_te_inbound_call {
+  id               BigInt   @id @default(autoincrement()) @db.UnsignedBigInt
+  conversation_id  String?  @db.VarChar(128)
+  caller_phone     String?  @db.VarChar(32)
+  booking_ref      String?  @db.VarChar(64)
+  customer_name    String?  @db.VarChar(255)
+  verified         Int      @default(0) @db.TinyInt
+  concern          String?  @db.Text
+  requested_change String?  @db.Text
+  outcome          String?  @db.VarChar(24)
+  callback_needed  Int      @default(0) @db.TinyInt
+  sentiment        String?  @db.VarChar(16)
+  notes            String?  @db.Text
+  summary          String?  @db.Text
+  transcript       Json?
+  raw              Json?
+  created_at       DateTime @default(now()) @db.Timestamp(0)
+  updated_at       DateTime @default(now()) @db.Timestamp(0)
+
+  @@unique([conversation_id], map: "uk_conversation")
+  @@index([booking_ref], map: "idx_ref")
+  @@index([created_at], map: "idx_created")
 }
