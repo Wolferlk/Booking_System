@@ -331,6 +331,10 @@ export async function restoreBookingVersion(bookingId: string, versionNo: number
             timeFrom:    (it.timeFrom as string | null) ?? null,
             timeTo:      (it.timeTo as string | null) ?? null,
             serviceType: (it.serviceType as string | null) ?? 'OWN_ARRANGEMENT',
+            // The snapshot's own no-driver marks come back with it; a snapshot
+            // taken before the columns existed restores as "never decided".
+            isLeisure:   typeof it.isLeisure === 'boolean' ? it.isLeisure : null,
+            isHotelOnly: typeof it.isHotelOnly === 'boolean' ? it.isHotelOnly : null,
             sortOrder:   (it.sortOrder as number) ?? idx,
           })) as never,
         })

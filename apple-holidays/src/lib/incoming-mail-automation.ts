@@ -17,6 +17,7 @@ import { statusAfterAmendment } from '@/lib/state-machine'
 import { loadChildGuard, resyncFlights } from '@/lib/data-protection-server'
 import fs from 'fs'
 import path from 'path'
+import { autoLeisureFlag, leisureAutoEnabled } from '@/lib/leisure-auto'
 
 // ── Terminal logging helpers ──────────────────────────────────────────────────
 
@@ -631,6 +632,10 @@ export async function upsertAgenda(
       await prisma.agendaItem.deleteMany({ where: { agendaId: agenda.id } })
     }
 
+    // Settings → Leisure Days: decide each row's leisure mark now, so a "Day at
+    // leisure" row never reaches the driver count as pending.
+    const leisureAuto = await leisureAutoEnabled().catch(() => false)
+
     for (const item of agendaItems as any[]) {
       if (!item.date) continue
       try {
@@ -648,6 +653,9 @@ export async function upsertAgenda(
             timeFrom:    item.timeFrom ?? null,
             timeTo:      item.timeTo ?? null,
             serviceType: item.serviceType ?? 'OWN_ARRANGEMENT',
+            isLeisure:   typeof item.isLeisure === 'boolean'
+              ? item.isLeisure
+              : autoLeisureFlag({ ...item, serviceType: item.serviceType ?? 'OWN_ARRANGEMENT' }, leisureAuto),
           },
         })
       } catch (itemErr) {

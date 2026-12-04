@@ -17,6 +17,7 @@ import { isInCountryScope, type OperationCountry } from '@/lib/country-detection
 import { runReadonlySql } from './sql'
 import type { PassengerType } from '@prisma/client'
 import type { ServiceTypeValue as ServiceType } from '@/lib/service-types'
+import { autoLeisureFlag, leisureAutoEnabled } from '@/lib/leisure-auto'
 
 /**
  * The single choke point where an agent-proposed action becomes a real change.
@@ -362,6 +363,11 @@ async function runAddAgendaItem(args: Record<string, unknown>, actor: OpsActor):
       meetingTime: hhmm(str(args, 'meetingTime'), 'meetingTime'),
       mealPlan:    str(args, 'mealPlan'),
       serviceType: (serviceType as ServiceType) ?? 'OWN_ARRANGEMENT',
+      // Settings → Leisure Days: "add a day at leisure on the 16th" is marked as one.
+      isLeisure:   autoLeisureFlag({
+        location, details: str(args, 'details'), fromPoint: str(args, 'fromPoint'), toPoint: str(args, 'toPoint'),
+        serviceType: serviceType ?? 'OWN_ARRANGEMENT',
+      }, await leisureAutoEnabled().catch(() => false)),
       sortOrder:   (last?.sortOrder ?? -1) + 1,
     },
   })

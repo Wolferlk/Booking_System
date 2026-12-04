@@ -25,7 +25,7 @@ import DriverVendorModal from '@/components/shared/driver-vendor-modal'
 import PartnerAssignPicker, { EMPTY_SELECTION, type PartnerSelection } from '@/components/partners/partner-assign-picker'
 import { isPartnerEnabledForCountry, PARTNER_CONFIG, type PartnerKind } from '@/lib/partner-directory'
 import { formatDate } from '@/lib/utils'
-import { resolveIsLeisure } from '@/lib/leisure-day'
+import { matchLeisureDay, resolveIsLeisure } from '@/lib/leisure-day'
 import { SERVICE_TYPE_LABELS, isSicType, isBuiltInServiceType, normaliseServiceType } from '@/lib/service-types'
 import { resolveIsHotelOnly, resolveNoDriverNeeded, NO_DRIVER_NEEDED_LABEL } from '@/lib/driver-requirement'
 import type { UserRole } from '@prisma/client'
@@ -109,6 +109,39 @@ function isMovementAllocated(a?: {
 }
 
 type NoDriverKind = 'leisure' | 'hotel' | 'none'
+
+/** "Auto" tag on a leisure banner that Settings → Leisure Days set while editing. */
+function LeisureAutoChip({ phrase }: { phrase?: string | null }) {
+  if (!phrase) return null
+  return (
+    <span
+      title={`Marked automatically because the movement reads "${phrase}" (Settings → Leisure Days). Click "Leisure Day" to undo.`}
+      className="inline-flex items-center gap-1 rounded-full bg-amber-100 border border-amber-300 px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wide text-amber-700">
+      <Sparkles className="w-2.5 h-2.5" />
+      Auto · “{phrase}”
+    </span>
+  )
+}
+
+/**
+ * A saved row that reads as a free day but is not marked (saved before the
+ * auto-mark, or switched off by someone). Never changes anything by itself —
+ * one click marks it, same as the "It's Leisure Day" button.
+ */
+function LeisureHint({ item, onMark }: { item: { toPoint: string; location: string; details: string; serviceType: string }; onMark: () => void }) {
+  const m = matchLeisureDay(item, { broad: true })
+  if (!m.leisure) return null
+  return (
+    <button
+      type="button"
+      onClick={onMark}
+      title="This movement reads as a free / at-leisure day. Click to mark it a leisure day — no driver will be allocated."
+      className="inline-flex items-center gap-1.5 rounded-full border border-dashed border-amber-400 bg-amber-50 px-2.5 py-1 text-[11px] font-semibold text-amber-700 hover:bg-amber-100 transition-colors">
+      <Palmtree className="w-3 h-3" />
+      Looks like a leisure day{m.phrase ? ` (“${m.phrase}”)` : ''} — mark it
+    </button>
+  )
+}
 
 /**
  * The three "this movement needs no driver" toggles — Leisure Day, Hotel Only
@@ -249,6 +282,14 @@ interface AgendaItem {
    * as allocated rather than pending. Mutually exclusive with `isLeisure`.
    */
   isHotelOnly: boolean
+  /**
+   * Client only. Set when Settings → Leisure Days auto-marked this row because
+   * its text became a free day ("Day at leisure"); holds the words that did it.
+   * Auto-marks undo themselves if the text stops reading as a free day.
+   */
+  leisureAuto?: string | null
+  /** Client only. Someone clicked a no-driver button here — auto-mark stays off this row. */
+  leisureLocked?: boolean
   /**
    * Vietnam SIC Transfer / Private Tour only — the products this movement is
    * made of, each paid separately in Accounts. Undefined when the chart was not
@@ -477,6 +518,9 @@ export default function AgendaPage() {
   const role = session?.user?.role as UserRole
 
   const [items,          setItems]          = useState<AgendaItem[]>([])
+  // Settings → Leisure Days. ON (the default): a row whose text becomes a free
+  // day ("Day at leisure at the Hotel!") is marked a leisure day as you type.
+  const [leisureAutoOn,  setLeisureAutoOn]  = useState(true)
   const [booking,        setBooking]        = useState<BookingDetails | null>(null)
   // Vietnam includes: whether the server delivered them (tables present), and
   // any a rebuilt chart could not re-attach to a movement.
@@ -1042,6 +1086,35 @@ export default function AgendaPage() {
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [autoGenBusy, autoGen?.state])
 
+  useEffect(() => {
+    fetch('/api/settings/leisure-auto')
+      .then(r => r.json())
+      .then(j => { if (j?.success && typeof j.data?.enabled === 'boolean') setLeisureAutoOn(j.data.enabled) })
+      .catch(() => { /* keep the default */ })
+  }, [])
+
+  /**
+   * Settings → Leisure Days auto-mark, applied to a row whose text was just
+   * edited. Marks it when the text now reads as a free day (broad rule, see
+   * lib/leisure-day.ts) and nobody is allocated to it; lifts a mark it set
+   * itself when the text no longer does. Never touches a row someone toggled
+   * by hand, a Hotel Only / No Driver Needed row, or a staffed one.
+   */
+  function withLeisureAuto(x: AgendaItem): AgendaItem {
+    if (!leisureAutoOn || x.leisureLocked || x.isHotelOnly) return x
+    const m = matchLeisureDay(x, { broad: true })
+    const staffed = Boolean(x.assignment?.driverName || x.assignment?.driverId || x.assignment?.vendorId)
+    if (m.leisure && !x.isLeisure && !staffed) return { ...x, isLeisure: true, leisureAuto: m.phrase ?? 'leisure', assignment: null }
+    if (!m.leisure && x.isLeisure && x.leisureAuto) return { ...x, isLeisure: false, leisureAuto: null }
+    if (m.leisure && x.isLeisure && x.leisureAuto && m.phrase && x.leisureAuto !== m.phrase) return { ...x, leisureAuto: m.phrase }
+    return x
+  }
+
+  /** Edit one field of row `idx`, then let leisure auto-mark have its say. */
+  function editRowText(idx: number, patch: Partial<Pick<AgendaItem, 'location' | 'toPoint' | 'details' | 'serviceType'>>) {
+    setItems(is => is.map((x, j) => j === idx ? withLeisureAuto({ ...x, ...patch }) : x))
+  }
+
   function normaliseItems(raw: AgendaItem[]): AgendaItem[] {
     return raw.map(item => {
       const serviceType = item.serviceType ?? 'PVT_TRANSFER'
@@ -1064,14 +1137,16 @@ export default function AgendaPage() {
   const pendingExcel = useRef<Omit<ExcelMcApply<AgendaItem>, 'items' | 'save'> | null>(null)
 
   const makeExcelItem = useCallback((line: McSheetLine): AgendaItem => itemFromLine(line, f => {
-    const isLeisure = f.isHotelOnly ? false : resolveIsLeisure({ ...f, isLeisure: null })
+    const isLeisure = f.isHotelOnly ? false
+      : leisureAutoOn ? matchLeisureDay(f, { broad: true }).leisure
+      : resolveIsLeisure({ ...f, isLeisure: null })
     return {
       ...f,
       mealPlan: normalizeMealPlan(f.mealPlan),
       isLeisure,
       assignment: isLeisure ? null : (f.assignment as AgendaItem['assignment']) ?? null,
     } as AgendaItem
-  }), [])
+  }), [leisureAutoOn])
 
   async function recordExcelBaseline(p: { keys: string[]; title: string | null }) {
     try {
@@ -1678,6 +1753,8 @@ export default function AgendaPage() {
           isLeisure:   kind === 'none' ? next : kind === 'leisure' ? next : (next ? false : x.isLeisure),
           isHotelOnly: kind === 'none' ? next : kind === 'hotel'   ? next : (next ? false : x.isHotelOnly),
           assignment:  next ? null : x.assignment,
+          // A person decided — auto-mark leaves this row alone from now on.
+          leisureLocked: true, leisureAuto: null,
         }
       : x))
     if (next && assigningIdx === idx) setAssigningIdx(null)
@@ -2425,7 +2502,7 @@ export default function AgendaPage() {
                               // else is kept exactly as typed — the server tidies it.
                               const code = normaliseServiceType(text)
                               const next = code && isBuiltInServiceType(code) ? code : text
-                              setItems(is => is.map((x, j) => j === i ? { ...x, serviceType: next } : x))
+                              editRowText(i, { serviceType: next })
                             }}
                           />
                           {item.serviceType.trim() && !isBuiltInServiceType(item.serviceType) && (
@@ -2481,7 +2558,7 @@ export default function AgendaPage() {
                             <label className="form-label text-xs">Location</label>
                             <ComboInput className="form-input text-sm py-1.5" value={item.location}
                               options={routeOptions.location}
-                              onChange={v => setItems(is => is.map((x, j) => j === i ? { ...x, location: v } : x))} />
+                              onChange={v => editRowText(i, { location: v })} />
                           </div>
                           <div>
                             <label className="form-label text-xs">From</label>
@@ -2502,7 +2579,7 @@ export default function AgendaPage() {
                               className="form-textarea text-sm py-1.5 leading-relaxed"
                               value={item.toPoint}
                               options={routeOptions.toPoint}
-                              onChange={v => setItems(is => is.map((x, j) => j === i ? { ...x, toPoint: v } : x))}
+                              onChange={v => editRowText(i, { toPoint: v })}
                               placeholder="Destination, or the full activity / package name — type anything; the list is only a shortcut"
                             />
                           </div>
@@ -2542,7 +2619,7 @@ export default function AgendaPage() {
                             className="form-textarea text-sm py-1.5 resize h-auto"
                             rows={2}
                             value={item.details}
-                            onChange={e => setItems(is => is.map((x, j) => j === i ? { ...x, details: e.target.value } : x))}
+                            onChange={e => editRowText(i, { details: e.target.value })}
                             placeholder="Describe pickup time, drop-off location, transfer details…"
                           />
 
@@ -2683,6 +2760,7 @@ export default function AgendaPage() {
                             <span className="flex items-center gap-2 text-xs bg-amber-50 border border-amber-200 rounded-lg px-3 py-2 text-amber-700 font-medium">
                               <Palmtree className="w-3.5 h-3.5 text-amber-500" />
                               Leisure day — no driver required
+                              <LeisureAutoChip phrase={item.leisureAuto} />
                             </span>
                           ) : (item.assignment?.driverName || item.assignment?.vendorId) ? (
                             item.assignment.vendorId ? (
@@ -2736,6 +2814,9 @@ export default function AgendaPage() {
                             )
                           ) : (
                             <span className="text-xs text-slate-400 italic">No driver assigned</span>
+                          )}
+                          {!item.isLeisure && !item.isHotelOnly && !item.leisureLocked && (
+                            <LeisureHint item={item} onMark={() => toggleNoDriver(i, 'leisure')} />
                           )}
                           {needsDriver(item) && (item.assignment?.driverName || item.assignment?.vendorId) && (
                             <RemoveDriverChip busy={removingDriverIdx === i} onRemove={() => removeDriver(i)} />
@@ -2883,6 +2964,7 @@ export default function AgendaPage() {
                           <div className="mt-2 flex items-center gap-2 text-xs bg-amber-50 border border-amber-200 rounded-lg px-3 py-2 w-fit text-amber-700 font-medium">
                             <Palmtree className="w-3.5 h-3.5 text-amber-500" />
                             Leisure day — no driver required
+                            <LeisureAutoChip phrase={item.leisureAuto} />
                           </div>
                         )}
 

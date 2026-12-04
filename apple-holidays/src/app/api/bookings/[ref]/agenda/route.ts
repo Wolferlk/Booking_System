@@ -33,6 +33,7 @@ import { carryMcSupplier } from '@/lib/mc-supplier'
 import { carryMcExcelFeed } from '@/lib/mc-excel-feed/config'
 import type { UserRole } from '@prisma/client'
 import { logAgendaSave, logAssignment, logMovementEdit, snapshotAgenda, type AgendaSaveOrigin } from '@/lib/booking-logs-agenda'
+import { autoLeisureFlag, leisureAutoEnabled } from '@/lib/leisure-auto'
 
 export const dynamic = 'force-dynamic'
 
@@ -227,6 +228,11 @@ export async function POST(
     if (adds) return buildApiError(assignLockMessage(booking.status, booking.bookingRef), 409)
   }
 
+  // Settings → Leisure Days: a row sent with no leisure decision (scripts,
+  // older callers) gets the auto verdict. A row sent true/false keeps it — that
+  // is the editor's (and so the operator's) decision.
+  const leisureAuto = await leisureAutoEnabled().catch(() => false)
+
   let agenda = booking.tourAgenda
   let createdItems: { id: string }[]
   // For the Booking Logs: the chart as it was, before the rebuild below.
@@ -267,7 +273,13 @@ export async function POST(
               timeFrom: normaliseClock(item.timeFrom),
               timeTo: normaliseClock(item.timeTo),
               serviceType: normaliseServiceType(item.serviceType) ?? 'OWN_ARRANGEMENT',
-              isLeisure: typeof item.isLeisure === 'boolean' ? item.isLeisure : null,
+              isLeisure: typeof item.isLeisure === 'boolean'
+                ? item.isLeisure
+                : autoLeisureFlag({
+                    location: item.location as string, fromPoint: item.fromPoint as string, toPoint: item.toPoint as string,
+                    details: item.details as string, serviceType: normaliseServiceType(item.serviceType) ?? 'OWN_ARRANGEMENT',
+                    isHotelOnly: item.isHotelOnly === true,
+                  }, leisureAuto),
               isHotelOnly: typeof item.isHotelOnly === 'boolean' ? item.isHotelOnly : null,
               sortOrder: index,
             },

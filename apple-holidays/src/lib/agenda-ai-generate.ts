@@ -18,6 +18,7 @@ import path from 'path'
 import { applySriLankaMovementDefaults } from '@/lib/agenda-sri-lanka-rules'
 import { dedupeAgendaItems } from '@/lib/agenda-dedupe'
 import { detectLeisureDay } from '@/lib/leisure-day'
+import { leisureAutoEnabled } from '@/lib/leisure-auto'
 import { hasVehicleMovement, isLeisureTitle, isSharedTitle, hasSharedSignal, SHARED_SERVICE_RE, PRIVATE_SERVICE_RE } from '@/lib/agenda-service-type'
 import { isUntimedAirportTransfer, linkFlight, type LinkableAgendaItem, type LinkableFlight } from '@/lib/agenda-flight-link'
 import { airportExceptionText, durationWords } from '@/lib/flight-pickup-rules'
@@ -186,6 +187,9 @@ export async function generateAgendaForBooking(
   // Settings → Airport Pickup Timings. Stated in the prompt so the prose
   // agrees, and enforced again on the result below so the times do.
   const pickupRules = await loadFlightPickupRules()
+  // Settings → Leisure Days: ON adds the broad rule (a "Day at leisure…" title
+  // typed as a transfer still counts). OFF keeps the classic rule only.
+  const leisureBroad = await leisureAutoEnabled().catch(() => true)
   const pickupRuleText = `AIRPORT MEETING TIMES (from system settings — these OVERRIDE any other airport timing rule, including the operational rules below):
   - Departure transfer, international flight: meetingTime = depTime − ${durationWords(pickupRules.departureIntlMin)}
   - Departure transfer, domestic flight: meetingTime = depTime − ${durationWords(pickupRules.departureDomesticMin)}
@@ -803,7 +807,7 @@ ${tqDocumentText
       // day's city from the plan (empty if the plan has none for the date).
       ...(destPlan && { location: b2cLocation(String(item.date ?? ''), item.location) }),
       meetingTime,
-      isLeisure: detectLeisureDay(item),
+      isLeisure: detectLeisureDay(item, { broad: leisureBroad }),
     }
   })
 

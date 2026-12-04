@@ -24,7 +24,8 @@ import type { BookingStatus, Prisma } from '@prisma/client'
 import { prisma } from '@/lib/prisma'
 import { logBookingEvent, logBookingEventOnce, type LogChange } from '@/lib/booking-logs'
 import { movementLabel } from '@/lib/booking-logs-agenda'
-import { resolveIsLeisure } from '@/lib/leisure-day'
+import { matchLeisureDay, resolveIsLeisure } from '@/lib/leisure-day'
+import { leisureAutoEnabled } from '@/lib/leisure-auto'
 import {
   autoPlan, FIELD_LABELS, itemFromLine, lineValueKeys,
   type ChartItemLike, type McAutoRunState, type McBaseline,
@@ -190,6 +191,8 @@ async function updateOne(
   // ── Apply, in one transaction ──────────────────────────────────────────────
   const applied: LogChange[] = []
   const createdLabels: string[] = []
+  // Settings → Leisure Days: new sheet rows titled "Day at leisure…" are marked.
+  const leisureBroad = plan.creates.length ? await leisureAutoEnabled().catch(() => false) : false
   if (plan.changes.length || plan.creates.length) {
     await prisma.$transaction(async tx => {
       for (const c of plan.changes) {
@@ -227,7 +230,9 @@ async function updateOne(
           const s = order[i]
           if (s.line) {
             const it = itemFromLine(s.line, f => f)
-            const isLeisure = it.isHotelOnly ? false : resolveIsLeisure({ ...it, isLeisure: null })
+            const isLeisure = it.isHotelOnly ? false
+              : leisureBroad ? matchLeisureDay(it, { broad: true }).leisure
+              : resolveIsLeisure({ ...it, isLeisure: null })
             await tx.agendaItem.create({
               data: {
                 agendaId, date: new Date(`${s.line.date}T00:00:00.000Z`), sortOrder: i,

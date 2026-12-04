@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { toast } from 'sonner'
-import { Settings, FlaskConical, Users, Loader2, Mail, MessageCircle, ShieldAlert, HardDrive, Zap, Power, Lock, Unlock, Eye, EyeOff, BrainCircuit, FileSearch, Tags, FolderSync, TrendingUp, Bot, BarChart3, Database, RefreshCw, CheckCircle2, Pencil, Truck, Ticket, Fuel, Send, MonitorPlay, Copy, Link2, ExternalLink, Sparkles, Store, Search, X, BellRing, SearchX, Map as MapIcon, RotateCcw, FileSpreadsheet, PlaneTakeoff, PhoneCall } from 'lucide-react'
+import { Settings, FlaskConical, Users, Loader2, Mail, MessageCircle, ShieldAlert, HardDrive, Zap, Power, Lock, Unlock, Eye, EyeOff, BrainCircuit, FileSearch, Tags, FolderSync, TrendingUp, Bot, BarChart3, Database, RefreshCw, CheckCircle2, Pencil, Truck, Ticket, Fuel, Send, MonitorPlay, Copy, Link2, ExternalLink, Sparkles, Store, Search, X, BellRing, SearchX, Map as MapIcon, RotateCcw, FileSpreadsheet, PlaneTakeoff, PhoneCall, Palmtree } from 'lucide-react'
 import type { LucideIcon } from 'lucide-react'
 import Header from '@/components/layout/header'
 import { Card, CardHeader, CardBody } from '@/components/ui/card'
@@ -18,6 +18,7 @@ import VnChecklistSheetCard from '@/components/settings/vn-checklist-sheet-card'
 import McExcelFeedCard from '@/components/settings/mc-excel-feed-card'
 import AgendaBackfillCard from '@/components/settings/agenda-backfill-card'
 import AirportPickupCard from '@/components/settings/airport-pickup-card'
+import LeisureAutoCard from '@/components/settings/leisure-auto-card'
 import GuestEmergencyContactsCard from '@/components/settings/guest-emergency-contacts-card'
 import { GUEST_EMERGENCY_KEY, parseGuestEmergencyPolicy } from '@/lib/emergency-contacts'
 import MovementWhatsAppCard from '@/components/settings/movement-whatsapp-card'
@@ -340,6 +341,7 @@ const SECTIONS: SectionMeta[] = [
   { id: 'movement-whatsapp', title: 'Movement WhatsApp Briefing', group: 'Operations',   icon: MessageCircle, keywords: 'agenda movement chart driver vendor guide tour vendor whatsapp template send single item is number phone duplicate meta approve' },
   { id: 'guest-emergency', title: 'Guest Emergency Contacts',     group: 'Operations',      icon: PhoneCall,    keywords: 'emergency contact phone call guest customer pdf tour confirmation full details vouchers t-3 t-7 whatsapp hotline 24/7 country' },
   { id: 'airport-pickup', title: 'Airport Pickup Timings',       group: 'Operations',      icon: PlaneTakeoff, keywords: 'flight departure arrival pickup meeting time hours before after landing buffer check-in movement chart agenda' },
+  { id: 'leisure-days',   title: 'Leisure Days (Auto-mark)',     group: 'Operations',      icon: Palmtree,     keywords: 'leisure day at leisure free day own arrangement relax hotel no driver needed auto mark agenda movement chart generate backfill existing its leisure day' },
   { id: 'last-minute',    title: 'Last-Minute Booking Alerts',   group: 'Operations',      icon: BellRing,     keywords: 'd-4 alarm sound browser notification late file acknowledge' },
   { id: 'file-handler',   title: 'File Handler Resolution',      group: 'Operations',      icon: FolderSync,   keywords: '30 sundays placeholder onedrive handler mapping resolve' },
   { id: 'vn-products',    title: 'Vietnam Product Sheet',        group: 'Operations',      icon: Store,        keywords: 'includes agenda sic transfer private tour product list sharepoint excel link manual payable split vietnam' },
@@ -1208,6 +1210,11 @@ export default function ConfigPage() {
             <Section id="airport-pickup" visible={show('airport-pickup')} flashed={flashId === 'airport-pickup'}>
               {/* Hours before departure / minutes after landing for airport rows */}
               <AirportPickupCard settings={settings} saving={saving} onSave={saveSetting} />
+            </Section>
+
+            <Section id="leisure-days" visible={show('leisure-days')} flashed={flashId === 'leisure-days'}>
+              {/* "Day at leisure at the Hotel!" → It's Leisure Day, automatically + backfill */}
+              <LeisureAutoCard />
             </Section>
 
             <Section id="last-minute" visible={show('last-minute')} flashed={flashId === 'last-minute'}>

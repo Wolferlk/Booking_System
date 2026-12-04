@@ -39,29 +39,93 @@ export interface LeisureCandidate {
 }
 
 /**
- * True when the row reads as a free / at-leisure day with no arranged service.
- *
- * Requires `serviceType === 'OWN_ARRANGEMENT'` — every other service type means
- * a vehicle or ticket is involved. Within own-arrangement rows, the title
- * (`toPoint`) and `location` carry the intent; `details` is only consulted when
- * the title is silent, because AI-written details often mention "leisure" in
- * passing on an otherwise serviced day.
+ * A title that *opens* with a free-day phrase — "Day at leisure at the Hotel!",
+ * "Free day in Hoi An", "At leisure", "Relax at the hotel". Only the start of
+ * the title counts, so "Transfer to the beach, then free time" never matches.
  */
-export function detectLeisureDay(item: LeisureCandidate): boolean {
-  if (String(item.serviceType ?? '') !== 'OWN_ARRANGEMENT') return false
+const LEISURE_TITLE_START_RE = /^\s*(?:(?:a\s+|full\s+|whole\s+)?day\s+at\s+(?:your\s+)?leisure|at\s+(?:your\s+)?leisure|leisure(?:\s+(?:day|time))?\b|free\s+(?:day|time|at\s+leisure|and\s+easy)|day\s+free|rest\s+day|relax(?:ing|ation)?\s+(?:day|at\s+(?:the\s+)?(?:hotel|resort|villa))|own\s+arrangements?|no\s+activit(?:y|ies))\b/i
 
-  const title = `${item.toPoint ?? ''} ${item.location ?? ''}`.trim()
-  if (SERVICED_RE.test(title)) return false
-  if (LEISURE_RE.test(title)) return true
+/**
+ * Service types a "broad" match may override. A row titled "Day at leisure"
+ * but typed Private Transfer / SIC Transfer / Hotel Only (or a custom type) is
+ * a typing slip — nobody drives to "Day at leisure". Tours, tickets, meals,
+ * spas and flights are real services and are never turned into a free day.
+ */
+const BROAD_OVERRIDABLE_TYPES = new Set(['', 'OWN_ARRANGEMENT', 'PVT_TRANSFER', 'SIC_TRANSFER', 'ACCOMMODATION'])
+const NEVER_LEISURE_TYPES = new Set([
+  'SIC_TOUR', 'PVT_TOUR', 'PVT_TRANSFER_TICKET', 'PVT_TRANSFER_SPA', 'INTERNAL_TOUR',
+  'MEAL_COUPON', 'PVT_TRANSFER_SIC_TOUR', 'PVT_TRANSFER_MEAL', 'FLIGHT',
+])
 
-  // Title was silent — fall back to the description, but only when it does not
-  // also describe an arranged service. "No transport or guide arranged" is
-  // dropped first: it argues *for* a leisure day despite naming those services.
-  const details = String(item.details ?? '')
-  if (!details.trim()) return false
-  const withoutNegations = details.replace(NO_SERVICE_RE, ' ')
-  if (SERVICED_RE.test(withoutNegations)) return false
-  return LEISURE_RE.test(withoutNegations)
+/** Words in the details that mean a vehicle really is booked for the day. */
+const VEHICLE_IN_DETAILS_RE = /\b(transfer|pick[- ]?up|pickup|drop[- ]?off|driver|vehicle|coach|chauffeur|guide will|tour guide)\b/i
+
+export interface LeisureMatch {
+  leisure: boolean
+  /** The words that made the call, e.g. "Day at leisure" — for the UI tooltip. */
+  phrase: string | null
+  /** 'title' / 'details' = the classic rule; 'title-start' = broad rule only. */
+  via: 'title' | 'details' | 'title-start' | null
+}
+
+const NO_MATCH: LeisureMatch = { leisure: false, phrase: null, via: null }
+
+/**
+ * Why (or why not) a row reads as a free / at-leisure day.
+ *
+ * Classic rule (always on): requires `serviceType === 'OWN_ARRANGEMENT'` —
+ * every other service type means a vehicle or ticket is involved. Within
+ * own-arrangement rows, the title (`toPoint`) and `location` carry the intent;
+ * `details` is only consulted when the title is silent, because AI-written
+ * details often mention "leisure" in passing on an otherwise serviced day.
+ *
+ * Broad rule (`broad: true`, Settings → Leisure Days auto-mark): a title that
+ * *starts* with a free-day phrase also counts on a Private/SIC Transfer, Hotel
+ * Only or custom-typed row, as long as nothing in the title or details says a
+ * vehicle is booked. Tours, tickets, meals, spas and flights never qualify.
+ */
+export function matchLeisureDay(item: LeisureCandidate, opts: { broad?: boolean } = {}): LeisureMatch {
+  const type = String(item.serviceType ?? '').trim()
+  const toPoint = String(item.toPoint ?? '')
+
+  if (type === 'OWN_ARRANGEMENT') {
+    const title = `${toPoint} ${item.location ?? ''}`.trim()
+    if (SERVICED_RE.test(title)) return NO_MATCH
+    const t = title.match(LEISURE_RE)
+    if (t) return { leisure: true, phrase: t[0], via: 'title' }
+
+    // Title was silent — fall back to the description, but only when it does
+    // not also describe an arranged service. "No transport or guide arranged"
+    // is dropped first: it argues *for* a leisure day despite naming those
+    // services.
+    const details = String(item.details ?? '')
+    if (details.trim()) {
+      const withoutNegations = details.replace(NO_SERVICE_RE, ' ')
+      if (!SERVICED_RE.test(withoutNegations)) {
+        const d = withoutNegations.match(LEISURE_RE)
+        if (d) return { leisure: true, phrase: d[0], via: 'details' }
+      }
+    }
+  }
+
+  if (!opts.broad) return NO_MATCH
+  if (NEVER_LEISURE_TYPES.has(type)) return NO_MATCH
+  if (type !== 'OWN_ARRANGEMENT' && !BROAD_OVERRIDABLE_TYPES.has(type) && /^[A-Z_]+$/.test(type)) return NO_MATCH
+
+  const start = toPoint.match(LEISURE_TITLE_START_RE)
+  if (!start) return NO_MATCH
+  if (SERVICED_RE.test(toPoint)) return NO_MATCH
+  const details = String(item.details ?? '').replace(NO_SERVICE_RE, ' ')
+  if (VEHICLE_IN_DETAILS_RE.test(details)) return NO_MATCH
+  return { leisure: true, phrase: start[0].trim(), via: 'title-start' }
+}
+
+/**
+ * True when the row reads as a free / at-leisure day with no arranged service.
+ * See `matchLeisureDay` for the rules; `broad` adds the title-start rule.
+ */
+export function detectLeisureDay(item: LeisureCandidate, opts: { broad?: boolean } = {}): boolean {
+  return matchLeisureDay(item, opts).leisure
 }
 
 /**

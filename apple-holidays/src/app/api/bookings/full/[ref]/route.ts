@@ -17,6 +17,7 @@ import { logActivity, ACTION } from '@/lib/activity'
 import { canSeeAllCountries } from '@/lib/rbac'
 import { detectCountryFromRef, isInCountryScope } from '@/lib/country-detection'
 import type { OperationCountry } from '@/lib/country-detection'
+import { autoLeisureFlag, leisureAutoEnabled } from '@/lib/leisure-auto'
 
 export const dynamic = 'force-dynamic'
 // ─── Full booking include ────────────────────────────────────────────────────
@@ -304,6 +305,7 @@ export async function PUT(
       agenda = await prisma.tourAgenda.create({ data: { bookingId: booking.id } })
     }
     await prisma.agendaItem.deleteMany({ where: { agendaId: agenda.id } })
+    const leisureAuto = await leisureAutoEnabled().catch(() => false)
 
     for (let i = 0; i < body.agendaItems.length; i++) {
       const item = body.agendaItems[i]
@@ -318,6 +320,10 @@ export async function PUT(
           mealPlan:    item.mealPlan ?? null,
           meetingTime: item.meetingTime ?? null,
           serviceType: (item.serviceType ?? 'OWN_ARRANGEMENT') as never,
+          isLeisure:   typeof item.isLeisure === 'boolean'
+            ? item.isLeisure
+            : autoLeisureFlag({ ...item, serviceType: item.serviceType ?? 'OWN_ARRANGEMENT' }, leisureAuto),
+          ...(typeof item.isHotelOnly === 'boolean' && { isHotelOnly: item.isHotelOnly }),
           sortOrder:   i,
         },
       })
@@ -408,6 +414,7 @@ async function createNestedData(bookingId: string, body: BookingInput, currency:
 
   if (body.agendaItems?.length) {
     const agenda = await prisma.tourAgenda.create({ data: { bookingId } })
+    const leisureAuto = await leisureAutoEnabled().catch(() => false)
     for (let i = 0; i < body.agendaItems.length; i++) {
       const item = body.agendaItems[i]
       const created = await prisma.agendaItem.create({
@@ -417,6 +424,10 @@ async function createNestedData(bookingId: string, body: BookingInput, currency:
           details: item.details ?? null, mealPlan: item.mealPlan ?? null,
           meetingTime: item.meetingTime ?? null,
           serviceType: (item.serviceType ?? 'OWN_ARRANGEMENT') as never,
+          isLeisure: typeof item.isLeisure === 'boolean'
+            ? item.isLeisure
+            : autoLeisureFlag({ ...item, serviceType: item.serviceType ?? 'OWN_ARRANGEMENT' }, leisureAuto),
+          ...(typeof item.isHotelOnly === 'boolean' && { isHotelOnly: item.isHotelOnly }),
           sortOrder: i,
         },
       })
@@ -671,6 +682,7 @@ interface AgendaItemInput {
   date: string; location: string; fromPoint?: string; toPoint?: string
   details?: string; mealPlan?: string; meetingTime?: string
   serviceType?: string; assignment?: AssignmentInput
+  isLeisure?: boolean | null; isHotelOnly?: boolean | null
 }
 interface PnlLineInput {
   activity: string; category?: string
