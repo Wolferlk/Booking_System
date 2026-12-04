@@ -50,6 +50,8 @@ export interface BookingLine {
    * scanning the mail can tell a room-only sale from a tour at a glance.
    */
   hotelOnly: boolean
+  /** Air-tickets-only booking — see `src/lib/flight-only.ts`. */
+  flightOnly?: boolean
 }
 
 // ─── Constants ────────────────────────────────────────────────────────────────
@@ -225,6 +227,7 @@ export const BOOKING_SELECT = {
   tourDestination: true,
   createdAt: true,
   hotelOnly: true,
+  flightOnly: true,
   noTickets: true,
 } satisfies Prisma.BookingSelect
 
@@ -250,5 +253,6 @@ export function toLine(b: RawBooking): BookingLine {
     destination: b.tourDestination,
     createdAt: b.createdAt.toISOString(),
     hotelOnly: b.hotelOnly,
+    flightOnly: b.flightOnly,
   }
 }

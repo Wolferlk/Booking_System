@@ -1041,10 +1041,13 @@ async function collectOnGround(w: ReportWindow, countries: string[], maxRows: nu
  */
 function isAccommodationOnly(r: {
   hotelOnly: boolean
+  /** Flight Only (`flight-only.ts`) — no transport either, so off the driver lists too. */
+  flightOnly?: boolean
   slDriverAllocation: { vehicleType: string | null } | null
   tourAgenda: { items: { isHotelOnly: boolean | null }[] } | null
 }): boolean {
   if (r.hotelOnly) return true
+  if (r.flightOnly) return true
   if (r.slDriverAllocation?.vehicleType === HOTEL_ONLY_VEHICLE) return true
   const items = r.tourAgenda?.items ?? []
   return items.length > 0 && items.every(resolveIsHotelOnly)
@@ -1196,6 +1199,7 @@ async function collectReadiness(w: ReportWindow, countries: string[], maxRows: n
       status: r.status,
       qcPassedAt: r.qcPassedAt,
       hotelOnly: r.hotelOnly,
+      flightOnly: r.flightOnly,
       noTickets: r.noTickets,
       tourAgenda: r.tourAgenda,
       slDriverAllocation: r.slDriverAllocation,
@@ -1362,8 +1366,9 @@ async function collectReconfirm(w: ReportWindow, countries: string[], maxRows: n
   // Confirmed", so leaving it in would park it on the pending list for good.
   // Hotel Only files waive guest reconfirmation by design.
   const cancelledCount = countryScoped.filter(x => isCancelledStatus(x.raw.status)).length
-  const hotelOnlyCount = countryScoped.filter(x => !isCancelledStatus(x.raw.status) && x.raw.hotelOnly).length
-  const inScope = countryScoped.filter(x => !isCancelledStatus(x.raw.status) && !x.raw.hotelOnly)
+  // Flight Only files waive it the same way and are counted with them.
+  const hotelOnlyCount = countryScoped.filter(x => !isCancelledStatus(x.raw.status) && (x.raw.hotelOnly || x.raw.flightOnly)).length
+  const inScope = countryScoped.filter(x => !isCancelledStatus(x.raw.status) && !x.raw.hotelOnly && !x.raw.flightOnly)
   const refs = inScope.map(x => x.line.bookingRef)
 
   // Which of these have a written-up pre-tour call, and which carry a reason.

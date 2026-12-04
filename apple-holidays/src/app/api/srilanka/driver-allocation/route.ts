@@ -57,6 +57,7 @@ export async function GET(req: NextRequest) {
     // Charts where every movement is individually marked hotel-only or leisure
     // are filtered out client-side, where the movements are already in hand.
     andClauses.push({ hotelOnly: false })
+    andClauses.push({ flightOnly: false }) // Flight Only — no transport either (flight-only.ts)
     andClauses.push({
       OR: [
         { slDriverAllocation: null },
@@ -67,6 +68,7 @@ export async function GET(req: NextRequest) {
     andClauses.push({
       OR: [
         { hotelOnly: true },
+        { flightOnly: true },
         { slDriverAllocation: { vehicleType: HOTEL_ONLY_VEHICLE } },
       ],
     })
@@ -107,6 +109,10 @@ export async function GET(req: NextRequest) {
         // See `src/lib/hotel-only.ts`.
         hotelOnly:       true,
         hotelOnlyNote:   true,
+        // Flight Only — air tickets only; shown on this board the Hotel Only way
+        // (no driver needed). See `src/lib/flight-only.ts`.
+        flightOnly:      true,
+        flightOnlyNote:  true,
         paxAdults:       true,
         paxChildren:     true,
         contactPhone:    true,
@@ -180,7 +186,11 @@ export async function GET(req: NextRequest) {
       orderBy: { arrivalDate: 'asc' },
     })
 
-    return buildApiSuccess(bookings)
+    // The board reads `hotelOnly` as "no transport on this file"; Flight Only is
+    // folded in there, with `flightOnly` kept so the badge can say which.
+    return buildApiSuccess(bookings.map(b => (b.flightOnly
+      ? { ...b, hotelOnly: true, hotelOnlyNote: b.flightOnlyNote }
+      : b)))
   } catch (err) {
     console.error('[SL driver-allocation GET]', err)
     return buildApiError('Failed to load Sri Lanka bookings', 500)

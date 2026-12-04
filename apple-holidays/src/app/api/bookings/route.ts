@@ -276,6 +276,11 @@ export async function GET(req: NextRequest) {
   if (hotelOnlyParam === '1') andClauses.push({ hotelOnly: true })
   else if (hotelOnlyParam === '0') andClauses.push({ hotelOnly: false })
 
+  // Flight Only — air-tickets-only bookings. See `src/lib/flight-only.ts`.
+  const flightOnlyParam = searchParams.get('flightOnly')
+  if (flightOnlyParam === '1') andClauses.push({ flightOnly: true })
+  else if (flightOnlyParam === '0') andClauses.push({ flightOnly: false })
+
   /**
    * Detailed P&L filter — "only bookings that have a costing sheet".
    *
@@ -471,12 +476,13 @@ export async function GET(req: NextRequest) {
         const baseAnd: Record<string, unknown>[] = [...scopeClauses]
         if (versionCtx.supersededRefs.length > 0) baseAnd.push({ bookingRef: { notIn: versionCtx.supersededRefs } })
         if (testMode === 'exclude' && tests.clause) baseAnd.push(tests.clause)
-        const [scopeTotal, byStatus, byCountry, b2c, hotelOnly] = await Promise.all([
+        const [scopeTotal, byStatus, byCountry, b2c, hotelOnly, flightOnly] = await Promise.all([
           prisma.booking.count({ where: baseAnd.length ? { AND: baseAnd } : {} }),
           prisma.booking.groupBy({ by: ['status'], where: where as never, _count: { _all: true } }),
           prisma.booking.groupBy({ by: ['operationCountry'], where: where as never, _count: { _all: true } }),
           prisma.booking.count({ where: { AND: [where, bookingSourceWhere('B2C')!] } }),
           prisma.booking.count({ where: { AND: [where, { hotelOnly: true }] } }),
+          prisma.booking.count({ where: { AND: [where, { flightOnly: true }] } }),
         ])
         return {
           scopeTotal,
@@ -485,6 +491,7 @@ export async function GET(req: NextRequest) {
           b2c,
           b2b: total - b2c,
           hotelOnly,
+          flightOnly,
         }
       })(), 4_000, 'Filter breakdown').catch(err => {
         console.error('[bookings] filter breakdown skipped (non-fatal):', err)

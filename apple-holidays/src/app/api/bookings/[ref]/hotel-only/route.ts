@@ -53,7 +53,7 @@ export async function PATCH(
 
   const booking = await prisma.booking.findUnique({
     where: { bookingRef: params.ref },
-    select: { id: true, status: true, operationCountry: true, hotelOnly: true },
+    select: { id: true, status: true, operationCountry: true, hotelOnly: true, flightOnly: true },
   })
   if (!booking) return buildApiError('Booking not found', 404)
 
@@ -75,6 +75,11 @@ export async function PATCH(
       { bookingRef: params.ref, hotelOnly: on },
       on ? 'Already marked as Hotel Only' : 'Not marked as Hotel Only',
     )
+  }
+
+  // The two marks together would waive the whole file — see `flight-only.ts`.
+  if (on && booking.flightOnly) {
+    return buildApiError('This booking is marked Flight Only — remove that mark first', 409)
   }
 
   const actor = session.user.name || session.user.email || 'Unknown'

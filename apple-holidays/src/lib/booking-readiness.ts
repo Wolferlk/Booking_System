@@ -19,6 +19,8 @@
  *     chauffeur allocation, which is not stored per agenda row;
  *   - part-done is its own state rather than a flat fail.
  *
+ * A **Flight Only** booking (`flight-only.ts`) does the same, worded its own way.
+ *
  * A **Hotel Only** booking (`hotel-only.ts`) short-circuits all four: it is
  * accommodation and nothing else, so client reconfirmation, drivers, tickets and
  * QC all read `NA` and the file counts as ready. Hotel reconfirmation is not
@@ -34,6 +36,7 @@ import type { BookingStatus } from '@prisma/client'
 import { getCurrentStep } from '@/lib/state-machine'
 import { HOTEL_ONLY_VEHICLE, resolveIsHotelOnly } from '@/lib/driver-requirement'
 import { HOTEL_ONLY_NA, isHotelOnlyBooking, waives } from '@/lib/hotel-only'
+import { FLIGHT_ONLY_NA, flightOnlyWaives, isFlightOnlyBooking } from '@/lib/flight-only'
 import { NO_TICKETS_DONE, isNoTicketsBooking } from '@/lib/no-tickets'
 
 /**
@@ -66,6 +69,8 @@ export interface BookingReadiness {
    * screen badges to say *why* the row is empty rather than unstarted.
    */
   hotelOnly: boolean
+  /** Air-tickets-only file (mirror of hotelOnly) — every check above reads `NA`. */
+  flightOnly: boolean
   /**
    * True when nothing that stops the guest landing is outstanding — the booking
    * can be left alone. QC is deliberately excluded; see `blocking`.
@@ -117,6 +122,8 @@ export interface ReadinessBooking {
    * reconfirmation and QC in one go; see `hotel-only.ts`.
    */
   hotelOnly?: boolean | null
+  /** Flight Only — air tickets and nothing else; see `flight-only.ts`. */
+  flightOnly?: boolean | null
   /**
    * No Tickets — an explicit decision that this booking sells none, which makes
    * the ticket check done rather than empty; see `no-tickets.ts`.
@@ -184,9 +191,22 @@ function hotelOnlyNa(): ReadinessCheck {
   return { state: 'NA', short: HOTEL_ONLY_NA.short, detail: HOTEL_ONLY_NA.detail, done: 0, required: 0 }
 }
 
+/** The same, worded the Flight Only way. */
+function flightOnlyNa(): ReadinessCheck {
+  return { state: 'NA', short: FLIGHT_ONLY_NA.short, detail: FLIGHT_ONLY_NA.detail, done: 0, required: 0 }
+}
+
+/** NA for whichever mark waives `m`, or null when neither does. */
+function markNa(b: ReadinessBooking, m: 'clientReconfirm' | 'drivers' | 'tickets' | 'qc'): ReadinessCheck | null {
+  if (flightOnlyWaives(b, m)) return flightOnlyNa()
+  if (waives(b, m)) return hotelOnlyNa()
+  return null
+}
+
 function clientCheck(b: ReadinessBooking): ReadinessCheck {
   // Nothing to run past the client — there is no tour, only a bed.
-  if (waives(b, 'clientReconfirm')) return hotelOnlyNa()
+  const naClient = markNa(b, 'clientReconfirm')
+  if (naClient) return naClient
 
   const confirmed = hasReached(b.status, CLIENT_CONFIRMED_FROM)
   return {
@@ -203,7 +223,8 @@ function clientCheck(b: ReadinessBooking): ReadinessCheck {
 function driverCheck(b: ReadinessBooking): ReadinessCheck {
   // The booking-level flag outranks everything below it: no transport is sold on
   // this file at all, whatever a half-built agenda might still be carrying.
-  if (waives(b, 'drivers')) return hotelOnlyNa()
+  const naDrivers = markNa(b, 'drivers')
+  if (naDrivers) return naDrivers
 
   // Hotel Only is an operator decision that the file carries no transport at
   // all — the Driver Allocation board reads it as "no driver needed", so the
@@ -283,7 +304,8 @@ function driverCheck(b: ReadinessBooking): ReadinessCheck {
 
 function ticketsCheck(b: ReadinessBooking): ReadinessCheck {
   // No excursions, no entrances — nothing to issue.
-  if (waives(b, 'tickets')) return hotelOnlyNa()
+  const naTickets = markNa(b, 'tickets')
+  if (naTickets) return naTickets
 
   const active = (b.tickets ?? []).filter(t => t.activated !== false)
   if (!active.length) {
@@ -325,10 +347,11 @@ function qcCheck(b: ReadinessBooking): ReadinessCheck & { stage: QcStage } {
   // QC1 and QC2 audit an operation — drivers, movements, tickets — that a Hotel
   // Only file does not have. A booking still free to pass QC on its own is not
   // held to it here, so `stage` reports what actually happened.
-  if (waives(b, 'qc')) {
+  const naQc = markNa(b, 'qc')
+  if (naQc) {
     const passed: QcStage = hasReached(b.status, 'QC2_PASS') ? 'QC2'
       : hasReached(b.status, 'QC1_PASS') ? 'QC1' : 'NONE'
-    return { stage: passed, ...hotelOnlyNa() }
+    return { stage: passed, ...naQc }
   }
 
   const stage: QcStage = hasReached(b.status, 'QC2_PASS') ? 'QC2'
@@ -380,6 +403,7 @@ export function computeReadiness(b: ReadinessBooking): BookingReadiness {
   return {
     client, driver, tickets, qc,
     hotelOnly: isHotelOnlyBooking(b),
+    flightOnly: isFlightOnlyBooking(b),
     ready: blocking.length === 0,
     outstanding,
     blocking,

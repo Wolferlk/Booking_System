@@ -9,7 +9,7 @@ import {
   Hash, Trash2, AlertTriangle, ChevronLeft, ChevronRight, X,
   Download, ChevronDown, Table2,
   Cloud, FolderOpen, CheckCircle2, AlertCircle, Sparkles, RefreshCw,
-  Hotel, Receipt, Filter, ScrollText,
+  Hotel, Plane, Receipt, Filter, ScrollText,
   FlaskConical, PlaneLanding, FilePlus,
 } from 'lucide-react'
 import { toast } from 'sonner'
@@ -21,6 +21,7 @@ import { formatDate, formatDateTime, formatCurrency } from '@/lib/utils'
 import { CountryFlag } from '@/components/ui/country-flag'
 import { isB2cBooking } from '@/lib/booking-source'
 import { HOTEL_ONLY_LABEL } from '@/lib/hotel-only'
+import { FLIGHT_ONLY_LABEL } from '@/lib/flight-only'
 import Modal from '@/components/ui/modal'
 import VerificationModal from '@/components/security/verification-modal'
 import { STATUS_LABELS } from '@/lib/state-machine'
@@ -106,6 +107,9 @@ interface Booking {
    */
   hotelOnly?: boolean | null
   hotelOnlyNote?: string | null
+  /** Flight Only — air tickets and nothing else. See `src/lib/flight-only.ts`. */
+  flightOnly?: boolean | null
+  flightOnlyNote?: string | null
   /**
    * Does a Detailed P&L costing sheet exist for this booking in the Accounts
    * database? `null` means the Accounts DB could not be read — "unknown", which
@@ -269,6 +273,7 @@ const SWITCH_TONE = {
   amber: { on: 'bg-amber-50 text-amber-800 border-amber-300', track: 'bg-amber-500' },
   teal:  { on: 'bg-teal-50 text-teal-800 border-teal-300',    track: 'bg-teal-500' },
   violet: { on: 'bg-violet-50 text-violet-800 border-violet-300', track: 'bg-violet-500' },
+  sky:   { on: 'bg-sky-50 text-sky-800 border-sky-300',        track: 'bg-sky-500' },
 } as const
 
 /**
@@ -380,6 +385,7 @@ function BookingsPageInner() {
   // Two independent switches, each a plain on/off rather than a third dropdown:
   // they answer "show me only X", not "which kind of X".
   const [hotelOnlyFilter, setHotelOnlyFilter] = useState(searchParams.get('hotelOnly') === '1')
+  const [flightOnlyFilter, setFlightOnlyFilter] = useState(searchParams.get('flightOnly') === '1')
   const [detailedPnlFilter, setDetailedPnlFilter] = useState(searchParams.get('detailedPnl') === '1')
   // Test bookings (shared Test Bookings register) are hidden by default; this
   // switch lists only them. `testHidden` is how many the filters left out.
@@ -474,6 +480,7 @@ function BookingsPageInner() {
     if (source)                                         params.set('source',        source)
     for (const a of agents)                             params.append('agent',      a)
     if (hotelOnlyFilter)                                params.set('hotelOnly',     '1')
+    if (flightOnlyFilter)                               params.set('flightOnly',    '1')
     if (detailedPnlFilter)                              params.set('detailedPnl',   '1')
     if (testsOnly)                                      params.set('tests',         'only')
     if (asUpdated)                                      params.set('asUpdated',     asUpdated)
@@ -515,7 +522,7 @@ function BookingsPageInner() {
     } finally {
       setLoading(false)
     }
-  }, [search, refSearch, contentSearch, status, source, agents, hotelOnlyFilter, detailedPnlFilter, testsOnly, asUpdated, dateFilter, dateBasis, dateFrom, dateTo, sortBy, sortDir, countryFilter, quick, cohort, page, limit])
+  }, [search, refSearch, contentSearch, status, source, agents, hotelOnlyFilter, flightOnlyFilter, detailedPnlFilter, testsOnly, asUpdated, dateFilter, dateBasis, dateFrom, dateTo, sortBy, sortDir, countryFilter, quick, cohort, page, limit])
 
   // Card counts follow the scope filters only (country + channel) — never the
   // search box — so the row of numbers stays a steady operational readout.
@@ -714,6 +721,7 @@ function BookingsPageInner() {
     ...(asUpdated
       ? [{ key: 'as', label: AS_UPDATED_LABELS[asUpdated] ?? asUpdated, onClear: () => { setAsUpdated(''); setPage(1) } }] : []),
     ...(hotelOnlyFilter ? [{ key: 'hotel', label: HOTEL_ONLY_LABEL, onClear: () => { setHotelOnlyFilter(false); setPage(1) } }] : []),
+    ...(flightOnlyFilter ? [{ key: 'flight', label: FLIGHT_ONLY_LABEL, onClear: () => { setFlightOnlyFilter(false); setPage(1) } }] : []),
     ...(detailedPnlFilter ? [{ key: 'pnl', label: 'Detailed P&L', onClear: () => { setDetailedPnlFilter(false); setPage(1) } }] : []),
     ...(testsOnly ? [{ key: 'tests', label: 'Test bookings only', onClear: () => { setTestsOnly(false); setPage(1) } }] : []),
     ...(cohort
@@ -730,7 +738,7 @@ function BookingsPageInner() {
   function clearAllFilters() {
     setDisplaySearch(''); setSearch(''); setRefSearch(''); setContentSearch('')
     setStatus(''); setSource(''); setAgents([]); setAsUpdated('')
-    setHotelOnlyFilter(false); setDetailedPnlFilter(false); setTestsOnly(false)
+    setHotelOnlyFilter(false); setFlightOnlyFilter(false); setDetailedPnlFilter(false); setTestsOnly(false)
     setCohort(null); setQuick(null); setDateFilter(''); setDateFrom(''); setDateTo('')
     setPage(1)
   }
@@ -800,6 +808,7 @@ function BookingsPageInner() {
     if (source)                                   params.set('source',        source)
     for (const a of agents)                       params.append('agent',      a)
     if (hotelOnlyFilter)                          params.set('hotelOnly',     '1')
+    if (flightOnlyFilter)                         params.set('flightOnly',    '1')
     if (detailedPnlFilter)                        params.set('detailedPnl',   '1')
     if (dateFilter)                               params.set('dateFilter',    dateFilter)
     if (dateFilter || dateFrom || dateTo)         params.set('dateField',     dateBasis)
@@ -824,6 +833,7 @@ function BookingsPageInner() {
       if (source)                                   params.set('source',        source)
       for (const a of agents)                       params.append('agent',      a)
       if (hotelOnlyFilter)                          params.set('hotelOnly',     '1')
+      if (flightOnlyFilter)                         params.set('flightOnly',    '1')
       if (detailedPnlFilter)                        params.set('detailedPnl',   '1')
       if (dateFilter)                               params.set('dateFilter',    dateFilter)
       if (dateFilter || dateFrom || dateTo)         params.set('dateField',     dateBasis)
@@ -1059,6 +1069,14 @@ function BookingsPageInner() {
               title="Show only accommodation-only bookings — no agenda, drivers, tickets, flights, client reconfirmation or QC"
             />
             <FilterSwitch
+              on={flightOnlyFilter}
+              onChange={v => { setFlightOnlyFilter(v); setPage(1) }}
+              icon={<Plane className="w-3.5 h-3.5" />}
+              label={FLIGHT_ONLY_LABEL}
+              tone="sky"
+              title="Show only air-tickets-only bookings — no hotels, agenda, drivers, tickets, client reconfirmation or QC"
+            />
+            <FilterSwitch
               on={detailedPnlFilter}
               onChange={v => { setDetailedPnlFilter(v); setPage(1) }}
               icon={<Receipt className="w-3.5 h-3.5" />}
@@ -1174,7 +1192,7 @@ function BookingsPageInner() {
                 preset={quick === 'created_today' ? 'today' : quick === 'created_yesterday' ? 'yesterday' : null}
                 from={!quick && dateBasis === 'createdAt' ? (dateFrom || null) : null}
                 to={!quick && dateBasis === 'createdAt' ? (dateTo || dateFrom || null) : null}
-                narrowed={!!(search || refSearch || contentSearch || status || source || agents.length || hotelOnlyFilter || detailedPnlFilter || asUpdated || (countryFilter && countryFilter !== 'ALL'))}
+                narrowed={!!(search || refSearch || contentSearch || status || source || agents.length || hotelOnlyFilter || flightOnlyFilter || detailedPnlFilter || asUpdated || (countryFilter && countryFilter !== 'ALL'))}
                 cohortActive={!!cohort}
                 onViewCohort={(from, to) => {
                   setCohort(prev => (prev && prev.from === from && prev.to === to ? null : { from, to }))
@@ -1633,6 +1651,8 @@ function BookingsPageInner() {
                               // *kind* of booking, not a problem one.
                               : b.hotelOnly
                                 ? 'border-l-4 border-l-amber-400 bg-amber-50/30 hover:bg-amber-50/60'
+                                : b.flightOnly
+                                ? 'border-l-4 border-l-sky-400 bg-sky-50/30 hover:bg-sky-50/60'
                                 : 'hover:bg-slate-50'
                         }`}
                         onClick={() => router.push(`/dashboard/bookings/${b.bookingRef}`)}
@@ -1714,6 +1734,16 @@ function BookingsPageInner() {
                                   : `${HOTEL_ONLY_LABEL} booking — accommodation only; no agenda, drivers, tickets, flights, client reconfirmation or QC`}
                               >
                                 <Hotel className="w-2.5 h-2.5" /> {HOTEL_ONLY_LABEL}
+                              </span>
+                            )}
+                            {b.flightOnly && (
+                              <span
+                                className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-bold uppercase tracking-wide bg-sky-100 text-sky-800 border border-sky-300"
+                                title={b.flightOnlyNote
+                                  ? `${FLIGHT_ONLY_LABEL} booking — air tickets only; no hotels, agenda, drivers, tickets, client reconfirmation or QC. ${b.flightOnlyNote}`
+                                  : `${FLIGHT_ONLY_LABEL} booking — air tickets only; no hotels, agenda, drivers, tickets, client reconfirmation or QC`}
+                              >
+                                <Plane className="w-2.5 h-2.5" /> {FLIGHT_ONLY_LABEL}
                               </span>
                             )}
                             {/* Only the positive case is marked. An absent icon

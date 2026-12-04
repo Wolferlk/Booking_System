@@ -50,12 +50,14 @@ function stamp(at?: string | null): string {
 // ─── Button + confirmation ────────────────────────────────────────────────────
 
 export function HotelOnlyButton({
-  bookingRef, state, disabled, onChanged,
+  bookingRef, state, disabled, flightOnly, onChanged,
 }: {
   bookingRef: string
   state: HotelOnlyState
   /** False for roles that may look but not decide. */
   disabled?: boolean
+  /** The booking is Flight Only — the two marks never sit together (see flight-only.ts). */
+  flightOnly?: boolean
   /** Called after a successful write so the page can refetch. */
   onChanged: () => void | Promise<void>
 }) {
@@ -86,6 +88,7 @@ export function HotelOnlyButton({
   }
 
   if (disabled) return null
+  if (flightOnly && !on) return null
 
   return (
     <>

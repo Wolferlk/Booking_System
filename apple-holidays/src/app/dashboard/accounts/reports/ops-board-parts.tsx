@@ -18,6 +18,10 @@ import {
   type FacetGroup, type ReconfirmFacet,
 } from '@/lib/reports/reconfirm-filters'
 import { HOTEL_ONLY_LABEL } from '@/lib/hotel-only'
+import { FLIGHT_ONLY_LABEL } from '@/lib/flight-only'
+
+/** Which reduced-checklist mark a row carries — `hotelOnly` covers both. */
+const markLabel = (r: { flightOnly?: boolean }) => (r.flightOnly ? FLIGHT_ONLY_LABEL : HOTEL_ONLY_LABEL)
 import { reconfirmState, callState } from '@/lib/reports/ops-board-states'
 import { RECONFIRM_DUE_DAYS, delaySummary } from '@/lib/reconfirm-delay-shared'
 
@@ -242,7 +246,7 @@ export const FOCUS_META: Record<FocusKey, {
 export { reconfirmState, callState }
 
 export function reconfirmText(r: OpsDayRow): string {
-  if (r.hotelOnly) return HOTEL_ONLY_LABEL
+  if (r.hotelOnly) return markLabel(r)
   if (r.clientConfirmed && r.preTourCall) return 'Confirmed + called'
   if (r.clientConfirmed) return 'Client confirmed'
   if (r.preTourCall) return 'Pre-tour call'
@@ -256,6 +260,7 @@ export function reconfirmText(r: OpsDayRow): string {
 }
 
 export function reconfirmDetail(r: OpsDayRow): string {
+  if (r.flightOnly) return 'Flight Only booking — air tickets only, no tour to reconfirm with the guest.'
   if (r.hotelOnly) {
     return 'Hotel Only booking — no tour to reconfirm with the guest. '
       + 'The hotel itself is still reconfirmed on the Pre-checking queue.'
@@ -272,12 +277,12 @@ export function reconfirmDetail(r: OpsDayRow): string {
 }
 
 export function callText(r: OpsDayRow): string {
-  if (r.hotelOnly) return HOTEL_ONLY_LABEL
+  if (r.hotelOnly) return markLabel(r)
   return APPROVAL_LABEL[r.call.approval]
 }
 
 export function callDetail(r: OpsDayRow): string {
-  if (r.hotelOnly) return 'Hotel Only booking — no pre-tour call is placed for these files'
+  if (r.hotelOnly) return `${markLabel(r)} booking — no pre-tour call is placed for these files`
   const c = r.call
   const parts: string[] = []
 

@@ -171,6 +171,14 @@ model Booking {
   hotelOnlyAt            DateTime?
   hotelOnlyBy            String?
   hotelOnlyNote          String?                   @db.Text
+  // Flight Only — air tickets and nothing else. The mirror of Hotel Only: waives
+  // itinerary, agenda, drivers, tickets, accommodation + hotel reconfirmation,
+  // client reconfirmation and QC. Flights are kept. See `src/lib/flight-only.ts`.
+  // Never on together with hotelOnly (the API refuses it).
+  flightOnly             Boolean                   @default(false)
+  flightOnlyAt           DateTime?
+  flightOnlyBy           String?
+  flightOnlyNote         String?                   @db.Text
   // No Tickets — an explicit operator decision that this booking sells no
   // tickets at all, so the ticket rung of the checklist is *done* rather than
   // merely empty. See `src/lib/no-tickets.ts`.
@@ -202,6 +210,7 @@ model Booking {
   @@index([status])
   @@index([arrivalDate])
   @@index([hotelOnly])
+  @@index([flightOnly])
   @@index([clientUserId], map: "bookings_clientUserId_fkey")
   @@index([createdById], map: "bookings_createdById_fkey")
   // Scheduler performance indexes — applied to live with

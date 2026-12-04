@@ -184,7 +184,7 @@ export async function loadBookingReconfirm(
 
   const booking = await prisma.booking.findUnique({
     where: { bookingRef },
-    select: { bookingRef: true, status: true, arrivalDate: true, hotelOnly: true },
+    select: { bookingRef: true, status: true, arrivalDate: true, hotelOnly: true, flightOnly: true },
   })
   if (!booking) return null
 
@@ -201,7 +201,7 @@ export async function loadBookingReconfirm(
 
   const arrivalDate = booking.arrivalDate.toISOString().slice(0, 10)
   const clientConfirmed =
-    computeReadiness({ status: booking.status, hotelOnly: booking.hotelOnly }).client.state === 'DONE'
+    computeReadiness({ status: booking.status, hotelOnly: booking.hotelOnly, flightOnly: booking.flightOnly }).client.state === 'DONE'
 
   return {
     bookingRef: booking.bookingRef,
@@ -211,7 +211,8 @@ export async function loadBookingReconfirm(
       today,
       clientConfirmed,
       preTourCalled: !!call,
-      hotelOnly: booking.hotelOnly,
+      // Flight Only waives guest reconfirmation exactly as Hotel Only does.
+      hotelOnly: booking.hotelOnly || booking.flightOnly,
     }),
     clientConfirmed,
     preTourCalledAt: call ? call.created_at.toISOString().slice(0, 10) : null,

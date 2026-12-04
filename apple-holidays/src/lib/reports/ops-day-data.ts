@@ -158,8 +158,14 @@ export interface OpsDayRow {
    * both reconfirmation signals are out of scope — the guest has no tour to be
    * run through. Kept on the row rather than inferred so the board can badge it
    * and filter on it. See `src/lib/hotel-only.ts`.
+   *
+   * Also true for a **Flight Only** file (`src/lib/flight-only.ts`): every
+   * reduced-checklist rule here applies to both marks. `flightOnly` says which
+   * one it was, so a screen can label the row correctly.
    */
   hotelOnly: boolean
+  /** Air-tickets-only file. When true, `hotelOnly` is true as well. */
+  flightOnly: boolean
   /**
    * The booking was cancelled. The row is still listed — ops asked to see
    * cancellations on the board rather than have them vanish, because a guest who
@@ -698,7 +704,7 @@ export async function collectOpsDay(opts: OpsDayOptions = {}): Promise<OpsDayBoa
       bookingRef: true, agent: true, fileHandler: true, status: true,
       operationCountry: true, arrivalDate: true, departureDate: true,
       paxAdults: true, paxChildren: true, paxInfants: true,
-      tourDestination: true, qcPassedAt: true, hotelOnly: true, noTickets: true,
+      tourDestination: true, qcPassedAt: true, hotelOnly: true, flightOnly: true, noTickets: true,
       // The cancellation-approval trail. Read on every row, not just the pending
       // ones, so a file cancelled during the window still explains itself.
       currency: true, cancelPrevStatus: true, cancelRequestedAt: true,
@@ -758,7 +764,7 @@ export async function collectOpsDay(opts: OpsDayOptions = {}): Promise<OpsDayBoa
       departureDate: isoDate(b.departureDate),
       hasContact: !!(b.contactWhatsapp?.trim() || b.contactPhone?.trim()),
       cancelled: DEAD_STATUSES.includes(b.status),
-      hotelOnly: b.hotelOnly,
+      hotelOnly: b.hotelOnly || b.flightOnly,
       items: (b.tourAgenda?.items ?? []).map(i => ({
         date: i.date.toISOString().slice(0, 10),
         needsDriver: !i.isLeisure && !i.isHotelOnly && i.serviceType !== 'OWN_ARRANGEMENT',
@@ -774,6 +780,7 @@ export async function collectOpsDay(opts: OpsDayOptions = {}): Promise<OpsDayBoa
       status: b.status,
       qcPassedAt: b.qcPassedAt,
       hotelOnly: b.hotelOnly,
+      flightOnly: b.flightOnly,
       noTickets: b.noTickets,
       tourAgenda: b.tourAgenda,
       slDriverAllocation: b.slDriverAllocation,
@@ -797,6 +804,7 @@ export async function collectOpsDay(opts: OpsDayOptions = {}): Promise<OpsDayBoa
     // A cancelled file is reconfirmed by the same argument, only harder: there is
     // no guest coming, so nothing is outstanding and nobody should be chased.
     const reconfirmed = b.hotelOnly
+      || b.flightOnly
       || cancelled
       || readiness.client.state === 'DONE'
       || !!preTourCall
@@ -815,7 +823,7 @@ export async function collectOpsDay(opts: OpsDayOptions = {}): Promise<OpsDayBoa
       preTourCalled: !!preTourCall,
       // A cancelled booking has no D-10 deadline left to breach — treated the
       // same way an accommodation-only file is, so it never reads as "late".
-      hotelOnly: b.hotelOnly || cancelled,
+      hotelOnly: b.hotelOnly || b.flightOnly || cancelled,
     })
 
     return {
@@ -843,7 +851,8 @@ export async function collectOpsDay(opts: OpsDayOptions = {}): Promise<OpsDayBoa
       driver: readiness.driver,
       tickets: readiness.tickets,
       qc: readiness.qc,
-      hotelOnly: b.hotelOnly,
+      hotelOnly: b.hotelOnly || b.flightOnly,
+      flightOnly: b.flightOnly,
       cancelled,
       cancelPending: b.status === 'PENDING_CANCELLATION',
       testFile: registerTests.has(b.bookingRef.trim().toUpperCase())

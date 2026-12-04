@@ -21,7 +21,7 @@ import { motion, AnimatePresence, useReducedMotion } from 'framer-motion'
 import {
   Loader2, Download, Search, RefreshCw, CalendarDays, ChevronLeft, ChevronRight,
   PlaneLanding, PlaneTakeoff, Users, ChevronDown, MapPin, CircleAlert,
-  Sparkles, Info, Maximize2, Hotel, XCircle, Ban, Clock, ExternalLink,
+  Sparkles, Info, Maximize2, Hotel, Plane, XCircle, Ban, Clock, ExternalLink,
   Briefcase, ShoppingBag, FlaskConical, Eye, EyeOff, Globe, BarChart3,
 } from 'lucide-react'
 import { ColumnStatsPopover, STAT_COLUMNS, type StatColumn } from './column-stats'
@@ -551,7 +551,9 @@ export default function OperationsBoardPage() {
   const readyCount = liveVisible.filter(r => r.ready).length
   const readyPct = liveVisible.length ? Math.round((readyCount / liveVisible.length) * 100) : 0
   /** Accommodation-only files in view — ready by definition, not by work done. */
-  const hotelOnlyCount = liveVisible.filter(r => r.hotelOnly).length
+  const hotelOnlyCount = liveVisible.filter(r => r.hotelOnly && !r.flightOnly).length
+  /** Air-tickets-only files in view — same reasoning as Hotel Only. */
+  const flightOnlyCount = liveVisible.filter(r => r.flightOnly).length
 
   /**
    * The D-10 reconfirmation deadline across the visible rows.
@@ -605,14 +607,14 @@ export default function OperationsBoardPage() {
     ]
     const lines = visible.map(r => [
       r.bookingRef,
-      r.cancelled ? 'CANCELLED' : r.hotelOnly ? 'Hotel Only' : 'Full tour',
+      r.cancelled ? 'CANCELLED' : r.flightOnly ? 'Flight Only' : r.hotelOnly ? 'Hotel Only' : 'Full tour',
       bookingSourceOf(r.agent),
       r.testFile ? `Yes — ${r.testFile.field}` : '',
       r.leadPassenger ?? '', r.agent ?? '', r.fileHandler ?? '',
       r.countryLabel, r.destination ?? '', r.statusLabel,
       r.arrivalDate, r.departureDate, `${r.dayNo}/${r.totalDays}`, r.pax,
-      r.cancelled ? 'Cancelled' : r.isArrival ? 'Arriving' : r.isDeparture ? 'Departing' : r.hotelOnly ? 'In hotel' : 'On tour',
-      r.hotelOnly ? 'N/A — Hotel Only' : r.clientConfirmed ? 'Yes' : 'No',
+      r.cancelled ? 'Cancelled' : r.isArrival ? 'Arriving' : r.isDeparture ? 'Departing' : r.flightOnly ? 'Flights only' : r.hotelOnly ? 'In hotel' : 'On tour',
+      r.hotelOnly ? (r.flightOnly ? 'N/A — Flight Only' : 'N/A — Hotel Only') : r.clientConfirmed ? 'Yes' : 'No',
       r.preTourCall ? `Yes (${r.preTourCall.at})` : 'No',
       r.preTourCall?.outcome ?? '',
       APPROVAL_LABEL[r.call.approval],
@@ -1301,6 +1303,15 @@ export default function OperationsBoardPage() {
               {hotelOnlyCount} Hotel Only
             </span>
           )}
+          {flightOnlyCount > 0 && (
+            <span
+              className="inline-flex items-center gap-1.5 px-2 py-1 rounded-lg bg-sky-50 text-sky-800 border border-sky-200 text-[11px] font-semibold"
+              title="Air-tickets-only bookings. Every check is N/A on these, so they count as ready."
+            >
+              <Plane className="w-3 h-3" />
+              {flightOnlyCount} Flight Only
+            </span>
+          )}
           {/* Cancellations are on the board but excluded from the percentage —
               say how many, so the ready count is read against the right total. */}
           {cancelledCount > 0 && (
@@ -1709,7 +1720,15 @@ export default function OperationsBoardPage() {
                                     <FlaskConical className="w-2.5 h-2.5" /> Test
                                   </span>
                                 )}
-                                {r.hotelOnly && (
+                                {r.flightOnly && (
+                                  <span
+                                    className="inline-flex items-center gap-0.5 px-1.5 py-px rounded-full bg-sky-100 text-sky-800 border border-sky-300 text-[9px] font-bold uppercase tracking-wide"
+                                    title="Flight Only booking — air tickets only. No hotels, agenda, drivers, tickets, client reconfirmation or QC."
+                                  >
+                                    <Plane className="w-2.5 h-2.5" /> Flight Only
+                                  </span>
+                                )}
+                                {r.hotelOnly && !r.flightOnly && (
                                   <span
                                     className="inline-flex items-center gap-0.5 px-1.5 py-px rounded-full bg-amber-100 text-amber-800 border border-amber-300 text-[9px] font-bold uppercase tracking-wide"
                                     title="Hotel Only booking — accommodation only. No agenda, drivers, tickets, flights, client reconfirmation or QC."
@@ -1740,7 +1759,7 @@ export default function OperationsBoardPage() {
                                 </span>
                               )}
                               {!r.isArrival && !r.isDeparture && (
-                                <span className="text-slate-400">{r.hotelOnly ? 'In hotel' : 'On tour'}</span>
+                                <span className="text-slate-400">{r.flightOnly ? 'Flights only' : r.hotelOnly ? 'In hotel' : 'On tour'}</span>
                               )}
                             </td>
                             <td className="px-3 py-2.5">

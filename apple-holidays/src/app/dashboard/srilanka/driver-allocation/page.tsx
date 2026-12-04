@@ -83,6 +83,8 @@ interface SLBooking {
    */
   hotelOnly: boolean
   hotelOnlyNote: string | null
+  /** Flight Only (flight-only.ts). The API also sets `hotelOnly` for these. */
+  flightOnly?: boolean
   paxAdults: number; paxChildren: number
   contactPhone: string | null; contactEmail: string | null
   tourDestination: string | null; importantNotes: string | null
@@ -450,7 +452,7 @@ function BookingDetailPanel({ booking, onClose }: { booking: SLBooking | null; o
           <div className={cn('px-2.5 py-1 rounded-full border text-[10px] font-bold uppercase tracking-wider',
             booking.hotelOnly ? 'bg-amber-500/15 border-amber-500/35 text-amber-300' : STATUS_BADGE[status])}
           >
-            {booking.hotelOnly ? 'Hotel Only' : status}
+            {booking.flightOnly ? 'Flight Only' : booking.hotelOnly ? 'Hotel Only' : status}
           </div>
           <button onClick={onClose} className="ml-2 p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 transition-colors"><X className="w-4 h-4" /></button>
         </div>
@@ -474,12 +476,12 @@ function BookingDetailPanel({ booking, onClose }: { booking: SLBooking | null; o
           {booking.hotelOnly && (
             <div className="rounded-xl border border-amber-500/30 bg-amber-500/5 px-4 py-3">
               <p className="text-amber-300 text-xs font-bold flex items-center gap-1.5">
-                <Building2 className="w-3.5 h-3.5" /> Hotel Only booking
+                <Building2 className="w-3.5 h-3.5" /> {booking.flightOnly ? 'Flight Only booking' : 'Hotel Only booking'}
               </p>
               <p className="text-amber-200/70 text-[11px] mt-1 leading-snug">
-                Accommodation only — no driver, vehicle, movement chart, tickets or
-                flights are required on this file. The hotels below are still
-                reconfirmed with each property at D-10.
+                {booking.flightOnly
+                  ? 'Air tickets only — no driver, vehicle, movement chart, hotels or tickets are required on this file.'
+                  : 'Accommodation only — no driver, vehicle, movement chart, tickets or flights are required on this file. The hotels below are still reconfirmed with each property at D-10.'}
               </p>
               {booking.hotelOnlyNote && (
                 <p className="text-amber-200/60 text-[11px] mt-1.5 italic">“{booking.hotelOnlyNote}”</p>
@@ -2046,11 +2048,13 @@ export default function SriLankaDriverAllocationPage() {
                           {b.hotelOnly && (
                             <span
                               className="inline-flex items-center gap-1 mt-1 px-1.5 py-0.5 rounded border border-amber-500/40 bg-amber-500/10 text-amber-300 text-[9px] font-bold uppercase tracking-wider"
-                              title={b.hotelOnlyNote
+                              title={b.flightOnly
+                                ? `Flight Only booking — air tickets only, no driver required.${b.hotelOnlyNote ? ` ${b.hotelOnlyNote}` : ''}`
+                                : b.hotelOnlyNote
                                 ? `Hotel Only booking — accommodation only, no driver required. ${b.hotelOnlyNote}`
                                 : 'Hotel Only booking — accommodation only, no driver required'}
                             >
-                              <Building2 className="w-2.5 h-2.5" /> Hotel Only Booking
+                              <Building2 className="w-2.5 h-2.5" /> {b.flightOnly ? 'Flight Only Booking' : 'Hotel Only Booking'}
                             </span>
                           )}
 
@@ -2203,12 +2207,12 @@ export default function SriLankaDriverAllocationPage() {
                                 : STATUS_BADGE[status],
                             )}>
                               {b.hotelOnly && status === 'hotel_only'
-                                ? 'Hotel Only Booking'
+                                ? (b.flightOnly ? 'Flight Only Booking' : 'Hotel Only Booking')
                                 : STATUS_LABEL[status] ?? status}
                             </span>
                             {status === 'hotel_only' && (
                               <span className={cn('text-[10px]', b.hotelOnly ? 'text-amber-400/80' : 'text-pink-400/70')}>
-                                {b.hotelOnly ? 'Accommodation only' : 'No driver needed'}
+                                {b.flightOnly ? 'Air tickets only' : b.hotelOnly ? 'Accommodation only' : 'No driver needed'}
                               </span>
                             )}
                             {status === 'emergency' && <AlertTriangle className="w-3.5 h-3.5 text-red-400" />}

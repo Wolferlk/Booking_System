@@ -108,14 +108,15 @@ async function missingInRange(from: Date, toExclusive: Date): Promise<MissingRow
   const rows = await prisma.booking.findMany({
     where: { arrivalDate: { gte: from, lt: toExclusive }, status: ACTIVE, ...EMPTY_CHART },
     select: {
-      bookingRef: true, arrivalDate: true, status: true, operationCountry: true, hotelOnly: true, agent: true,
+      bookingRef: true, arrivalDate: true, status: true, operationCountry: true, hotelOnly: true, flightOnly: true, agent: true,
       _count: { select: { itineraryItems: true } },
     },
     orderBy: [{ arrivalDate: 'asc' }, { bookingRef: 'asc' }],
   })
   return rows.map(r => ({
     bookingRef: r.bookingRef, arrivalDate: r.arrivalDate, status: r.status,
-    operationCountry: r.operationCountry, hotelOnly: r.hotelOnly, agent: r.agent,
+    // Flight Only (flight-only.ts) waives the agenda too — never built, counted with Hotel Only.
+    operationCountry: r.operationCountry, hotelOnly: r.hotelOnly || r.flightOnly, agent: r.agent,
     hasItinerary: r._count.itineraryItems > 0,
   }))
 }

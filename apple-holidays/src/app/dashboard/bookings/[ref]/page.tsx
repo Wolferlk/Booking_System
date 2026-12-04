@@ -67,10 +67,15 @@ import LogoSpinner from '@/components/shared/logo-spinner'
 import { isOwnArrangement } from '@/lib/own-arrangement'
 // Hotel Only — one flag that waives seven modules on this page. The rules live
 // in the lib so this page, the reports and the ops board all read the same list.
-import { isHotelOnlyBooking, waives, HOTEL_ONLY_WAIVED } from '@/lib/hotel-only'
+import { isHotelOnlyBooking, HOTEL_ONLY_WAIVED } from '@/lib/hotel-only'
 import {
   HotelOnlyBanner, HotelOnlyButton, HotelOnlyChip,
 } from '@/components/bookings/hotel-only-control'
+// Flight Only — the mirror mark: air tickets and nothing else (hotels waived too).
+import { isFlightOnlyBooking, opsWaives, FLIGHT_ONLY_WAIVED, type OpsModule } from '@/lib/flight-only'
+import {
+  FlightOnlyBanner, FlightOnlyButton, FlightOnlyChip,
+} from '@/components/bookings/flight-only-control'
 import LastMinuteBadge from '@/components/bookings/last-minute-badge'
 import BookingOriginChip from '@/components/bookings/booking-origin-chip'
 import JourneyMap from '@/components/bookings/journey-map'
@@ -750,8 +755,12 @@ export default function BookingDetailPage() {
   // page hides is exactly what `hotel-only.ts` says is waived — and the reports
   // that read the same list can never show a different story.
   const hotelOnly = isHotelOnlyBooking(booking as { hotelOnly?: boolean | null })
-  const hoWaives = (m: Parameters<typeof waives>[1]) =>
-    waives(booking as { hotelOnly?: boolean | null }, m)
+  // Flight Only waives the same way (plus hotels, minus flights) — `opsWaives`
+  // answers for whichever mark is set, so every section below covers both.
+  const flightOnly = isFlightOnlyBooking(booking as { flightOnly?: boolean | null })
+  const hoWaives = (m: OpsModule) =>
+    opsWaives(booking as { hotelOnly?: boolean | null; flightOnly?: boolean | null }, m)
+  const opsOnlyLabel = flightOnly ? 'Flight Only' : 'Hotel Only'
   const canSetHotelOnly = ['BT_USER', 'GT_USER', 'GT_TE_USER', 'TE_USER', 'SUPER_ADMIN', 'ULTRA_SUPER_ADMIN'].includes(role)
     && status !== 'CANCELLED'
 
@@ -1717,6 +1726,7 @@ Wishing you a wonderful trip! ✈️
         {/* Hotel Only — states the contract before the reader notices the
             itinerary, agenda and QC panels are missing further down. */}
         <HotelOnlyBanner state={booking as { hotelOnly?: boolean | null; hotelOnlyAt?: string | null; hotelOnlyBy?: string | null; hotelOnlyNote?: string | null }} />
+        <FlightOnlyBanner state={booking as { flightOnly?: boolean | null; flightOnlyAt?: string | null; flightOnlyBy?: string | null; flightOnlyNote?: string | null }} />
 
         {/* Lifecycle + status */}
         <section data-nav="Overview & Status" data-nav-icon="overview">
@@ -1796,6 +1806,7 @@ Wishing you a wonderful trip! ✈️
                   hasCustomerReview={hasGuestFeedback}
                 />
                 {hotelOnly && <HotelOnlyChip />}
+                {flightOnly && <FlightOnlyChip />}
                 {/* Agent-portal flight order (lib/b2b-flight-only.ts): no auto WhatsApp / AI calls. */}
                 {(booking as any).b2bFlightOnly && (
                   <span
@@ -2034,6 +2045,16 @@ Wishing you a wonderful trip! ✈️
                 bookingRef={ref}
                 state={booking as { hotelOnly?: boolean | null; hotelOnlyAt?: string | null; hotelOnlyBy?: string | null; hotelOnlyNote?: string | null }}
                 disabled={!canSetHotelOnly}
+                flightOnly={flightOnly}
+                onChanged={load}
+              />
+
+              {/* Flight Only — the mirror mark: air tickets only */}
+              <FlightOnlyButton
+                bookingRef={ref}
+                state={booking as { flightOnly?: boolean | null; flightOnlyAt?: string | null; flightOnlyBy?: string | null; flightOnlyNote?: string | null }}
+                disabled={!canSetHotelOnly}
+                hotelOnly={hotelOnly}
                 onChanged={load}
               />
 
@@ -2224,7 +2245,9 @@ Wishing you a wonderful trip! ✈️
             tickets={(booking.tickets as any[]) ?? []}
             agendaItems={(booking.tourAgenda as any)?.items ?? []}
             hotelOnly={hotelOnly}
+            flightOnly={flightOnly}
             accommodationCount={accommodations.length}
+            flightCount={flights.length}
           />
         </Card>
         </section>
@@ -2509,7 +2532,7 @@ Wishing you a wonderful trip! ✈️
             <div className="col-span-2 md:col-span-3">
               <p className="text-[10px] uppercase tracking-wider text-slate-400 font-semibold mb-0.5">Chauffeur / Tour Guide Contact</p>
               {hoWaives('drivers')
-                ? <p className="text-sm text-amber-700">No transport on this booking — Hotel Only</p>
+                ? <p className="text-sm text-amber-700">No transport on this booking — {opsOnlyLabel}</p>
                 : allocatedDrivers.length > 0
                 ? <p className="text-sm text-slate-700">{allocatedDrivers.join(', ')}</p>
                 : booking.chauffeurContact
@@ -3014,7 +3037,38 @@ Wishing you a wonderful trip! ✈️
           </Card>
           )}
 
-          {/* Hotels */}
+          {/* Hotels — waived on a Flight Only file. Collapses to the reason, with
+              anything the TC did extract kept behind a disclosure. */}
+          {hoWaives('accommodation') ? (
+            <Card>
+              <CardHeader>
+                <h3 className="text-sm font-semibold text-slate-400 flex items-center gap-2">
+                  <Hotel className="w-4 h-4 text-slate-300" /> Accommodation
+                  <SectionLogsButton bookingRef={ref} section="accommodation" />
+                </h3>
+              </CardHeader>
+              <CardBody>
+                <div className="rounded-xl border border-dashed border-sky-200 bg-sky-50/50 px-3 py-3">
+                  <p className="text-xs font-semibold text-sky-800">Not required — Flight Only</p>
+                  <p className="text-[11px] text-sky-700/80 mt-0.5">The guest arranges their own accommodation.</p>
+                </div>
+                {accommodations.length > 0 && (
+                  <details className="mt-3">
+                    <summary className="text-[11px] text-slate-400 cursor-pointer hover:text-slate-600">
+                      {accommodations.length} stay{accommodations.length === 1 ? '' : 's'} still on file — show
+                    </summary>
+                    <div className="mt-2 space-y-1.5">
+                      {accommodations.map(a => (
+                        <p key={a.id as string} className="text-[11px] text-slate-500">
+                          {a.hotel as string}{a.checkIn ? ` · ${formatDate(a.checkIn as string)}` : ''}
+                        </p>
+                      ))}
+                    </div>
+                  </details>
+                )}
+              </CardBody>
+            </Card>
+          ) : (
           <Card>
             <CardHeader
               wrapAction
@@ -3083,6 +3137,7 @@ Wishing you a wonderful trip! ✈️
               })}
             </CardBody>
           </Card>
+          )}
         </div>
 
         {/* Pre-checking — D-10 hotel reconfirmation for every stay above.
@@ -3091,8 +3146,9 @@ Wishing you a wonderful trip! ✈️
             many that happened to survive. */}
         {/* The Vietnam ground desk is deliberately held back from pre-checking:
             its access request asks for it to wait until the hotel pre-checking
-            development is finished. Remove `!isVnGroundLimited` to hand it over. */}
-        {!isVnGroundLimited && (
+            development is finished. Remove `!isVnGroundLimited` to hand it over.
+            A Flight Only file has no stays and no drivers, so the panel goes. */}
+        {!isVnGroundLimited && !hoWaives('accommodation') && (
           <FoldPanel
             id="precheck"
             userId={userId}
@@ -5195,6 +5251,10 @@ interface OpChecklistProps {
   hotelOnly?: boolean
   /** How many stays are loaded; a Hotel Only booking with none is not started. */
   accommodationCount?: number
+  /** Air-tickets-only file — the mirror of Hotel Only. */
+  flightOnly?: boolean
+  /** How many flights are loaded; a Flight Only booking with none is not started. */
+  flightCount?: number
 }
 
 interface ChecklistItem {
@@ -5387,9 +5447,54 @@ const CHECKLIST: ChecklistItem[] = [
   },
 ]
 
+/**
+ * The Flight Only checklist — the Hotel Only idea for an air-tickets-only file:
+ * only what is genuinely still owed, with the waived modules listed separately.
+ */
+const FLIGHT_ONLY_CHECKLIST: ChecklistItem[] = [
+  {
+    label:  'Booking Confirmed',
+    key:    'fo-confirmed',
+    icon:   '✅',
+    done:   p => getCurrentStep(p.status) > 2,
+    active: p => getCurrentStep(p.status) <= 2,
+  },
+  {
+    label:  'Flights Loaded',
+    key:    'fo-flights',
+    icon:   '✈️',
+    done:   p => (p.flightCount ?? 0) > 0,
+    active: p => (p.flightCount ?? 0) === 0,
+  },
+  {
+    label:  'P&L Added',
+    key:    'fo-pnl',
+    icon:   '📊',
+    done:   p => p.hasPnl || p.extPnlLinked,
+    active: p => !(p.hasPnl || p.extPnlLinked) && getCurrentStep(p.status) >= 5,
+  },
+  {
+    label:  'E-tickets Sent to Customer',
+    key:    'fo-msg',
+    icon:   '💬',
+    done:   p => getCurrentStep(p.status) >= 14,
+    active: p => getCurrentStep(p.status) >= 6 && getCurrentStep(p.status) < 14,
+  },
+  {
+    label:  'Completed',
+    key:    'fo-completed',
+    icon:   '🏁',
+    done:   p => p.status === 'COMPLETED',
+    active: p => p.status === 'FEEDBACK_DONE',
+  },
+]
+
 function OperationChecklist(props: OpChecklistProps) {
-  const hotelOnly = props.hotelOnly === true
-  const list = hotelOnly ? HOTEL_ONLY_CHECKLIST : CHECKLIST
+  const flightOnly = props.flightOnly === true
+  // `hotelOnly` drives the amber "reduced checklist" styling for both marks.
+  const hotelOnly = props.hotelOnly === true || flightOnly
+  const list = flightOnly ? FLIGHT_ONLY_CHECKLIST : hotelOnly ? HOTEL_ONLY_CHECKLIST : CHECKLIST
+  const waivedList = flightOnly ? FLIGHT_ONLY_WAIVED : HOTEL_ONLY_WAIVED
   const doneCount = list.filter(c => c.done(props)).length
 
   return (
@@ -5398,8 +5503,10 @@ function OperationChecklist(props: OpChecklistProps) {
         <h4 className="text-xs font-semibold text-slate-500 uppercase tracking-wider flex items-center gap-2">
           Operation Checklist
           {hotelOnly && (
-            <span className="normal-case tracking-normal text-[10px] font-bold px-1.5 py-0.5 rounded-full bg-amber-100 text-amber-800 border border-amber-200">
-              Hotel Only
+            <span className={`normal-case tracking-normal text-[10px] font-bold px-1.5 py-0.5 rounded-full border ${
+              flightOnly ? 'bg-sky-100 text-sky-800 border-sky-200' : 'bg-amber-100 text-amber-800 border-amber-200'
+            }`}>
+              {flightOnly ? 'Flight Only' : 'Hotel Only'}
             </span>
           )}
         </h4>
@@ -5411,7 +5518,7 @@ function OperationChecklist(props: OpChecklistProps) {
       {/* Progress bar */}
       <div className="w-full bg-slate-100 rounded-full h-1.5 mb-4 overflow-hidden">
         <div
-          className={`h-full rounded-full transition-all duration-500 ${hotelOnly ? 'bg-amber-500' : 'bg-brand-500'}`}
+          className={`h-full rounded-full transition-all duration-500 ${flightOnly ? 'bg-sky-500' : hotelOnly ? 'bg-amber-500' : 'bg-brand-500'}`}
           style={{ width: `${(doneCount / list.length) * 100}%` }}
         />
       </div>
@@ -5470,7 +5577,7 @@ function OperationChecklist(props: OpChecklistProps) {
             Waived on this booking
           </p>
           <div className="flex flex-wrap gap-1.5">
-            {HOTEL_ONLY_WAIVED.map(m => (
+            {waivedList.map(m => (
               <span
                 key={m.key}
                 title={m.why}

@@ -304,6 +304,7 @@ export async function runAgendaAutoGenerateSweep(trigger: AutoGenTrigger = 'swee
       createdAt: { gte: new Date(now - AUTOGEN_WINDOW_HRS * 3_600_000), lte: new Date(now - AUTOGEN_DELAY_SEC * 1000) },
       status: { notIn: ['CANCELLED', 'PENDING_CANCELLATION'] },
       itineraryItems: { some: {} },
+      flightOnly: false, // Flight Only waives the agenda (flight-only.ts)
       OR: [{ tourAgenda: { is: null } }, { tourAgenda: { is: { items: { none: {} } } } }],
     },
     select: { bookingRef: true },

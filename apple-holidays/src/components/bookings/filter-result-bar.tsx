@@ -8,7 +8,7 @@
  * filtered count against the user's whole visible book, every active filter as
  * a removable pill, and the matches split by status, country and channel.
  */
-import { Filter, X, Loader2, FlaskConical, Hotel, Ban, Layers } from 'lucide-react'
+import { Filter, X, Loader2, FlaskConical, Hotel, Plane, Ban, Layers } from 'lucide-react'
 import { CountryFlag } from '@/components/ui/country-flag'
 import { STATUS_LABELS } from '@/lib/state-machine'
 import type { BookingStatus } from '@prisma/client'
@@ -20,6 +20,8 @@ export interface FilterBreakdown {
   b2b: number
   b2c: number
   hotelOnly: number
+  /** Older API responses omit it. */
+  flightOnly?: number
 }
 
 export interface ActiveFilter {
@@ -190,6 +192,7 @@ export default function FilterResultBar({
               <Stat icon={<Layers className="h-3 w-3 text-slate-400" />} label="Active" count={total - cancelled} title="Matches that are not cancelled" />
               {cancelled > 0 && <Stat icon={<Ban className="h-3 w-3 text-rose-400" />} label="Cancelled" count={cancelled} />}
               {breakdown.hotelOnly > 0 && <Stat icon={<Hotel className="h-3 w-3 text-amber-500" />} label="Hotel only" count={breakdown.hotelOnly} />}
+              {(breakdown.flightOnly ?? 0) > 0 && <Stat icon={<Plane className="h-3 w-3 text-sky-500" />} label="Flight only" count={breakdown.flightOnly ?? 0} />}
               {!testsOnly && testHidden > 0 && (
                 <Stat icon={<FlaskConical className="h-3 w-3 text-indigo-400" />} label="Test files hidden" count={testHidden}
                   title="Test bookings these filters would also match — kept out of the list and the count" />
