@@ -523,6 +523,7 @@ function ComplaintCard({
           ? <span className="flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-semibold text-white" style={{ background: team.color }}><Users className="h-3 w-3" />{team.name}</span>
           : <span className="text-[11px] text-slate-400">No team</span>}
         {c.notifyState === 'sent' && <span title="Team alerted" className="text-[11px] text-emerald-600">● alerted</span>}
+        {c.notifyState === 'partial' && <span title="Some team members were not reached — open for details" className="text-[11px] text-amber-600">◐ partly alerted</span>}
         {c.status === 'ACKNOWLEDGED' && c.ackByName && <span className="truncate text-[11px] text-amber-700">👀 {c.ackByName}</span>}
         {c.status === 'OPEN' && (
           <button type="button" onClick={e => { e.stopPropagation(); onAck() }} disabled={busy}

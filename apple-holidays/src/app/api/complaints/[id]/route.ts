@@ -12,6 +12,7 @@ import {
 } from '@/lib/complaints/store'
 import { getComplaintSettings } from '@/lib/complaints/settings'
 import { notifyComplaint } from '@/lib/complaints/notify'
+import { deliveryStatuses } from '@/lib/complaints/wa'
 import type { Complaint } from '@/lib/complaints/types'
 
 export const dynamic = 'force-dynamic'
@@ -49,7 +50,14 @@ export async function GET(_req: NextRequest, { params }: { params: { id: string 
         }).catch(() => null)
       : null
 
-    return buildApiSuccess({ complaint: c, events, thread, booking })
+    // Live delivery receipts for the team-alert WhatsApps (wamid → sent/delivered/read/failed).
+    const wamids = events.flatMap(e => {
+      const wa = (e.meta as { wa?: { wamid?: string | null }[] | null } | null)?.wa
+      return Array.isArray(wa) ? wa.map(a => a?.wamid ?? '').filter(Boolean) : []
+    })
+    const waStatus = await deliveryStatuses(wamids)
+
+    return buildApiSuccess({ complaint: c, events, thread, booking, waStatus })
   } catch (err) {
     return complaintError(err, 'get')
   }

@@ -11,6 +11,7 @@ import {
   COMPLAINT_CATEGORIES, COMPLAINT_SOURCES, SOURCE_META,
   type ComplaintSettings, type ComplaintTeam,
 } from '@/lib/complaints/types'
+import ComplaintsWaPanel from './complaints-wa-panel'
 
 const COUNTRIES = [
   { id: 'VIETNAM', label: 'Vietnam' },
@@ -29,7 +30,6 @@ export default function ComplaintsSettings({ onClose, onSaved }: { onClose: () =
   const [s, setS] = useState<ComplaintSettings | null>(null)
   const [canManage, setCanManage] = useState(false)
   const [sender, setSender] = useState('')
-  const [waTemplate, setWaTemplate] = useState<string | null>(null)
   const [saving, setSaving] = useState(false)
   const [testTo, setTestTo] = useState('')
   const [sending, setSending] = useState<string | null>(null)
@@ -44,7 +44,6 @@ export default function ComplaintsSettings({ onClose, onSaved }: { onClose: () =
       setS(json.data.settings)
       setCanManage(json.data.canManage)
       setSender(json.data.sender)
-      setWaTemplate(json.data.waTemplate)
     })()
   }, [])
 
@@ -202,10 +201,10 @@ export default function ComplaintsSettings({ onClose, onSaved }: { onClose: () =
                       placeholder="te.manager@…" className="mt-1 w-full rounded-lg border border-slate-200 px-2.5 py-1.5 text-sm font-normal" />
                   </label>
                   <div className="rounded-xl bg-slate-50 p-3 text-xs leading-relaxed text-slate-600">
-                    Sent from <b>{sender}</b>. Old complaints (older than 3 h when first seen) never trigger an alert, so switching this on doesn&apos;t replay yesterday.
-                    <br />WhatsApp: Meta delivers free text only to numbers that messaged our business number in the last 24 h.
-                    {waTemplate ? <> Approved template <b>{waTemplate}</b> is used first.</> : <> To reach any number, set <code>COMPLAINT_ALERT_WA_TEMPLATE</code> to an approved template (body: {'{{1}}'} title, {'{{2}}'} booking/guest, {'{{3}}'} link).</>}
+                    Emails are sent from <b>{sender}</b>. Old complaints (older than 3 h when first seen) never trigger an alert, so switching this on doesn&apos;t replay yesterday.
+                    Each alert&apos;s timeline shows per number whether the WhatsApp was delivered, read, failed or not sent.
                   </div>
+                  <ComplaintsWaPanel canManage={canManage} />
                 </>
               )}
 

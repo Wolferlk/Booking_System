@@ -17,6 +17,35 @@ interface Detail {
   events: ComplaintEvent[]
   thread: { id: string; direction: string; body: string | null; senderName: string | null; createdAt: string }[]
   booking: { bookingRef: string; arrivalDate: string; agent: string | null; status: string; tourDestination: string | null } | null
+  /** wamid → sent | delivered | read | failed */
+  waStatus?: Record<string, string>
+}
+
+type WaAttempt = { phone: string; ok: boolean; via: string; wamid: string | null; windowOpen: boolean; error: string | null }
+
+const WA_TONE: Record<string, { label: string; cls: string; hint: string }> = {
+  read:      { label: 'read',      cls: 'bg-sky-50 text-sky-700 border-sky-200',             hint: 'Opened on their phone' },
+  delivered: { label: 'delivered', cls: 'bg-emerald-50 text-emerald-700 border-emerald-200', hint: 'Reached their phone' },
+  sent:      { label: 'sent',      cls: 'bg-slate-50 text-slate-600 border-slate-200',       hint: 'Accepted by WhatsApp — no delivery receipt yet' },
+  failed:    { label: 'failed',    cls: 'bg-rose-50 text-rose-700 border-rose-200',          hint: 'WhatsApp could not deliver it (24 h window closed, or number not on WhatsApp)' },
+  notsent:   { label: 'not sent',  cls: 'bg-rose-50 text-rose-700 border-rose-200',          hint: '' },
+}
+
+function WaChips({ attempts, status }: { attempts: WaAttempt[]; status: Record<string, string> }) {
+  return (
+    <div className="mt-1 flex flex-wrap gap-1">
+      {attempts.map((a, i) => {
+        const key = !a.ok ? 'notsent' : (a.wamid && status[a.wamid]) || 'sent'
+        const t = WA_TONE[key] ?? WA_TONE.sent
+        const title = !a.ok ? (a.error ?? 'Not sent') : `${t.hint}${a.via === 'template' ? ' · via approved template' : a.via === 'text' ? ' · free text (24 h window)' : ''}`
+        return (
+          <span key={`${a.phone}-${i}`} title={title} className={cn('rounded-full border px-2 py-0.5 text-[10px] font-semibold', t.cls)}>
+            +{a.phone} · {t.label}{!a.ok && !a.windowOpen ? ' (outside 24 h)' : ''}
+          </span>
+        )
+      })}
+    </div>
+  )
 }
 
 const EVENT_LABEL: Record<string, { label: string; icon: React.ComponentType<{ className?: string }>; tone: string }> = {
@@ -70,6 +99,7 @@ export default function ComplaintDrawer({
       if (action === 'notify') {
         const o = json.data.outcome as { state: string; emails: number; whatsappOk: number; whatsappFailed: number; error?: string }
         if (o.state === 'failed' || o.state === 'skipped') toast.error(o.error ?? 'Nothing was sent — check the team has recipients')
+        else if (o.whatsappFailed) toast.warning(`Team alerted · ${o.emails ? 'email sent' : 'no email'} · WhatsApp ${o.whatsappOk}/${o.whatsappOk + o.whatsappFailed} — the rest are outside the 24 h window (see timeline)`)
         else toast.success(`Team alerted · ${o.emails ? 'email sent' : 'no email'} · WhatsApp ${o.whatsappOk}/${o.whatsappOk + o.whatsappFailed}`)
       } else {
         toast.success(msg[action] ?? 'Saved')
@@ -250,8 +280,11 @@ export default function ComplaintDrawer({
                         {e.note && <div className="mt-0.5 whitespace-pre-line text-xs text-slate-600">{e.note}</div>}
                         {e.kind === 'notify' && m && (
                           <div className="mt-0.5 text-[11px] text-slate-500">
-                            {String(m.state)} · {m.team ? `${m.team} · ` : ''}email {Number(m.emails) ? '✓' : '—'} · WhatsApp {String(m.whatsappOk ?? 0)} ok{Number(m.whatsappFailed) ? `, ${String(m.whatsappFailed)} failed` : ''}
+                            {String(m.state)} · {m.team ? `${m.team} · ` : ''}email {Number(m.emails) ? '✓' : '—'} · WhatsApp {String(m.whatsappOk ?? 0)} sent{Number(m.whatsappFailed) ? `, ${String(m.whatsappFailed)} not sent` : ''}
                             {m.error ? <span className="text-rose-600"> · {String(m.error)}</span> : null}
+                            {Array.isArray(m.wa) && m.wa.length > 0
+                              ? <WaChips attempts={m.wa as WaAttempt[]} status={d.waStatus ?? {}} />
+                              : Number(m.whatsappOk) > 0 && <div className="text-[10px] text-slate-400">(sent before delivery tracking — real delivery unknown)</div>}
                           </div>
                         )}
                         {e.kind === 'assign' && m && <div className="mt-0.5 text-[11px] text-slate-500">{teams.find(t => t.id === m.from)?.name ?? 'Unassigned'} → {teams.find(t => t.id === m.to)?.name ?? 'Unassigned'}</div>}

@@ -8,12 +8,13 @@
  * and the HTTP cron can never page a team twice.
  *
  * WhatsApp note: Meta only delivers free-form text to a number that messaged
- * the business in the last 24 h. If COMPLAINT_ALERT_WA_TEMPLATE names an approved
- * template (body {{1}} title, {{2}} booking/guest, {{3}} link) it is used first.
+ * the business in the last 24 h. The approved `ops_complaint_alert` template
+ * (see ./wa.ts) is used first; numbers outside the window without it are
+ * reported as NOT sent rather than counted as ok.
  */
 import { sendReportMail } from '@/lib/reports/report-mailer'
-import { sendViaMetaTemplate, sendWhatsAppText } from '@/lib/whatsapp'
 import { countryLabel, type OperationCountry } from '@/lib/country-detection'
+import { sendStaffWhatsApp, type WaAttempt } from './wa'
 import {
   claimNotification, finishNotification, pendingNotifications, setNotifySkipped, addEvent,
 } from './store'
@@ -23,8 +24,6 @@ import {
 } from './types'
 
 export const APP_URL = (process.env.APP_URL ?? process.env.NEXTAUTH_URL ?? 'https://ops.aahaas.com').replace(/\/$/, '')
-const WA_TEMPLATE = process.env.COMPLAINT_ALERT_WA_TEMPLATE?.trim() || ''
-const WA_TEMPLATE_LANG = process.env.COMPLAINT_ALERT_WA_TEMPLATE_LANG?.trim() || 'en'
 
 export const complaintLink = (c: Pick<Complaint, 'id'>) => `${APP_URL}/dashboard/complaints?open=${encodeURIComponent(c.id)}`
 
@@ -84,30 +83,32 @@ function waText(c: Complaint, team: ComplaintTeam | null): string {
   ].filter(Boolean).join('\n')
 }
 
-async function sendWa(phone: string, c: Complaint, team: ComplaintTeam | null): Promise<boolean> {
-  if (WA_TEMPLATE) {
-    try {
-      const r = await sendViaMetaTemplate({
-        to: phone, templateName: WA_TEMPLATE, lang: WA_TEMPLATE_LANG, audience: 'internal',
-        bodyParams: [
-          c.title.slice(0, 120),
-          ([c.bookingRef, c.guestName].filter(Boolean).join(' · ') || 'Guest').slice(0, 120),
-          complaintLink(c),
-        ],
-      })
-      if (r) return true
-    } catch (err) {
-      console.warn('[Complaints] WA template send failed, trying text:', err instanceof Error ? err.message : err)
-    }
-  }
-  return sendWhatsAppText(phone, waText(c, team), team?.name ?? 'Team', { audience: 'internal' })
+function sendWa(phone: string, c: Complaint, team: ComplaintTeam | null): Promise<WaAttempt> {
+  const params = [
+    `${c.severity.toUpperCase()} · ${c.title}`,
+    [c.bookingRef, c.guestName].filter(Boolean).join(' · ') || 'Guest not matched to a booking',
+    complaintLink(c),
+  ]
+  return sendStaffWhatsApp({
+    phone,
+    text: waText(c, team),
+    label: team?.name ?? 'Team',
+    template: {
+      params,
+      rendered: `New guest complaint: ${params[0]}\nBooking / guest: ${params[1]}\n\nPlease open it and acknowledge:\n${params[2]}`,
+    },
+  })
 }
 
 export interface NotifyOutcome {
   state: 'sent' | 'partial' | 'failed' | 'skipped'
   emails: number
+  /** Accepted by Meta (delivery shows later per wamid). */
   whatsappOk: number
+  /** Not sent — outside the 24 h window with no template, or an API error. */
   whatsappFailed: number
+  /** One row per number: how it went out, its wamid, or why it didn't. */
+  wa?: WaAttempt[]
   error?: string
 }
 
@@ -138,9 +139,14 @@ export async function notifyComplaint(
       errors.push(`email: ${err instanceof Error ? err.message : String(err)}`)
     }
   }
-  if (wantWa) {
+  if (wantWa && phones.length) {
+    out.wa = []
     for (const p of phones) {
-      (await sendWa(p, c, team).catch(() => false)) ? out.whatsappOk++ : out.whatsappFailed++
+      const a = await sendWa(p, c, team).catch((err): WaAttempt => ({
+        phone: p, ok: false, via: 'none', wamid: null, windowOpen: false, error: err instanceof Error ? err.message : String(err),
+      }))
+      out.wa.push(a)
+      a.ok ? out.whatsappOk++ : out.whatsappFailed++
     }
   }
 
@@ -152,7 +158,7 @@ export async function notifyComplaint(
   await finishNotification(c.id, out.state, { ...out, team: team?.id ?? null, at: new Date().toISOString() })
   await addEvent(c.id, 'notify', opts.by?.id ?? null, opts.by?.name ?? (opts.force ? null : 'Auto alert'),
     out.state === 'skipped' ? 'No team recipients configured' : null,
-    { state: out.state, emails: out.emails, whatsappOk: out.whatsappOk, whatsappFailed: out.whatsappFailed, team: team?.name ?? null, error: out.error ?? null })
+    { state: out.state, emails: out.emails, whatsappOk: out.whatsappOk, whatsappFailed: out.whatsappFailed, wa: out.wa ?? null, team: team?.name ?? null, error: out.error ?? null })
   return out
 }
 

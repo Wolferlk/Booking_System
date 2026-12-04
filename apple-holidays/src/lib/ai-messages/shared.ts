@@ -13,7 +13,7 @@ export type CategoryKey =
   | 'daily_plan' | 'daily_plan_test' | 'feedback' | 'portal' | 'tickets' | 'booking_docs'
   | 'trip_details' | 'call_approval' | 'qc' | 'movement'
   | 'driver_assign' | 'driver_cancel' | 'driver_board' | 'driver_docs' | 'driver_advance'
-  | 'agent_digest' | 'group_chat' | 'desk' | 'other'
+  | 'agent_digest' | 'group_chat' | 'desk' | 'complaint_alert' | 'other'
 
 export interface CategoryMeta {
   label: string
@@ -47,13 +47,14 @@ export const CATEGORY_META: Record<CategoryKey, CategoryMeta> = {
   agent_digest:    { label: 'Agent digest',        emoji: '📨', chip: 'bg-indigo-50 text-indigo-700 border-indigo-200',      solid: 'bg-indigo-500',  audience: 'agent',  auto: true,  hint: 'Agent daily digest / ticket pack' },
   group_chat:      { label: 'Group chat',          emoji: '👥', chip: 'bg-pink-50 text-pink-700 border-pink-200',            solid: 'bg-pink-500',    audience: 'group',  auto: false, hint: 'Message relayed into a booking WhatsApp group' },
   desk:            { label: 'Desk reply',          emoji: '💬', chip: 'bg-slate-50 text-slate-700 border-slate-300',         solid: 'bg-slate-500',   audience: 'guest',  auto: false, hint: 'Typed by a staff member in the WhatsApp inbox / booking page' },
+  complaint_alert: { label: 'Complaint alert',     emoji: '🚨', chip: 'bg-red-50 text-red-700 border-red-200',               solid: 'bg-red-500',     audience: 'staff',  auto: true,  hint: 'New-complaint alert / morning digest sent to the owning team' },
   other:           { label: 'Other automation',    emoji: '⚙️', chip: 'bg-zinc-50 text-zinc-600 border-zinc-300',            solid: 'bg-zinc-400',    audience: 'guest',  auto: true,  hint: 'Another automatic send' },
 }
 
 export const CATEGORY_ORDER: CategoryKey[] = [
   'daily_plan', 'feedback', 'portal', 'tickets', 'booking_docs', 'trip_details', 'call_approval', 'qc',
   'movement', 'driver_assign', 'driver_cancel', 'driver_board', 'driver_docs', 'driver_advance',
-  'agent_digest', 'group_chat', 'desk', 'daily_plan_test', 'other',
+  'agent_digest', 'group_chat', 'desk', 'daily_plan_test', 'complaint_alert', 'other',
 ]
 
 export const AUDIENCE_META: Record<Audience, { label: string; emoji: string }> = {
@@ -88,6 +89,7 @@ const TAG_TO_CATEGORY: Record<string, CategoryKey> = {
   'AGENT-TICKETS': 'agent_digest',
   'GROUP-CHAT': 'group_chat',
   'GROUP-INVITE': 'group_chat',
+  'COMPLAINT-ALERT': 'complaint_alert',
 }
 
 export interface ParsedSender {

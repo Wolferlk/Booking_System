@@ -11,7 +11,7 @@
  * built, so both workers firing together still send exactly once.
  */
 import { sendReportMail } from '@/lib/reports/report-mailer'
-import { sendWhatsAppText } from '@/lib/whatsapp'
+import { sendStaffWhatsApp } from './wa'
 import {
   clockInTz, dateInTz, formatReportDate, shiftDate, zonedDayStart,
 } from '@/lib/reports/report-window'
@@ -179,6 +179,8 @@ export interface DigestRunResult {
   reason?: string
   recipients: number
   whatsappOk?: number
+  /** Digest WhatsApp numbers outside the 24 h window (or that errored). */
+  whatsappFailed?: number
   date?: string
   error?: string
 }
@@ -207,11 +209,18 @@ export async function sendComplaintDigest(opts: {
   const sent = await sendReportMail({ to: rcpt.to, cc: rcpt.cc, subject, html: renderDigestHtml(data, s, { test: opts.test }) })
 
   let whatsappOk = 0
+  let whatsappFailed = 0
   if (!opts.test && !opts.overrideTo?.length) {
     const text = digestWhatsApp(data)
-    for (const p of s.digest.whatsapp) if (await sendWhatsAppText(p, text, 'Management', { audience: 'internal' }).catch(() => false)) whatsappOk++
+    // Free text only — reaches numbers that messaged us in the last 24 h; the
+    // rest are counted as not sent instead of a false "ok".
+    for (const p of s.digest.whatsapp) {
+      const a = await sendStaffWhatsApp({ phone: p, text, label: 'Complaints digest' }).catch(() => null)
+      if (a?.ok) whatsappOk++
+      else whatsappFailed++
+    }
   }
-  return { status: 'ok', recipients: sent.recipients, whatsappOk, date }
+  return { status: 'ok', recipients: sent.recipients, whatsappOk, whatsappFailed, date }
 }
 
 /** Called every minute by the auto-report tick. Sends at most once per local day. */

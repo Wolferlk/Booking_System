@@ -349,7 +349,7 @@ export async function readLogs(o: ReadLogsOpts): Promise<{ entries: LogEntry[]; 
         ...(refWhere ? (ref ? { bookingRef: ref } : { bookingRef: { startsWith: refWhere } }) : { senderName: { startsWith: '[' } }),
         ...(hasTime ? { createdAt: time } : {}),
         ...(o.tone === 'fail' ? { status: 'failed' } : {}),
-        NOT: [{ bookingRef: { in: ['AGENT-DIGEST', 'DRIVER-BOARD'] } }],
+        NOT: [{ bookingRef: { in: ['AGENT-DIGEST', 'DRIVER-BOARD', 'COMPLAINT-ALERT'] } }],
       },
       orderBy: { createdAt: 'desc' }, take,
       select: { id: true, bookingRef: true, phone: true, body: true, status: true, senderName: true, createdAt: true },

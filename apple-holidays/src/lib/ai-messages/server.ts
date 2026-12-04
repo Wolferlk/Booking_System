@@ -48,6 +48,7 @@ function fileOf(ref: string): { bookingRef: string | null; fileLabel: string | n
   if (ref.startsWith('UNKNOWN:')) return { bookingRef: null, fileLabel: 'Unlinked chat' }
   if (ref === 'AGENT-DIGEST') return { bookingRef: null, fileLabel: 'Agent digest' }
   if (ref === 'DRIVER-BOARD') return { bookingRef: null, fileLabel: 'Driver board' }
+  if (ref === 'COMPLAINT-ALERT') return { bookingRef: null, fileLabel: 'Complaint alert (staff)' }
   if (!/\d/.test(ref)) return { bookingRef: null, fileLabel: ref }
   return { bookingRef: ref, fileLabel: null }
 }
