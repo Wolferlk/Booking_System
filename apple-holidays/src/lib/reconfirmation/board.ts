@@ -1,0 +1,176 @@
+/**
+ * Reconfirmation desk — what the page shows. Read-only.
+ *
+ * Every booking arriving from yesterday to `leadDays + 7` days out, with its
+ * case (if the desk has opened one), readiness for the automation, the AI-call
+ * tries and how it was reconfirmed.
+ */
+import { prisma } from '@/lib/prisma'
+import { bookingSourceOf, customerEmailForDisplay } from '@/lib/booking-source'
+import { pickCallDigits, parseGuestRoute, GUEST_ROUTE_AGENT_PREFIX } from '@/lib/guest-route'
+import { guestAutoOffRefs } from '@/lib/guest-auto-switches'
+import { approvalLookup, loadScopeFacts, outOfScope } from './engine'
+import { daysBetween, getEngineState, getSettings, listCases, localDate, shiftDate, tzOffsetMin } from './store'
+import type { BoardPayload, BoardRow, BoardStage, BoardStats, CaseEvent, DoneMethod } from './types'
+
+const CANCELLED = ['CANCELLED', 'PENDING_CANCELLATION', 'DRAFT']
+
+function paxText(a: number, c: number, i: number): string {
+  return [a ? `${a}A` : '', c ? `${c}C` : '', i ? `${i}I` : ''].filter(Boolean).join(' ') || '—'
+}
+
+export async function buildBoard(opts: { countries: string[] | null; canManage: boolean }): Promise<BoardPayload> {
+  const settings = await getSettings()
+  const today = localDate(330)
+  const from = shiftDate(today, -1)
+  const to = shiftDate(today, Math.max(14, settings.leadDays + 7))
+
+  const countryWhere = opts.countries
+    ? { operationCountry: { in: opts.countries as never[] } }
+    : {}
+  const bookings = await prisma.booking.findMany({
+    where: {
+      arrivalDate: { gte: new Date(`${from}T00:00:00.000Z`), lte: new Date(`${to}T23:59:59.999Z`) },
+      status: { notIn: CANCELLED as never[] },
+      cancelledAt: null,
+      ...countryWhere,
+    },
+    select: {
+      bookingRef: true, isNumber: true, agent: true, status: true, arrivalDate: true, departureDate: true,
+      operationCountry: true, hotelOnly: true, flightOnly: true,
+      contactWhatsapp: true, contactPhone: true, contactEmail: true,
+      agentWhatsapp: true, agentPhone: true, agentEmail: true,
+      paxAdults: true, paxChildren: true, paxInfants: true,
+      passengers: { orderBy: [{ isLead: 'desc' }, { name: 'asc' }], take: 1, select: { name: true } },
+      tourAgenda: { select: { _count: { select: { items: true } } } },
+    },
+    orderBy: [{ arrivalDate: 'asc' }, { bookingRef: 'asc' }],
+    take: 1500,
+  })
+  const refs = bookings.map(b => b.bookingRef)
+
+  const [cases, facts, callsOff, services, captures, approval, engine, routes] = await Promise.all([
+    listCases(refs),
+    loadScopeFacts(),
+    guestAutoOffRefs('calls').then(r => new Set(r)).catch(() => new Set<string>()),
+    prisma.tbl_te_service.findMany({ where: { booking_ref: { in: refs } }, select: { booking_ref: true, status: true, call_phone: true } }).catch(() => []),
+    prisma.tbl_te_reconfirmation.findMany({
+      where: { booking_ref: { in: refs }, created_at: { gte: new Date(Date.now() - 30 * 86_400_000) } },
+      orderBy: { created_at: 'desc' }, select: { booking_ref: true, outcome: true, summary: true, created_at: true },
+    }).catch(() => []),
+    approvalLookup(),
+    getEngineState(),
+    prisma.systemSetting.findMany({ where: { key: { in: refs.map(r => GUEST_ROUTE_AGENT_PREFIX + r) } } }).catch(() => []),
+  ])
+  const callsToAgent = new Set(
+    routes.filter(r => parseGuestRoute(r.value).calls === 'agent').map(r => r.key.slice(GUEST_ROUTE_AGENT_PREFIX.length)),
+  )
+  const svcByRef = new Map(services.map(s => [s.booking_ref, s]))
+  const capByRef = new Map<string, (typeof captures)[number]>()
+  for (const c of captures) if (!capByRef.has(c.booking_ref)) capByRef.set(c.booking_ref, c)
+
+  const rows: BoardRow[] = []
+  for (const b of bookings) {
+    const off = tzOffsetMin(b.operationCountry, b.bookingRef)
+    const arrival = b.arrivalDate.toISOString().slice(0, 10)
+    const dMinus = daysBetween(localDate(off), arrival)
+    const c = cases.get(b.bookingRef) ?? null
+    const scope = outOfScope(b, facts, settings)
+    const cap = capByRef.get(b.bookingRef) ?? null
+
+    let stage: BoardStage
+    if (c) stage = c.stage
+    else if (scope) stage = 'OUT_OF_SCOPE'
+    else if (dMinus > settings.leadDays) stage = 'NOT_DUE'
+    else stage = 'QUEUED'
+
+    const svc = svcByRef.get(b.bookingRef)
+    const phone = pickCallDigits(b, callsToAgent.has(b.bookingRef))
+    const anyAnswered = !!c?.attempts.some(a => a.result === 'answered') || !!cap
+
+    rows.push({
+      ref: b.bookingRef,
+      isNumber: b.isNumber,
+      guest: b.passengers[0]?.name ?? '—',
+      agent: b.agent,
+      channel: bookingSourceOf(b.agent),
+      country: b.operationCountry,
+      status: b.status,
+      arrival,
+      departure: b.departureDate.toISOString().slice(0, 10),
+      dMinus,
+      pax: paxText(b.paxAdults, b.paxChildren, b.paxInfants),
+      stage,
+      scopeNote: scope,
+      method: (c?.done?.method ?? null) as DoneMethod | null,
+      reason: c?.reason ?? null,
+      attempts: c?.attempts ?? [],
+      maxAttempts: settings.maxAttempts,
+      nextAttemptAt: c?.nextAttemptAt ?? null,
+      ready: {
+        phone,
+        callsOn: !callsOff.has(b.bookingRef),
+        teStatus: svc?.status ?? null,
+        approval: approval(svc?.call_phone ?? phone, anyAnswered),
+        agendaItems: b.tourAgenda?._count.items ?? 0,
+        guestEmail: !!customerEmailForDisplay(b.agent, b.contactEmail),
+        agentEmail: !!b.agentEmail?.includes('@'),
+        whatsapp: !!(b.contactWhatsapp?.trim() || b.contactPhone?.trim() || b.agentWhatsapp?.trim()),
+      },
+      aiCapture: cap ? { outcome: cap.outcome, summary: cap.summary, at: cap.created_at.toISOString() } : null,
+      fallback: c?.fallback ?? null,
+      done: c?.done ?? null,
+      lastEvent: c?.events[c.events.length - 1] ?? null,
+      hasCase: !!c,
+    })
+  }
+
+  // ── stats ──
+  const byStage: Partial<Record<BoardStage, number>> = {}
+  const byMethod: Partial<Record<DoneMethod, number>> = {}
+  const runwayMap = new Map<string, BoardStats['runway'][number]>()
+  let inWindow = 0, inWindowDone = 0, attemptsToday = 0, answeredToday = 0
+  for (const r of rows) {
+    byStage[r.stage] = (byStage[r.stage] ?? 0) + 1
+    if (r.method) byMethod[r.method] = (byMethod[r.method] ?? 0) + 1
+    if (r.stage !== 'OUT_OF_SCOPE' && r.stage !== 'EXCLUDED' && r.dMinus >= 0 && r.dMinus <= settings.leadDays) {
+      inWindow++
+      if (r.stage === 'DONE') inWindowDone++
+    }
+    for (const a of r.attempts) {
+      if (a.at.slice(0, 10) === new Date().toISOString().slice(0, 10)) {
+        attemptsToday++
+        if (a.result === 'answered') answeredToday++
+      }
+    }
+    if (r.dMinus >= 0) {
+      const slot = runwayMap.get(r.arrival) ?? { date: r.arrival, dMinus: r.dMinus, counts: {}, total: 0 }
+      slot.counts[r.stage] = (slot.counts[r.stage] ?? 0) + 1
+      slot.total++
+      runwayMap.set(r.arrival, slot)
+    }
+  }
+  const runway: BoardStats['runway'] = []
+  for (let d = 0; d <= Math.max(14, settings.leadDays + 7); d++) {
+    const date = shiftDate(today, d)
+    runway.push(runwayMap.get(date) ?? { date, dMinus: d, counts: {}, total: 0 })
+  }
+
+  const activity: (CaseEvent & { ref: string })[] = []
+  for (const c of Array.from(cases.values())) for (const e of c.events.slice(-8)) activity.push({ ...e, ref: c.ref })
+  activity.sort((a, b) => b.at.localeCompare(a.at))
+
+  return {
+    today,
+    rows,
+    stats: {
+      total: rows.length, byStage, byMethod,
+      rate: inWindow ? Math.round((inWindowDone / inWindow) * 100) : 0,
+      inWindow, attemptsToday, answeredToday, runway,
+    },
+    settings,
+    engine: { lastTickAt: engine.lastTickAt, lastSummary: engine.lastSummary },
+    activity: activity.slice(0, 40),
+    canManage: opts.canManage,
+  }
+}

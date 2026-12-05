@@ -14,7 +14,7 @@ import {
   PlaneTakeoff, Search, CornerDownLeft, SearchX, ShoppingBag, MailCheck, MailPlus, Inbox,
   ChevronDown, Zap, BellRing, Sparkles, Store, BedDouble, MessagesSquare, CalendarDays, Wallet, Banknote,
   Gauge, ReceiptText, FileMinus2, FileSpreadsheet, Building2, CalendarCheck2, ThumbsUp, Compass,
-  Database, ListChecks, Smartphone, BookOpen, Construction, MessageSquareText, StickyNote, Siren,
+  Database, ListChecks, Smartphone, BookOpen, Construction, MessageSquareText, StickyNote, Siren, PhoneCall,
 } from 'lucide-react'
 import { cn, getInitials } from '@/lib/utils'
 import { ROLE_LABELS } from '@/lib/rbac'
@@ -41,7 +41,7 @@ const ICON_MAP: Record<string, React.ComponentType<{ className?: string }>> = {
   XCircle, PackagePlus, CalendarClock, PlaneTakeoff, ShoppingBag, MailCheck, MailPlus, Inbox,
   Sparkles, Store, BedDouble, MessagesSquare, CalendarDays, Wallet, Banknote,
   Gauge, ReceiptText, FileMinus2, FileSpreadsheet, Building2, CalendarCheck2, ThumbsUp, Compass,
-  Database, ListChecks, Zap, Smartphone, BellRing, History, MessageSquareText, StickyNote, Siren,
+  Database, ListChecks, Zap, Smartphone, BellRing, History, MessageSquareText, StickyNote, Siren, PhoneCall,
 }
 
 // The WhatsApp inbox is its own full-screen portal (no persistent sidebar), so
@@ -74,6 +74,10 @@ const AI_MESSAGES_ROLES: readonly string[] = [
 // The WhatsApp desks minus GT_VN_USER (its middleware allowlist is deliberately short).
 const COMPLAINTS_NAV_ITEM = { label: 'Complaints', href: '/dashboard/complaints', icon: 'Siren' }
 const COMPLAINTS_ROLES: readonly string[] = AI_MESSAGES_ROLES.filter(r => r !== 'GT_VN_USER')
+
+// Reconfirmation desk — D-7 AI calls, then the final agenda by email + WhatsApp.
+// Same desks as Complaints (lib/reconfirmation/session.ts RECONFIRM_ROLES).
+const RECONFIRM_NAV_ITEM = { label: 'Reconfirmation', href: '/dashboard/te/reconfirmation', icon: 'PhoneCall' }
 
 const NAV_ITEMS: Record<UserRole, { label: string; href: string; icon: string; badge?: string; danger?: boolean; external?: boolean }[]> = {
   BT_USER: [
@@ -447,6 +451,7 @@ const QUICK_ACCESS_HREFS = [
   '/dashboard/accounts/reports',
   '/dashboard/whatsapp',
   '/dashboard/te/ai-call-bot',
+  '/dashboard/te/reconfirmation',
   '/dashboard/ai-messages',
   '/dashboard/complaints',
   '/dashboard/srilanka/driver-allocation',
@@ -673,7 +678,8 @@ export default function Sidebar() {
     // CLIENT is the one exception — external users get the portal, not staff chat.
     if (!role || role === 'CLIENT') return items
     const withMessages = AI_MESSAGES_ROLES.includes(role) ? [...items, AI_MESSAGES_NAV_ITEM] : items
-    const base = COMPLAINTS_ROLES.includes(role) ? [...withMessages, COMPLAINTS_NAV_ITEM] : withMessages
+    const withComplaints = COMPLAINTS_ROLES.includes(role) ? [...withMessages, COMPLAINTS_NAV_ITEM] : withMessages
+    const base = COMPLAINTS_ROLES.includes(role) ? [...withComplaints, RECONFIRM_NAV_ITEM] : withComplaints
     // Mail Box settings, likewise appended rather than repeated across the role
     // arrays — the desks that maintain templates and the agent directory are
     // defined once in `lib/mailbox/access.ts`, and editing ten arrays to add a

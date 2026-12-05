@@ -1,0 +1,227 @@
+'use client'
+
+/** Reconfirmation desk → Settings: the automation, timing, channels, template. */
+import { useEffect, useState } from 'react'
+import { toast } from 'sonner'
+import { Bot, Clock, Loader2, Mail, MessageCircle, Power, Send, Settings2, X } from 'lucide-react'
+import { cn } from '@/lib/utils'
+import { FINAL_AGENDA_NOTICE, type ReconfirmSettings } from '@/lib/reconfirmation/types'
+import { api } from './ui'
+
+const COUNTRIES = [
+  { value: 'VIETNAM', label: 'Vietnam' },
+  { value: 'SRILANKA', label: 'Sri Lanka' },
+  { value: 'SINGAPORE_MALAYSIA', label: 'Singapore & Malaysia' },
+]
+
+interface Tpl { name: string; status: string | null; error: string | null; body: string }
+
+export default function SettingsModal({ initial, canManage, onClose, onSaved }: {
+  initial: ReconfirmSettings
+  canManage: boolean
+  onClose: () => void
+  onSaved: (s: ReconfirmSettings) => void
+}) {
+  const [s, setS] = useState<ReconfirmSettings>(initial)
+  const [cc, setCc] = useState('')
+  const [saving, setSaving] = useState(false)
+  const [tpl, setTpl] = useState<Tpl | null>(null)
+  const [tplBusy, setTplBusy] = useState(false)
+
+  useEffect(() => { api<Tpl>('/api/reconfirmation/template').then(r => setTpl(r.data)).catch(() => {}) }, [])
+
+  const set = <K extends keyof ReconfirmSettings>(k: K, v: ReconfirmSettings[K]) => setS(p => ({ ...p, [k]: v }))
+
+  const save = async () => {
+    if (s.enabled && !initial.enabled && !window.confirm(
+      'Turn AUTOMATIC reconfirmation ON?\n\nFrom the next tick (≤ 2 min) the system will:\n' +
+      `• open every tour arriving within ${s.leadDays} days\n• ring guests with AI calls (up to ${s.maxAttempts} tries, ${s.windowStart}:00–${s.windowEnd}:00 guest time)\n` +
+      `${s.autoFallback ? '• email + WhatsApp the final agenda to guests/agents when the calls fail\n' : ''}\nThese reach real customers.`,
+    )) return
+    setSaving(true)
+    try {
+      const { data, message } = await api<ReconfirmSettings>('/api/reconfirmation/settings', 'PUT', s)
+      toast.success(message || 'Saved')
+      onSaved(data)
+      onClose()
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Save failed')
+    } finally { setSaving(false) }
+  }
+
+  const submitTpl = async () => {
+    if (!window.confirm('Submit the final-agenda WhatsApp template to Meta for review?')) return
+    setTplBusy(true)
+    try {
+      const { message } = await api('/api/reconfirmation/template', 'POST')
+      toast.success(message || 'Submitted')
+      const r = await api<Tpl>('/api/reconfirmation/template?fresh=1'); setTpl(r.data)
+    } catch (err) { toast.error(err instanceof Error ? err.message : 'Submit failed') } finally { setTplBusy(false) }
+  }
+
+  const ro = !canManage
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
+      <div className="absolute inset-0 bg-slate-900/60" onClick={onClose} />
+      <div className="relative flex max-h-[92vh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl bg-white shadow-2xl">
+        <div className="flex items-center justify-between bg-gradient-to-r from-slate-900 to-violet-900 px-5 py-4 text-white">
+          <h3 className="flex items-center gap-2 text-lg font-bold"><Settings2 className="h-5 w-5" /> Reconfirmation settings</h3>
+          <button onClick={onClose} className="rounded-lg p-1.5 text-white/70 hover:bg-white/10"><X className="h-5 w-5" /></button>
+        </div>
+
+        <div className="flex-1 space-y-5 overflow-y-auto p-5">
+          {ro && <p className="rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-800">View only — TE leads and admins can change these.</p>}
+
+          {/* master switch */}
+          <button disabled={ro} onClick={() => set('enabled', !s.enabled)}
+            className={cn('flex w-full items-center gap-4 rounded-2xl border-2 p-4 text-left transition',
+              s.enabled ? 'border-emerald-400 bg-gradient-to-r from-emerald-50 to-teal-50' : 'border-slate-200 bg-slate-50')}>
+            <span className={cn('flex h-12 w-12 items-center justify-center rounded-xl', s.enabled ? 'bg-emerald-500 text-white shadow-lg shadow-emerald-500/30' : 'bg-slate-200 text-slate-500')}>
+              <Power className="h-6 w-6" />
+            </span>
+            <span className="flex-1">
+              <span className="block font-bold text-slate-900">Automatic reconfirmation {s.enabled ? 'ON' : 'OFF'}</span>
+              <span className="block text-sm text-slate-500">
+                {s.enabled ? 'The desk opens tours, rings guests and sends the final agenda by itself.' : 'Manual only — staff press Call / Send on each booking. Call results are still read back.'}
+              </span>
+            </span>
+            <span className={cn('relative h-7 w-12 rounded-full transition', s.enabled ? 'bg-emerald-500' : 'bg-slate-300')}>
+              <span className={cn('absolute top-1 h-5 w-5 rounded-full bg-white shadow transition-all', s.enabled ? 'left-6' : 'left-1')} />
+            </span>
+          </button>
+
+          {/* the flow, as configured */}
+          <div className="flex flex-wrap items-center gap-2 rounded-xl bg-slate-900 p-3 text-xs font-semibold text-white">
+            <span className="rounded-full bg-white/10 px-2.5 py-1">D-{s.leadDays} opens</span>→
+            <span className="rounded-full bg-violet-500/30 px-2.5 py-1"><Bot className="mr-1 inline h-3 w-3" />{s.maxAttempts} AI tries · every {s.gapMinutes >= 60 ? `${+(s.gapMinutes / 60).toFixed(1)}h` : `${s.gapMinutes}m`}</span>→
+            <span className="rounded-full bg-amber-500/30 px-2.5 py-1">{s.autoFallback ? 'auto' : 'manual'} final agenda {[s.fallbackEmail && 'email', s.fallbackWhatsapp && 'WhatsApp'].filter(Boolean).join(' + ')}</span>→
+            <span className="rounded-full bg-emerald-500/30 px-2.5 py-1">Reconfirmed</span>
+          </div>
+
+          <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
+            <Num label="Open at D-" value={s.leadDays} min={1} max={30} ro={ro} onChange={v => set('leadDays', v)} hint="days before arrival" />
+            <Num label="AI tries" value={s.maxAttempts} min={1} max={6} ro={ro} onChange={v => set('maxAttempts', v)} hint="then the final agenda" />
+            <Num label="Gap (minutes)" value={s.gapMinutes} min={15} max={1440} ro={ro} onChange={v => set('gapMinutes', v)} hint="between tries" />
+            <Num label="Call from (h)" value={s.windowStart} min={0} max={23} ro={ro} onChange={v => set('windowStart', v)} hint="guest local time" icon={Clock} />
+            <Num label="Call until (h)" value={s.windowEnd} min={1} max={24} ro={ro} onChange={v => set('windowEnd', v)} hint="guest local time" icon={Clock} />
+          </div>
+
+          <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+            <Toggle on={s.autoFallback} ro={ro} onChange={v => set('autoFallback', v)} icon={Send} title="Send final agenda automatically" sub="when the AI tries are used up" />
+            <Toggle on={s.fallbackEmail} ro={ro} onChange={v => set('fallbackEmail', v)} icon={Mail} title="Email" sub="agenda PDF + notice" />
+            <Toggle on={s.fallbackWhatsapp} ro={ro} onChange={v => set('fallbackWhatsapp', v)} icon={MessageCircle} title="WhatsApp" sub="PDF to guest / agent (route)" />
+            <Toggle on={s.skipClientConfirmed} ro={ro} onChange={v => set('skipClientConfirmed', v)} icon={Bot} title='Skip "Client Confirmed"' sub="status already counts as reconfirmed" />
+          </div>
+
+          <div>
+            <p className="mb-1 text-xs font-bold uppercase tracking-wider text-slate-400">Countries on the desk</p>
+            <div className="flex flex-wrap gap-2">
+              {COUNTRIES.map(c => {
+                const on = s.countries.length === 0 || s.countries.includes(c.value)
+                return (
+                  <button key={c.value} disabled={ro} onClick={() => {
+                    const all = s.countries.length === 0 ? COUNTRIES.map(x => x.value) : s.countries
+                    const next = on ? all.filter(x => x !== c.value) : [...all, c.value]
+                    set('countries', next.length === COUNTRIES.length ? [] : next)
+                  }} className={cn('rounded-full border px-3 py-1 text-sm font-semibold', on ? 'border-violet-300 bg-violet-50 text-violet-700' : 'border-slate-200 text-slate-400')}>
+                    {c.label}
+                  </button>
+                )
+              })}
+            </div>
+          </div>
+
+          <div>
+            <p className="mb-1 text-xs font-bold uppercase tracking-wider text-slate-400">Always CC the final-agenda email</p>
+            <div className="flex flex-wrap items-center gap-1.5 rounded-lg border border-slate-200 p-2">
+              {s.ccEmails.map(e => (
+                <span key={e} className="inline-flex items-center gap-1 rounded-full bg-slate-100 px-2 py-0.5 text-xs">
+                  {e}{!ro && <button onClick={() => set('ccEmails', s.ccEmails.filter(x => x !== e))}><X className="h-3 w-3" /></button>}
+                </span>
+              ))}
+              {!ro && (
+                <input value={cc} onChange={e => setCc(e.target.value)} placeholder="ops@… and Enter"
+                  onKeyDown={e => {
+                    if ((e.key === 'Enter' || e.key === ',') && cc.trim()) {
+                      e.preventDefault()
+                      if (/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cc.trim())) { set('ccEmails', [...s.ccEmails, cc.trim().toLowerCase()]); setCc('') } else toast.error('Not an email address')
+                    }
+                  }} className="min-w-[160px] flex-1 px-1 text-sm outline-none" />
+              )}
+            </div>
+          </div>
+
+          {/* template */}
+          <div className="rounded-xl border border-slate-200 p-4">
+            <div className="flex items-center justify-between gap-3">
+              <div>
+                <p className="flex items-center gap-1.5 text-sm font-bold text-slate-800"><MessageCircle className="h-4 w-4 text-emerald-600" /> WhatsApp template · <span className="font-mono text-xs">{tpl?.name ?? '…'}</span></p>
+                <p className="text-xs text-slate-500">PDF header + the full notice — reaches guests who haven&apos;t messaged us in 24 h.</p>
+              </div>
+              <span className={cn('rounded-full px-2.5 py-1 text-xs font-bold',
+                tpl?.status === 'APPROVED' ? 'bg-emerald-100 text-emerald-700' : tpl?.status ? 'bg-amber-100 text-amber-800' : 'bg-slate-100 text-slate-500')}>
+                {tpl ? tpl.status ?? 'Not registered' : '…'}
+              </span>
+            </div>
+            {tpl && !tpl.status && canManage && (
+              <button disabled={tplBusy} onClick={submitTpl} className="mt-3 inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3 py-1.5 text-sm font-semibold text-white hover:bg-emerald-700 disabled:opacity-50">
+                {tplBusy ? <Loader2 className="h-4 w-4 animate-spin" /> : <Send className="h-4 w-4" />} Submit to Meta
+              </button>
+            )}
+            {tpl?.error && <p className="mt-2 text-xs text-rose-600">{tpl.error}</p>}
+            <details className="mt-2">
+              <summary className="cursor-pointer text-xs text-violet-700">Show the notice text</summary>
+              <div className="mt-2 space-y-2 rounded-lg bg-orange-50 p-3 text-xs text-slate-700">
+                {FINAL_AGENDA_NOTICE.map(p => <p key={p}>{p}</p>)}
+              </div>
+            </details>
+          </div>
+          {s.updatedAt && <p className="text-xs text-slate-400">Last changed {new Date(s.updatedAt).toLocaleString('en-GB')} by {s.updatedBy}</p>}
+        </div>
+
+        <div className="flex justify-end gap-2 border-t border-slate-200 px-5 py-3">
+          <button onClick={onClose} className="rounded-lg px-3 py-2 text-sm text-slate-600 hover:bg-slate-100">Close</button>
+          {canManage && (
+            <button disabled={saving} onClick={save} className="inline-flex items-center gap-2 rounded-lg bg-violet-600 px-4 py-2 text-sm font-bold text-white hover:bg-violet-700 disabled:opacity-50">
+              {saving && <Loader2 className="h-4 w-4 animate-spin" />} Save settings
+            </button>
+          )}
+        </div>
+      </div>
+    </div>
+  )
+}
+
+function Num({ label, value, min, max, onChange, hint, ro, icon: Icon }: {
+  label: string; value: number; min: number; max: number; onChange: (v: number) => void; hint: string; ro: boolean
+  icon?: React.ComponentType<{ className?: string }>
+}) {
+  return (
+    <label className="rounded-xl border border-slate-200 p-3">
+      <span className="flex items-center gap-1 text-[11px] font-bold uppercase tracking-wide text-slate-400">{Icon && <Icon className="h-3 w-3" />}{label}</span>
+      <input type="number" min={min} max={max} value={value} disabled={ro}
+        onChange={e => onChange(Math.min(max, Math.max(min, Number(e.target.value) || min)))}
+        className="mt-1 w-full bg-transparent text-2xl font-extrabold text-slate-900 outline-none" />
+      <span className="text-[11px] text-slate-400">{hint}</span>
+    </label>
+  )
+}
+
+function Toggle({ on, onChange, title, sub, icon: Icon, ro }: {
+  on: boolean; onChange: (v: boolean) => void; title: string; sub: string; ro: boolean
+  icon: React.ComponentType<{ className?: string }>
+}) {
+  return (
+    <button disabled={ro} onClick={() => onChange(!on)}
+      className={cn('flex items-center gap-3 rounded-xl border p-3 text-left', on ? 'border-violet-300 bg-violet-50' : 'border-slate-200')}>
+      <Icon className={cn('h-5 w-5', on ? 'text-violet-600' : 'text-slate-400')} />
+      <span className="flex-1">
+        <span className="block text-sm font-semibold text-slate-800">{title}</span>
+        <span className="block text-[11px] text-slate-500">{sub}</span>
+      </span>
+      <span className={cn('relative h-5 w-9 rounded-full transition', on ? 'bg-violet-600' : 'bg-slate-300')}>
+        <span className={cn('absolute top-0.5 h-4 w-4 rounded-full bg-white shadow transition-all', on ? 'left-[18px]' : 'left-0.5')} />
+      </span>
+    </button>
+  )
+}

@@ -541,6 +541,13 @@ export function startCronJobs() {
     .then(m => m.startComplaintScheduler())
     .catch(err => console.error('[Scheduler] complaints sweep error:', err instanceof Error ? err.message : err))
 
+  // Reconfirmation desk: every 2 min read AI reconfirmation-call results back;
+  // with Settings → Automatic ON (default OFF) also open D-7 cases, place up to
+  // 3 AI tries and send the final agenda by email + WhatsApp when they fail.
+  void import('./reconfirmation/scheduler')
+    .then(m => m.startReconfirmScheduler())
+    .catch(err => console.error('[Scheduler] reconfirmation engine error:', err instanceof Error ? err.message : err))
+
   // Auto mail reading and the OneDrive auto-poll are hard-disabled in code
   // (see automation-switches.ts) — don't even schedule their ticks, so no
   // repeating "disabled" noise ends up in the logs.
