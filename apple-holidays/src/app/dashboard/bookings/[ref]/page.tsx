@@ -79,6 +79,7 @@ import {
 } from '@/components/bookings/flight-only-control'
 import LastMinuteBadge from '@/components/bookings/last-minute-badge'
 import BookingOriginChip from '@/components/bookings/booking-origin-chip'
+import TripJourneyPanel from '@/components/journey/trip-journey-panel'
 import JourneyMap from '@/components/bookings/journey-map'
 import DriverBriefModal from '@/components/bookings/driver-brief-modal'
 import BookingVehicleCard from '@/components/bookings/booking-vehicle-card'
@@ -2285,6 +2286,14 @@ Wishing you a wonderful trip! ✈️
             flightCount={flights.length}
           />
         </Card>
+        </section>
+
+        {/* Trip Journey — the condition-based flow (Confirmed → Reconfirmed → QC1 →
+            QC2 → Ready → On Ground → Feedback → Completed), worked out from what
+            really happened. Read-only apart from manual marks; the classic
+            Workflow buttons above are untouched. */}
+        <section data-nav="Trip Journey" data-nav-icon="checklist">
+          <TripJourneyPanel bookingRef={ref} />
         </section>
 
         {/* TC Confirmation Details — always shown */}

@@ -14,7 +14,7 @@ import {
   PlaneTakeoff, Search, CornerDownLeft, SearchX, ShoppingBag, MailCheck, MailPlus, Inbox,
   ChevronDown, Zap, BellRing, Sparkles, Store, BedDouble, MessagesSquare, CalendarDays, Wallet, Banknote,
   Gauge, ReceiptText, FileMinus2, FileSpreadsheet, Building2, CalendarCheck2, ThumbsUp, Compass,
-  Database, ListChecks, Smartphone, BookOpen, Construction, MessageSquareText, StickyNote, Siren, PhoneCall,
+  Database, ListChecks, Smartphone, BookOpen, Construction, MessageSquareText, StickyNote, Siren, PhoneCall, Route,
 } from 'lucide-react'
 import { cn, getInitials } from '@/lib/utils'
 import { ROLE_LABELS } from '@/lib/rbac'
@@ -41,7 +41,7 @@ const ICON_MAP: Record<string, React.ComponentType<{ className?: string }>> = {
   XCircle, PackagePlus, CalendarClock, PlaneTakeoff, ShoppingBag, MailCheck, MailPlus, Inbox,
   Sparkles, Store, BedDouble, MessagesSquare, CalendarDays, Wallet, Banknote,
   Gauge, ReceiptText, FileMinus2, FileSpreadsheet, Building2, CalendarCheck2, ThumbsUp, Compass,
-  Database, ListChecks, Zap, Smartphone, BellRing, History, MessageSquareText, StickyNote, Siren, PhoneCall,
+  Database, ListChecks, Zap, Smartphone, BellRing, History, MessageSquareText, StickyNote, Siren, PhoneCall, Route,
 }
 
 // The WhatsApp inbox is its own full-screen portal (no persistent sidebar), so
@@ -78,6 +78,8 @@ const COMPLAINTS_ROLES: readonly string[] = AI_MESSAGES_ROLES.filter(r => r !== 
 // Reconfirmation desk — D-7 AI calls, then the final agenda by email + WhatsApp.
 // Same desks as Complaints (lib/reconfirmation/session.ts RECONFIRM_ROLES).
 const RECONFIRM_NAV_ITEM = { label: 'Reconfirmation', href: '/dashboard/te/reconfirmation', icon: 'PhoneCall' }
+/** Trip Journey board — every staff desk (CLIENT never reaches the sidebar list). */
+const JOURNEY_NAV_ITEM = { label: 'Trip Journey', href: '/dashboard/journey', icon: 'Route' }
 
 const NAV_ITEMS: Record<UserRole, { label: string; href: string; icon: string; badge?: string; danger?: boolean; external?: boolean }[]> = {
   BT_USER: [
@@ -446,6 +448,7 @@ const UNDER_DEVELOPMENT_HREFS = new Set<string>([
 /** The day-to-day links, in the order they should appear when pinned. */
 const QUICK_ACCESS_HREFS = [
   '/dashboard/bookings',
+  '/dashboard/journey',
   '/dashboard/daily-update',
   '/dashboard/mc-report',
   '/dashboard/accounts/reports',
@@ -679,7 +682,8 @@ export default function Sidebar() {
     if (!role || role === 'CLIENT') return items
     const withMessages = AI_MESSAGES_ROLES.includes(role) ? [...items, AI_MESSAGES_NAV_ITEM] : items
     const withComplaints = COMPLAINTS_ROLES.includes(role) ? [...withMessages, COMPLAINTS_NAV_ITEM] : withMessages
-    const base = COMPLAINTS_ROLES.includes(role) ? [...withComplaints, RECONFIRM_NAV_ITEM] : withComplaints
+    const withReconfirm = COMPLAINTS_ROLES.includes(role) ? [...withComplaints, RECONFIRM_NAV_ITEM] : withComplaints
+    const base = [...withReconfirm, JOURNEY_NAV_ITEM]
     // Mail Box settings, likewise appended rather than repeated across the role
     // arrays — the desks that maintain templates and the agent directory are
     // defined once in `lib/mailbox/access.ts`, and editing ten arrays to add a
