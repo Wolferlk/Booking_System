@@ -32,7 +32,7 @@ import { autoEngageGuest } from '@/lib/guest-automation'
 import { isTeExtraRef, teRefsOf } from '@/lib/guest-extra-numbers'
 import { isTestBookingForGuestMessages, testBookingGuestBlockRefs } from '@/lib/test-bookings'
 import { autoGenerateAgenda, isAutoGenEnabled, mayStart, readAutoGenStatus } from '@/lib/agenda-auto-generate'
-import { assessReach, blockersOf, loadDirectory, loadRoutes, missingWords, type DirectoryLookup } from './reach'
+import { assessReach, blockersOf, loadDirectory, loadExtras, loadRoutes, missingWords, type DirectoryLookup } from './reach'
 import {
   addEvent, daysBetween, getCase, getEngineState, getSettings, listCases, localDate, localHour, localInstant,
   newCase, saveCase, shiftDate, tzOffsetMin, writeEngineState,
@@ -294,8 +294,11 @@ function triage(c: ReconfirmCase, info: ReachInfo, by: string): boolean {
 
 type ReachRow = Parameters<typeof assessReach>[0] & { tourAgenda: { _count: { items: number } } | null }
 
-function reachInfo(b: ReachRow, routes: Map<string, Parameters<typeof assessReach>[1]>, dir: DirectoryLookup, testRefs: Set<string>, callsOn: boolean): ReachInfo {
-  const r = assessReach(b, routes.get(b.bookingRef), dir, { testBooking: testRefs.has(b.bookingRef) })
+function reachInfo(
+  b: ReachRow, routes: Map<string, Parameters<typeof assessReach>[1]>, dir: DirectoryLookup, testRefs: Set<string>,
+  callsOn: boolean, extras: Map<string, string[]>,
+): ReachInfo {
+  const r = assessReach(b, routes.get(b.bookingRef), dir, { testBooking: testRefs.has(b.bookingRef), extras: extras.get(b.bookingRef) })
   return { agendaItems: b.tourAgenda?._count.items ?? 0, contacts: r.contacts, callDigits: r.callDigits, callsOn }
 }
 
@@ -303,13 +306,14 @@ function reachInfo(b: ReachRow, routes: Map<string, Parameters<typeof assessReac
 async function reachOne(ref: string): Promise<ReachInfo | null> {
   const b = await prisma.booking.findUnique({ where: { bookingRef: ref }, select: BOOKING_SELECT })
   if (!b) return null
-  const [dir, routes, isTest, off] = await Promise.all([
+  const [dir, routes, isTest, off, extras] = await Promise.all([
     loadDirectory(),
     loadRoutes([ref]),
     isTestBookingForGuestMessages(ref).catch(() => false),
     isGuestAutoOff(ref, 'calls').catch(() => false),
+    loadExtras([ref]),
   ])
-  return reachInfo(b, routes, dir, new Set(isTest ? [ref] : []), !off)
+  return reachInfo(b, routes, dir, new Set(isTest ? [ref] : []), !off, extras)
 }
 
 // ─── Call ────────────────────────────────────────────────────────────────────
@@ -594,12 +598,13 @@ export async function runReconfirmEngine(opts: { by?: string; force?: boolean } 
     const active = Array.from(cases.values()).filter(c => ACTIVE.includes(c.stage) || c.stage === 'FALLBACK_PENDING' || c.stage === 'FAILED')
     if (active.length) {
       const refs = active.map(c => c.ref)
-      const [bookings, dir, routes, callsOffRefs, autoGenOn] = await Promise.all([
+      const [bookings, dir, routes, callsOffRefs, autoGenOn, extras] = await Promise.all([
         prisma.booking.findMany({ where: { bookingRef: { in: refs } }, select: BOOKING_SELECT }),
         loadDirectory(),
         loadRoutes(refs),
         guestAutoOffRefs('calls').then(r => new Set(r)).catch(() => new Set<string>()),
         isAutoGenEnabled().catch(() => false),
+        loadExtras(refs),
       ])
       const byRef = new Map(bookings.map(b => [b.bookingRef, b]))
       let fallbacks = 0
@@ -618,7 +623,7 @@ export async function runReconfirmEngine(opts: { by?: string; force?: boolean } 
             c.stage = 'EXPIRED'; addEvent(c, by, 'error', 'Trip started before it was reconfirmed'); changed = true
           } else {
             // Needs attention in / out — runs with Automatic off too.
-            const info = reachInfo(b, routes, dir, facts.testRefs, !callsOffRefs.has(c.ref))
+            const info = reachInfo(b, routes, dir, facts.testRefs, !callsOffRefs.has(c.ref), extras)
             const stageBefore = c.stage
             if (triage(c, info, by)) {
               changed = true

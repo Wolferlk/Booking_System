@@ -10,7 +10,7 @@ import { bookingSourceOf } from '@/lib/booking-source'
 import { guestAutoOffRefs } from '@/lib/guest-auto-switches'
 import { parseStatus, KEY as AUTOGEN_KEY } from '@/lib/agenda-auto-generate'
 import { approvalLookup, loadScopeFacts, outOfScope } from './engine'
-import { assessReach, blockersOf, loadDirectory, loadRoutes } from './reach'
+import { assessReach, blockersOf, loadDirectory, loadExtras, loadRoutes } from './reach'
 import { daysBetween, getEngineState, getSettings, listCases, localDate, shiftDate, tzOffsetMin } from './store'
 import {
   ATTENTION_META, BLOCKER_META,
@@ -54,7 +54,7 @@ export async function buildBoard(opts: { countries: string[] | null; canManage: 
   const refs = bookings.map(b => b.bookingRef)
 
   const noChart = bookings.filter(b => !(b.tourAgenda?._count.items)).map(b => AUTOGEN_KEY(b.bookingRef))
-  const [cases, facts, callsOff, services, captures, approval, engine, routes, dir, autogen] = await Promise.all([
+  const [cases, facts, callsOff, services, captures, approval, engine, routes, dir, autogen, extras] = await Promise.all([
     listCases(refs),
     loadScopeFacts(),
     guestAutoOffRefs('calls').then(r => new Set(r)).catch(() => new Set<string>()),
@@ -70,6 +70,7 @@ export async function buildBoard(opts: { countries: string[] | null; canManage: 
     noChart.length
       ? prisma.systemSetting.findMany({ where: { key: { in: noChart } } }).catch(() => [])
       : Promise.resolve([] as { key: string; value: string }[]),
+    loadExtras(refs),
   ])
   const genByRef = new Map(autogen.map(r => [r.key.slice(AUTOGEN_KEY('').length), parseStatus(r.value)]))
   const svcByRef = new Map(services.map(s => [s.booking_ref, s]))
@@ -86,7 +87,7 @@ export async function buildBoard(opts: { countries: string[] | null; canManage: 
     const cap = capByRef.get(b.bookingRef) ?? null
 
     const svc = svcByRef.get(b.bookingRef)
-    const reach = assessReach(b, routes.get(b.bookingRef), dir, { testBooking: facts.testRefs.has(b.bookingRef) })
+    const reach = assessReach(b, routes.get(b.bookingRef), dir, { testBooking: facts.testRefs.has(b.bookingRef), extras: extras.get(b.bookingRef) })
     const phone = reach.callDigits
     const callsOn = !callsOff.has(b.bookingRef)
     const agendaItems = b.tourAgenda?._count.items ?? 0

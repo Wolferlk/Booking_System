@@ -36,7 +36,8 @@ export default function SettingsModal({ initial, canManage, onClose, onSaved }: 
     if (s.enabled && !initial.enabled && !window.confirm(
       'Turn AUTOMATIC reconfirmation ON?\n\nFrom the next tick (≤ 2 min) the system will:\n' +
       `• open every tour arriving within ${s.leadDays} days\n• ring guests with AI calls (up to ${s.maxAttempts} tries, ${s.windowStart}:00–${s.windowEnd}:00 guest time)\n` +
-      `${s.autoFallback ? '• email + WhatsApp the final agenda to guests/agents when the calls fail\n' : ''}\nThese reach real customers.`,
+      `${s.autoFallback ? '• email + WhatsApp the final agenda to guests/agents when the calls fail\n' : ''}` +
+      `${s.autoBuildAgenda ? '• build missing movement charts with AI (uses AI tokens)\n' : ''}\nThese reach real customers.`,
     )) return
     setSaving(true)
     try {

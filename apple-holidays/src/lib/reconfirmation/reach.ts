@@ -19,6 +19,7 @@ import { prisma } from '@/lib/prisma'
 import type { MailAgent } from '@prisma/client'
 import { agentAddresses, normaliseAgentName } from '@/lib/mailbox/resolve'
 import { customerEmailForDisplay } from '@/lib/booking-source'
+import { EXTRA_WA_PREFIX } from '@/lib/guest-extra-numbers'
 import {
   GUEST_ROUTE_AGENT_PREFIX, DEFAULT_GUEST_ROUTE, parseGuestRoute, pickCallDigits, pickMessageTargets,
   type GuestRoute,
@@ -71,6 +72,23 @@ export async function loadRoutes(refs: string[]): Promise<Map<string, GuestRoute
   return out
 }
 
+/** The guest's extra WhatsApp numbers (guest-extra-numbers.ts) for many bookings in one query. */
+export async function loadExtras(refs: string[]): Promise<Map<string, string[]>> {
+  const out = new Map<string, string[]>()
+  if (!refs.length) return out
+  const byKey = new Map(refs.map(r => [EXTRA_WA_PREFIX + r.trim().toUpperCase(), r]))
+  const rows = await prisma.systemSetting.findMany({ where: { key: { in: Array.from(byKey.keys()) } } }).catch(() => [])
+  for (const row of rows) {
+    try {
+      const j = JSON.parse(row.value) as { numbers?: { phone?: unknown }[] }
+      const phones = (Array.isArray(j.numbers) ? j.numbers : []).map(n => (typeof n?.phone === 'string' ? n.phone : '')).filter(Boolean)
+      const ref = byKey.get(row.key)
+      if (ref && phones.length) out.set(ref, phones)
+    } catch { /* unreadable row — no extras */ }
+  }
+  return out
+}
+
 // ─── Assess one booking ──────────────────────────────────────────────────────
 
 export interface ReachBooking {
@@ -90,7 +108,7 @@ export function assessReach(
   b: ReachBooking,
   route: GuestRoute | undefined,
   dir: DirectoryLookup,
-  opts: { testBooking?: boolean } = {},
+  opts: { testBooking?: boolean; extras?: string[] } = {},
 ): { contacts: ContactBook; callDigits: string | null } {
   const r = route ?? DEFAULT_GUEST_ROUTE
   const guestEmail = customerEmailForDisplay(b.agent, b.contactEmail)
@@ -103,7 +121,7 @@ export function assessReach(
   else if (bookingAgentEmail) { emailTo = bookingAgentEmail; emailSource = 'agent' }
   else if (directory) { emailTo = directory.to; emailSource = 'directory' }
 
-  const waTargets = opts.testBooking ? [] : pickMessageTargets(b, r.messages).filter(t => waOk(t.phone))
+  const waTargets = opts.testBooking ? [] : pickMessageTargets(b, r.messages, opts.extras ?? []).filter(t => waOk(t.phone))
 
   return {
     contacts: {

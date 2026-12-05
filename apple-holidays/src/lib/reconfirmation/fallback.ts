@@ -201,7 +201,9 @@ export async function resolveFallbackRecipients(booking: AgendaBooking, ccExtra:
 
   const testBooking = await isTestBookingForGuestMessages(booking.bookingRef).catch(() => false)
   // The guest's extra WhatsApp numbers get the final agenda too.
+  // Same rule as the desk's readiness (reach.ts): a number needs at least 8 digits.
   const whatsapp = testBooking ? [] : pickMessageTargets(booking, route.messages, await getExtraNumberDigits(booking.bookingRef).catch(() => []))
+    .filter(t => t.phone.replace(/\D/g, '').length >= 8)
   return { email: { to, cc: ccAll, source, reachesClient: !!to }, whatsapp, testBooking }
 }
 
