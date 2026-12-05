@@ -47,6 +47,8 @@ export interface AiCallEvent {
   verdictReason: string | null
   transcript: Parameters<typeof normaliseTranscript>[0]
   transcriptTurns: number
+  /** Digits of the guest's EXTRA WhatsApp number this call went to; null = the main call number. */
+  extraNumber?: string | null
 }
 export interface AiCallFeed {
   phone: string | null
@@ -143,7 +145,13 @@ const mmss = (s: number) => (Number.isFinite(s) && s > 0 ? `${Math.floor(s / 60)
 
 function title(ev: AiCallEvent) {
   const k = KIND[ev.kind].label
-  return ev.kind === 'on_tour' && ev.dayNo ? `Day ${ev.dayNo} ${k.toLowerCase()}` : k
+  const t = ev.kind === 'on_tour' && ev.dayNo ? `Day ${ev.dayNo} ${k.toLowerCase()}` : k
+  return ev.extraNumber ? `${t} · +${ev.extraNumber}` : t
+}
+
+/** The number an AI call rang: its extra guest number, else the booking's call number. */
+export function callNumberOf(ev: AiCallEvent, feedPhone: string | null): string | null {
+  return ev.extraNumber || feedPhone || null
 }
 
 // ── card ─────────────────────────────────────────────────────────────────────

@@ -4,7 +4,7 @@ import { getServerSession } from 'next-auth'
 import { authOptions } from '@/lib/auth'
 import { buildApiError, buildApiSuccess } from '@/lib/utils'
 import { prisma } from '@/lib/prisma'
-import { sendViaMetaApi, sendViaMetaTemplate, sendViaNotifyProxy, findBookingByPhone, normalisePhone, isWithin24hWindow, WHATSAPP_STAFF_ROLES, canAccessWhatsAppPhone } from '@/lib/whatsapp'
+import { sendViaMetaApi, sendViaMetaTemplate, sendViaNotifyProxy, findBookingByPhone, isGuestNumberOfBooking, normalisePhone, isWithin24hWindow, WHATSAPP_STAFF_ROLES, canAccessWhatsAppPhone } from '@/lib/whatsapp'
 import { sendGuestMessageTemplate, GuestTemplateUnavailableError } from '@/lib/guest-message-template'
 import type { UserRole } from '@prisma/client'
 
@@ -38,8 +38,7 @@ export async function POST(req: NextRequest) {
   if (!(await isWithin24hWindow(phone))) {
     // 1. A booking's guest: the guest-message template carries the desk's own text.
     //    Not for an agent's number — that template greets the guest by name.
-    const isGuest = !!booking &&
-      [booking.contactWhatsapp, booking.contactPhone].some(p => p && normalisePhone(p) === phone)
+    const isGuest = !!booking && await isGuestNumberOfBooking(booking, phone)
     if (booking && isGuest) {
       try {
         const lead = await prisma.passenger.findFirst({

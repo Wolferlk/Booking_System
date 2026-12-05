@@ -112,6 +112,10 @@ export async function PUT(req: NextRequest, { params }: { params: { ref: string 
         actor,
       })
     : null
+  // The guest's extra WhatsApp numbers: paused while calls go to the agent, back on with the guest.
+  if (callsChanged) {
+    await import('@/lib/guest-extra-numbers').then(m => m.syncExtraCallServices(booking.bookingRef)).catch(() => {})
+  }
 
   // Calls back to the guest with no usable guest number: the AI-call service stays where it is.
   const warning = callsChanged && next.calls === 'guest' && !guestDigits

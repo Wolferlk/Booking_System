@@ -25,6 +25,7 @@ import {
 } from './store'
 import { normaliseCategory, type ComplaintSeverity, type ComplaintSettings } from './types'
 import { notifyPending } from './notify'
+import { teBaseRef } from '@/lib/guest-extra-numbers'
 
 const CURSOR_KEY = 'ops_complaints_cursor'
 const WA_SEEN_KEY = 'ops_complaints_wa_seen'
@@ -62,7 +63,8 @@ function firstRunStart(): Date {
 }
 
 const REF_RE = /^[A-Z]{2,3}[-_]?\d{3,}/i
-const cleanRef = (r: string | null | undefined) => (r && REF_RE.test(r.trim()) ? r.trim().toUpperCase() : null)
+// An extra guest WhatsApp number's AI-call registration is <REF>~<slot>: file it under the booking.
+const cleanRef = (r: string | null | undefined) => (r && REF_RE.test(r.trim()) ? teBaseRef(r.trim()).toUpperCase() : null)
 
 async function bookingInfo(refs: string[]) {
   const map = new Map<string, { country: string | null; lead: string | null; phone: string | null }>()

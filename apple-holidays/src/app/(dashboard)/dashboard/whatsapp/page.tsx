@@ -27,7 +27,7 @@ import { SoundSettingsButton } from '@/components/whatsapp-inbox/sound-settings'
 import { GroupWorkspace, GroupsRail, useGroupDetail } from '@/components/whatsapp-inbox/groups'
 import { TripPanel } from '@/components/whatsapp-inbox/trip-panel'
 import { RelatedThreadsStrip } from '@/components/whatsapp-inbox/related-threads-strip'
-import { AiCallCard, NextAiCallChip, useAiCallFeed, phoneKey, type AiCallEvent } from '@/components/whatsapp-inbox/ai-call-card'
+import { AiCallCard, NextAiCallChip, useAiCallFeed, phoneKey, callNumberOf, type AiCallEvent } from '@/components/whatsapp-inbox/ai-call-card'
 import {
   BUSINESS_NUMBERS, DEFAULT_BUSINESS_NUMBER, businessNumber, type BusinessNumberKey,
 } from '@/lib/whatsapp-business-numbers'
@@ -843,8 +843,12 @@ function WhatsAppInboxInner() {
   const callFeed = useAiCallFeed(threadBooking?.bookingRef ?? null, !!selected && !!threadBooking)
   const threadCalls = useMemo<AiCallEvent[]>(() => {
     if (!selected || threadView === 'files' || !callFeed.events.length) return []
-    const onThisNumber = !!callFeed.phone && phoneKey(callFeed.phone) === phoneKey(selected)
-    return onThisNumber || relatedThreads.length === 0 ? callFeed.events : []
+    if (relatedThreads.length === 0) return callFeed.events
+    // Each call on the number it rang (main call number, or a guest's extra WhatsApp).
+    return callFeed.events.filter(ev => {
+      const p = callNumberOf(ev, callFeed.phone)
+      return !!p && phoneKey(p) === phoneKey(selected)
+    })
   }, [selected, threadView, callFeed, relatedThreads.length])
   const showNextCall = !!callFeed.next && !!selected && threadView !== 'files' &&
     ((!!callFeed.phone && phoneKey(callFeed.phone) === phoneKey(selected)) || relatedThreads.length === 0)

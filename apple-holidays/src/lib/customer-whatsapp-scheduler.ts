@@ -85,6 +85,12 @@ async function tick(): Promise<void> {
       .then(m => m.runGuestApprovalReminders())
       .catch(err =>
         console.error('[CustomerWhatsAppScheduler] approval-reminder error:', err instanceof Error ? err.message : err))
+    // Guests' extra WhatsApp numbers: keep their AI-call registrations in step
+    // with the main number (guest-extra-numbers.ts).
+    await import('./guest-extra-numbers')
+      .then(m => m.runExtraNumbersSync())
+      .catch(err =>
+        console.error('[CustomerWhatsAppScheduler] extra-numbers sync error:', err instanceof Error ? err.message : err))
   } finally {
     ticking = false
   }

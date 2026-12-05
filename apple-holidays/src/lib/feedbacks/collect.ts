@@ -22,6 +22,7 @@ import {
   type HealthBand, type ScheduledCall, type ScoreComponent, type Sentiment,
   type TimelineEvent, type TranscriptLine,
 } from './types'
+import { isTeExtraRef, teBaseRef } from '@/lib/guest-extra-numbers'
 
 // ─── Small helpers ────────────────────────────────────────────────────────────
 
@@ -620,21 +621,30 @@ export async function collectFeedbackBatch(
   // call rows for another country's booking.
   const refsInScope = found
 
+  // A guest's extra WhatsApp numbers each have their own AI-call registration
+  // (<REF>~<slot>); their calls belong to the same booking.
+  const inScope = new Set(refsInScope)
+  const extraRefs = refsInScope.length
+    ? (await prisma.tbl_te_service.findMany({ where: { booking_ref: { contains: '~' } }, select: { booking_ref: true } }).catch(() => []))
+        .map(s => s.booking_ref).filter(r => isTeExtraRef(r) && inScope.has(teBaseRef(r)))
+    : []
+  const teRefs = [...refsInScope, ...extraRefs]
+
   const [services, reconfirm, onGround, postTour, alerts, reports] = await Promise.all([
-    refsInScope.length
-      ? prisma.tbl_te_service.findMany({ where: { booking_ref: { in: refsInScope } } })
+    teRefs.length
+      ? prisma.tbl_te_service.findMany({ where: { booking_ref: { in: teRefs } } })
       : Promise.resolve([]),
-    refsInScope.length
-      ? prisma.tbl_te_reconfirmation.findMany({ where: { booking_ref: { in: refsInScope } }, orderBy: { created_at: 'desc' } })
+    teRefs.length
+      ? prisma.tbl_te_reconfirmation.findMany({ where: { booking_ref: { in: teRefs } }, orderBy: { created_at: 'desc' } })
       : Promise.resolve([]),
-    refsInScope.length
-      ? prisma.tbl_te_feedback.findMany({ where: { booking_ref: { in: refsInScope } }, orderBy: [{ day_no: 'asc' }, { created_at: 'asc' }] })
+    teRefs.length
+      ? prisma.tbl_te_feedback.findMany({ where: { booking_ref: { in: teRefs } }, orderBy: [{ day_no: 'asc' }, { created_at: 'asc' }] })
       : Promise.resolve([]),
-    refsInScope.length
-      ? prisma.tbl_te_post_tour.findMany({ where: { booking_ref: { in: refsInScope } }, orderBy: { created_at: 'desc' } })
+    teRefs.length
+      ? prisma.tbl_te_post_tour.findMany({ where: { booking_ref: { in: teRefs } }, orderBy: { created_at: 'desc' } })
       : Promise.resolve([]),
-    refsInScope.length
-      ? prisma.tbl_te_important_alerts.findMany({ where: { booking_ref: { in: refsInScope } }, orderBy: { created_at: 'desc' } })
+    teRefs.length
+      ? prisma.tbl_te_important_alerts.findMany({ where: { booking_ref: { in: teRefs } }, orderBy: { created_at: 'desc' } })
       : Promise.resolve([]),
     refsInScope.length
       ? prisma.teExperienceReport.findMany({ where: { bookingRef: { in: refsInScope } }, orderBy: { createdAt: 'desc' } })
@@ -664,12 +674,13 @@ export async function collectFeedbackBatch(
     return m
   }
 
-  const serviceByRef = new Map(services.map(s => [s.booking_ref, s]))
+  const serviceByRef = new Map(services.filter(s => !isTeExtraRef(s.booking_ref)).map(s => [s.booking_ref, s]))
+  const servicesByBase = group(services, s => teBaseRef(s.booking_ref))
   const scheduleByService = group(schedules, s => String(s.service_id))
-  const reconfirmByRef = group(reconfirm, r => r.booking_ref)
-  const onGroundByRef = group(onGround, r => r.booking_ref)
-  const postTourByRef = group(postTour, r => r.booking_ref)
-  const alertsByRef = group(alerts, r => r.booking_ref)
+  const reconfirmByRef = group(reconfirm, r => r.booking_ref && teBaseRef(r.booking_ref))
+  const onGroundByRef = group(onGround, r => r.booking_ref && teBaseRef(r.booking_ref))
+  const postTourByRef = group(postTour, r => r.booking_ref && teBaseRef(r.booking_ref))
+  const alertsByRef = group(alerts, r => r.booking_ref && teBaseRef(r.booking_ref))
   const reportsByRef = group(reports, r => r.bookingRef)
 
   const dossiers: FeedbackDossier[] = bookings.map(b => {
@@ -684,7 +695,10 @@ export async function collectFeedbackBatch(
     ]
     if (!opts.includeTranscripts) for (const c of calls) c.transcript = []
 
-    const schedule = (service ? scheduleByService.get(String(service.id)) ?? [] : []).map(mapSchedule)
+    // Main registration's schedule plus any extra guest numbers' schedules.
+    const schedule = (servicesByBase.get(ref) ?? [])
+      .flatMap(s => scheduleByService.get(String(s.id)) ?? [])
+      .map(mapSchedule)
     const complaints = (alertsByRef.get(ref) ?? []).map(mapComplaint)
     const form = mapForm(b.guestFeedback as never)
 

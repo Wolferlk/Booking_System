@@ -71,7 +71,7 @@ export interface CaseAttempt {
 export interface CaseEvent {
   at: string
   by: string
-  kind: 'open' | 'call' | 'result' | 'fallback' | 'done' | 'note' | 'pause' | 'resume' | 'exclude' | 'include' | 'reset' | 'error' | 'test'
+  kind: 'open' | 'call' | 'result' | 'fallback' | 'done' | 'note' | 'pause' | 'resume' | 'exclude' | 'include' | 'reset' | 'error' | 'test' | 'fix' | 'attention'
   text: string
 }
 
@@ -114,6 +114,24 @@ export interface CaseDone {
   summary?: string | null
 }
 
+/**
+ * Why a case sits in "Needs attention". Set together with stage FAILED, and
+ * cleared by itself once the missing piece is added (the engine re-checks every
+ * tick, the page re-checks right after a save).
+ */
+export type AttentionCode =
+  | 'NO_CONTACT'    // no guest/agent email and no WhatsApp number — nobody to send to
+  | 'NO_AGENDA'     // no movement chart — nothing to attach
+  | 'NOT_REACHED'   // sends were tried and every channel failed
+
+export interface CaseAttention {
+  code: AttentionCode
+  at: string
+  /** Human list of what is missing, e.g. ['Guest email', 'WhatsApp number']. */
+  missing: string[]
+  text: string
+}
+
 export interface ReconfirmCase {
   v: 1
   ref: string
@@ -132,6 +150,8 @@ export interface ReconfirmCase {
   reason: FallbackReason | null
   fallback: CaseFallback | null
   done: CaseDone | null
+  /** Why it needs a human (stage FAILED). Missing on older cases. */
+  attention?: CaseAttention | null
   events: CaseEvent[]
   updatedAt: string
 }
@@ -159,6 +179,8 @@ export interface ReconfirmSettings {
   countries: string[]
   /** Treat "Client Confirmed" booking status as already reconfirmed. */
   skipClientConfirmed: boolean
+  /** (Automatic on) Build a missing movement chart with AI for bookings on the desk. */
+  autoBuildAgenda: boolean
   updatedAt?: string | null
   updatedBy?: string | null
 }
@@ -176,6 +198,7 @@ export const DEFAULT_SETTINGS: ReconfirmSettings = {
   ccEmails: [],
   countries: [],
   skipClientConfirmed: false,
+  autoBuildAgenda: true,
 }
 
 // ─── The notice ───────────────────────────────────────────────────────────────
@@ -195,7 +218,7 @@ export const STAGE_META: Record<BoardStage, { label: string; short: string; hint
   CALLING:          { label: 'AI calling',         short: 'Calling',    hint: 'AI reconfirmation calls in progress', tone: 'violet' },
   FALLBACK_PENDING: { label: 'Send final agenda',  short: 'Fallback',   hint: 'Calls exhausted — the final agenda has to go by email + WhatsApp', tone: 'amber' },
   DONE:             { label: 'Reconfirmed',        short: 'Done',       hint: 'Reconfirmed — see how', tone: 'emerald' },
-  FAILED:           { label: 'Needs attention',    short: 'Attention',  hint: 'The final agenda could not reach the guest or agent — call or mail by hand', tone: 'rose' },
+  FAILED:           { label: 'Needs attention',    short: 'Attention',  hint: 'Missing email / WhatsApp / agenda, or the final agenda reached nobody — fix it on the booking', tone: 'rose' },
   PAUSED:           { label: 'Paused',             short: 'Paused',     hint: 'Automation paused by staff for this booking', tone: 'zinc' },
   EXCLUDED:         { label: 'Excluded',           short: 'Excluded',   hint: 'Taken off the reconfirmation desk', tone: 'zinc' },
   EXPIRED:          { label: 'Trip started',       short: 'Expired',    hint: 'The trip started before the booking was reconfirmed', tone: 'rose' },
@@ -231,6 +254,40 @@ export const ATTEMPT_META: Record<AttemptResult, { label: string; dot: string }>
   not_approved: { label: 'Call not approved',     dot: 'bg-fuchsia-500' },
   failed:       { label: 'Call failed',           dot: 'bg-rose-500' },
   missed:       { label: 'Missed (window over)',  dot: 'bg-orange-500' },
+}
+
+export const ATTENTION_META: Record<AttentionCode, { label: string; hint: string }> = {
+  NO_CONTACT:  { label: 'No email or WhatsApp', hint: 'There is no guest / agent email and no WhatsApp number, so the final agenda cannot go anywhere. Add one and it goes.' },
+  NO_AGENDA:   { label: 'No agenda',            hint: 'The booking has no movement chart, so there is no agenda PDF to send. Generate it with AI or build it by hand.' },
+  NOT_REACHED: { label: 'Sends failed',         hint: 'The email and WhatsApp sends were tried and failed. Check the numbers / addresses, or reconfirm by phone.' },
+}
+
+/** Something that stops the desk from reconfirming a booking on its own. */
+export type Blocker = 'NO_AGENDA' | 'NO_CALL_NUMBER' | 'NO_WRITTEN_CHANNEL' | 'CALLS_OFF'
+
+export const BLOCKER_META: Record<Blocker, { label: string; short: string; hint: string; severity: 'hard' | 'soft' }> = {
+  NO_AGENDA:          { label: 'Agenda not generated',      short: 'No agenda',     severity: 'hard', hint: 'Nothing to attach — generate the movement chart' },
+  NO_WRITTEN_CHANNEL: { label: 'No guest / agent email or WhatsApp', short: 'No email / WA', severity: 'hard', hint: 'The final agenda has nowhere to go — add an email or a WhatsApp number' },
+  NO_CALL_NUMBER:     { label: 'No number for AI calls',    short: 'No call no.',   severity: 'soft', hint: 'The AI cannot ring — add the guest WhatsApp with its country code' },
+  CALLS_OFF:          { label: 'AI calls switched off',     short: 'Calls off',     severity: 'soft', hint: 'AI calls are off for this booking — it goes straight to the final agenda' },
+}
+
+/** Everything the desk knows about reaching this booking — what the drawer edits. */
+export interface ContactBook {
+  guestEmail: string | null
+  guestWhatsapp: string | null
+  guestPhone: string | null
+  agentName: string | null
+  agentEmail: string | null
+  agentWhatsapp: string | null
+  agentPhone: string | null
+  /** The agent's address from the Mail Box agent directory (used when the booking has none). */
+  directoryEmail: string | null
+  route: { messages: 'guest' | 'agent' | 'both'; calls: 'guest' | 'agent' }
+  /** Where the final agenda would go right now. */
+  emailTo: string | null
+  emailSource: 'guest' | 'agent' | 'directory' | null
+  waTargets: { who: 'guest' | 'agent'; phone: string }[]
 }
 
 /** Manual "mark reconfirmed" choices. */
@@ -270,6 +327,11 @@ export interface BoardRow {
     whatsapp: boolean
   }
   aiCapture: { outcome: string | null; summary: string | null; at: string } | null
+  contacts: ContactBook
+  blockers: Blocker[]
+  attention: CaseAttention | null
+  /** The AI agenda builder's last run for a booking with no chart. */
+  agendaGen: { state: string; error: string | null; at: string | null } | null
   fallback: CaseFallback | null
   done: CaseDone | null
   lastEvent: CaseEvent | null
@@ -285,6 +347,13 @@ export interface BoardStats {
   inWindow: number
   attemptsToday: number
   answeredToday: number
+  /** Open bookings (in scope, not done) arriving within leadDays + 7 that are blocked. */
+  blockers: Record<Blocker, number>
+  /** Of those open bookings, how many have nothing blocking them. */
+  readyCount: number
+  openCount: number
+  /** Refs to fix, most urgent first — the "Fix next" walk. */
+  fixQueue: string[]
   /** Arrival day → stage counts, for the runway. */
   runway: { date: string; dMinus: number; counts: Partial<Record<BoardStage, number>>; total: number }[]
 }

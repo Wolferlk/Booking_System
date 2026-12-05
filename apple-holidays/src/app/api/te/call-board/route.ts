@@ -37,6 +37,7 @@ import { classifyFeedback, type FeedbackClass } from '@/lib/te/feedback-class'
 import { dateInTz, DEFAULT_REPORT_TZ, shiftDate } from '@/lib/reports/report-window'
 import { loadFollowUps, type CallFollowUp } from '@/lib/te/call-followup'
 import { bookingSourceOf, type BookingSource } from '@/lib/booking-source'
+import { teBaseRef } from '@/lib/guest-extra-numbers'
 import type { OperationCountry, UserRole } from '@prisma/client'
 
 export const dynamic = 'force-dynamic'
@@ -232,7 +233,8 @@ export async function GET(req: NextRequest) {
   const base = (r: { id: bigint; service_id: bigint; schedule_id: bigint | null; booking_ref: string; conversation_id: string | null; created_at: Date; sentiment: string | null; summary: string | null; transcript: unknown }) => ({
     scheduleId: r.schedule_id != null ? String(r.schedule_id) : null,
     serviceId: Number(r.service_id),
-    bookingRef: r.booking_ref.toUpperCase(),
+    // A guest's extra WhatsApp number has its own registration (<REF>~<slot>): show it as its booking.
+    bookingRef: teBaseRef(r.booking_ref).toUpperCase(),
     conversationId: r.conversation_id,
     createdAt: r.created_at,
     at: iso(r.created_at),
@@ -262,7 +264,7 @@ export async function GET(req: NextRequest) {
 
   // ── Enrichment: service (name/phone), booking (lead/country), alerts ──────
   const serviceIds = Array.from(new Set([...schedRows.map(r => r.service_id), ...unscheduledRecs.map(r => BigInt(r.serviceId))]))
-  const refs = Array.from(new Set([...schedRows.map(r => r.booking_ref), ...unscheduledRecs.map(r => r.bookingRef)]))
+  const refs = Array.from(new Set([...schedRows.map(r => teBaseRef(r.booking_ref)), ...unscheduledRecs.map(r => r.bookingRef)]))
   const convIds = Array.from(new Set(unscheduledRecs.map(r => r.conversationId).filter((v): v is string => !!v)))
 
   const [services, bookings, alertsBySched, alertsByConv] = await Promise.all([
@@ -297,7 +299,7 @@ export async function GET(req: NextRequest) {
 
   const who = (serviceId: bigint | number, ref: string) => {
     const s = svc.get(String(serviceId))
-    const b = bk.get(ref.toUpperCase())
+    const b = bk.get(teBaseRef(ref).toUpperCase())
     return {
       customerName: s?.customer_name ?? null,
       phone: s?.call_phone ?? s?.customer_phone ?? null,
@@ -328,7 +330,7 @@ export async function GET(req: NextRequest) {
       uid: `s${s.id}`,
       scheduleId: Number(s.id),
       serviceId: Number(s.service_id),
-      bookingRef: s.booking_ref.toUpperCase(),
+      bookingRef: teBaseRef(s.booking_ref).toUpperCase(),
       ...who(s.service_id, s.booking_ref),
       kind: kindOf(s.phase, s.day_no),
       phase: s.phase,

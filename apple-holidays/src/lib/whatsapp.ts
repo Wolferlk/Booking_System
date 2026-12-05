@@ -56,7 +56,7 @@ export async function findBookingByPhone(phone: string) {
   if (!normalized) return null
   const variants = [normalized, `+${normalized}`]
 
-  return prisma.booking.findFirst({
+  const direct = await prisma.booking.findFirst({
     where: {
       OR: [
         { contactWhatsapp: { in: variants } },
@@ -67,6 +67,31 @@ export async function findBookingByPhone(phone: string) {
     },
     orderBy: { createdAt: 'desc' },
   })
+  if (direct) return direct
+
+  // One of a guest's extra WhatsApp numbers (Guest / Tourist Contact card).
+  const { bookingRefsByExtraNumber } = await import('@/lib/guest-extra-numbers')
+  const refs = await bookingRefsByExtraNumber(normalized).catch(() => [] as string[])
+  if (!refs.length) return null
+  return prisma.booking.findFirst({
+    where: { bookingRef: { in: refs } },
+    orderBy: { createdAt: 'desc' },
+  })
+}
+
+/**
+ * Is `phone` the booking's guest — the main guest WhatsApp/phone or one of the
+ * guest's extra WhatsApp numbers? (Not the agent.)
+ */
+export async function isGuestNumberOfBooking(
+  booking: { bookingRef: string; contactWhatsapp: string | null; contactPhone: string | null },
+  phone: string,
+): Promise<boolean> {
+  const p = normalisePhone(phone)
+  if (!p) return false
+  if ([booking.contactWhatsapp, booking.contactPhone].some(n => n && normalisePhone(n) === p)) return true
+  const { isExtraGuestNumber } = await import('@/lib/guest-extra-numbers')
+  return isExtraGuestNumber(booking.bookingRef, p).catch(() => false)
 }
 
 /**

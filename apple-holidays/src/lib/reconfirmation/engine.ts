@@ -27,9 +27,12 @@ import { prisma } from '@/lib/prisma'
 import { tePost } from '@/lib/te/te-api'
 import { getApprovalLedger, resolveApprovalState } from '@/lib/te/call-approvals'
 import { callDigitsFor } from '@/lib/guest-route'
-import { isGuestAutoOff } from '@/lib/guest-auto-switches'
+import { guestAutoOffRefs, isGuestAutoOff } from '@/lib/guest-auto-switches'
 import { autoEngageGuest } from '@/lib/guest-automation'
-import { testBookingGuestBlockRefs } from '@/lib/test-bookings'
+import { isTeExtraRef, teRefsOf } from '@/lib/guest-extra-numbers'
+import { isTestBookingForGuestMessages, testBookingGuestBlockRefs } from '@/lib/test-bookings'
+import { autoGenerateAgenda, isAutoGenEnabled, mayStart, readAutoGenStatus } from '@/lib/agenda-auto-generate'
+import { assessReach, blockersOf, loadDirectory, loadRoutes, missingWords, type DirectoryLookup } from './reach'
 import {
   addEvent, daysBetween, getCase, getEngineState, getSettings, listCases, localDate, localHour, localInstant,
   newCase, saveCase, shiftDate, tzOffsetMin, writeEngineState,
@@ -38,9 +41,9 @@ import {
   buildFallbackPdf, loadFallbackBooking, reasonText, resolveFallbackRecipients, sendFallbackEmail, sendFallbackWhatsapp,
 } from './fallback'
 import {
-  METHOD_META,
-  type AttemptResult, type CaseStage, type DoneMethod, type FallbackReason, type FallbackWaResult,
-  type ReconfirmCase, type ReconfirmSettings,
+  ATTENTION_META, BLOCKER_META, METHOD_META,
+  type AttemptResult, type AttentionCode, type CaseStage, type ContactBook, type DoneMethod, type FallbackReason,
+  type FallbackWaResult, type ReconfirmCase, type ReconfirmSettings,
 } from './types'
 
 const ACTIVE: CaseStage[] = ['QUEUED', 'CALLING']
@@ -51,6 +54,7 @@ const MAX_FALLBACKS_PER_TICK = 8
 const FALLBACK_RETRY_MS = 30 * 60_000
 const MAX_FALLBACK_TRIES = 3
 const MAX_PLACE_ERRORS = 3
+const MAX_AGENDA_BUILDS_PER_TICK = 2
 
 const CANCELLED = ['CANCELLED', 'PENDING_CANCELLATION', 'DRAFT']
 const CLIENT_CONFIRMED_STATUSES = new Set([
@@ -70,6 +74,8 @@ interface TeRow {
   nextAttemptAt: Date | null
   error: string | null
   conversationId: string | null
+  /** Row of a guest's EXTRA WhatsApp number (<REF>~<slot>): can answer the case, never counts as a try. */
+  extra: boolean
 }
 
 interface TeSnapshot {
@@ -79,18 +85,22 @@ interface TeSnapshot {
 }
 
 async function teSnapshot(ref: string, since: Date): Promise<TeSnapshot> {
-  const service = await prisma.tbl_te_service.findUnique({
-    where: { booking_ref: ref }, select: { id: true, status: true, call_phone: true },
-  }).catch(() => null)
+  // The main registration plus one per extra guest WhatsApp number.
+  const refs = await teRefsOf(ref)
+  const services = await prisma.tbl_te_service.findMany({
+    where: { booking_ref: { in: refs } }, select: { id: true, booking_ref: true, status: true, call_phone: true },
+  }).catch(() => [])
+  const service = services.find(s => s.booking_ref === ref) ?? null
+  const extraIds = new Set(services.filter(s => isTeExtraRef(s.booking_ref)).map(s => s.id))
   const rows = service
     ? await prisma.tbl_te_call_schedule.findMany({
-      where: { service_id: service.id, phase: 'reconfirm' },
-      select: { id: true, status: true, attempts: true, last_attempt_at: true, next_attempt_at: true, error: true, conversation_id: true },
+      where: { service_id: { in: services.map(s => s.id) }, phase: 'reconfirm' },
+      select: { id: true, service_id: true, status: true, attempts: true, last_attempt_at: true, next_attempt_at: true, error: true, conversation_id: true },
       orderBy: { id: 'asc' },
     }).catch(() => [])
     : []
   const cap = await prisma.tbl_te_reconfirmation.findFirst({
-    where: { booking_ref: ref, created_at: { gte: since } },
+    where: { booking_ref: { in: refs }, created_at: { gte: since } },
     orderBy: { created_at: 'desc' },
     select: { outcome: true, summary: true, created_at: true },
   }).catch(() => null)
@@ -99,6 +109,7 @@ async function teSnapshot(ref: string, since: Date): Promise<TeSnapshot> {
     rows: rows.map(r => ({
       id: String(r.id), status: r.status, attempts: r.attempts, lastAttemptAt: r.last_attempt_at,
       nextAttemptAt: r.next_attempt_at, error: r.error, conversationId: r.conversation_id,
+      extra: extraIds.has(r.service_id),
     })),
     capture: cap ? { outcome: cap.outcome, summary: cap.summary, at: cap.created_at } : null,
   }
@@ -137,6 +148,14 @@ async function observe(c: CaseExt, by: string): Promise<boolean> {
   for (const row of snap.rows) {
     const relevant = c.placed.includes(row.id) || (row.lastAttemptAt != null && row.lastAttemptAt >= opened)
     if (!relevant) continue
+    // Extra-number rows can answer the case (above) but are not counted as tries;
+    // stop their server retries once a try settles, like the main number's.
+    if (row.extra) {
+      if (!answeredRow && !snap.capture && ['no_answer', 'failed'].includes(row.status) && row.nextAttemptAt) {
+        await tePost(`schedule/${row.id}/skip`, {}).catch(() => {})
+      }
+      continue
+    }
     const seen = c.rows[row.id] ?? 0
     const result = classify(row)
     if (row.attempts > seen) {
@@ -191,6 +210,7 @@ async function observe(c: CaseExt, by: string): Promise<boolean> {
 function closeDone(c: ReconfirmCase, method: DoneMethod, by: string, extra: { note?: string | null; outcome?: string | null; summary?: string | null } = {}): void {
   c.stage = 'DONE'
   c.nextAttemptAt = null
+  c.attention = null
   c.done = { method, at: new Date().toISOString(), by, note: extra.note ?? null, outcome: extra.outcome ?? null, summary: extra.summary ?? null }
   addEvent(c, by, 'done', `${METHOD_META[method].label}${extra.note ? ` — ${extra.note}` : ''}`)
 }
@@ -209,6 +229,87 @@ function toFallback(c: ReconfirmCase, reason: FallbackReason, by: string): void 
   c.reason = reason
   c.nextAttemptAt = null
   addEvent(c, by, 'fallback', `AI calls stopped — ${reasonText(reason)}. Final agenda to go by email + WhatsApp.`)
+}
+
+// ─── Needs attention ─────────────────────────────────────────────────────────
+
+/** Park the case in Needs attention with what is missing. Logs only on change. */
+function flagAttention(c: ReconfirmCase, code: AttentionCode, missing: string[], by: string): void {
+  const same = c.stage === 'FAILED' && c.attention?.code === code && c.attention.missing.join('|') === missing.join('|')
+  c.stage = 'FAILED'
+  c.nextAttemptAt = null
+  c.attention = { code, at: same && c.attention ? c.attention.at : new Date().toISOString(), missing, text: ATTENTION_META[code].hint }
+  if (!same) addEvent(c, by, 'attention', `Needs attention — ${ATTENTION_META[code].label}${missing.length ? `. Add: ${missing.join(' + ')}` : ''}`)
+}
+
+export interface ReachInfo {
+  agendaItems: number
+  contacts: ContactBook
+  callDigits: string | null
+  callsOn: boolean
+}
+
+function targetsText(c: ContactBook): string {
+  const parts: string[] = []
+  if (c.emailTo) parts.push(`email ${c.emailTo}`)
+  for (const t of c.waTargets) parts.push(`WhatsApp ${t.who} +${t.phone.replace(/\D/g, '')}`)
+  return parts.join(' + ') || 'nobody'
+}
+
+/**
+ * Keep "Needs attention" honest, both ways:
+ *  • a case waiting for the final agenda with no agenda / nobody to send to
+ *    goes to Needs attention (nothing is sent to our own inbox instead);
+ *  • a case parked for a missing piece comes back by itself the moment the
+ *    piece is there — the final agenda is then ready to go.
+ */
+function triage(c: ReconfirmCase, info: ReachInfo, by: string): boolean {
+  const noAgenda = !info.agendaItems
+  const noContact = !info.contacts.emailTo && !info.contacts.waTargets.length
+  const missing = [...(noAgenda ? ['Agenda (movement chart)'] : []), ...(noContact ? missingWords(info.contacts) : [])]
+  const code: AttentionCode = noContact ? 'NO_CONTACT' : 'NO_AGENDA'
+
+  if (c.stage === 'FAILED') {
+    const parked = !c.attention || c.attention.code === 'NO_CONTACT' || c.attention.code === 'NO_AGENDA'
+    if (!parked) return false
+    if (noAgenda || noContact) {
+      const before = JSON.stringify(c.attention ?? null)
+      flagAttention(c, code, missing, by)
+      return JSON.stringify(c.attention) !== before
+    }
+    if (!c.attention) return false // an old FAILED with everything in place: sends really failed — leave it to staff
+    const was = ATTENTION_META[c.attention.code].label
+    c.attention = null
+    c.stage = 'FALLBACK_PENDING'
+    if (!c.reason) c.reason = c.attempts.length ? reasonFromAttempts(c) : 'MANUAL'
+    addEvent(c, by, 'fix', `Fixed (${was}) — the final agenda is ready to go to ${targetsText(info.contacts)}`)
+    return true
+  }
+  if (c.stage === 'FALLBACK_PENDING' && (noAgenda || noContact)) {
+    flagAttention(c, code, missing, by)
+    return true
+  }
+  return false
+}
+
+type ReachRow = Parameters<typeof assessReach>[0] & { tourAgenda: { _count: { items: number } } | null }
+
+function reachInfo(b: ReachRow, routes: Map<string, Parameters<typeof assessReach>[1]>, dir: DirectoryLookup, testRefs: Set<string>, callsOn: boolean): ReachInfo {
+  const r = assessReach(b, routes.get(b.bookingRef), dir, { testBooking: testRefs.has(b.bookingRef) })
+  return { agendaItems: b.tourAgenda?._count.items ?? 0, contacts: r.contacts, callDigits: r.callDigits, callsOn }
+}
+
+/** One booking's reach, fresh from the database (page actions). */
+async function reachOne(ref: string): Promise<ReachInfo | null> {
+  const b = await prisma.booking.findUnique({ where: { bookingRef: ref }, select: BOOKING_SELECT })
+  if (!b) return null
+  const [dir, routes, isTest, off] = await Promise.all([
+    loadDirectory(),
+    loadRoutes([ref]),
+    isTestBookingForGuestMessages(ref).catch(() => false),
+    isGuestAutoOff(ref, 'calls').catch(() => false),
+  ])
+  return reachInfo(b, routes, dir, new Set(isTest ? [ref] : []), !off)
 }
 
 // ─── Call ────────────────────────────────────────────────────────────────────
@@ -241,13 +342,28 @@ export async function placeAttempt(c: CaseExt, b: BookingLite, by: string): Prom
   if (svc.status !== 'active') return { ok: false, reason: 'CALLS_OFF', message: `AI-call service is ${svc.status}` }
 
   const n = c.attempts.length + 1
+  const firstTry = c.placed.length === 0
   try {
     const res = await tePost<{ ok?: boolean; schedule_id?: number | string | null; approval_pending?: boolean; message?: string; error?: string }>(
       `services/${encodeURIComponent(c.ref)}/special-calls`,
-      { kind: 'reconfirm', at: 'now', replaceAuto: c.placed.length === 0 },
+      { kind: 'reconfirm', at: 'now', replaceAuto: firstTry },
     )
     if (res?.schedule_id != null) c.placed.push(String(res.schedule_id))
     c.placeErrors = 0
+    // Ring the guest's extra WhatsApp numbers on the same try (their own registrations).
+    for (const xref of (await teRefsOf(c.ref).catch(() => [c.ref])).filter(isTeExtraRef)) {
+      const xs = await prisma.tbl_te_service.findUnique({ where: { booking_ref: xref }, select: { status: true } }).catch(() => null)
+      if (xs?.status !== 'active') continue
+      try {
+        const xr = await tePost<{ schedule_id?: number | string | null }>(
+          `services/${encodeURIComponent(xref)}/special-calls`,
+          { kind: 'reconfirm', at: 'now', replaceAuto: firstTry },
+        )
+        if (xr?.schedule_id != null) c.placed.push(String(xr.schedule_id))
+      } catch (err) {
+        addEvent(c, by, 'error', `AI call try ${n} to extra number (${xref}) could not be placed: ${(err instanceof Error ? err.message : String(err)).slice(0, 160)}`)
+      }
+    }
     const msg = res?.approval_pending
       ? 'guest has not allowed WhatsApp calls yet — the Allow request was re-sent'
       : res?.ok === false ? (res.message || res.error || 'not placed') : 'ringing'
@@ -276,14 +392,27 @@ export async function sendCaseFallback(c: CaseExt, settings: ReconfirmSettings, 
   const booking = await loadFallbackBooking(c.ref)
   if (!booking) return { ok: false, message: 'Booking not found' }
   if (!(booking.tourAgenda?.items?.length)) {
-    if (!opts.test) {
-      c.stage = 'FAILED'
-      addEvent(c, opts.by, 'error', 'No movement chart (agenda) on this booking — build it, then send the final agenda')
-    }
-    return { ok: false, message: 'This booking has no agenda yet — build the movement chart first' }
+    if (!opts.test) flagAttention(c, 'NO_AGENDA', ['Agenda (movement chart)'], opts.by)
+    return { ok: false, message: 'Needs attention — this booking has no agenda yet. Generate the movement chart first.' }
   }
   const reason: FallbackReason = c.reason ?? 'MANUAL'
   const attempts = c.attempts.length
+
+  // Nobody to send to → Needs attention, and nothing goes to our own inbox
+  // instead: a copy only we read reconfirms nobody.
+  const rcpt = opts.test ? null : await resolveFallbackRecipients(booking, settings.ccEmails)
+  if (rcpt) {
+    const willEmail = settings.fallbackEmail && !!rcpt.email.to
+    const willWa = settings.fallbackWhatsapp && rcpt.whatsapp.length > 0
+    if (!willEmail && !willWa) {
+      const missing = [
+        ...(rcpt.email.to ? [] : ['Guest or agent email']),
+        ...(rcpt.whatsapp.length ? [] : [rcpt.testBooking ? 'WhatsApp (blocked: test booking)' : 'WhatsApp number']),
+      ]
+      flagAttention(c, 'NO_CONTACT', missing, opts.by)
+      return { ok: false, message: `Needs attention — no guest / agent email and no WhatsApp number. Add ${missing.join(' or ')} and send again.` }
+    }
+  }
   const pdf = await buildFallbackPdf(booking)
 
   // ── Staff test copy ──
@@ -303,7 +432,7 @@ export async function sendCaseFallback(c: CaseExt, settings: ReconfirmSettings, 
     return { ok: parts.some(p => p.includes('✓')), message: parts.join(' · ') || 'Give an email or a WhatsApp number' }
   }
 
-  const rcpt = await resolveFallbackRecipients(booking, settings.ccEmails)
+  if (!rcpt) return { ok: false, message: 'Nothing to send' }
   const now = new Date().toISOString()
   let email: NonNullable<ReconfirmCase['fallback']>['email'] = null
   if (settings.fallbackEmail && rcpt.email.to) {
@@ -325,7 +454,7 @@ export async function sendCaseFallback(c: CaseExt, settings: ReconfirmSettings, 
   const emailHit = !!email?.ok && email.reachedClient
   const waHit = whatsapp.some(w => w.ok)
   const summary = [
-    email ? (email.ok ? `email → ${email.to}${email.reachedClient ? '' : ' (internal inbox only — no guest/agent address)'}` : `email failed: ${email.error}`) : 'no email address',
+    email ? (email.ok ? `email → ${email.to}` : `email failed: ${email.error}`) : 'no email address',
     rcpt.testBooking ? 'WhatsApp skipped (test booking)' : whatsapp.length
       ? whatsapp.map(w => (w.ok ? `WhatsApp → ${w.who} ${w.phone} ✓` : `WhatsApp ${w.who} failed`)).join(', ')
       : 'no WhatsApp number',
@@ -337,8 +466,11 @@ export async function sendCaseFallback(c: CaseExt, settings: ReconfirmSettings, 
     closeDone(c, method, opts.by, { note: reasonText(reason) })
     return { ok: true, message: `${METHOD_META[method].label}. ${summary}` }
   }
-  c.stage = c.fallback.tries >= MAX_FALLBACK_TRIES ? 'FAILED' : 'FALLBACK_PENDING'
-  if (c.stage === 'FAILED') addEvent(c, opts.by, 'error', 'Final agenda reached nobody — reconfirm by hand')
+  if (c.fallback.tries >= MAX_FALLBACK_TRIES) {
+    flagAttention(c, 'NOT_REACHED', [], opts.by)
+  } else {
+    c.stage = 'FALLBACK_PENDING'
+  }
   return { ok: false, message: `Nobody was reached. ${summary}` }
 }
 
@@ -380,8 +512,9 @@ export function outOfScope(
 
 const BOOKING_SELECT = {
   bookingRef: true, status: true, cancelledAt: true, arrivalDate: true, operationCountry: true,
-  hotelOnly: true, flightOnly: true,
-  contactWhatsapp: true, contactPhone: true, agentWhatsapp: true, agentPhone: true,
+  hotelOnly: true, flightOnly: true, agent: true,
+  contactWhatsapp: true, contactPhone: true, contactEmail: true, agentWhatsapp: true, agentPhone: true, agentEmail: true,
+  tourAgenda: { select: { _count: { select: { items: true } } } },
 } as const
 
 // ─── The tick ────────────────────────────────────────────────────────────────
@@ -389,6 +522,9 @@ const BOOKING_SELECT = {
 export interface TickResult {
   enabled: boolean
   opened: number
+  attention: number
+  healed: number
+  agendaBuilds: number
   observed: number
   called: number
   fallbacks: number
@@ -402,7 +538,7 @@ let busy = false
 export async function runReconfirmEngine(opts: { by?: string; force?: boolean } = {}): Promise<TickResult> {
   const by = opts.by ?? 'engine'
   const settings = await getSettings()
-  const out: TickResult = { enabled: settings.enabled, opened: 0, observed: 0, called: 0, fallbacks: 0, done: 0, errors: [] }
+  const out: TickResult = { enabled: settings.enabled, opened: 0, attention: 0, healed: 0, agendaBuilds: 0, observed: 0, called: 0, fallbacks: 0, done: 0, errors: [] }
   if (busy) return { ...out, skipped: 'a tick is already running' }
 
   // Cross-instance guard: a second server (or a laptop with the live .env)
@@ -455,12 +591,16 @@ export async function runReconfirmEngine(opts: { by?: string; force?: boolean } 
     }
 
     // ── observe + act ──
-    const active = Array.from(cases.values()).filter(c => ACTIVE.includes(c.stage) || c.stage === 'FALLBACK_PENDING')
+    const active = Array.from(cases.values()).filter(c => ACTIVE.includes(c.stage) || c.stage === 'FALLBACK_PENDING' || c.stage === 'FAILED')
     if (active.length) {
-      const bookings = await prisma.booking.findMany({
-        where: { bookingRef: { in: active.map(c => c.ref) } },
-        select: BOOKING_SELECT,
-      })
+      const refs = active.map(c => c.ref)
+      const [bookings, dir, routes, callsOffRefs, autoGenOn] = await Promise.all([
+        prisma.booking.findMany({ where: { bookingRef: { in: refs } }, select: BOOKING_SELECT }),
+        loadDirectory(),
+        loadRoutes(refs),
+        guestAutoOffRefs('calls').then(r => new Set(r)).catch(() => new Set<string>()),
+        isAutoGenEnabled().catch(() => false),
+      ])
       const byRef = new Map(bookings.map(b => [b.bookingRef, b]))
       let fallbacks = 0
 
@@ -476,7 +616,29 @@ export async function runReconfirmEngine(opts: { by?: string; force?: boolean } 
             c.stage = 'EXCLUDED'; addEvent(c, by, 'exclude', 'Booking cancelled — taken off the desk'); changed = true
           } else if (c.stage !== 'DONE' && todayLocal > c.arrival) {
             c.stage = 'EXPIRED'; addEvent(c, by, 'error', 'Trip started before it was reconfirmed'); changed = true
-          } else if (ACTIVE.includes(c.stage)) {
+          } else {
+            // Needs attention in / out — runs with Automatic off too.
+            const info = reachInfo(b, routes, dir, facts.testRefs, !callsOffRefs.has(c.ref))
+            const stageBefore = c.stage
+            if (triage(c, info, by)) {
+              changed = true
+              if (c.stage === 'FAILED' && stageBefore !== 'FAILED') out.attention++
+              if (stageBefore === 'FAILED' && c.stage === 'FALLBACK_PENDING') out.healed++
+            }
+            // No agenda on a booking that is on the desk → build it with AI,
+            // so it is there by the time the final agenda has to go.
+            if (!info.agendaItems && settings.enabled && settings.autoBuildAgenda && autoGenOn &&
+                out.agendaBuilds < MAX_AGENDA_BUILDS_PER_TICK && c.stage !== 'DONE') {
+              const st = await readAutoGenStatus(c.ref).catch(() => null)
+              if (mayStart(st, 'sweep')) {
+                out.agendaBuilds++
+                addEvent(c, by, 'fix', 'No agenda — building the movement chart with AI')
+                changed = true
+                void autoGenerateAgenda(c.ref, 'sweep').catch(err => console.error(`[reconfirmation] agenda build ${c.ref}:`, err))
+              }
+            }
+          }
+          if (b && ACTIVE.includes(c.stage)) {
             const ringing = c.attempts.some(a => a.result === 'ringing')
             const lastCallEnd = localInstant(shiftDate(c.arrival, -1), settings.windowEnd, off)
             if (!ringing && c.attempts.length >= settings.maxAttempts) {
@@ -487,7 +649,8 @@ export async function runReconfirmEngine(opts: { by?: string; force?: boolean } 
               const h = localHour(off, now)
               const inWindow = h >= settings.windowStart && h < settings.windowEnd - 0.25
               const gapOk = !c.nextAttemptAt || Date.parse(c.nextAttemptAt) <= now.getTime()
-              if (inWindow && gapOk) {
+              const due = daysBetween(todayLocal, c.arrival) <= settings.leadDays
+              if (inWindow && gapOk && due) {
                 const r = await placeAttempt(c, b, by)
                 changed = true
                 if (r.reason) toFallback(c, r.reason, by)
@@ -519,7 +682,7 @@ export async function runReconfirmEngine(opts: { by?: string; force?: boolean } 
     }
   } finally {
     busy = false
-    const summary = `opened ${out.opened} · observed ${out.observed} · called ${out.called} · fallback ${out.fallbacks}${out.errors.length ? ` · ${out.errors.length} error(s)` : ''}${settings.enabled ? '' : ' · auto OFF'}`
+    const summary = `opened ${out.opened} · observed ${out.observed} · called ${out.called} · fallback ${out.fallbacks}${out.attention ? ` · ${out.attention} need attention` : ''}${out.healed ? ` · ${out.healed} fixed` : ''}${out.agendaBuilds ? ` · ${out.agendaBuilds} agenda build(s)` : ''}${out.errors.length ? ` · ${out.errors.length} error(s)` : ''}${settings.enabled ? '' : ' · auto OFF'}`
     await writeEngineState({ lastTickAt: new Date().toISOString(), lastSummary: summary, lockUntil: null }).catch(() => {})
   }
   return out
@@ -538,10 +701,11 @@ export type CaseAction =
   | { action: 'note'; text: string }
   | { action: 'test_send'; email?: string | null; phone?: string | null; note?: string | null }
   | { action: 'refresh' }
+  | { action: 'recheck'; text?: string | null }
 
 export class CaseActionError extends Error {}
 
-export async function actOnCase(ref: string, act: CaseAction, by: string): Promise<{ case: ReconfirmCase; message: string }> {
+export async function actOnCase(ref: string, act: CaseAction, by: string): Promise<{ case: ReconfirmCase | null; message: string }> {
   const settings = await getSettings()
   const b = await prisma.booking.findUnique({ where: { bookingRef: ref }, select: BOOKING_SELECT })
   if (!b) throw new CaseActionError('Booking not found')
@@ -570,7 +734,7 @@ export async function actOnCase(ref: string, act: CaseAction, by: string): Promi
       if (['DONE', 'EXCLUDED'].includes(cc.stage)) throw new CaseActionError(`This booking is ${cc.stage.toLowerCase()} — reset it first`)
       if (cc.attempts.some(a => a.result === 'ringing')) throw new CaseActionError('A call is ringing right now — wait for it to finish')
       if (cc.stage === 'PAUSED') { cc.stage = cc.pausedFrom ?? 'QUEUED'; cc.pausedFrom = null }
-      if (cc.stage === 'FALLBACK_PENDING' || cc.stage === 'FAILED') cc.stage = 'CALLING'
+      if (cc.stage === 'FALLBACK_PENDING' || cc.stage === 'FAILED') { cc.stage = 'CALLING'; cc.attention = null }
       const r = await placeAttempt(cc, b, by)
       if (r.reason) { toFallback(cc, r.reason, by); throw new CaseActionError(r.message) }
       if (!r.ok) throw new CaseActionError(r.message)
@@ -655,6 +819,24 @@ export async function actOnCase(ref: string, act: CaseAction, by: string): Promi
       const cc = await ensure()
       await observe(cc, by)
       message = 'Refreshed from the call server'
+      break
+    }
+    case 'recheck': {
+      // After a contact / agenda fix on the page: log it, then move the case
+      // in or out of Needs attention. Does not open a case on its own.
+      const info = await reachOne(ref)
+      if (!info) throw new CaseActionError('Booking not found')
+      const blockers = blockersOf(info)
+      const text = act.text?.trim()
+      if (c && text) addEvent(c, by, 'fix', text)
+      if (c) triage(c, info, by)
+      const hard = blockers.filter(x => BLOCKER_META[x].severity === 'hard')
+      message = hard.length
+        ? `Still missing: ${hard.map(x => BLOCKER_META[x].label).join(' · ')}`
+        : c?.stage === 'FALLBACK_PENDING'
+          ? `All set — the final agenda can go to ${targetsText(info.contacts)}`
+          : `Ready — reachable on ${targetsText(info.contacts)}`
+      if (!c) return { case: null, message }
       break
     }
   }

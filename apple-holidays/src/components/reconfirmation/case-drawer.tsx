@@ -12,7 +12,7 @@ import { toast } from 'sonner'
 import {
   AlertTriangle, Ban, Bot, CalendarCheck, Check, CheckCircle2, ChevronRight, Clock, Download, ExternalLink,
   FileText, FlaskConical, Loader2, Mail, MessageCircle, Pause, Phone, PhoneCall, Play, RefreshCw, RotateCcw,
-  Send, ShieldCheck, StickyNote, X,
+  Send, ShieldCheck, StickyNote, Wrench, X,
 } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { CountryFlag } from '@/components/ui/country-flag'
@@ -21,30 +21,48 @@ import {
   type BoardRow, type CaseEvent, type DoneMethod, type ReconfirmCase,
 } from '@/lib/reconfirmation/types'
 import { AttemptDots, DPill, MethodPill, Pill, StagePill, ago, api, fmtDateTime, fmtDay } from './ui'
+import { AgendaBuilder, AttentionCard, ContactBook, FixWalkBar, ReachMeter, useAgendaBuilder, type FieldKey, type FocusReq } from './fix-panels'
+
+export interface FixWalk {
+  index: number
+  total: number
+  fixed: number
+  onPrev: () => void
+  onNext: () => void
+  onExit: () => void
+}
 
 interface Props {
   row: BoardRow
   canManage: boolean
   onClose: () => void
   onChanged: () => void
+  /** Set while walking the Fix-it queue. */
+  walk?: FixWalk | null
 }
 
 const EVENT_ICON: Record<CaseEvent['kind'], React.ComponentType<{ className?: string }>> = {
   open: CalendarCheck, call: PhoneCall, result: Bot, fallback: Send, done: CheckCircle2, note: StickyNote,
   pause: Pause, resume: Play, exclude: Ban, include: Play, reset: RotateCcw, error: AlertTriangle, test: FlaskConical,
+  fix: Wrench, attention: AlertTriangle,
 }
 const EVENT_TONE: Partial<Record<CaseEvent['kind'], string>> = {
   done: 'bg-emerald-500 text-white', error: 'bg-rose-500 text-white', fallback: 'bg-amber-500 text-white',
   call: 'bg-violet-500 text-white', result: 'bg-violet-100 text-violet-700', test: 'bg-sky-100 text-sky-700',
+  fix: 'bg-teal-500 text-white', attention: 'bg-rose-100 text-rose-700',
 }
 
-export default function CaseDrawer({ row, canManage, onClose, onChanged }: Props) {
+export default function CaseDrawer({ row, canManage, onClose, onChanged, walk }: Props) {
   const [kase, setKase] = useState<ReconfirmCase | null>(null)
   const [busy, setBusy] = useState<string | null>(null)
   const [compose, setCompose] = useState(false)
   const [markOpen, setMarkOpen] = useState(false)
   const [testOpen, setTestOpen] = useState(false)
   const [note, setNote] = useState('')
+  const [focus, setFocus] = useState<FocusReq>(null)
+  /** True once an action here returned the case — then it is newer than the board row. */
+  const [fresh, setFresh] = useState(false)
+  const focusField = (key: FieldKey) => setFocus(f => ({ key, n: (f?.n ?? 0) + 1 }))
 
   const load = useCallback(async () => {
     try {
@@ -66,6 +84,7 @@ export default function CaseDrawer({ row, canManage, onClose, onChanged }: Props
     try {
       const { data, message } = await api<{ case: ReconfirmCase }>(`/api/reconfirmation/${encodeURIComponent(row.ref)}`, 'POST', { action, ...extra })
       setKase(data.case)
+      if (data.case) setFresh(true)
       toast.success(message || 'Done')
       onChanged()
       return true
@@ -78,12 +97,18 @@ export default function CaseDrawer({ row, canManage, onClose, onChanged }: Props
     }
   }
 
-  const stage = kase?.stage ?? row.stage
+  /** After a contact / agenda fix: log it and move the case in / out of Needs attention. */
+  const recheck = (text: string) => { void act('recheck', { text }) }
+  const gen = useAgendaBuilder(row, items => recheck(`Agenda generated with AI — ${items} items`))
+
+  // The board derives Needs attention before the engine's tick catches up — show the same.
+  const stage = fresh && kase ? kase.stage : row.stage === 'FAILED' ? 'FAILED' : (kase?.stage ?? row.stage)
   const attempts = kase?.attempts ?? row.attempts
   const fallback = kase?.fallback ?? row.fallback
   const done = kase?.done ?? row.done
   const events = useMemo(() => [...(kase?.events ?? [])].reverse(), [kase])
   const ringing = attempts.some(a => a.result === 'ringing')
+  const reached = !!fallback && ((!!fallback.email?.ok && fallback.email.reachedClient) || fallback.whatsapp.some(w => w.ok))
 
   // ── journey ──
   const steps = [
@@ -93,7 +118,7 @@ export default function CaseDrawer({ row, canManage, onClose, onChanged }: Props
       done: !!attempts[i],
       tone: attempts[i] ? ATTEMPT_META[attempts[i].result].dot : undefined,
     })),
-    { key: 'fallback', label: 'Final agenda', done: !!fallback, skipped: done?.method === 'AI_CALL' },
+    { key: 'fallback', label: fallback && !reached ? 'Final agenda — reached nobody' : 'Final agenda', done: reached, skipped: done?.method === 'AI_CALL', tone: fallback && !reached ? 'bg-rose-500' : undefined },
     { key: 'done', label: 'Reconfirmed', done: stage === 'DONE' },
   ]
 
@@ -102,9 +127,6 @@ export default function CaseDrawer({ row, canManage, onClose, onChanged }: Props
     { ok: !!r.phone, icon: Phone, label: 'Call number', value: r.phone ? `+${r.phone}` : 'No WhatsApp with country code' },
     { ok: r.callsOn && (r.teStatus === 'active' || r.teStatus == null), icon: Bot, label: 'AI calls', value: !r.callsOn ? 'Switched OFF on the booking' : r.teStatus ? `Service ${r.teStatus}` : 'Registers on first call' },
     { ok: r.approval === 'approved' ? true : r.approval === 'pending' ? null : false, icon: ShieldCheck, label: 'Call permission', value: r.approval === 'approved' ? 'Guest allowed WhatsApp calls' : r.approval === 'pending' ? 'Allow request sent — not tapped yet' : 'Not requested yet (sent on first try)' },
-    { ok: r.agendaItems > 0, icon: FileText, label: 'Agenda (PDF)', value: r.agendaItems ? `${r.agendaItems} items — ready to attach` : 'No movement chart — fallback cannot send' },
-    { ok: r.guestEmail || r.agentEmail ? true : null, icon: Mail, label: 'Email', value: r.guestEmail ? 'Guest email on file' : r.agentEmail ? 'Agent email on file' : 'Agent directory / ops inbox' },
-    { ok: r.whatsapp, icon: MessageCircle, label: 'WhatsApp', value: r.whatsapp ? 'Number on file' : 'No number' },
   ]
 
   return (
@@ -151,6 +173,7 @@ export default function CaseDrawer({ row, canManage, onClose, onChanged }: Props
               </li>
             ))}
           </ol>
+          <ReachMeter row={row} />
         </div>
 
         {/* ── action bar ── */}
@@ -199,10 +222,16 @@ export default function CaseDrawer({ row, canManage, onClose, onChanged }: Props
             </div>
           )}
 
+          <AttentionCard row={row} stage={stage} onFocus={focusField} onGenerate={() => void gen.start()} onCompose={() => setCompose(true)} generating={gen.state === 'running'} />
+
+          <AgendaBuilder row={row} gen={gen} />
+
+          <ContactBook row={row} focus={focus} onSaved={recheck} />
+
           {/* readiness */}
           <section className="rounded-xl border border-slate-200 bg-white p-4">
-            <h3 className="mb-3 text-xs font-bold uppercase tracking-wider text-slate-400">Readiness check</h3>
-            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+            <h3 className="mb-3 text-xs font-bold uppercase tracking-wider text-slate-400">AI call readiness</h3>
+            <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
               {readiness.map(x => (
                 <div key={x.label} className="flex items-start gap-2.5 rounded-lg bg-slate-50 px-3 py-2">
                   <span className={cn('mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-md',
@@ -310,6 +339,7 @@ export default function CaseDrawer({ row, canManage, onClose, onChanged }: Props
             <a href={`/print/agenda/${encodeURIComponent(row.ref)}?drivers=true`} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-violet-700 hover:underline">Print view (all details) <ExternalLink className="h-3.5 w-3.5" /></a>
           </div>
         </div>
+        {walk && <FixWalkBar {...walk} />}
       </aside>
 
       {compose && <ComposeModal row={row} onClose={() => setCompose(false)} onSend={async (n) => { const ok = await act('send_fallback', { note: n }); if (ok) setCompose(false) }} busy={busy === 'send_fallback'} />}
@@ -394,10 +424,10 @@ function ComposeModal({ row, onClose, onSend, busy }: { row: BoardRow; onClose: 
                 {p.recipients.email.to ? (
                   <>
                     <p className="break-all font-semibold text-slate-800">{p.recipients.email.to}</p>
-                    <p className="text-xs text-slate-500">{p.recipients.email.source}{!p.recipients.email.reachesClient && ' — our own inbox only (no guest / agent address)'}</p>
+                    <p className="text-xs text-slate-500">{p.recipients.email.source}</p>
                     {p.recipients.email.cc.length > 0 && <p className="mt-1 break-all text-xs text-slate-500">cc {p.recipients.email.cc.join(', ')}</p>}
                   </>
-                ) : <p className="text-rose-600">No address</p>}
+                ) : <p className="text-rose-600">No guest / agent address</p>}
               </div>
               <div>
                 <p className="text-[11px] font-bold uppercase tracking-wide text-slate-400">WhatsApp to</p>
@@ -448,7 +478,10 @@ function ComposeModal({ row, onClose, onSend, busy }: { row: BoardRow; onClose: 
             <input type="checkbox" checked={sure} onChange={e => setSure(e.target.checked)} className="h-4 w-4 accent-amber-500" />
             I checked the recipients — send it to the real guest / agent
           </label>
-          <button disabled={!sure || busy || !p?.agendaItems} onClick={() => onSend(note)}
+          {p && !p.recipients.email.to && !p.recipients.whatsapp.length && (
+            <span className="text-xs font-semibold text-rose-600">Nobody to send to — add a guest / agent email or WhatsApp in the Contact book first.</span>
+          )}
+          <button disabled={!sure || busy || !p?.agendaItems || (!!p && !p.recipients.email.to && !p.recipients.whatsapp.length)} onClick={() => onSend(note)}
             className="inline-flex items-center gap-2 rounded-lg bg-amber-500 px-4 py-2 text-sm font-bold text-white shadow hover:bg-amber-600 disabled:opacity-40">
             {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <Send className="h-4 w-4" />} Send email + WhatsApp
           </button>

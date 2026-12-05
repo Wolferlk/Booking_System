@@ -176,6 +176,11 @@ export async function autoEngageGuest(p: {
     ...(approval.stage === 'allowed' ? { finished: { outcome: 'allowed' as const, at: now } } : {}),
   })
 
+  // The guest's extra WhatsApp numbers follow the main registration.
+  if (registration.state === 'registered' || registration.state === 'existing') {
+    await import('@/lib/guest-extra-numbers').then(m => m.syncExtraCallServices(b.bookingRef)).catch(() => {})
+  }
+
   return { status: 'started', approval: approval.stage, registration: registration.state }
 }
 
@@ -333,5 +338,7 @@ export async function setGuestAutomation(p: {
     const r = await autoEngageGuest({ bookingRef: p.bookingRef, actor: p.actor, trigger: 'calls-turned-on' })
     note = r.status === 'started' ? 'approval request sent and AI calls registered' : r.reason
   }
+  // The guest's extra WhatsApp numbers are paused / resumed with the main number.
+  await import('@/lib/guest-extra-numbers').then(m => m.syncExtraCallServices(p.bookingRef)).catch(() => {})
   return { switches: next, note }
 }

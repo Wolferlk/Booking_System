@@ -16,7 +16,7 @@
  */
 import { prisma } from '@/lib/prisma'
 import {
-  findBookingByPhone, isWithin24hWindow, normalisePhone, sendViaMetaApi, sendViaMetaTemplate,
+  findBookingByPhone, isGuestNumberOfBooking, isWithin24hWindow, normalisePhone, sendViaMetaApi, sendViaMetaTemplate,
 } from '@/lib/whatsapp'
 import { sendGuestMessageTemplate, GuestTemplateUnavailableError } from '@/lib/guest-message-template'
 import { failureDetailsFor, NON_RETRYABLE_FAILURES } from '@/lib/whatsapp-shared-inbox-sync'
@@ -166,8 +166,7 @@ async function resendText(p: { phone: string; bookingRef: string; text: string; 
 
   // Outside the window: a booking's guest gets the guest-message template.
   const booking = await findBookingByPhone(phone)
-  const isGuest = !!booking &&
-    [booking.contactWhatsapp, booking.contactPhone].some(n => n && normalisePhone(n) === phone)
+  const isGuest = !!booking && await isGuestNumberOfBooking(booking, phone)
   if (booking && isGuest) {
     try {
       const lead = await prisma.passenger.findFirst({

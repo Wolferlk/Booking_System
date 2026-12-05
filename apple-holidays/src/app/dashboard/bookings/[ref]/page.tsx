@@ -42,6 +42,7 @@ import TravellerExperiencePanel from '@/components/bookings/traveller-experience
 import BookingCallTranscripts from '@/components/bookings/booking-call-transcripts'
 import AICallsFeedbackModal from '@/components/bookings/ai-calls-feedback-modal'
 import { IntlPhoneInput, SameAsPhoneChip, ContactReachStrip } from '@/components/bookings/intl-phone-input'
+import { GuestExtraNumbersEditor, GuestExtraNumbersList, useGuestExtraNumbers } from '@/components/bookings/guest-extra-numbers'
 import { AgentRouteCard } from '@/components/bookings/agent-route-card'
 import { checkPhone, guessCountry, phoneProblem } from '@/lib/phone-intl'
 import GuestWhatsAppHero from '@/components/bookings/guest-whatsapp-hero'
@@ -335,6 +336,10 @@ export default function BookingDetailPage() {
   const [contactForm, setContactForm] = useState({ agentEmail: '', agentPhone: '', agentWhatsapp: '', agentAddress: '', contactEmail: '', contactPhone: '', contactWhatsapp: '', contactAddress: '' })
   const [savingContact, setSavingContact] = useState(false)
   const [contactReachKey, setContactReachKey] = useState(0)
+  // Guest's extra WhatsApp numbers (beyond contactWhatsapp) — same messages + AI calls.
+  const extraWaStates = useGuestExtraNumbers(ref, contactReachKey)
+  const [extraWa, setExtraWa] = useState<string[]>([])
+  useEffect(() => { if (extraWaStates) setExtraWa(extraWaStates.map(n => `+${n.phone}`)) }, [extraWaStates])
 
   // Package Details & Notes inline editing
   const [pkgEditing, setPkgEditing] = useState(false)
@@ -1305,6 +1310,16 @@ Wishing you a wonderful trip! ✈️
       toast.error(`${label}: ${phoneProblem(v)}`)
       return
     }
+    // Extra guest WhatsApp numbers: each needs its country code too.
+    const extraDigits: string[] = []
+    for (let i = 0; i < extraWa.length; i++) {
+      const v = checkPhone(extraWa[i], guestPhoneHint)
+      if (v.state === 'empty') continue
+      if (v.state !== 'valid') { toast.error(`Extra WhatsApp ${i + 2}: ${phoneProblem(v)}`); return }
+      extraDigits.push(v.digits)
+    }
+    const extraSaved = (extraWaStates ?? []).map(n => n.phone)
+    const extraChanged = extraDigits.join(',') !== extraSaved.join(',')
 
     setSavingContact(true)
     try {
@@ -1315,6 +1330,26 @@ Wishing you a wonderful trip! ✈️
       })
       const json = await res.json()
       if (!json.success) throw new Error(json.error)
+      if (extraChanged) {
+        const xr = await fetch(`/api/bookings/${ref}/guest-numbers`, {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ extraWhatsapp: extraDigits }),
+        }).then(r => r.json()).catch(() => null)
+        if (!xr?.success) {
+          toast.error(`Contact saved, but the extra WhatsApp numbers were not: ${xr?.error ?? 'request failed'}`)
+        } else {
+          const d = xr.data as { added: string[]; removed: string[]; approvals: { stage: string }[]; calls: { calling: boolean; reason: string | null } }
+          const asked = d.approvals.filter(a => a.stage === 'requested' || a.stage === 'rate-limited').length
+          toast.success(`Extra WhatsApp numbers saved${d.added.length ? ` · ${d.added.length} added` : ''}${d.removed.length ? ` · ${d.removed.length} removed` : ''}`, {
+            description: [
+              'They get every automatic WhatsApp the main number gets',
+              asked ? `“Allow calls” request sent to ${asked}` : null,
+              d.calls.calling ? 'AI calls set up on each' : d.calls.reason ? `AI calls not on yet: ${d.calls.reason}` : null,
+            ].filter(Boolean).join(' · '),
+          })
+        }
+      }
       const sync = json.data?.aiCallsSync as { result: string; to?: string; callPhone?: string; error?: string } | null
       const engage = json.data?.guestEngage as { status: string; approval?: string; registration?: string } | null
       if (engage?.status === 'started') {
@@ -3340,6 +3375,8 @@ Wishing you a wonderful trip! ✈️
                         <IntlPhoneInput kind="whatsapp" hint={guestPhoneHint}
                           value={contactForm.contactWhatsapp}
                           onChange={v => setContactForm(f => ({ ...f, contactWhatsapp: v }))} />
+                        <GuestExtraNumbersEditor value={extraWa} onChange={setExtraWa} hint={guestPhoneHint}
+                          states={extraWaStates} mainNumber={contactForm.contactWhatsapp || contactForm.contactPhone} />
                       </div>
                       <div>
                         <label className="flex items-center gap-1.5 text-xs text-slate-400 mb-1">
@@ -3385,6 +3422,7 @@ Wishing you a wonderful trip! ✈️
                           <button onClick={() => { navigator.clipboard.writeText(booking.contactWhatsapp as string); toast.success('WhatsApp number copied') }} className="text-slate-300 hover:text-slate-500 flex-shrink-0"><Copy className="w-3.5 h-3.5" /></button>
                         </div>
                       )}
+                      <GuestExtraNumbersList states={extraWaStates} />
                       {booking.contactAddress && (
                         <div className="flex items-start gap-3">
                           <MapPin className="w-4 h-4 text-slate-300 flex-shrink-0 mt-0.5" />

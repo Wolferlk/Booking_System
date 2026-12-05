@@ -2,7 +2,9 @@
  * GET  /api/reconfirmation/:ref — one booking's case (full event log).
  * POST /api/reconfirmation/:ref — work it: { action: 'call' | 'send_fallback' |
  *      'mark_done' | 'pause' | 'resume' | 'exclude' | 'include' | 'reset' |
- *      'note' | 'test_send' | 'open' | 'refresh', … }.
+ *      'note' | 'test_send' | 'open' | 'refresh' | 'recheck', … }.
+ * 'recheck' (after a contact / agenda fix on the page) logs the fix and moves
+ * the case in or out of Needs attention; it never sends anything.
  * 'call' rings the guest now and 'send_fallback' emails + WhatsApps the final
  * agenda now — both reach a real customer, so the page confirms them first.
  */
@@ -17,7 +19,7 @@ import { getCase } from '@/lib/reconfirmation/store'
 export const dynamic = 'force-dynamic'
 export const maxDuration = 120
 
-const ACTIONS = new Set(['open', 'call', 'send_fallback', 'mark_done', 'pause', 'resume', 'exclude', 'include', 'reset', 'note', 'test_send', 'refresh'])
+const ACTIONS = new Set(['open', 'call', 'send_fallback', 'mark_done', 'pause', 'resume', 'exclude', 'include', 'reset', 'note', 'test_send', 'refresh', 'recheck'])
 const MANAGER_ONLY = new Set(['reset', 'exclude', 'include'])
 
 async function scoped(ref: string, countries: string[] | null): Promise<boolean> {

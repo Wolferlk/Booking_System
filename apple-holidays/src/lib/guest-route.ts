@@ -27,6 +27,7 @@
 import type { Prisma } from '@prisma/client'
 import { prisma } from '@/lib/prisma'
 import { checkPhone } from '@/lib/phone-intl'
+import { getExtraNumberDigits } from '@/lib/guest-extra-numbers'
 
 export const GUEST_ROUTE_AGENT_PREFIX = 'guest_route_agent:'
 
@@ -122,8 +123,10 @@ export interface MessageTarget {
 /**
  * Every number an automatic message goes to, guest first, as stored. Two
  * copies never go to the same digits (agent and guest sharing one number).
+ * `extraGuest` are the guest's extra WhatsApp numbers (guest-extra-numbers.ts):
+ * they get every copy the main guest number gets.
  */
-export function pickMessageTargets(b: RouteContacts, route: MessageRoute): MessageTarget[] {
+export function pickMessageTargets(b: RouteContacts, route: MessageRoute, extraGuest: string[] = []): MessageTarget[] {
   const out: MessageTarget[] = []
   const add = (who: 'guest' | 'agent', phone: string | null) => {
     if (!phone) return
@@ -131,7 +134,10 @@ export function pickMessageTargets(b: RouteContacts, route: MessageRoute): Messa
     if (!d || out.some(t => t.phone.replace(/\D/g, '') === d)) return
     out.push({ who, phone })
   }
-  if (route !== 'agent') add('guest', filled(b.contactWhatsapp) ?? filled(b.contactPhone))
+  if (route !== 'agent') {
+    add('guest', filled(b.contactWhatsapp) ?? filled(b.contactPhone))
+    for (const x of extraGuest) add('guest', filled(x))
+  }
   if (route !== 'guest') add('agent', filled(b.agentWhatsapp) ?? filled(b.agentPhone))
   return out
 }
@@ -150,9 +156,13 @@ export function pickCallDigits(b: RouteContacts, toAgent: boolean): string | nul
   return null
 }
 
-/** Looks the setting up, then lists the message targets. */
+/** Looks the settings up (route + the guest's extra numbers), then lists the message targets. */
 export async function messageTargetsFor(bookingRef: string, b: RouteContacts): Promise<MessageTarget[]> {
-  return pickMessageTargets(b, (await getGuestRoute(bookingRef)).messages)
+  const [route, extra] = await Promise.all([
+    getGuestRoute(bookingRef),
+    getExtraNumberDigits(bookingRef).catch(() => [] as string[]),
+  ])
+  return pickMessageTargets(b, route.messages, extra)
 }
 
 /** Looks the setting up, then picks the AI-call digits. */

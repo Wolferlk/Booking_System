@@ -26,6 +26,7 @@ import { generateAgendaPdf } from '@/lib/generate-agenda-pdf'
 import { resolveAgentRecipients, sendMailViaGraph } from '@/lib/send-mail'
 import { customerEmailForDisplay } from '@/lib/booking-source'
 import { getGuestRoute, pickMessageTargets } from '@/lib/guest-route'
+import { getExtraNumberDigits } from '@/lib/guest-extra-numbers'
 import { getEmergencyContacts } from '@/lib/emergency-contacts'
 import { isTestBookingForGuestMessages } from '@/lib/test-bookings'
 import {
@@ -192,16 +193,16 @@ export async function resolveFallbackRecipients(booking: AgendaBooking, ccExtra:
   } else if (agentReal) {
     to = agentReal.to; source = agentReal.source === 'booking' ? 'agent' : 'directory'
     cc.push(...agentReal.cc)
-  } else if (agent) {
-    // No guest or agent address anywhere — the team's own inbox gets the copy,
-    // but that is not a reconfirmation of the client.
-    to = agent.to; source = 'internal'
   }
+  // No guest or agent address anywhere → no email at all. A copy that only
+  // reaches our own inbox reconfirms nobody; the case goes to Needs attention
+  // until someone adds an address or a WhatsApp number.
   const ccAll = Array.from(new Set([...cc, ...ccExtra].map(a => a.trim().toLowerCase()).filter(a => isAddress(a) && a !== to?.toLowerCase())))
 
   const testBooking = await isTestBookingForGuestMessages(booking.bookingRef).catch(() => false)
-  const whatsapp = testBooking ? [] : pickMessageTargets(booking, route.messages)
-  return { email: { to, cc: ccAll, source, reachesClient: !!to && source !== 'internal' }, whatsapp, testBooking }
+  // The guest's extra WhatsApp numbers get the final agenda too.
+  const whatsapp = testBooking ? [] : pickMessageTargets(booking, route.messages, await getExtraNumberDigits(booking.bookingRef).catch(() => []))
+  return { email: { to, cc: ccAll, source, reachesClient: !!to }, whatsapp, testBooking }
 }
 
 // ─── Sending ─────────────────────────────────────────────────────────────────

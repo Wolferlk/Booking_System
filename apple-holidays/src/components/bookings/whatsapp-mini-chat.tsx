@@ -10,7 +10,7 @@ import { toast } from 'sonner'
 import { cn } from '@/lib/utils'
 import { playMessageAlert } from '@/components/whatsapp-inbox/sound'
 import { SoundSettingsButton } from '@/components/whatsapp-inbox/sound-settings'
-import { AiCallCard, NextAiCallChip, useAiCallFeed, phoneKey, type AiCallEvent } from '@/components/whatsapp-inbox/ai-call-card'
+import { AiCallCard, NextAiCallChip, useAiCallFeed, phoneKey, callNumberOf, type AiCallEvent } from '@/components/whatsapp-inbox/ai-call-card'
 
 interface WaMessage {
   id: string
@@ -206,7 +206,11 @@ export default function WhatsAppMiniChat({ bookingRef, booking }: Props) {
   const timeline = useMemo<Row[]>(() => {
     let calls = callFeed.events
     if (onlyActive && activeDigits && callFeed.phone) {
-      calls = phoneKey(callFeed.phone) === phoneKey(activeDigits) ? calls : []
+      // Each call on the number it rang (main call number, or a guest's extra WhatsApp).
+      calls = calls.filter(ev => {
+        const p = callNumberOf(ev, callFeed.phone)
+        return !!p && phoneKey(p) === phoneKey(activeDigits)
+      })
     }
     const q = query.trim().toLowerCase()
     if (q) calls = calls.filter(e => (e.summary ?? '').toLowerCase().includes(q) || (e.issues ?? '').toLowerCase().includes(q))

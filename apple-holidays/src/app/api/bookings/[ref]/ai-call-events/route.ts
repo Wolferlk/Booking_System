@@ -18,6 +18,7 @@ import { canSeeAllCountries } from '@/lib/rbac'
 import { isInCountryScope } from '@/lib/country-detection'
 import { whatsappInboxCountry } from '@/lib/whatsapp'
 import { classifyFeedback, type FeedbackClass } from '@/lib/te/feedback-class'
+import { isTeExtraRef, teRefsOf } from '@/lib/guest-extra-numbers'
 import type { OperationCountry, UserRole } from '@prisma/client'
 
 export const dynamic = 'force-dynamic'
@@ -50,6 +51,8 @@ export interface AiCallEvent {
   verdictReason: string | null
   transcript: unknown
   transcriptTurns: number
+  /** Set when the call went to one of the guest's EXTRA WhatsApp numbers (digits). */
+  extraNumber: string | null
 }
 
 const CONNECTED = new Set(['answered', 'done', 'completed'])
@@ -82,25 +85,30 @@ export async function GET(_req: NextRequest, { params }: { params: { ref: string
     return buildApiError('Forbidden', 403)
   }
 
-  const [service, schedule, onTour, reconfirm, postTour] = await Promise.all([
-    prisma.tbl_te_service.findUnique({ where: { booking_ref: ref }, select: { call_phone: true, customer_phone: true } }),
+  // The main registration plus one per extra guest WhatsApp number (<REF>~<slot>).
+  const refs = await teRefsOf(ref)
+  const [services, schedule, onTour, reconfirm, postTour] = await Promise.all([
+    prisma.tbl_te_service.findMany({ where: { booking_ref: { in: refs } }, select: { booking_ref: true, call_phone: true, customer_phone: true } }),
     prisma.tbl_te_call_schedule.findMany({
-      where: { booking_ref: ref },
+      where: { booking_ref: { in: refs } },
       select: {
-        id: true, day_no: true, call_date: true, scheduled_at: true, phase: true, status: true,
+        booking_ref: true, id: true, day_no: true, call_date: true, scheduled_at: true, phase: true, status: true,
         attempts: true, last_attempt_at: true, next_attempt_at: true, conversation_id: true, error: true,
       },
       orderBy: { call_date: 'asc' },
-      take: 120,
+      take: 120 * refs.length,
     }),
-    prisma.tbl_te_feedback.findMany({ where: { booking_ref: ref }, orderBy: { created_at: 'asc' }, take: 120 }),
-    prisma.tbl_te_reconfirmation.findMany({ where: { booking_ref: ref }, orderBy: { created_at: 'asc' }, take: 40 }),
-    prisma.tbl_te_post_tour.findMany({ where: { booking_ref: ref }, orderBy: { created_at: 'asc' }, take: 40 }),
+    prisma.tbl_te_feedback.findMany({ where: { booking_ref: { in: refs } }, orderBy: { created_at: 'asc' }, take: 120 * refs.length }),
+    prisma.tbl_te_reconfirmation.findMany({ where: { booking_ref: { in: refs } }, orderBy: { created_at: 'asc' }, take: 40 * refs.length }),
+    prisma.tbl_te_post_tour.findMany({ where: { booking_ref: { in: refs } }, orderBy: { created_at: 'asc' }, take: 40 * refs.length }),
   ])
+  const service = services.find(s => s.booking_ref === ref) ?? null
+  const extraPhone = new Map(services.filter(s => isTeExtraRef(s.booking_ref)).map(s => [s.booking_ref, s.call_phone || s.customer_phone || null]))
+  const extraOf = (bookingRef: string | null | undefined) => (bookingRef && extraPhone.get(bookingRef)) || null
 
   // Every stored call record in one shape, keyed by schedule row when it has one.
   type Rec = Pick<AiCallEvent, 'kind' | 'sentiment' | 'outcome' | 'rating' | 'summary' | 'issues' | 'transcript' | 'transcriptTurns' | 'verdict' | 'verdictReason'> & {
-    uid: string; scheduleId: string | null; conversationId: string | null; at: Date; dayNo: number | null
+    uid: string; scheduleId: string | null; conversationId: string | null; at: Date; dayNo: number | null; extraNumber: string | null
   }
   const verdict = (kind: Kind, r: { sentiment: string | null; outcome: string | null; rating: number | null; raw: unknown; transcript: unknown }, detail: Record<string, unknown>) => {
     try {
@@ -113,7 +121,7 @@ export async function GET(_req: NextRequest, { params }: { params: { ref: string
       const detail = { highlights: r.highlights, issues: r.issues, hotel_ok: r.hotel_ok, meals_ok: r.meals_ok, driver_ok: r.driver_ok, vehicle_ok: r.vehicle_ok }
       return {
         uid: `on_tour-${r.id}`, kind: 'on_tour', scheduleId: r.schedule_id != null ? String(r.schedule_id) : null,
-        conversationId: r.conversation_id, at: r.created_at, dayNo: r.day_no,
+        conversationId: r.conversation_id, at: r.created_at, dayNo: r.day_no, extraNumber: extraOf(r.booking_ref),
         sentiment: r.sentiment, outcome: null, rating: null, summary: r.summary, issues: r.issues,
         transcript: r.transcript, transcriptTurns: turns(r.transcript),
         ...verdict('on_tour', { ...r, outcome: null, rating: null }, detail),
@@ -121,7 +129,7 @@ export async function GET(_req: NextRequest, { params }: { params: { ref: string
     }),
     ...reconfirm.map((r): Rec => ({
       uid: `reconfirm-${r.id}`, kind: 'reconfirm', scheduleId: r.schedule_id != null ? String(r.schedule_id) : null,
-      conversationId: r.conversation_id, at: r.created_at, dayNo: null,
+      conversationId: r.conversation_id, at: r.created_at, dayNo: null, extraNumber: extraOf(r.booking_ref),
       sentiment: r.sentiment, outcome: r.outcome, rating: null, summary: r.summary,
       issues: r.requested_change || null,
       transcript: r.transcript, transcriptTurns: turns(r.transcript),
@@ -129,7 +137,7 @@ export async function GET(_req: NextRequest, { params }: { params: { ref: string
     })),
     ...postTour.map((r): Rec => ({
       uid: `post_tour-${r.id}`, kind: 'post_tour', scheduleId: r.schedule_id != null ? String(r.schedule_id) : null,
-      conversationId: r.conversation_id, at: r.created_at, dayNo: null,
+      conversationId: r.conversation_id, at: r.created_at, dayNo: null, extraNumber: extraOf(r.booking_ref),
       sentiment: r.sentiment, outcome: r.outcome, rating: r.rating, summary: r.summary,
       issues: r.improvements || null,
       transcript: r.transcript, transcriptTurns: turns(r.transcript),
@@ -185,6 +193,7 @@ export async function GET(_req: NextRequest, { params }: { params: { ref: string
       error: state === 'answered' ? null : s.error,
       conversationId: rec?.conversationId ?? s.conversation_id ?? null,
       ...(rec ? recFields(rec) : empty),
+      extraNumber: extraOf(s.booking_ref),
     })
   }
 
@@ -195,6 +204,7 @@ export async function GET(_req: NextRequest, { params }: { params: { ref: string
     events.push({
       uid: r.uid, kind: r.kind, dayNo: r.dayNo, state: 'answered', at: r.at.toISOString(),
       attempts: 1, nextAttemptAt: null, error: null, conversationId: r.conversationId, ...recFields(r),
+      extraNumber: r.extraNumber,
     })
   }
 

@@ -4,6 +4,9 @@
  * Reconfirmation desk — the control room.
  *
  *   hero      engine pulse, reconfirmed-% ring, today's call numbers
+ *   fix-it    bookings that cannot be reconfirmed on their own (no agenda,
+ *             no email / WhatsApp, no call number) + a guided "fix them one
+ *             by one" walk
  *   pipeline  Upcoming → Queued → AI calling → Final agenda → Reconfirmed
  *   methods   how the reconfirmed ones were reached
  *   runway    the next ~2 weeks of arrivals, stacked by stage, D-7 marker
@@ -15,13 +18,14 @@ import { useRouter, useSearchParams } from 'next/navigation'
 import { toast } from 'sonner'
 import {
   Activity, AlertTriangle, ArrowRight, Bot, CalendarClock, CheckCircle2, Columns3, FileText, Filter, Loader2,
-  Mail, MessageCircle, Phone, PhoneCall, Play, Radar, RefreshCw, Rows3, Search, Send, Settings2, ShieldCheck, X, Zap,
+  Mail, MessageCircle, Phone, PhoneCall, Play, Radar, RefreshCw, Rows3, Search, Send, Settings2, ShieldCheck, Sparkles,
+  Wrench, X, Zap,
 } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { CountryFlag } from '@/components/ui/country-flag'
 import {
-  METHOD_META, STAGE_META,
-  type BoardPayload, type BoardRow, type BoardStage, type DoneMethod,
+  ATTENTION_META, BLOCKER_META, METHOD_META, STAGE_META,
+  type BoardPayload, type BoardRow, type BoardStage, type Blocker, type DoneMethod,
 } from '@/lib/reconfirmation/types'
 import { AttemptDots, DPill, MethodPill, Ring, StagePill, TONE, ago, api, fmtDay, methodTone, stageTone } from './ui'
 import CaseDrawer from './case-drawer'
@@ -35,6 +39,9 @@ const COUNTRY_CHIPS = [
   { v: 'ALL', label: 'All' }, { v: 'VIETNAM', label: 'VN' }, { v: 'SRILANKA', label: 'LK' }, { v: 'SGMY', label: 'SG & MY' },
 ]
 const ACTION_STAGES = new Set<BoardStage>(['FALLBACK_PENDING', 'FAILED', 'EXPIRED'])
+const CLOSED_STAGES = new Set<BoardStage>(['DONE', 'OUT_OF_SCOPE', 'EXCLUDED', 'EXPIRED'])
+const hasHard = (r: BoardRow) => r.blockers.some(b => BLOCKER_META[b].severity === 'hard')
+const needsFix = (r: BoardRow) => !CLOSED_STAGES.has(r.stage) && (hasHard(r) || r.blockers.includes('NO_CALL_NUMBER'))
 
 export default function ReconfirmationBoard() {
   const router = useRouter()
@@ -56,6 +63,8 @@ export default function ReconfirmationBoard() {
   const [running, setRunning] = useState(false)
   const [tick, setTick] = useState(REFRESH_S)
   const [busyRef, setBusyRef] = useState<string | null>(null)
+  const [missingF, setMissingF] = useState<Blocker | null>(null)
+  const [walkList, setWalkList] = useState<string[] | null>(null)
   const searchRef = useRef<HTMLInputElement>(null)
 
   const load = useCallback(async (quiet = false) => {
@@ -106,13 +115,14 @@ export default function ReconfirmationBoard() {
       if (stageF && r.stage !== stageF) return false
       if (methodF && r.method !== methodF) return false
       if (dayF && r.arrival !== dayF) return false
-      if (windowOnly && !stageF && !dayF && r.stage === 'NOT_DUE') return false
+      if (windowOnly && !stageF && !dayF && !missingF && r.stage === 'NOT_DUE') return false
       if (windowOnly && !stageF && r.stage === 'OUT_OF_SCOPE') return false
-      if (needsAction && !(ACTION_STAGES.has(r.stage) || ((r.stage === 'QUEUED' || r.stage === 'CALLING') && (!r.ready.phone || !r.ready.agendaItems)))) return false
+      if (missingF && (!r.blockers.includes(missingF) || CLOSED_STAGES.has(r.stage))) return false
+      if (needsAction && !(ACTION_STAGES.has(r.stage) || needsFix(r))) return false
       if (term && ![r.ref, r.isNumber, r.guest, r.agent].some(v => v?.toLowerCase().includes(term))) return false
       return true
     })
-  }, [rows, q, country, channel, stageF, methodF, dayF, needsAction, windowOnly])
+  }, [rows, q, country, channel, stageF, methodF, dayF, needsAction, windowOnly, missingF])
 
   const counts = useMemo(() => {
     const c: Partial<Record<BoardStage, number>> = {}
@@ -137,7 +147,29 @@ export default function ReconfirmationBoard() {
 
   const openRow = rows.find(r => r.ref === openRef) ?? null
   const engineFresh = !!data?.engine.lastTickAt && Date.now() - Date.parse(data.engine.lastTickAt) < 6 * 60_000
-  const anyFilter = !!(q || country !== 'ALL' || channel !== 'ALL' || stageF || methodF || dayF || needsAction)
+  const anyFilter = !!(q || country !== 'ALL' || channel !== 'ALL' || stageF || methodF || dayF || needsAction || missingF)
+
+  // ── Fix-it walk: open the blocked bookings one after another ──
+  const startWalk = (only?: Blocker) => {
+    const queue = data?.stats.fixQueue ?? []
+    const list = only ? queue.filter(ref => rows.find(r => r.ref === ref)?.blockers.includes(only)) : queue
+    if (!list.length) { toast.success('Nothing to fix — every open booking can be reconfirmed on its own'); return }
+    setWalkList(list)
+    openCase(list[0])
+  }
+  const walkIndex = walkList && openRef ? walkList.indexOf(openRef) : -1
+  const walkFixed = walkList ? walkList.filter(ref => !(data?.stats.fixQueue ?? []).includes(ref)).length : 0
+  const walk = walkList && walkIndex >= 0 ? {
+    index: walkIndex,
+    total: walkList.length,
+    fixed: walkFixed,
+    onPrev: () => openCase(walkList[Math.max(0, walkIndex - 1)]),
+    onNext: () => {
+      if (walkIndex + 1 < walkList.length) openCase(walkList[walkIndex + 1])
+      else { toast.success(`Fix-it walk done — ${walkFixed} of ${walkList.length} fixed`); setWalkList(null); openCase(null) }
+    },
+    onExit: () => setWalkList(null),
+  } : null
 
   if (loading && !data) {
     return <div className="flex h-[60vh] items-center justify-center"><Loader2 className="h-8 w-8 animate-spin text-violet-500" /></div>
@@ -199,6 +231,10 @@ export default function ReconfirmationBoard() {
         </div>
       </section>
 
+      <FixItCentre stats={st} active={missingF} lead={lead}
+        onPick={b => { setMissingF(missingF === b ? null : b); setStageF(null) }}
+        onWalk={startWalk} />
+
       {/* ── pipeline + methods ── */}
       <section className="grid grid-cols-1 gap-4 xl:grid-cols-[1.6fr_1fr]">
         <div className="rounded-2xl border border-slate-200 bg-white p-4">
@@ -257,8 +293,13 @@ export default function ReconfirmationBoard() {
           className={cn('inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-xs font-semibold', windowOnly ? 'border-violet-300 bg-violet-50 text-violet-700' : 'border-slate-200 text-slate-600 hover:bg-slate-50')}>
           <Filter className="h-3.5 w-3.5" /> D-{lead} window only
         </button>
+        {missingF && (
+          <button onClick={() => setMissingF(null)} className="inline-flex items-center gap-1 rounded-lg border border-rose-300 bg-rose-50 px-2.5 py-1.5 text-xs font-semibold text-rose-700">
+            <Wrench className="h-3.5 w-3.5" /> {BLOCKER_META[missingF].short} <X className="h-3 w-3" />
+          </button>
+        )}
         {anyFilter && (
-          <button onClick={() => { setQ(''); setCountry('ALL'); setChannel('ALL'); setStageF(null); setMethodF(null); setDayF(null); setNeedsAction(false) }}
+          <button onClick={() => { setQ(''); setCountry('ALL'); setChannel('ALL'); setStageF(null); setMethodF(null); setDayF(null); setNeedsAction(false); setMissingF(null) }}
             className="text-xs text-slate-500 hover:text-slate-800">Clear</button>
         )}
         <span className="ml-auto text-xs text-slate-500">{filtered.length} of {rows.length}</span>
@@ -283,7 +324,7 @@ export default function ReconfirmationBoard() {
         <ActivityFeed items={data.activity} onOpen={openCase} />
       </div>
 
-      {openRow && <CaseDrawer key={openRow.ref} row={openRow} canManage={data.canManage} onClose={() => openCase(null)} onChanged={() => load(true)} />}
+      {openRow && <CaseDrawer key={openRow.ref} row={openRow} canManage={data.canManage} walk={walk} onClose={() => { setWalkList(null); openCase(null) }} onChanged={() => load(true)} />}
       {settingsOpen && <SettingsModal initial={data.settings} canManage={data.canManage} onClose={() => setSettingsOpen(false)} onSaved={() => load(true)} />}
     </div>
   )
@@ -384,8 +425,8 @@ function Readiness({ r }: { r: BoardRow }) {
     { ok: !!r.ready.phone && r.ready.callsOn, icon: Phone, title: !r.ready.callsOn ? 'AI calls switched off' : r.ready.phone ? `Call number +${r.ready.phone}` : 'No WhatsApp number with country code' },
     { ok: r.ready.approval === 'approved' ? true : r.ready.approval === 'pending' ? null : false, icon: ShieldCheck, title: `Call permission: ${r.ready.approval.replace('_', ' ')}` },
     { ok: r.ready.agendaItems > 0, icon: FileText, title: r.ready.agendaItems ? `Agenda: ${r.ready.agendaItems} items` : 'No agenda — the final agenda cannot be sent' },
-    { ok: r.ready.guestEmail || r.ready.agentEmail ? true : null, icon: Mail, title: r.ready.guestEmail ? 'Guest email' : r.ready.agentEmail ? 'Agent email' : 'No email on booking (agent directory used)' },
-    { ok: r.ready.whatsapp, icon: MessageCircle, title: r.ready.whatsapp ? 'WhatsApp number' : 'No WhatsApp number' },
+    { ok: r.contacts.emailTo ? true : r.contacts.waTargets.length ? null : false, icon: Mail, title: r.contacts.emailTo ? `Email → ${r.contacts.emailTo} (${r.contacts.emailSource})` : 'No guest / agent email' },
+    { ok: r.contacts.waTargets.length ? true : r.contacts.emailTo ? null : false, icon: MessageCircle, title: r.contacts.waTargets.length ? `WhatsApp → ${r.contacts.waTargets.map(t => t.who).join(' + ')}` : 'No WhatsApp number' },
   ]
   return (
     <span className="inline-flex items-center gap-0.5">
@@ -399,12 +440,95 @@ function Readiness({ r }: { r: BoardRow }) {
   )
 }
 
+function BlockerChips({ r }: { r: BoardRow }) {
+  const list = r.blockers.filter(b => b !== 'CALLS_OFF')
+  if (!list.length) return null
+  return (
+    <div className="mt-2 flex flex-wrap gap-1 pl-1">
+      {list.map(b => (
+        <span key={b} title={BLOCKER_META[b].hint}
+          className={cn('inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[10px] font-bold',
+            BLOCKER_META[b].severity === 'hard' ? 'bg-rose-100 text-rose-700' : 'bg-amber-100 text-amber-800')}>
+          {b === 'NO_AGENDA' ? <FileText className="h-2.5 w-2.5" /> : b === 'NO_WRITTEN_CHANNEL' ? <Mail className="h-2.5 w-2.5" /> : <Phone className="h-2.5 w-2.5" />}
+          {BLOCKER_META[b].short}
+        </span>
+      ))}
+    </div>
+  )
+}
+
+const FIX_TILES: { b: Blocker; icon: React.ComponentType<{ className?: string }>; grad: string; ring: string }[] = [
+  { b: 'NO_WRITTEN_CHANNEL', icon: Mail, grad: 'from-rose-500 to-orange-500', ring: 'ring-rose-300' },
+  { b: 'NO_AGENDA', icon: FileText, grad: 'from-violet-500 to-fuchsia-500', ring: 'ring-violet-300' },
+  { b: 'NO_CALL_NUMBER', icon: Phone, grad: 'from-amber-400 to-orange-400', ring: 'ring-amber-300' },
+]
+
+function FixItCentre({ stats, active, lead, onPick, onWalk }: {
+  stats: BoardPayload['stats']; active: Blocker | null; lead: number
+  onPick: (b: Blocker) => void; onWalk: (only?: Blocker) => void
+}) {
+  const pct = stats.openCount ? Math.round((stats.readyCount / stats.openCount) * 100) : 100
+  const r = 30, circ = 2 * Math.PI * r
+  const todo = stats.fixQueue.length
+  return (
+    <section className="relative overflow-hidden rounded-2xl border border-slate-200 bg-white p-4">
+      <div className="pointer-events-none absolute -right-16 -top-20 h-56 w-56 rounded-full bg-gradient-to-br from-rose-200/40 to-violet-200/40 blur-3xl" />
+      <div className="relative flex flex-col gap-4 lg:flex-row lg:items-center">
+        <div className="flex items-center gap-4">
+          <svg width="84" height="84" viewBox="0 0 84 84" className="shrink-0">
+            <circle cx="42" cy="42" r={r} fill="none" stroke="#f1f5f9" strokeWidth="9" />
+            <circle cx="42" cy="42" r={r} fill="none" stroke="url(#fixRing)" strokeWidth="9" strokeLinecap="round"
+              strokeDasharray={circ} strokeDashoffset={circ * (1 - pct / 100)} transform="rotate(-90 42 42)" style={{ transition: 'stroke-dashoffset .9s ease' }} />
+            <defs><linearGradient id="fixRing" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stopColor="#34d399" /><stop offset="100%" stopColor="#22d3ee" /></linearGradient></defs>
+            <text x="50%" y="48%" textAnchor="middle" dominantBaseline="middle" fontSize="18" fontWeight="800" fill="#0f172a">{pct}%</text>
+            <text x="50%" y="68%" textAnchor="middle" fontSize="8" fill="#64748b">ready</text>
+          </svg>
+          <div>
+            <h3 className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-slate-400"><Wrench className="h-4 w-4" /> Fix-it centre</h3>
+            <p className="mt-0.5 text-lg font-black text-slate-900">{stats.readyCount} of {stats.openCount} upcoming tours can be reconfirmed on their own</p>
+            <p className="text-xs text-slate-500">Arrivals in the next {lead + 7} days. A booking with no email / WhatsApp or no agenda stays in <b className="text-rose-600">Needs attention</b> — a copy to our own inbox does not count.</p>
+          </div>
+        </div>
+        <div className="grid flex-1 grid-cols-1 gap-2 sm:grid-cols-3 lg:max-w-2xl">
+          {FIX_TILES.map(t => {
+            const n = stats.blockers[t.b] ?? 0
+            return (
+              <button key={t.b} onClick={() => onPick(t.b)} disabled={!n}
+                className={cn('group relative overflow-hidden rounded-xl border p-3 text-left transition hover:-translate-y-0.5 hover:shadow-md disabled:opacity-50 disabled:hover:translate-y-0 disabled:hover:shadow-none',
+                  active === t.b ? `border-transparent ring-2 ${t.ring}` : 'border-slate-200')}>
+                <span className={cn('absolute inset-x-0 top-0 h-1 bg-gradient-to-r', t.grad)} />
+                <div className="flex items-center justify-between">
+                  <span className={cn('flex h-8 w-8 items-center justify-center rounded-lg bg-gradient-to-br text-white shadow', t.grad)}><t.icon className="h-4 w-4" /></span>
+                  <span className="text-2xl font-black text-slate-900">{n}</span>
+                </div>
+                <p className="mt-1.5 text-xs font-bold text-slate-700">{BLOCKER_META[t.b].label}</p>
+                <p className="text-[11px] text-slate-400">{n ? (
+                  <span onClick={e => { e.stopPropagation(); onWalk(t.b) }} className="font-semibold text-violet-600 hover:underline">Fix these one by one →</span>
+                ) : 'All good'}</p>
+              </button>
+            )
+          })}
+        </div>
+        <button onClick={() => onWalk()} disabled={!todo}
+          className="relative inline-flex shrink-0 items-center justify-center gap-2 overflow-hidden rounded-2xl bg-gradient-to-br from-violet-600 via-fuchsia-600 to-rose-500 px-5 py-4 text-left font-bold text-white shadow-lg shadow-violet-500/30 transition hover:-translate-y-0.5 hover:shadow-xl disabled:from-emerald-500 disabled:via-emerald-500 disabled:to-teal-500 disabled:shadow-emerald-500/20">
+          {todo ? <Sparkles className="h-5 w-5" /> : <CheckCircle2 className="h-5 w-5" />}
+          <span>
+            <span className="block text-sm">{todo ? 'Start fix-it walk' : 'All fixable'}</span>
+            <span className="block text-[11px] font-medium text-white/80">{todo ? `${todo} booking${todo === 1 ? '' : 's'}, most urgent first` : 'nothing blocked'}</span>
+          </span>
+          {todo > 0 && <ArrowRight className="h-4 w-4" />}
+        </button>
+      </div>
+    </section>
+  )
+}
+
 function NextLine({ r, lead }: { r: BoardRow; lead: number }) {
   if (r.method) return <MethodPill method={r.method} compact />
   if (r.stage === 'NOT_DUE') return <span className="text-xs text-slate-400">Opens in {r.dMinus - lead > 0 ? `${r.dMinus - lead}d` : 'soon'}</span>
   if (r.stage === 'OUT_OF_SCOPE') return <span className="text-xs text-slate-400">{r.scopeNote}</span>
   if (r.stage === 'FALLBACK_PENDING') return <span className="text-xs font-semibold text-amber-700">Final agenda due</span>
-  if (r.stage === 'FAILED') return <span className="text-xs font-semibold text-rose-600">Reached nobody</span>
+  if (r.stage === 'FAILED') return <span className="text-xs font-semibold text-rose-600">{r.attention ? ATTENTION_META[r.attention.code].label : 'Reached nobody'}</span>
   if (r.attempts.some(a => a.result === 'ringing')) return <span className="flex items-center gap-1 text-xs font-semibold text-sky-600"><span className="h-1.5 w-1.5 animate-ping rounded-full bg-sky-500" />Ringing now</span>
   if (r.nextAttemptAt) return <span className="text-xs text-violet-700">Next try {ago(r.nextAttemptAt)}</span>
   if (r.stage === 'QUEUED' && !r.hasCase) return <span className="text-xs text-sky-700">Not started yet</span>
@@ -432,10 +556,15 @@ function Card({ r, onOpen, onQuick, busy, lead }: { r: BoardRow; onOpen: (ref: s
         <AttemptDots attempts={r.attempts} max={r.maxAttempts} size="sm" />
         <Readiness r={r} />
       </div>
+      {needsFix(r) && <BlockerChips r={r} />}
       <div className="mt-2 flex items-center justify-between gap-2 pl-1">
         <NextLine r={r} lead={lead} />
         <span className="opacity-0 transition group-hover:opacity-100" onClick={e => e.stopPropagation()}>
-          {!r.hasCase && r.stage === 'QUEUED' ? (
+          {needsFix(r) ? (
+            <button onClick={() => onOpen(r.ref)} className="inline-flex items-center gap-1 rounded-md bg-rose-600 px-2 py-0.5 text-[11px] font-bold text-white">
+              <Wrench className="h-3 w-3" /> Fix
+            </button>
+          ) : !r.hasCase && r.stage === 'QUEUED' ? (
             <button disabled={busy} onClick={() => onQuick(r, 'open')} className="rounded-md bg-sky-600 px-2 py-0.5 text-[11px] font-bold text-white">{busy ? '…' : 'Open'}</button>
           ) : ['QUEUED', 'CALLING'].includes(r.stage) && !r.attempts.some(a => a.result === 'ringing') ? (
             <button disabled={busy} onClick={() => onQuick(r, 'call')} className="inline-flex items-center gap-1 rounded-md bg-violet-600 px-2 py-0.5 text-[11px] font-bold text-white">
@@ -508,7 +637,7 @@ function Table({ rows, onOpen, onQuick, busyRef, lead }: { rows: BoardRow[]; lea
               <td className="whitespace-nowrap px-3 py-2 text-slate-600">{fmtDay(r.arrival)}</td>
               <td className="px-3 py-2"><StagePill stage={r.stage} /></td>
               <td className="px-3 py-2"><AttemptDots attempts={r.attempts} max={r.maxAttempts} /></td>
-              <td className="px-3 py-2"><Readiness r={r} /></td>
+              <td className="px-3 py-2"><Readiness r={r} />{needsFix(r) && <BlockerChips r={r} />}</td>
               <td className="px-3 py-2"><NextLine r={r} lead={lead} /></td>
               <td className="max-w-[220px] truncate px-3 py-2 text-xs text-slate-500" title={r.lastEvent?.text}>{r.lastEvent ? `${ago(r.lastEvent.at)} · ${r.lastEvent.text}` : '—'}</td>
               <td className="px-3 py-2" onClick={e => e.stopPropagation()}>
