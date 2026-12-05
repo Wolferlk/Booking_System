@@ -31,7 +31,9 @@ export const COMPLAINT_ALERT_TEMPLATE_NAME =
 export const COMPLAINT_ALERT_BODY =
   'New guest complaint: {{1}}\n' +
   'Booking / guest: {{2}}\n\n' +
-  'Please open it and acknowledge:\n{{3}}'
+  'Please open it and acknowledge:\n{{3}}\n\n' +
+  // Meta refuses a body that starts or ends with a variable (the footer doesn't count).
+  'Thank you.'
 
 /** Submitted to Meta from Complaints → Settings → Instant alerts. */
 export const COMPLAINT_ALERT_TEMPLATE_DEF = {

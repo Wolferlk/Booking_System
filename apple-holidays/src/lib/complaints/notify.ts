@@ -95,7 +95,7 @@ function sendWa(phone: string, c: Complaint, team: ComplaintTeam | null): Promis
     label: team?.name ?? 'Team',
     template: {
       params,
-      rendered: `New guest complaint: ${params[0]}\nBooking / guest: ${params[1]}\n\nPlease open it and acknowledge:\n${params[2]}`,
+      rendered: `New guest complaint: ${params[0]}\nBooking / guest: ${params[1]}\n\nPlease open it and acknowledge:\n${params[2]}\n\nThank you.`,
     },
   })
 }
