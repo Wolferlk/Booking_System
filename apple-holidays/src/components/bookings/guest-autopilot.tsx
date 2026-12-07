@@ -13,11 +13,12 @@ import { toast } from 'sonner'
 import {
   Zap, MessageCircle, Bot, Lock, ShieldCheck, Check, Send, Bell, PhoneCall, Hourglass,
   XCircle, RotateCw, Loader2, UserPlus, CheckCheck, AlertTriangle, PhoneIncoming, PhoneMissed, Clock,
-  Smile, Meh, Frown, Quote, Sparkles, CalendarDays, Plane,
+  Smile, Meh, Frown, Quote, Sparkles, CalendarDays, Plane, Maximize2,
 } from 'lucide-react'
 import VerificationModal, { type VerificationCredentials } from '@/components/security/verification-modal'
 import type { GuestActivity } from '@/lib/guest-autopilot-activity'
 import SectionLogsButton from '@/components/logs/section-logs-button'
+import GuestReach360 from '@/components/bookings/guest-reach-360'
 
 type Kind = 'messages' | 'calls'
 
@@ -80,6 +81,7 @@ export default function GuestAutopilot({ bookingRef, hasWhatsapp, canEdit, reloa
   const [offKind, setOffKind] = useState<Kind | null>(null)
   const [reason, setReason] = useState('')
   const [verifyOpen, setVerifyOpen] = useState(false)
+  const [expanded, setExpanded] = useState(false)
 
   const load = useCallback(async () => {
     try {
@@ -130,6 +132,11 @@ export default function GuestAutopilot({ bookingRef, hasWhatsapp, canEdit, reloa
           <Zap className="w-3.5 h-3.5 text-amber-500" /> Guest Autopilot
         </p>
         <SectionLogsButton bookingRef={bookingRef} section="messages" label="Daily messages & AI calls" />
+        <button type="button" onClick={() => setExpanded(true)}
+          title="Every number on this booking, automatic messages, AI calls, call permission and D-7 / D-3 / D-1 agenda sends"
+          className="group inline-flex items-center gap-1 rounded-full border border-violet-200 bg-gradient-to-r from-violet-50 to-fuchsia-50 px-2.5 py-0.5 text-[10.5px] font-semibold text-violet-700 shadow-sm transition hover:border-violet-300 hover:shadow">
+          <Maximize2 className="h-3 w-3 transition group-hover:scale-110" /> Expand · 360°
+        </button>
         <div className="ml-auto flex items-center gap-2">
           <Switch label="Auto messages" icon={MessageCircle} on={switches.messages} busy={busy === 'messages'} disabled={!canEdit}
             onToggle={() => (switches.messages ? setOffKind('messages') : turnOn('messages'))} />
@@ -192,6 +199,8 @@ export default function GuestAutopilot({ bookingRef, hasWhatsapp, canEdit, reloa
           </div>
         </div>
       )}
+
+      <GuestReach360 bookingRef={bookingRef} open={expanded} onClose={() => setExpanded(false)} />
 
       {offKind && (
         <VerificationModal
