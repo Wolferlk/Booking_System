@@ -477,7 +477,7 @@ export default function CallsOverview() {
       )}
 
       {/* ── KPI hero ── */}
-      <div className="grid grid-cols-2 md:grid-cols-4 xl:grid-cols-8 gap-3">
+      <div className="grid grid-cols-2 md:grid-cols-4 xl:grid-cols-9 gap-3">
         <div className="col-span-2 rounded-2xl bg-gradient-to-br from-violet-600 to-indigo-700 p-4 text-white shadow-lg shadow-violet-500/20 flex items-center gap-4">
           <div className="relative flex-shrink-0">
             <Ring pct={answerRate} size={72} />
@@ -487,16 +487,28 @@ export default function CallsOverview() {
             <p className="text-[10px] uppercase tracking-widest font-bold text-violet-200">Answer rate</p>
             <p className="text-3xl font-black leading-tight">{total}<span className="text-sm font-bold text-violet-200"> calls scheduled</span></p>
             <p className="text-[11px] text-violet-200">{stateCount.answered} answered of {dialled} dialled</p>
+            {total > dialled && (
+              <p className="text-[10px] text-violet-200/80">
+                {[[stateCount.blocked, 'not dialled'], [stateCount.not_called, 'not called yet'], [stateCount.skipped, 'skipped']]
+                  .filter(([n]) => n).map(([n, l]) => `${n} ${l}`).join(' · ')}
+              </p>
+            )}
           </div>
         </div>
-        {(['answered', 'missed', 'blocked', 'retrying', 'not_called'] as BoardState[]).map(s => {
-          const m = STATE_META[s]; const Icon = m.icon; const on = filters.states.includes(s)
+        {/* Every state has a tile (On call folds into Retrying), so the tiles always add up to the scheduled total. */}
+        {([['answered'], ['missed'], ['blocked'], ['retrying', 'calling'], ['not_called'], ['skipped']] as BoardState[][]).map(group => {
+          const s = group[0]; const m = STATE_META[s]; const Icon = m.icon
+          const n = group.reduce((a, g) => a + stateCount[g], 0)
+          const on = group.every(g => filters.states.includes(g))
+          const onCall = group.includes('calling') ? stateCount.calling : 0
+          const flip = () => setFilters(f => ({ ...f, states: on ? f.states.filter(x => !group.includes(x)) : [...f.states.filter(x => !group.includes(x)), ...group] }))
           return (
-            <button key={s} onClick={() => toggle('states', s)} title={`${m.hint} — click to filter`}
+            <button key={s} onClick={flip} title={`${m.hint} — click to filter`}
               className={`text-left rounded-2xl p-4 border transition-all ${on ? 'bg-white border-violet-400 ring-2 ring-violet-400/60' : 'bg-white border-slate-200 hover:border-slate-300'} `}>
               <p className="text-[10px] uppercase tracking-wide font-bold text-slate-400 flex items-center gap-1"><Icon className={`w-3 h-3 ${m.text}`} /> {m.label}</p>
-              <p className={`text-3xl font-black mt-1 leading-none ${stateCount[s] ? m.text : 'text-slate-300'}`}>{stateCount[s]}</p>
-              <div className="mt-2 h-1.5 rounded-full bg-slate-100 overflow-hidden"><div className={`h-full ${m.solid}`} style={{ width: `${total ? (stateCount[s] / total) * 100 : 0}%` }} /></div>
+              <p className={`text-3xl font-black mt-1 leading-none ${n ? m.text : 'text-slate-300'}`}>{n}</p>
+              <div className="mt-2 h-1.5 rounded-full bg-slate-100 overflow-hidden"><div className={`h-full ${m.solid}`} style={{ width: `${total ? (n / total) * 100 : 0}%` }} /></div>
+              {onCall > 0 && <p className="text-[10px] text-sky-600 font-semibold mt-1">incl. {onCall} on call now</p>}
             </button>
           )
         })}
@@ -532,7 +544,9 @@ export default function CallsOverview() {
                 <div className="mt-2.5 h-2 rounded-full bg-slate-100 overflow-hidden flex">
                   {STATE_ORDER.map(s => { const n = seg(s); return n ? <div key={s} className={STATE_META[s].solid} style={{ width: `${(n / rows.length) * 100}%` }} title={`${STATE_META[s].label}: ${n}`} /> : null })}
                 </div>
-                <p className="text-[10px] text-slate-400 mt-1.5"><span className="text-emerald-600 font-bold">{seg('answered')}</span> ans · <span className="text-red-500 font-bold">{seg('missed')}</span> miss · {seg('blocked')} n/d</p>
+                <p className="text-[10px] text-slate-400 mt-1.5"><span className="text-emerald-600 font-bold">{seg('answered')}</span> ans · <span className="text-red-500 font-bold">{seg('missed')}</span> miss · {seg('blocked')} n/d
+                  {seg('retrying') + seg('calling') + seg('not_called') > 0 && <> · <span className="text-orange-600 font-bold">{seg('retrying') + seg('calling') + seg('not_called')}</span> pending</>}
+                  {seg('skipped') > 0 && <> · {seg('skipped')} skip</>}</p>
               </button>
             )
           })}
