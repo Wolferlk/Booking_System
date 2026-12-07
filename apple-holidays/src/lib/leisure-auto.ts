@@ -18,6 +18,7 @@
  * "Mark existing charts" backfill below — previewed, row by row, by an admin.
  */
 import { prisma } from '@/lib/prisma'
+import { sealedRefSet } from '@/lib/agenda-confirm'
 import { matchLeisureDay, type LeisureCandidate } from '@/lib/leisure-day'
 import { logBookingEvent } from '@/lib/booking-logs'
 import { movementLabel } from '@/lib/booking-logs-agenda'
@@ -249,9 +250,12 @@ export async function applyLeisureMarks(ids: string[], actor: { id: string; name
   const byId = new Map(rows.map(r => [r.id, r]))
   const skipped: { id: string; reason: string }[] = []
   const ok: typeof rows = []
+  // Agenda Confirmed seal: TE-confirmed charts are never re-marked.
+  const sealed = await sealedRefSet(rows.map(r => r.agenda.booking.bookingRef))
   for (const id of unique) {
     const r = byId.get(id)
     if (!r) { skipped.push({ id, reason: 'movement no longer exists (chart was re-saved)' }); continue }
+    if (sealed.has(r.agenda.booking.bookingRef.toUpperCase())) { skipped.push({ id, reason: 'agenda confirmed by Travel Experience — locked' }); continue }
     if (r.isLeisure === true) { skipped.push({ id, reason: 'already a leisure day' }); continue }
     if (r.isHotelOnly === true) { skipped.push({ id, reason: 'marked Hotel Only' }); continue }
     if (r.assignment) { skipped.push({ id, reason: 'a driver / vendor is allocated' }); continue }

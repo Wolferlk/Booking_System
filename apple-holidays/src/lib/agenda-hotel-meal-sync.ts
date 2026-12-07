@@ -19,6 +19,7 @@
  *    plan) is never overwritten.
  */
 import { prisma } from '@/lib/prisma'
+import { agendaSealFor, noteHeld } from '@/lib/agenda-confirm'
 import { mealPlanFullName } from '@/lib/agenda-suggestions'
 import { logMovementEdit } from '@/lib/booking-logs-agenda'
 
@@ -79,6 +80,13 @@ export async function syncHotelMealsToAgenda(
   try {
     const real = changes.filter(c => hotelMealToAgenda(c.before) !== hotelMealToAgenda(c.after))
     if (real.length === 0) return 0
+
+    // Agenda Confirmed seal: the hotel save stands, the confirmed chart is not touched.
+    if (await agendaSealFor(bookingRef)) {
+      await noteHeld(bookingRef, 'Hotel meal plan sync', real
+        .map(c => `${c.hotel ?? 'Hotel'}: ${c.before || '—'} → ${c.after || '—'}`).join(' · '))
+      return 0
+    }
 
     const agenda = await prisma.tourAgenda.findUnique({
       where: { bookingId },

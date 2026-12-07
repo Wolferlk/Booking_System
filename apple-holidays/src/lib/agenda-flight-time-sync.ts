@@ -32,6 +32,7 @@
  *  • Every fill is written to Booking Logs (section "Movement chart").
  */
 import { prisma } from '@/lib/prisma'
+import { agendaSealFor, noteHeld } from '@/lib/agenda-confirm'
 import { logBookingEvent, type LogChange } from '@/lib/booking-logs'
 import { loadFlightPickupRules } from '@/lib/flight-pickup-rules-server'
 import { to12h } from '@/lib/clock-time'
@@ -69,7 +70,7 @@ export interface FlightTimeSyncResult {
   ok: boolean
   ref: string | null
   /** Why nothing was looked at: disabled, no booking, cancelled, no chart, no flights. */
-  reason?: 'disabled' | 'no-booking' | 'closed' | 'no-agenda' | 'no-flights'
+  reason?: 'disabled' | 'no-booking' | 'closed' | 'no-agenda' | 'no-flights' | 'sealed'
   dryRun: boolean
   /** Dry run: what would be written. Otherwise: what was written. */
   fills: PlannedFill[]
@@ -180,6 +181,14 @@ export async function syncAgendaFlightTimes(
 
   if (dryRun || plan.fills.length === 0) {
     return { ...base, ref, fills: plan.fills, waiting: plan.waiting }
+  }
+
+  // Agenda Confirmed seal: TE has signed this chart off — hold the fill back.
+  if (await agendaSealFor(ref)) {
+    await noteHeld(ref, 'Flight time fill', plan.fills
+      .map(f => `${f.date} ${[f.fromPoint, f.toPoint].filter(Boolean).join(' → ')}: ${f.before || 'blank'} → ${f.after}`)
+      .join(' · '))
+    return { ...base, ref, reason: 'sealed', waiting: plan.waiting }
   }
 
   // ── Apply: one short transaction of primary-key compare-and-set updates ──

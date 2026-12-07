@@ -22,6 +22,7 @@
  */
 import type { BookingStatus, Prisma } from '@prisma/client'
 import { prisma } from '@/lib/prisma'
+import { agendaSealFor, noteHeld } from '@/lib/agenda-confirm'
 import { logBookingEvent, logBookingEventOnce, type LogChange } from '@/lib/booking-logs'
 import { movementLabel } from '@/lib/booking-logs-agenda'
 import { matchLeisureDay, resolveIsLeisure } from '@/lib/leisure-day'
@@ -185,6 +186,14 @@ async function updateOne(
       summary: `Excel auto-update held back: ${plan.changes.length} field changes and ${plan.creates.length} new rows at once looks like a restructured sheet — review it with Excel MC Generate`,
     })
     res.skipped = 'too many changes'
+    return res
+  }
+
+  // Agenda Confirmed seal: TE signed this chart off — nothing from the sheet lands.
+  if ((plan.changes.length || plan.creates.length) && await agendaSealFor(bookingRef)) {
+    await noteHeld(bookingRef, 'VN Excel auto-update',
+      `${plan.changes.length} field change${plan.changes.length === 1 ? '' : 's'}${plan.creates.length ? ` and ${plan.creates.length} new movement${plan.creates.length === 1 ? '' : 's'}` : ''} from the Movement Chart Excel`)
+    res.skipped = 'agenda confirmed'
     return res
   }
 

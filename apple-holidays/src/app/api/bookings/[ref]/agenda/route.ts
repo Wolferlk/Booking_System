@@ -34,6 +34,7 @@ import { carryMcExcelFeed } from '@/lib/mc-excel-feed/config'
 import type { UserRole } from '@prisma/client'
 import { logAgendaSave, logAssignment, logMovementEdit, snapshotAgenda, type AgendaSaveOrigin } from '@/lib/booking-logs-agenda'
 import { autoLeisureFlag, leisureAutoEnabled } from '@/lib/leisure-auto'
+import { agendaFingerprint, agendaSealFor, sealMessage } from '@/lib/agenda-confirm'
 
 export const dynamic = 'force-dynamic'
 
@@ -199,6 +200,28 @@ export async function POST(
         }, { status: 409 })
       }
     } catch { /* the guard is a courtesy — never block a save on it */ }
+  }
+
+  // Agenda Confirmed seal: a confirmed chart's movements cannot change until it
+  // is slid back open. A save whose movements are identical (only drivers /
+  // vendors changed) is still allowed — allocation stays open on a sealed chart.
+  const seal = await agendaSealFor(booking.bookingRef)
+  if (seal && booking.tourAgenda) {
+    const incoming = agendaFingerprint((items as Record<string, unknown>[]).map(item => ({
+      date: item.date as string,
+      location: item.location as string, fromPoint: item.fromPoint as string, toPoint: item.toPoint as string,
+      details: item.details as string, mealPlan: item.mealPlan as string,
+      meetingTime: normaliseClock(item.meetingTime) ?? null,
+      timeFrom: normaliseClock(item.timeFrom) ?? null, timeTo: normaliseClock(item.timeTo) ?? null,
+      serviceType: normaliseServiceType(item.serviceType) ?? 'OWN_ARRANGEMENT',
+      isLeisure: typeof item.isLeisure === 'boolean' ? item.isLeisure : null, isHotelOnly: item.isHotelOnly === true,
+    })))
+    if (incoming !== seal.fingerprint) {
+      return NextResponse.json({
+        success: false, code: 'AGENDA_CONFIRMED', seal: { by: seal.by, at: seal.at },
+        error: sealMessage(seal),
+      }, { status: 423 })
+    }
   }
 
   // Every date is validated before anything is deleted — the save below wipes
@@ -770,6 +793,21 @@ export async function PUT(
     body.isHotelOnly = body.noDriverNeeded
   }
   const bothMarks = body.isLeisure === true && body.isHotelOnly === true
+
+  // Agenda Confirmed seal: movement content is locked (allocation above is not).
+  {
+    const owner = await prisma.agendaItem.findUnique({
+      where: { id: itemId },
+      select: { agenda: { select: { booking: { select: { bookingRef: true } } } } },
+    })
+    const seal = await agendaSealFor(owner?.agenda.booking.bookingRef)
+    if (seal) {
+      return NextResponse.json({
+        success: false, code: 'AGENDA_CONFIRMED', seal: { by: seal.by, at: seal.at },
+        error: sealMessage(seal),
+      }, { status: 423 })
+    }
+  }
 
   const markedNoDriver = body.isLeisure === true || body.isHotelOnly === true
   if (markedNoDriver) {

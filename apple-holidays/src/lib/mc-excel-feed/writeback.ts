@@ -16,6 +16,7 @@
  * to the booking's logs.
  */
 import { prisma } from '@/lib/prisma'
+import { agendaSealFor, noteHeld } from '@/lib/agenda-confirm'
 import { isAssignLocked } from '@/lib/booking-assign-lock'
 import { resolveIsLeisure } from '@/lib/leisure-day'
 import { logBookingEvent, type LogChange } from '@/lib/booking-logs'
@@ -31,6 +32,11 @@ const ACTOR = { id: null, name: 'MC Excel Feed' }
 async function applyOne(wb: Writeback): Promise<string | null> {
   if (wb.field === 'meetingTime') {
     if (!wb.meetingTime.trim()) return 'A blank never clears OPS'
+    // Agenda Confirmed seal: driver details still flow, movement times do not.
+    if (await agendaSealFor(wb.bookingRef)) {
+      await noteHeld(wb.bookingRef, 'MC Excel Feed', `${wb.label}: meeting time ${wb.opsMeetingTime || 'blank'} → ${wb.meetingTime}`)
+      return 'Agenda confirmed by Travel Experience — the chart is locked; unlock it on the Movement Chart to take this time'
+    }
     const where = wb.opsMeetingTime
       ? { id: wb.lineId, meetingTime: wb.opsMeetingTime }
       : { id: wb.lineId, OR: [{ meetingTime: null }, { meetingTime: '' }] }

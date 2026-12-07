@@ -8,6 +8,7 @@ import { hasPermission } from '@/lib/rbac'
 import { backfillSlAllocationsFromAgenda } from '@/lib/sl-driver-allocation-sync'
 import { HOTEL_ONLY_VEHICLE } from '@/lib/driver-requirement'
 import { logBookingEvent } from '@/lib/booking-logs'
+import { agendaSealFor, noteHeld } from '@/lib/agenda-confirm'
 import type { UserRole } from '@prisma/client'
 
 export const dynamic = 'force-dynamic'
@@ -315,7 +316,17 @@ export async function POST(req: NextRequest) {
     // off again, putting the Assign Driver controls back on every movement.
     const isHotelOnly   = vehicleType === HOTEL_ONLY_VEHICLE
     const wasHotelOnly  = previous?.vehicleType === HOTEL_ONLY_VEHICLE
-    if (agenda?.items.length && isHotelOnly !== wasHotelOnly) {
+    // Agenda Confirmed seal: the board's vehicle type is saved, but a confirmed
+    // chart's movements are not re-marked — TE unlocks the chart for that.
+    const chartSealed = agenda?.items.length && isHotelOnly !== wasHotelOnly
+      ? Boolean(await agendaSealFor(booking.bookingRef))
+      : false
+    if (chartSealed) {
+      await noteHeld(booking.bookingRef, 'SL Driver Allocation board',
+        isHotelOnly ? 'Hotel Only chosen — every movement would be marked Hotel Only and drivers released'
+                    : 'Hotel Only lifted — the Hotel Only mark would come off every movement')
+    }
+    if (agenda?.items.length && isHotelOnly !== wasHotelOnly && !chartSealed) {
       const itemIds = agenda.items.map(i => i.id)
       // Leisure rows are left alone: a row with BOTH flags on means "No Driver
       // Needed" (see resolveNoDriverNeeded), so the board must neither create

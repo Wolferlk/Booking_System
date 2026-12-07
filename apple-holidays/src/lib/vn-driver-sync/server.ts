@@ -26,6 +26,7 @@
  */
 import { Prisma, type VnDriverSyncLink, type VnDriverSyncRun } from '@prisma/client'
 import { prisma } from '@/lib/prisma'
+import { agendaSealFor, noteHeld } from '@/lib/agenda-confirm'
 import { isMissingTable } from '@/lib/vn-includes/includes'
 import { fold } from '@/lib/vn-vendor-sync/match'
 import { serviceTypeShortLabel, isSicType, isPrivateTransferType } from '@/lib/service-types'
@@ -574,6 +575,11 @@ async function fillMeetingTime(runId: string, bookingRef: string, key: string, i
   if (item.meetingTime?.trim()) return null
   const time = row.time ? parse12h(row.time) : null
   if (!time) return null
+  // Agenda Confirmed seal: a confirmed chart takes no time from the sheet.
+  if (await agendaSealFor(bookingRef)) {
+    await noteHeld(bookingRef, 'VN Driver Sync', `${labelOf(item)}: meeting time blank → ${time} (${row.tab} row ${row.row})`)
+    return null
+  }
   const res = await prisma.agendaItem.updateMany({ where: { id: item.id, OR: [{ meetingTime: null }, { meetingTime: '' }] }, data: { meetingTime: time } })
   if (!res.count) return null
   item.meetingTime = time

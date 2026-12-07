@@ -1,3 +1,4 @@
+import { agendaSealFor, noteHeld } from '@/lib/agenda-confirm'
 import { prisma } from '@/lib/prisma'
 import { logActivity, ACTION } from '@/lib/activity'
 import { classifyPNLCategories } from '@/lib/openai'
@@ -563,6 +564,12 @@ export async function upsertAgenda(
   if (skipIfExists) {
     const existing = await prisma.tourAgenda.findUnique({ where: { bookingId } })
     if (existing) return 0
+  }
+
+  // Agenda Confirmed seal: a new document never rebuilds a TE-confirmed chart.
+  if (await agendaSealFor(bookingRef)) {
+    await noteHeld(bookingRef, 'Mail / OneDrive rebuild', 'A new confirmation document would have rebuilt the whole movement chart')
+    return 0
   }
 
   try {

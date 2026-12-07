@@ -18,6 +18,7 @@ import { runReadonlySql } from './sql'
 import type { PassengerType } from '@prisma/client'
 import type { ServiceTypeValue as ServiceType } from '@/lib/service-types'
 import { autoLeisureFlag, leisureAutoEnabled } from '@/lib/leisure-auto'
+import { agendaSealFor, sealMessage } from '@/lib/agenda-confirm'
 
 /**
  * The single choke point where an agent-proposed action becomes a real change.
@@ -308,6 +309,7 @@ async function runAddAgendaItem(args: Record<string, unknown>, actor: OpsActor):
   if (!location) throw new OpsError('A location or activity name is required.')
 
   const booking = await loadBookingForWrite(ref, actor)
+  { const seal = await agendaSealFor(ref); if (seal) throw new OpsError(sealMessage(seal, ref)) }
 
   // Resolve the target date from either an explicit date or a tour day number.
   let date: Date
@@ -404,6 +406,10 @@ async function runUpdateAgendaItem(args: Record<string, unknown>, actor: OpsActo
   if (!item) throw new OpsError('That agenda item no longer exists.')
   if (!actorMaySee(actor, item.agenda.booking.operationCountry)) {
     throw new OpsError('That agenda item is outside your country scope.')
+  }
+  {
+    const seal = await agendaSealFor(item.agenda.booking.bookingRef)
+    if (seal) throw new OpsError(sealMessage(seal, item.agenda.booking.bookingRef))
   }
 
   const data: Record<string, unknown> = {}

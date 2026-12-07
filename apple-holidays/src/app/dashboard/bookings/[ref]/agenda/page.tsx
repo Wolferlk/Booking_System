@@ -11,7 +11,7 @@ import {
   Sparkles, Eye, Mail, Info, Building2, Pencil,
   FileDown, MessageCircle, Send, ChevronRight, GripVertical, FileText,
   ClipboardList, Bus, Ticket, Hash, UserCheck, Palmtree, UserX, Store, Utensils,
-  FileType, Settings2, RefreshCw, FileCheck2,
+  FileType, Settings2, RefreshCw, FileCheck2, Lock, ShieldCheck,
 } from 'lucide-react'
 import { CountryFlag } from '@/components/ui/country-flag'
 import Header from '@/components/layout/header'
@@ -49,6 +49,7 @@ import ExcelMcGenerate, { type ExcelMcApply } from '@/components/agenda/excel-mc
 import { itemFromLine, type McSheetLine } from '@/lib/vn-mc-import/shared'
 import { countryLabel, type OperationCountry } from '@/lib/country-detection'
 import FlightTimeFillPanel, { type LocalFill } from '@/components/agenda/flight-time-fill-panel'
+import AgendaSealCard from '@/components/agenda/agenda-seal-card'
 import { rowKey as flightTimeRowKey } from '@/lib/agenda-flight-time-plan'
 
 /** Stored codes ("B", "BL") read as their full name — see mealPlanFullName. */
@@ -534,6 +535,11 @@ export default function AgendaPage() {
   // Saved charts open as a calm, read-only document. Editors explicitly opt in
   // so a casual click cannot change the movement chart accidentally.
   const [editMode,       setEditMode]       = useState(false)
+  // Agenda Confirmed seal (components/agenda/agenda-seal-card.tsx): a chart TE
+  // confirmed is read-only here until it is slid back open.
+  const [agendaSealed,   setAgendaSealed]   = useState(false)
+  const [agendaLoads,    setAgendaLoads]    = useState(0)
+  const sealCardRef = useRef<HTMLDivElement>(null)
   const [manualGenerating, setGenerating]   = useState(false)
   // Background auto-generate (lib/agenda-auto-generate.ts): the sweep builds a
   // new booking's chart ~1 min after creation; this tracks that run on screen.
@@ -619,7 +625,7 @@ export default function AgendaPage() {
   }, [])
 
   const canEdit   = ['BT_USER', 'GT_USER', 'GT_VN_USER', 'TE_USER', 'GT_TE_USER', 'AC_USER', 'SUPER_ADMIN', 'ULTRA_SUPER_ADMIN'].includes(role)
-  const isEditing  = canEdit && (editMode || items.length === 0 || items.some(item => !item.id))
+  const isEditing  = canEdit && !agendaSealed && (editMode || items.length === 0 || items.some(item => !item.id))
   // Settings is admin-only, so only they get the link from a flight chip to its timings.
   const isAdmin   = ['SUPER_ADMIN', 'ULTRA_SUPER_ADMIN'].includes(role)
   const canAssign = ['GT_USER', 'GT_VN_USER', 'GT_TE_USER', 'SUPER_ADMIN', 'ULTRA_SUPER_ADMIN'].includes(role)
@@ -794,6 +800,7 @@ export default function AgendaPage() {
 
       if (agendaJson.success && agendaJson.data) {
         loadedAgendaAt.current = typeof agendaJson.data.updatedAt === 'string' ? agendaJson.data.updatedAt : null
+        setAgendaLoads(n => n + 1)
         setItems((agendaJson.data.items ?? []).map((raw: unknown) => {
           const i = raw as Partial<{
             id: string; date: string; location: string; fromPoint: string
@@ -1879,7 +1886,13 @@ export default function AgendaPage() {
     <div>
       <Header
         title={`Movement Chart — ${ref}`}
-        subtitle={generating ? 'Generating…' : (() => {
+        subtitle={generating ? 'Generating…' : <span className="inline-flex items-center gap-2 flex-wrap">{agendaSealed && (
+          <button type="button" onClick={() => sealCardRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' })}
+            className="inline-flex items-center gap-1 rounded-full bg-emerald-100 px-2 py-0.5 text-xs font-semibold text-emerald-700 hover:bg-emerald-200"
+            title="Confirmed by Travel Experience — locked against automatic changes">
+            <ShieldCheck className="w-3 h-3" /> Confirmed
+          </button>
+        )}{(() => {
           const label = `${items.length} item${items.length !== 1 ? 's' : ''}`
           // Driver allocation: only movements that need a driver count.
           const driverItems = items.filter(needsDriver)
@@ -1904,7 +1917,7 @@ export default function AgendaPage() {
               )}
             </span>
           )
-        })()}
+        })()}</span>}
         actions={
           <div className="flex gap-2 flex-wrap">
             <SectionLogsButton bookingRef={ref} section="agenda" label="Movement chart" className="h-8 w-8 self-center" />
@@ -1988,7 +2001,7 @@ export default function AgendaPage() {
                     bookingRef={ref}
                     booking={booking}
                     items={items}
-                    canEdit={canEdit && !saving && !generating}
+                    canEdit={canEdit && !agendaSealed && !saving && !generating}
                     makeItem={makeExcelItem}
                     onApply={applyExcel}
                     editing={isEditing || Boolean(pendingExcel.current)}
@@ -2049,6 +2062,15 @@ export default function AgendaPage() {
                   <Button size="sm" loading={saving} icon={<Save className="w-4 h-4" />} onClick={() => saveAgenda()}>
                     Save changes
                   </Button>
+                ) : agendaSealed ? (
+                  <button
+                    type="button"
+                    onClick={() => sealCardRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' })}
+                    className="btn btn-sm flex items-center gap-1.5 border border-emerald-200 bg-emerald-50 text-emerald-700 hover:bg-emerald-100"
+                    title="Travel Experience confirmed this agenda. Slide the seal back open to edit it."
+                  >
+                    <Lock className="w-4 h-4" /> Locked · confirmed
+                  </button>
                 ) : (
                   <Button size="sm" icon={<Pencil className="w-4 h-4" />} onClick={() => setEditMode(true)}>
                     Edit agenda
@@ -2108,6 +2130,15 @@ export default function AgendaPage() {
                 </div>
               </div>
             </Card>
+
+            {/* Agenda Confirmed seal — TE slides to confirm; locked until slid back. */}
+            <div ref={sealCardRef}>
+              <AgendaSealCard
+                bookingRef={ref}
+                refreshKey={agendaLoads}
+                onChange={sealed => { setAgendaSealed(sealed); if (sealed) setEditMode(false) }}
+              />
+            </div>
 
             {/* Vehicle & Driver — same card as the booking page: the vehicle quoted
                 (AppleSystem) / sold (Aahaas store) and the drivers assigned. */}

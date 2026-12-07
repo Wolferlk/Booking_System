@@ -1,6 +1,7 @@
 import { prisma } from '@/lib/prisma'
 import { loadChildGuard } from '@/lib/data-protection-server'
 import { LOCK_SECTIONS } from '@/lib/data-protection'
+import { agendaSealForBookingId } from '@/lib/agenda-confirm'
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Booking versioning
@@ -215,6 +216,8 @@ export async function restoreBookingVersion(bookingId: string, versionNo: number
   const keepPassengers = guard.isLocked('passengers')
   const keepFlights    = guard.isLocked('flights')
   const keepHotels     = guard.isLocked('accommodations')
+  // Agenda Confirmed seal: TE signed the movement chart off — a restore leaves it.
+  const keepAgenda     = Boolean(await agendaSealForBookingId(bookingId))
 
   await prisma.$transaction(async tx => {
     await tx.booking.update({
@@ -310,9 +313,9 @@ export async function restoreBookingVersion(bookingId: string, versionNo: number
     // Agenda items: recreate under the existing (or a new) TourAgenda.
     // Assignments on the current agenda items are dropped (cascade) — same as
     // what a normal amendment does today.
-    const agendaItems = snap.tourAgenda?.items ?? []
-    let agenda = await tx.tourAgenda.findUnique({ where: { bookingId } })
-    if (!agenda && agendaItems.length) {
+    const agendaItems = keepAgenda ? [] : snap.tourAgenda?.items ?? []
+    let agenda = keepAgenda ? null : await tx.tourAgenda.findUnique({ where: { bookingId } })
+    if (!keepAgenda && !agenda && agendaItems.length) {
       agenda = await tx.tourAgenda.create({ data: { bookingId } })
     }
     if (agenda) {
@@ -342,5 +345,5 @@ export async function restoreBookingVersion(bookingId: string, versionNo: number
     }
   })
 
-  return { versionNo, lockedSections }
+  return { versionNo, lockedSections: keepAgenda ? [...lockedSections, 'Movement chart (confirmed by TE)'] : lockedSections }
 }

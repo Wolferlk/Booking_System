@@ -18,6 +18,7 @@ import { canSeeAllCountries } from '@/lib/rbac'
 import { detectCountryFromRef, isInCountryScope } from '@/lib/country-detection'
 import type { OperationCountry } from '@/lib/country-detection'
 import { autoLeisureFlag, leisureAutoEnabled } from '@/lib/leisure-auto'
+import { agendaSealFor, sealMessage } from '@/lib/agenda-confirm'
 
 export const dynamic = 'force-dynamic'
 // ─── Full booking include ────────────────────────────────────────────────────
@@ -200,6 +201,13 @@ export async function PUT(
   }
 
   const body = await req.json() as Partial<BookingInput>
+
+  // Agenda Confirmed seal: refuse up front, before any section is written, so a
+  // rejected request changes nothing at all.
+  if (Array.isArray(body.agendaItems)) {
+    const seal = await agendaSealFor(ref)
+    if (seal) return buildApiError(sealMessage(seal, ref), 423)
+  }
 
   // ── Core fields ──────────────────────────────────────────────────────────
   const coreUpdate: Record<string, unknown> = {}
