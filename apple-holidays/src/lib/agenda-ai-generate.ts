@@ -10,7 +10,9 @@
  * The caller decides how to save them.
  */
 import { prisma } from '@/lib/prisma'
-import { SERVICE_TYPE_VALUES } from '@/lib/service-types'
+import { SERVICE_TYPE_VALUES, isSicType } from '@/lib/service-types'
+import { applySicTimings } from '@/lib/sic-timing-rules'
+import { loadSicTimingSettings } from '@/lib/sic-timing-rules-server'
 import { to12h } from '@/lib/clock-time'
 import openai from '@/lib/openai'
 import fs from 'fs'
@@ -778,7 +780,29 @@ ${tqDocumentText
   if (items.length > 0) items[0] = forcePrivateIfAirport(items[0])
   if (items.length > 1) items[items.length - 1] = forcePrivateIfAirport(items[items.length - 1])
 
-  const countryItems = booking.operationCountry === 'SRILANKA' ? applySriLankaMovementDefaults(items) : items
+  // Vietnam: SIC tour pickup windows + meals from Settings → VN SIC Pickup
+  // Times (the desk's sheet). Runs after the first/last rule so a SIC row keeps
+  // its window; airport rows are left to the flight rules below.
+  let countryItems: GeneratedItem[] = items
+  if (booking.operationCountry === 'SRILANKA') {
+    countryItems = applySriLankaMovementDefaults(items)
+  } else if (booking.operationCountry === 'VIETNAM') {
+    const sic = applySicTimings(items, await loadSicTimingSettings(), {
+      mode: 'generate',
+      isSic: isSicType,
+      blank: null,
+      makeExtra: (parent, extra, toPoint) => ({
+        date: parent.date, location: parent.location ?? '',
+        fromPoint: extra.fromPoint, toPoint, details: extra.details || null,
+        mealPlan: null, meetingTime: extra.time, timeFrom: null, timeTo: null,
+        serviceType: parent.serviceType,
+      }),
+    })
+    countryItems = sic.items
+    if (sic.changes.length || sic.added) {
+      console.log(`[agenda/generate] ${ref}: SIC pickup times set on ${sic.changes.length} row(s)${sic.added ? `, ${sic.added} extra row(s) added` : ''}`)
+    }
+  }
 
   // ── Flag free / at-leisure days ───────────────────────────────────────────
   // Runs last so it sees the final serviceType (the first/last-item and Sri
