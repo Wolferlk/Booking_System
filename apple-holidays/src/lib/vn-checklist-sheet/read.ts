@@ -113,15 +113,19 @@ function boardWhere(q: BoardQuery): Prisma.VnSheetTourWhereInput {
   const and: Prisma.VnSheetTourWhereInput[] = []
   if (!q.includeRemoved) and.push({ isActive: true })
   const text = q.q?.trim()
+  // "VN43694" / "vn 43694" — a tour code. Searched with the space taken out, and
+  // across every month: someone typing a code wants that tour, and the month
+  // picker hiding it reads as "the tour is not on the sheet".
+  const codeSearch = text && /^[a-z]{2}\s?\d{3,}$/i.test(text) ? text.replace(/\s+/g, '') : null
   if (text) {
     and.push({
       OR: [
-        { tourCode: { contains: text } }, { agent: { contains: text } },
+        { tourCode: { contains: codeSearch ?? text } }, { agent: { contains: text } },
         { agentRef: { contains: text } }, { itinerary: { contains: text } },
       ],
     })
   }
-  if (q.month && /^\d{4}-\d{2}$/.test(q.month)) {
+  if (!codeSearch && q.month && /^\d{4}-\d{2}$/.test(q.month)) {
     const [y, m] = q.month.split('-').map(Number)
     and.push({ arrivalDate: { gte: new Date(Date.UTC(y, m - 1, 1)), lt: new Date(Date.UTC(y, m, 1)) } })
   }

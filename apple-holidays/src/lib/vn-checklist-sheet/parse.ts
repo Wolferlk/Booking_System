@@ -20,6 +20,10 @@
  *   - Pre-filled blank rows (tour code + Total estimate 0, nothing else) are
  *     skipped, not stored as empty lines.
  *   - Dates are Excel serials; MONTH is sometimes a serial, sometimes text.
+ *   - Excel on the desk's machines reads typed dates as MONTH/day: "7/12/2026"
+ *     becomes a real date, 12 July, while "16/12/2026" stays text (no 16th
+ *     month). So a tour can come out 12 Jul → 16 Dec. The DAYS column decides
+ *     which reading is right — see reconcileTourDates().
  *   - Money cells are formulas; xlsx returns Excel's cached result, which is
  *     what the desk sees. Float noise (13200000.000000002) is rounded away.
  */
@@ -196,6 +200,77 @@ function datesCell(v: Cell): string | null {
   return text(v)
 }
 
+// ── Day/month swaps ──────────────────────────────────────────────────────────
+
+/** '2026-07-12' → '2026-12-07'. Null when it cannot be a swap (day > 12, or day = month). */
+function swapDayMonth(iso: string): string | null {
+  const [y, m, d] = iso.split('-')
+  if (Number(d) > 12 || m === d) return null
+  return `${y}-${d}-${m}`
+}
+
+const spanOf = (a: string, b: string) => Math.round((Date.parse(b) - Date.parse(a)) / 86_400_000)
+
+/** A tour is never longer than this; a longer span is a misread date. */
+const MAX_TOUR_SPAN_DAYS = 60
+
+/**
+ * Undo Excel's month/day reading of the desk's day/month dates.
+ *
+ * Tries arrival and departure as read, then with day and month swapped on
+ * either or both, and keeps:
+ *   1. the reading as read, when its span matches DAYS (days − 1 nights, or days);
+ *   2. else the first swap whose span matches DAYS;
+ *   3. else the reading as read, when it is a possible tour (0–60 days);
+ *   4. else the first swap that is a possible tour;
+ *   5. else the reading as read (nothing better to offer).
+ * One date alone cannot be checked, so it is kept.
+ *
+ *   VN43694  12 Jul → 16 Dec, 10 days   →  07 Dec → 16 Dec
+ *   VN43692  12 Aug → 12 Nov,  4 days   →  08 Dec → 11 Dec
+ */
+export function reconcileTourDates(
+  arrival: string | null, departure: string | null, days: number | null,
+): { arrival: string | null; departure: string | null; swapped: boolean } {
+  if (!arrival || !departure) return { arrival, departure, swapped: false }
+  const sa = swapDayMonth(arrival)
+  const sd = swapDayMonth(departure)
+  const options: [string, string][] = [[arrival, departure]]
+  if (sa) options.push([sa, departure])
+  if (sd) options.push([arrival, sd])
+  if (sa && sd) options.push([sa, sd])
+
+  const possible = ([a, d]: [string, string]) => { const n = spanOf(a, d); return n >= 0 && n <= MAX_TOUR_SPAN_DAYS }
+  const exact = ([a, d]: [string, string]) => {
+    if (days === null || days <= 0) return false
+    const n = spanOf(a, d)
+    return n === days - 1 || n === days
+  }
+  const pick = (exact(options[0]) && options[0])
+    || options.slice(1).find(exact)
+    || (possible(options[0]) && options[0])
+    || options.slice(1).find(possible)
+    || options[0]
+  return { arrival: pick[0], departure: pick[1], swapped: pick !== options[0] }
+}
+
+/**
+ * A line's "dd/mm" (column L) read the same wrong way round: kept unless only
+ * the swapped day falls inside the tour.
+ */
+function reconcileLineDates(dates: string | null, arrival: string | null, departure: string | null): string | null {
+  const m = dates ? /^(\d{2})\/(\d{2})$/.exec(dates) : null
+  if (!m || !arrival || !departure) return dates
+  const year = arrival.slice(0, 4)
+  const within = (dd: string, mm: string) => {
+    const t = `${year}-${mm}-${dd}`
+    return t >= arrival && t <= departure
+  }
+  if (within(m[1], m[2])) return dates
+  if (Number(m[2]) <= 12 && Number(m[1]) <= 12 && within(m[2], m[1])) return `${m[2]}/${m[1]}`
+  return dates
+}
+
 const hashOf = (value: unknown) => createHash('sha1').update(JSON.stringify(value)).digest('hex')
 
 // ── Parse ────────────────────────────────────────────────────────────────────
@@ -362,9 +437,17 @@ export function parseChecklistWorkbook(buffer: Buffer, wantedTabs: string[] = []
   if (orphanLines) warnings.push(`${orphanLines} line(s) had no tour code and were put under the tour above them`)
   if (dupHeaders) warnings.push(`${dupHeaders} tour(s) have a second header row — the first one was used`)
 
+  let swappedTours = 0
   const tours: ParsedTour[] = order.map(code => {
     const { headerSeen, ...d } = drafts.get(code)!
     if (!headerSeen) warnings.push(`${code}: payment lines but no header row`)
+    const fixed = reconcileTourDates(d.arrivalDate, d.departureDate, d.days)
+    if (fixed.swapped) {
+      swappedTours++
+      d.arrivalDate = fixed.arrival
+      d.departureDate = fixed.departure
+    }
+    for (const l of d.lines) l.dates = reconcileLineDates(l.dates, d.arrivalDate, d.departureDate)
     const refs = refsInCode(code)
     // Positions are left out of the hash so rows inserted above a tour do not
     // make it "changed" — only what the desk typed in it does.
@@ -374,6 +457,10 @@ export function parseChecklistWorkbook(buffer: Buffer, wantedTabs: string[] = []
     })
     return { ...d, refs, refKey: refKeyOf(refs), primaryRef: refs[0] ?? null, contentHash }
   })
+
+  if (swappedTours) {
+    warnings.push(`${swappedTours} tour(s) had dates Excel read as month/day (7/12 → 12 Jul) — read as day/month, checked against DAYS`)
+  }
 
   return { tabs: usedTabs, allTabs, tours, lineCount, warnings: warnings.slice(0, 40) }
 }
