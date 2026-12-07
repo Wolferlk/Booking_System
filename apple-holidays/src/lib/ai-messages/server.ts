@@ -90,6 +90,8 @@ function templateOf(
         ? tpl(hasMedia ? TEMPLATE_AGENT_TICKETS_PDF : TEMPLATE_AGENT_TICKETS)
         : tpl(hasMedia ? TEMPLATE_AGENT_DIGEST_PDF : TEMPLATE_AGENT_DIGEST)
     case 'booking_docs':   return byWindow(TEMPLATE_BOOKING_DETAILS)
+    // Always the approved template (lib/agenda-release/engine.ts → sendBookingDocTemplate).
+    case 'agenda_release': return { name: TEMPLATE_BOOKING_DETAILS, mode: 'template', source: 'logged' }
     case 'portal':         return tpl(p.tag === 'PORTAL-REMINDER' ? TEMPLATE_REMINDER : TEMPLATE_WELCOME)
     // The brief goes as the template (it has a wamid); the long follow-up is free text.
     case 'movement':       return hasWamid ? tpl(movementTemplate) : free

@@ -51,6 +51,7 @@ import { itemFromLine, type McSheetLine } from '@/lib/vn-mc-import/shared'
 import { countryLabel, type OperationCountry } from '@/lib/country-detection'
 import FlightTimeFillPanel, { type LocalFill } from '@/components/agenda/flight-time-fill-panel'
 import AgendaSealCard from '@/components/agenda/agenda-seal-card'
+import AgendaReleaseCard from '@/components/agenda/agenda-release-card'
 import { rowKey as flightTimeRowKey } from '@/lib/agenda-flight-time-plan'
 
 /** Stored codes ("B", "BL") read as their full name — see mealPlanFullName. */
@@ -2192,6 +2193,10 @@ export default function AgendaPage() {
               />
             </div>
 
+            {/* Guest delivery — the confirmed agenda goes to the guest from D-3;
+                nothing goes before TE confirms (lib/agenda-release). */}
+            <AgendaReleaseCard bookingRef={ref} refreshKey={`${agendaLoads}:${agendaSealed}`} />
+
             {/* Vehicle & Driver — same card as the booking page: the vehicle quoted
                 (AppleSystem) / sold (Aahaas store) and the drivers assigned. */}
             <BookingVehicleCard bookingRef={ref} hotelOnly={!!booking.hotelOnly} className="" />
@@ -3658,6 +3663,19 @@ export default function AgendaPage() {
         title={`Send Movement Chart — ${ref}`}
       >
         <div className="space-y-4">
+          {/* Confirmation status — automatic sends only ever carry a confirmed
+              agenda; a manual send is the desk's call, so this warns, not blocks. */}
+          {agendaSealed ? (
+            <div className="flex items-start gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs text-emerald-800">
+              <span className="text-base leading-none">🛡️</span>
+              <span><strong>Confirmed by TE.</strong> This is the version the guest gets from D-3. Sending it here also counts — the automatic copy will not repeat it to the same number / address.</span>
+            </div>
+          ) : (
+            <div className="flex items-start gap-2 rounded-xl border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-900">
+              <span className="text-base leading-none">⚠️</span>
+              <span><strong>Not confirmed by TE yet.</strong> Automatic sends hold this agenda until it is confirmed. You can still send it by hand — make sure it is right.</span>
+            </div>
+          )}
           {/* Mode toggle */}
           <div className="flex gap-1 p-1 bg-slate-100 rounded-lg">
             <button

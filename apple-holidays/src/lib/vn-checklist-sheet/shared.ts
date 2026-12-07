@@ -154,6 +154,13 @@ export interface SheetTour {
   pnlIncurredVnd: number | null
   profitMargin: number | null
   exchangeRate: number | null
+  /**
+   * Where revenue / Total VND / PNL / margin came from. 'booking' = the sheet's
+   * revenue cells were blank (the desk pastes newer tours as plain values, no
+   * USD price and no formulas) so they were worked out from the OPS booking's
+   * quoted total at the tab's house rate. Never stored — set on read.
+   */
+  moneySource?: 'sheet' | 'booking' | null
   lineCount: number
   linesTotalVnd: number
   paidLineCount: number
@@ -216,6 +223,30 @@ export function fmtVnd(v: number | null | undefined, opts: { compact?: boolean }
     if (a >= 1e3) return `${sign}${Math.round(a / 1e3)}K ₫`
   }
   return `${v < 0 ? '−' : ''}${Math.round(Math.abs(v)).toLocaleString('en-US')} ₫`
+}
+
+/**
+ * Fill a tour's blank revenue figures from the OPS booking's quoted total (USD),
+ * the same way the sheet's own formulas do on older rows:
+ *   REVENUE USD = price,  Total VND = revenue × rate,  PNL = Total VND − Total estimate,
+ *   margin = PNL / Total VND.
+ * The sheet always wins: a tour whose revenue cell has a value is returned as is.
+ */
+export function withBookingRevenue<T extends SheetTour>(tour: T, bookingUsd: number | null): T {
+  if (tour.revenueUsd !== null) return { ...tour, moneySource: 'sheet' }
+  const rate = tour.exchangeRate
+  if (bookingUsd === null || !(bookingUsd > 0) || rate === null || !(rate > 0)) return { ...tour, moneySource: null }
+  const totalVnd = Math.round(bookingUsd * rate)
+  const cost = tour.totalEstimateVnd ?? tour.linesTotalVnd
+  const pnl = totalVnd - cost
+  return {
+    ...tour,
+    revenueUsd: Math.round(bookingUsd * 100) / 100,
+    totalVnd,
+    pnlIncurredVnd: pnl,
+    profitMargin: totalVnd ? Math.round((pnl / totalVnd) * 1e6) / 1e6 : null,
+    moneySource: 'booking',
+  }
 }
 
 export function fmtUsd(v: number | null | undefined): string {

@@ -10,7 +10,7 @@
 export type Audience = 'guest' | 'driver' | 'agent' | 'staff' | 'group'
 
 export type CategoryKey =
-  | 'daily_plan' | 'daily_plan_test' | 'feedback' | 'portal' | 'tickets' | 'booking_docs'
+  | 'daily_plan' | 'daily_plan_test' | 'feedback' | 'portal' | 'tickets' | 'booking_docs' | 'agenda_release'
   | 'trip_details' | 'call_approval' | 'qc' | 'movement'
   | 'driver_assign' | 'driver_cancel' | 'driver_board' | 'driver_docs' | 'driver_advance'
   | 'agent_digest' | 'group_chat' | 'desk' | 'complaint_alert' | 'other'
@@ -34,6 +34,7 @@ export const CATEGORY_META: Record<CategoryKey, CategoryMeta> = {
   feedback:        { label: 'Feedback invite',     emoji: '⭐', chip: 'bg-amber-50 text-amber-700 border-amber-200',         solid: 'bg-amber-400',   audience: 'guest',  auto: true,  hint: 'Departure-day feedback form link' },
   portal:          { label: 'Trip portal',         emoji: '🌐', chip: 'bg-sky-50 text-sky-700 border-sky-200',               solid: 'bg-sky-500',     audience: 'guest',  auto: true,  hint: 'Client portal welcome / reminder' },
   tickets:         { label: 'Tickets & vouchers',  emoji: '🎟️', chip: 'bg-fuchsia-50 text-fuchsia-700 border-fuchsia-200',   solid: 'bg-fuchsia-500', audience: 'guest',  auto: true,  hint: 'Tickets / vouchers sent to the guest' },
+  agenda_release:  { label: 'Confirmed agenda',    emoji: '🛡️', chip: 'bg-emerald-50 text-emerald-800 border-emerald-300',   solid: 'bg-emerald-600', audience: 'guest',  auto: true,  hint: 'The TE-confirmed agenda PDF, sent automatically from D-3 (never before TE confirms)' },
   booking_docs:    { label: 'Booking documents',   emoji: '📄', chip: 'bg-blue-50 text-blue-700 border-blue-200',            solid: 'bg-blue-500',    audience: 'guest',  auto: true,  hint: 'Tour confirmation / full tour details PDF' },
   trip_details:    { label: 'Trip details',        emoji: '🧳', chip: 'bg-cyan-50 text-cyan-700 border-cyan-200',            solid: 'bg-cyan-500',    audience: 'guest',  auto: true,  hint: 'Flights / hotels / itinerary / driver details' },
   call_approval:   { label: 'AI call approval',    emoji: '📞', chip: 'bg-violet-50 text-violet-700 border-violet-200',      solid: 'bg-violet-500',  audience: 'guest',  auto: true,  hint: 'Asks the guest to allow WhatsApp calls from the AI bot' },
@@ -52,7 +53,7 @@ export const CATEGORY_META: Record<CategoryKey, CategoryMeta> = {
 }
 
 export const CATEGORY_ORDER: CategoryKey[] = [
-  'daily_plan', 'feedback', 'portal', 'tickets', 'booking_docs', 'trip_details', 'call_approval', 'qc',
+  'daily_plan', 'feedback', 'portal', 'tickets', 'agenda_release', 'booking_docs', 'trip_details', 'call_approval', 'qc',
   'movement', 'driver_assign', 'driver_cancel', 'driver_board', 'driver_docs', 'driver_advance',
   'agent_digest', 'group_chat', 'desk', 'daily_plan_test', 'complaint_alert', 'other',
 ]
@@ -73,6 +74,7 @@ const TAG_TO_CATEGORY: Record<string, CategoryKey> = {
   'PORTAL-REMINDER': 'portal',
   'TICKETS-SENT': 'tickets',
   'BOOKING-DOCS': 'booking_docs',
+  'AGENDA-D3': 'agenda_release',
   'TRIP-FLIGHTS': 'trip_details',
   'TRIP-HOTELS': 'trip_details',
   'TRIP-ITINERARY': 'trip_details',

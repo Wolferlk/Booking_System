@@ -26,6 +26,7 @@ import { sendBookingDocTemplate } from '@/lib/booking-details-template'
 import { isWithin24hWindow, sendViaMetaApi } from '@/lib/whatsapp'
 import { putUpload } from '@/lib/storage'
 import { randomBytes } from 'crypto'
+import { recordManualAgendaSend } from '@/lib/agenda-release/store'
 
 /**
  * The template's {{6}} line when a Word file rides along as a link: the desk's
@@ -165,6 +166,7 @@ async function handleSend(
           senderName,
           baseUrl,
         })
+        await recordManualAgendaSend(params.ref, { by: senderName, channel: 'whatsapp', to: normPhone })
         return buildApiSuccess({ sent: true, via: 'template', waMessageId: sent.waMessageId })
       } catch (err) {
         const msg = err instanceof Error ? err.message : String(err)
@@ -217,6 +219,7 @@ async function handleSend(
           senderName,
           baseUrl,
         })
+        await recordManualAgendaSend(params.ref, { by: senderName, channel: 'whatsapp', to: normPhone })
         return buildApiSuccess({ sent: true, via: 'template-word-link', waMessageId: sent.waMessageId, wordUrl })
       } catch (err) {
         const msg = err instanceof Error ? err.message : String(err)
@@ -231,6 +234,7 @@ async function handleSend(
         media:   { buffer: docBuffer, filename, kind: 'document', caption: `Agenda — ${params.ref}` },
       })
       if (!sent) return buildApiError('WhatsApp is not configured on this server.', 500)
+      await recordManualAgendaSend(params.ref, { by: senderName, channel: 'whatsapp', to: normPhone })
       return buildApiSuccess({ sent: true, via: 'freeform' })
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err)
@@ -264,6 +268,7 @@ async function handleSend(
       return buildApiError(`Email send failed: ${msg}`, 500)
     }
 
+    await recordManualAgendaSend(params.ref, { by: senderName, channel: 'email', to: to.trim() })
     return buildApiSuccess({ sent: true, via: 'email' })
   }
 

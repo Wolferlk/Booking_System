@@ -26,6 +26,7 @@ import { getApprovalEntry } from '@/lib/te/call-approvals'
 import { getGuestAutoSwitches, getEngageJourney } from '@/lib/guest-auto-switches'
 import { getCase } from '@/lib/reconfirmation/store'
 import { parseSender, normaliseStatus, type CategoryKey, type MsgStatus } from '@/lib/ai-messages/shared'
+import { releaseViewFor } from '@/lib/agenda-release/store'
 
 // Same values as lib/agenda-auto-send.ts — copied, not imported, so this read
 // does not load the agenda mailer / PDF renderer.
@@ -176,7 +177,7 @@ export async function getGuestReach(bookingRef: string): Promise<GuestReach | nu
   const arrival = booking.arrivalDate ? ymd(booking.arrivalDate) : null
   const departure = booking.departureDate ? ymd(booking.departureDate) : null
 
-  const [reach, targets, callDigits, extras, switches, journey, rcase, d3Row, d3Toggle] = await Promise.all([
+  const [reach, targets, callDigits, extras, switches, journey, rcase, d3Row, d3Toggle, release] = await Promise.all([
     getContactReach(booking),
     messageTargetsFor(bookingRef, booking).catch(() => []),
     callDigitsFor(bookingRef, booking).catch(() => null),
@@ -186,6 +187,7 @@ export async function getGuestReach(bookingRef: string): Promise<GuestReach | nu
     getCase(bookingRef).catch(() => null),
     prisma.systemSetting.findUnique({ where: { key: `agenda_auto_sent_${bookingRef}` } }).catch(() => null),
     prisma.systemSetting.findUnique({ where: { key: SETTING_AGENDA_AUTO_EMAIL } }).catch(() => null),
+    releaseViewFor(bookingRef).catch(() => null),
   ])
 
   // ── Numbers ──
@@ -406,25 +408,40 @@ export async function getGuestReach(bookingRef: string): Promise<GuestReach | nu
     milestones.push({ key: 'd7', badge: 'D-7', title: 'Reconfirmation', date, state, headline, detail, at, channels })
   }
 
-  // D-3 — automatic tour-confirmation email with the agenda PDF
-  {
-    const date = arrival ? addDays(arrival, -AGENDA_LEAD_DAYS) : null
-    const items = booking.tourAgenda?._count.items ?? 0
-    const blockers: string[] = []
-    if (d3Toggle?.value === 'false') blockers.push('auto agenda email is switched off')
-    if (!booking.contactEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(booking.contactEmail.trim())) blockers.push('no guest email')
-    if (!items) blockers.push('no agenda yet')
-    if (['DRAFT', 'CANCELLED', 'PENDING_CANCELLATION'].includes(booking.status)) blockers.push(`booking is ${booking.status.toLowerCase().replace(/_/g, ' ')}`)
-    let state: MilestoneState, headline: string
-    if (d3Row?.value) { state = 'done'; headline = `Agenda emailed to ${booking.contactEmail ?? 'the guest'}` }
-    else if (past(date)) { state = 'failed'; headline = blockers.length ? `Not sent · ${blockers.join(' · ')}` : 'Not sent' }
-    else if (blockers.length) { state = 'due'; headline = `Will skip unless fixed · ${blockers.join(' · ')}` }
-    else { state = 'upcoming'; headline = `Goes to ${booking.contactEmail}` }
+  // D-3 — the CONFIRMED agenda (TE seal) by email + WhatsApp (lib/agenda-release).
+  if (release) {
+    const r = release
+    const map: Record<string, MilestoneState> = {
+      SENT: 'done', COVERED: 'done', PARTIAL: 'partial', FAILED: 'failed', MISSED: 'failed', HELD: 'failed',
+      NO_CONTACT: 'failed', DUE: 'due', SCHEDULED: 'upcoming', AWAITING_CONFIRM: 'due', NO_AGENDA: 'due',
+      OFF: 'off', NOT_APPLICABLE: 'skipped',
+    }
+    const ls = r.lastSend
+    const channels: ReachChannel[] = ls
+      ? [
+          ...(ls.email ? [{ kind: 'email' as const, label: ls.email.ok ? `Email → ${ls.email.to ?? ''}` : 'Email failed', state: (ls.email.ok ? 'done' : 'failed') as ReachChannel['state'] }] : []),
+          ...ls.whatsapp.map(w => ({ kind: 'whatsapp' as const, label: `WhatsApp ${w.who} +${w.phone}`, state: (w.ok ? 'done' : 'failed') as ReachChannel['state'] })),
+        ]
+      : [
+          ...(r.recipients.email ? [{ kind: 'email' as const, label: `Email → ${r.recipients.email}`, state: 'pending' as ReachChannel['state'] }] : []),
+          ...r.recipients.whatsapp.map(w => ({ kind: 'whatsapp' as const, label: `WhatsApp ${w.who} +${w.phone}`, state: 'pending' as ReachChannel['state'] })),
+        ]
     milestones.push({
-      key: 'd3', badge: `D-${AGENDA_LEAD_DAYS}`, title: 'Agenda email', date, state, headline,
-      detail: 'Tour confirmation email with the agenda PDF, sent automatically.',
+      key: 'd3', badge: `D-${r.settings.leadDays}`, title: 'Confirmed agenda', date: r.dueDate,
+      state: map[r.state] ?? 'upcoming', headline: r.headline,
+      detail: r.detail ?? 'Only an agenda TE has confirmed goes to the guest — email + WhatsApp.',
+      at: ls?.at ?? d3Row?.value ?? null,
+      channels,
+    })
+  } else {
+    const date = arrival ? addDays(arrival, -AGENDA_LEAD_DAYS) : null
+    milestones.push({
+      key: 'd3', badge: `D-${AGENDA_LEAD_DAYS}`, title: 'Confirmed agenda', date,
+      state: d3Toggle?.value === 'false' ? 'off' : d3Row?.value ? 'done' : 'upcoming',
+      headline: d3Row?.value ? 'Agenda sent' : 'Goes once TE confirms the agenda',
+      detail: 'Only an agenda TE has confirmed goes to the guest — email + WhatsApp.',
       at: d3Row?.value ?? null,
-      channels: [{ kind: 'email', label: d3Row?.value ? 'Email sent' : 'Email', state: d3Row?.value ? 'done' : state === 'failed' ? 'failed' : 'pending' }],
+      channels: [],
     })
   }
 

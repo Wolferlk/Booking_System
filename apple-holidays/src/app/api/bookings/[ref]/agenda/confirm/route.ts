@@ -5,6 +5,7 @@ import { buildApiError, buildApiSuccess } from '@/lib/utils'
 import {
   canSealAgenda, chartFingerprint, confirmAgenda, readAgendaSeal, releaseAgenda, type AgendaSeal,
 } from '@/lib/agenda-confirm'
+import { releaseAfterConfirm } from '@/lib/agenda-release/engine'
 
 export const dynamic = 'force-dynamic'
 
@@ -43,6 +44,9 @@ export async function POST(req: NextRequest, { params }: { params: { ref: string
   try {
     if (body.action === 'confirm') {
       const seal = await confirmAgenda(params.ref, actor, body.note)
+      // Confirmation is what releases the agenda to the guest. Already inside
+      // the D-3 window (or re-confirmed with changes after a send)? It goes now.
+      releaseAfterConfirm(params.ref)
       return buildApiSuccess(await view(params.ref, session.user.role, seal), 'Agenda confirmed and locked')
     }
     if (body.action === 'release') {

@@ -3,7 +3,7 @@
 /** Reconfirmation desk → Settings: the automation, timing, channels, template. */
 import { useEffect, useState } from 'react'
 import { toast } from 'sonner'
-import { Bot, Clock, Loader2, Mail, MessageCircle, Power, Send, Settings2, X, Sparkles } from 'lucide-react'
+import { Bot, Clock, Loader2, Mail, MessageCircle, Power, Send, Settings2, X, Sparkles, ShieldCheck } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { FINAL_AGENDA_NOTICE, type ReconfirmSettings } from '@/lib/reconfirmation/types'
 import { api } from './ui'
@@ -113,6 +113,7 @@ export default function SettingsModal({ initial, canManage, onClose, onSaved }: 
             <Toggle on={s.fallbackWhatsapp} ro={ro} onChange={v => set('fallbackWhatsapp', v)} icon={MessageCircle} title="WhatsApp" sub="PDF to guest / agent (route)" />
             <Toggle on={s.skipClientConfirmed} ro={ro} onChange={v => set('skipClientConfirmed', v)} icon={Bot} title='Skip "Client Confirmed"' sub="status already counts as reconfirmed" />
             <Toggle on={s.autoBuildAgenda} ro={ro} onChange={v => set('autoBuildAgenda', v)} icon={Sparkles} title="Build missing agendas with AI" sub="for bookings on the desk with no movement chart (2 per tick)" />
+            <Toggle on={s.requireConfirmedAgenda} ro={ro} onChange={v => set('requireConfirmedAgenda', v)} icon={ShieldCheck} title="Only after TE confirms the agenda" sub="no AI call or final agenda until the agenda is slid to Confirmed" />
           </div>
 
           <div>

@@ -39,7 +39,7 @@ const FIELD: Record<FieldKey, { label: string; who: 'Guest' | 'Agent'; kind: 'em
 }
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
-const HARD: Blocker[] = ['NO_AGENDA', 'NO_WRITTEN_CHANNEL']
+const HARD: Blocker[] = ['NO_AGENDA', 'AGENDA_NOT_CONFIRMED', 'NO_WRITTEN_CHANNEL']
 
 function valueOf(row: BoardRow, key: FieldKey): string | null {
   const c = row.contacts
@@ -53,6 +53,7 @@ function digits(v: string | null | undefined) { return (v ?? '').replace(/\D/g, 
 export function ReachMeter({ row }: { row: BoardRow }) {
   const checks = [
     { label: 'Agenda', ok: row.ready.agendaItems > 0, icon: FileText },
+    ...(row.ready.agendaConfirmed === null ? [] : [{ label: 'TE confirmed', ok: row.ready.agendaConfirmed, icon: ShieldCheck }]),
     { label: 'Email', ok: !!row.contacts.emailTo, icon: Mail },
     { label: 'WhatsApp', ok: row.contacts.waTargets.length > 0, icon: MessageCircle },
     { label: 'Call no.', ok: !!row.ready.phone && row.ready.callsOn, icon: Phone },
@@ -63,9 +64,9 @@ export function ReachMeter({ row }: { row: BoardRow }) {
     <div className="mt-3 rounded-xl bg-white/5 p-2.5 ring-1 ring-white/10">
       <div className="mb-1.5 flex items-center justify-between text-[11px] font-semibold uppercase tracking-wider text-white/60">
         <span>Reach score</span>
-        <span className={cn('font-mono text-xs', score >= 4 ? 'text-emerald-300' : score >= 2 ? 'text-amber-300' : 'text-rose-300')}>{score}/5</span>
+        <span className={cn('font-mono text-xs', score >= checks.length - 1 ? 'text-emerald-300' : score >= 2 ? 'text-amber-300' : 'text-rose-300')}>{score}/{checks.length}</span>
       </div>
-      <div className="grid grid-cols-5 gap-1">
+      <div className={cn('grid gap-1', checks.length > 5 ? 'grid-cols-6' : 'grid-cols-5')}>
         {checks.map(c => (
           <div key={c.label} title={`${c.label}: ${c.ok ? 'ready' : 'missing'}`} className="flex flex-col items-center gap-1">
             <div className={cn('h-1.5 w-full rounded-full transition-all', c.ok ? 'bg-gradient-to-r from-emerald-400 to-teal-300' : 'bg-rose-400/40')} />
@@ -126,6 +127,14 @@ export function AttentionCard({ row, stage, onFocus, onGenerate, onCompose, gene
         </>
       ),
     },
+    ...(row.ready.agendaConfirmed === null ? [] : [{
+      key: 'AGENDA_NOT_CONFIRMED' as Blocker, ok: !row.blockers.includes('AGENDA_NOT_CONFIRMED') && row.ready.agendaItems > 0,
+      actions: (
+        <Link href={`/dashboard/bookings/${encodeURIComponent(row.ref)}/agenda`} className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 px-2 py-1 text-[11px] font-semibold text-white hover:bg-emerald-700">
+          <ShieldCheck className="h-3 w-3" /> Open agenda to confirm <ExternalLink className="h-3 w-3" />
+        </Link>
+      ),
+    }]),
     {
       key: 'NO_WRITTEN_CHANNEL', ok: !row.blockers.includes('NO_WRITTEN_CHANNEL'),
       actions: (

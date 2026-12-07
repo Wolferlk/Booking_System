@@ -205,10 +205,10 @@ export async function GET() {
     },
     {
       id: 'agenda-auto-send',
-      label: 'Agenda Auto-Send',
-      description: 'Emails the tour agenda PDF to customers arriving in a few days.',
+      label: 'Agenda Auto-Send (confirmed only)',
+      description: 'Sends the TE-confirmed agenda PDF by email + WhatsApp from D-3; unconfirmed agendas are held.',
       category: 'Customer',
-      cadence: 'Daily',
+      cadence: 'Every 10 min',
       timezone: TZ,
       enabled: true,
       controllable: false,

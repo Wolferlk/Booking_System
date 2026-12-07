@@ -460,6 +460,7 @@ function BlockerChips({ r }: { r: BoardRow }) {
 const FIX_TILES: { b: Blocker; icon: React.ComponentType<{ className?: string }>; grad: string; ring: string }[] = [
   { b: 'NO_WRITTEN_CHANNEL', icon: Mail, grad: 'from-rose-500 to-orange-500', ring: 'ring-rose-300' },
   { b: 'NO_AGENDA', icon: FileText, grad: 'from-violet-500 to-fuchsia-500', ring: 'ring-violet-300' },
+  { b: 'AGENDA_NOT_CONFIRMED', icon: ShieldCheck, grad: 'from-emerald-500 to-teal-500', ring: 'ring-emerald-300' },
   { b: 'NO_CALL_NUMBER', icon: Phone, grad: 'from-amber-400 to-orange-400', ring: 'ring-amber-300' },
 ]
 
@@ -489,7 +490,7 @@ function FixItCentre({ stats, active, lead, onPick, onWalk }: {
             <p className="text-xs text-slate-500">Arrivals in the next {lead + 7} days. A booking with no email / WhatsApp or no agenda stays in <b className="text-rose-600">Needs attention</b> — a copy to our own inbox does not count.</p>
           </div>
         </div>
-        <div className="grid flex-1 grid-cols-1 gap-2 sm:grid-cols-3 lg:max-w-2xl">
+        <div className="grid flex-1 grid-cols-1 gap-2 sm:grid-cols-2 xl:grid-cols-4 lg:max-w-3xl">
           {FIX_TILES.map(t => {
             const n = stats.blockers[t.b] ?? 0
             return (

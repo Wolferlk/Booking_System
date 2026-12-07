@@ -197,6 +197,8 @@ export interface BookingDocTemplateSend {
   /** Overrides the facts read from the booking (test sends, agent copies). */
   facts?:     Partial<BookingTemplateFacts>
   senderName: string
+  /** Sender tag for the chat log (AI Messages files rows by it). Default `[BOOKING-DOCS]`. */
+  tag?:       string
   /** Public base URL, so the chat log can link the file that went out. */
   baseUrl?:   string
 }
@@ -287,7 +289,7 @@ export async function sendBookingDocTemplate(
       mediaUrl,
       mediaType:     mediaUrl ? 'document' : null,
       mediaMimeType: mediaUrl ? mime : null,
-      senderName:    `${BOOKING_DOCS_TAG} ${opts.senderName}`.trim(),
+      senderName:    `${opts.tag ?? BOOKING_DOCS_TAG} ${opts.senderName}`.trim(),
     },
   })
 

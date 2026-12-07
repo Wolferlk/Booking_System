@@ -53,6 +53,7 @@ export function normaliseSettings(raw: Partial<ReconfirmSettings> | null | undef
     countries: Array.isArray(r.countries) ? r.countries.map(String).filter(Boolean) : [],
     skipClientConfirmed: r.skipClientConfirmed === true,
     autoBuildAgenda: r.autoBuildAgenda !== false,
+    requireConfirmedAgenda: r.requireConfirmedAgenda !== false,
     updatedAt: r.updatedAt ?? null,
     updatedBy: r.updatedBy ?? null,
   }

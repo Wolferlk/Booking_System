@@ -4,7 +4,7 @@
  */
 import { Prisma } from '@prisma/client'
 import { prisma } from '@/lib/prisma'
-import { refsInCode, type PaidBucket, type SheetEvent, type SheetLine, type SheetTour } from './shared'
+import { refsInCode, withBookingRevenue, type PaidBucket, type SheetEvent, type SheetLine, type SheetTour } from './shared'
 
 const num = (v: Prisma.Decimal | number | null | undefined) => (v === null || v === undefined ? null : Number(v))
 const iso = (v: Date | null) => (v ? v.toISOString().slice(0, 10) : null)
@@ -85,15 +85,42 @@ export async function toursForBooking(bookingRef: string) {
   })
   if (!tours.length) return []
   const codes = tours.map(t => t.tourCode)
-  const [lines, events] = await Promise.all([
+  const [lines, events, quotes] = await Promise.all([
     prisma.vnSheetLine.findMany({ where: { tourCode: { in: codes } }, orderBy: [{ tourCode: 'asc' }, { position: 'asc' }] }),
     prisma.vnSheetEvent.findMany({ where: { tourCode: { in: codes } }, orderBy: { createdAt: 'desc' }, take: 30 }),
+    bookingQuotesUsd(tours.filter(t => t.revenueUsd === null).flatMap(t => refsInCode(t.tourCode))),
   ])
   return tours.map(t => ({
-    ...toTour(t),
+    ...withBookingRevenue(toTour(t), quoteForCode(t.tourCode, quotes)),
     lines: lines.filter(l => l.tourCode === t.tourCode).map(toLine),
     events: events.filter(e => e.tourCode === t.tourCode).map(toEvent),
   }))
+}
+
+/** bookingRef → quoted total in USD, for OPS bookings quoted in USD. */
+async function bookingQuotesUsd(refs: string[]): Promise<Map<string, number>> {
+  const unique = Array.from(new Set(refs))
+  if (!unique.length) return new Map()
+  const rows = await prisma.booking.findMany({
+    where: { bookingRef: { in: unique } },
+    select: { bookingRef: true, quotedTotal: true, currency: true },
+  })
+  const out = new Map<string, number>()
+  for (const r of rows) {
+    const usd = num(r.quotedTotal)
+    if (usd !== null && usd > 0 && (r.currency ?? 'USD').toUpperCase() === 'USD') out.set(r.bookingRef, usd)
+  }
+  return out
+}
+
+/**
+ * A combined code ("VN42712 + VN42783") is one block on the sheet, so its
+ * revenue is the sum of its bookings — only when every one of them is quoted.
+ */
+function quoteForCode(tourCode: string, quotes: Map<string, number>): number | null {
+  const refs = refsInCode(tourCode)
+  if (!refs.length || refs.some(r => !quotes.has(r))) return null
+  return refs.reduce((s, r) => s + quotes.get(r)!, 0)
 }
 
 // ── Board ────────────────────────────────────────────────────────────────────

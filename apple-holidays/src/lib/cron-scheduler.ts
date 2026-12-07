@@ -422,10 +422,9 @@ async function startAgendaFlightTimeTask() {
 
 async function startAgendaAutoEmailScheduler() {
   try {
-    // node-cron scheduler: emails the tour confirmation (agenda PDF) to customers
-    // arriving in 3 days, at AGENDA_AUTO_EMAIL_HOUR (default 09:00) in
-    // AGENDA_AUTO_EMAIL_TZ. Timezone-aware with boot catch-up; gated by the
-    // auto_agenda_email_enabled switch inside the run function.
+    // Agenda Release sweep (every 10 min): sends the CONFIRMED agenda (TE seal)
+    // by email + WhatsApp from D-3 09:00 guest time, or as soon as TE confirms
+    // late. Unconfirmed agendas are held. Gated by auto_agenda_email_enabled.
     const { startAgendaAutoSendScheduler } = await import('./agenda-auto-send-scheduler')
     await startAgendaAutoSendScheduler()
   } catch (err) {

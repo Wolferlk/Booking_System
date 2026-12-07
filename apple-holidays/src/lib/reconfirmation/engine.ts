@@ -32,6 +32,7 @@ import { autoEngageGuest } from '@/lib/guest-automation'
 import { isTeExtraRef, teRefsOf } from '@/lib/guest-extra-numbers'
 import { isTestBookingForGuestMessages, testBookingGuestBlockRefs } from '@/lib/test-bookings'
 import { autoGenerateAgenda, isAutoGenEnabled, mayStart, readAutoGenStatus } from '@/lib/agenda-auto-generate'
+import { agendaSealFor, sealedRefSet } from '@/lib/agenda-confirm'
 import { assessReach, blockersOf, loadDirectory, loadExtras, loadRoutes, missingWords, type DirectoryLookup } from './reach'
 import {
   addEvent, daysBetween, getCase, getEngineState, getSettings, listCases, localDate, localHour, localInstant,
@@ -244,6 +245,8 @@ function flagAttention(c: ReconfirmCase, code: AttentionCode, missing: string[],
 
 export interface ReachInfo {
   agendaItems: number
+  /** TE confirmed the agenda. Null when the desk does not require it. */
+  confirmed: boolean | null
   contacts: ContactBook
   callDigits: string | null
   callsOn: boolean
@@ -266,13 +269,20 @@ function targetsText(c: ContactBook): string {
 function triage(c: ReconfirmCase, info: ReachInfo, by: string): boolean {
   const noAgenda = !info.agendaItems
   const noContact = !info.contacts.emailTo && !info.contacts.waTargets.length
-  const missing = [...(noAgenda ? ['Agenda (movement chart)'] : []), ...(noContact ? missingWords(info.contacts) : [])]
-  const code: AttentionCode = noContact ? 'NO_CONTACT' : 'NO_AGENDA'
+  // The guest gets nothing until TE has confirmed the agenda (slide-to-confirm).
+  const notConfirmed = !noAgenda && info.confirmed === false
+  const blocked = noAgenda || noContact || notConfirmed
+  const missing = [
+    ...(noAgenda ? ['Agenda (movement chart)'] : []),
+    ...(noContact ? missingWords(info.contacts) : []),
+    ...(notConfirmed ? ['Agenda confirmation by TE'] : []),
+  ]
+  const code: AttentionCode = noContact ? 'NO_CONTACT' : noAgenda ? 'NO_AGENDA' : 'NOT_CONFIRMED'
 
   if (c.stage === 'FAILED') {
-    const parked = !c.attention || c.attention.code === 'NO_CONTACT' || c.attention.code === 'NO_AGENDA'
+    const parked = !c.attention || c.attention.code === 'NO_CONTACT' || c.attention.code === 'NO_AGENDA' || c.attention.code === 'NOT_CONFIRMED'
     if (!parked) return false
-    if (noAgenda || noContact) {
+    if (blocked) {
       const before = JSON.stringify(c.attention ?? null)
       flagAttention(c, code, missing, by)
       return JSON.stringify(c.attention) !== before
@@ -285,7 +295,7 @@ function triage(c: ReconfirmCase, info: ReachInfo, by: string): boolean {
     addEvent(c, by, 'fix', `Fixed (${was}) — the final agenda is ready to go to ${targetsText(info.contacts)}`)
     return true
   }
-  if (c.stage === 'FALLBACK_PENDING' && (noAgenda || noContact)) {
+  if (c.stage === 'FALLBACK_PENDING' && blocked) {
     flagAttention(c, code, missing, by)
     return true
   }
@@ -296,24 +306,26 @@ type ReachRow = Parameters<typeof assessReach>[0] & { tourAgenda: { _count: { it
 
 function reachInfo(
   b: ReachRow, routes: Map<string, Parameters<typeof assessReach>[1]>, dir: DirectoryLookup, testRefs: Set<string>,
-  callsOn: boolean, extras: Map<string, string[]>,
+  callsOn: boolean, extras: Map<string, string[]>, confirmed: boolean | null = null,
 ): ReachInfo {
   const r = assessReach(b, routes.get(b.bookingRef), dir, { testBooking: testRefs.has(b.bookingRef), extras: extras.get(b.bookingRef) })
-  return { agendaItems: b.tourAgenda?._count.items ?? 0, contacts: r.contacts, callDigits: r.callDigits, callsOn }
+  return { agendaItems: b.tourAgenda?._count.items ?? 0, confirmed, contacts: r.contacts, callDigits: r.callDigits, callsOn }
 }
 
 /** One booking's reach, fresh from the database (page actions). */
 async function reachOne(ref: string): Promise<ReachInfo | null> {
   const b = await prisma.booking.findUnique({ where: { bookingRef: ref }, select: BOOKING_SELECT })
   if (!b) return null
-  const [dir, routes, isTest, off, extras] = await Promise.all([
+  const [dir, routes, isTest, off, extras, settings, seal] = await Promise.all([
     loadDirectory(),
     loadRoutes([ref]),
     isTestBookingForGuestMessages(ref).catch(() => false),
     isGuestAutoOff(ref, 'calls').catch(() => false),
     loadExtras([ref]),
+    getSettings(),
+    agendaSealFor(ref),
   ])
-  return reachInfo(b, routes, dir, new Set(isTest ? [ref] : []), !off, extras)
+  return reachInfo(b, routes, dir, new Set(isTest ? [ref] : []), !off, extras, settings.requireConfirmedAgenda ? !!seal : null)
 }
 
 // ─── Call ────────────────────────────────────────────────────────────────────
@@ -331,7 +343,14 @@ type BookingLite = {
  * Place the next AI try. Returns a fallback reason when the guest cannot be
  * called at all (the caller moves the case to the written fallback).
  */
-export async function placeAttempt(c: CaseExt, b: BookingLite, by: string): Promise<{ ok: boolean; reason?: FallbackReason; message: string }> {
+/** Shown on the case (and as the manual-call error) while the agenda waits for TE. */
+export const CALL_HELD_TEXT = 'AI call held — Travel Experience has not confirmed the agenda yet. It rings once the agenda is confirmed.'
+
+export async function placeAttempt(c: CaseExt, b: BookingLite, by: string): Promise<{ ok: boolean; reason?: FallbackReason; held?: boolean; message: string }> {
+  // Guests are only called about an agenda TE has confirmed.
+  if ((await getSettings()).requireConfirmedAgenda && !(await agendaSealFor(c.ref))) {
+    return { ok: false, held: true, message: CALL_HELD_TEXT }
+  }
   if (await isGuestAutoOff(c.ref, 'calls').catch(() => false)) return { ok: false, reason: 'CALLS_OFF', message: 'AI calls are switched off for this booking' }
   const phone = await callDigitsFor(c.ref, b).catch(() => null)
   if (!phone) return { ok: false, reason: 'NO_PHONE', message: 'No WhatsApp number with a country code for AI calls' }
@@ -398,6 +417,12 @@ export async function sendCaseFallback(c: CaseExt, settings: ReconfirmSettings, 
   if (!(booking.tourAgenda?.items?.length)) {
     if (!opts.test) flagAttention(c, 'NO_AGENDA', ['Agenda (movement chart)'], opts.by)
     return { ok: false, message: 'Needs attention — this booking has no agenda yet. Generate the movement chart first.' }
+  }
+  // The final agenda only goes once TE has confirmed it. A staff test send
+  // (to their own email / number) is allowed — it never reaches the guest.
+  if (!opts.test && settings.requireConfirmedAgenda && !(await agendaSealFor(c.ref))) {
+    flagAttention(c, 'NOT_CONFIRMED', ['Agenda confirmation by TE'], opts.by)
+    return { ok: false, message: 'Needs attention — the agenda is not confirmed by Travel Experience yet. Confirm it on the agenda page and the final agenda goes by itself.' }
   }
   const reason: FallbackReason = c.reason ?? 'MANUAL'
   const attempts = c.attempts.length
@@ -598,14 +623,16 @@ export async function runReconfirmEngine(opts: { by?: string; force?: boolean } 
     const active = Array.from(cases.values()).filter(c => ACTIVE.includes(c.stage) || c.stage === 'FALLBACK_PENDING' || c.stage === 'FAILED')
     if (active.length) {
       const refs = active.map(c => c.ref)
-      const [bookings, dir, routes, callsOffRefs, autoGenOn, extras] = await Promise.all([
+      const [bookings, dir, routes, callsOffRefs, autoGenOn, extras, sealed] = await Promise.all([
         prisma.booking.findMany({ where: { bookingRef: { in: refs } }, select: BOOKING_SELECT }),
         loadDirectory(),
         loadRoutes(refs),
         guestAutoOffRefs('calls').then(r => new Set(r)).catch(() => new Set<string>()),
         isAutoGenEnabled().catch(() => false),
         loadExtras(refs),
+        settings.requireConfirmedAgenda ? sealedRefSet(refs) : Promise.resolve(null),
       ])
+      const confirmedOf = (ref: string): boolean | null => (sealed ? sealed.has(ref.trim().toUpperCase()) : null)
       const byRef = new Map(bookings.map(b => [b.bookingRef, b]))
       let fallbacks = 0
 
@@ -623,7 +650,7 @@ export async function runReconfirmEngine(opts: { by?: string; force?: boolean } 
             c.stage = 'EXPIRED'; addEvent(c, by, 'error', 'Trip started before it was reconfirmed'); changed = true
           } else {
             // Needs attention in / out — runs with Automatic off too.
-            const info = reachInfo(b, routes, dir, facts.testRefs, !callsOffRefs.has(c.ref), extras)
+            const info = reachInfo(b, routes, dir, facts.testRefs, !callsOffRefs.has(c.ref), extras, confirmedOf(c.ref))
             const stageBefore = c.stage
             if (triage(c, info, by)) {
               changed = true
@@ -655,10 +682,15 @@ export async function runReconfirmEngine(opts: { by?: string; force?: boolean } 
               const inWindow = h >= settings.windowStart && h < settings.windowEnd - 0.25
               const gapOk = !c.nextAttemptAt || Date.parse(c.nextAttemptAt) <= now.getTime()
               const due = daysBetween(todayLocal, c.arrival) <= settings.leadDays
-              if (inWindow && gapOk && due) {
+              if (inWindow && gapOk && due && confirmedOf(c.ref) === false) {
+                // Held: no call about an agenda TE has not confirmed. Logged once.
+                const last = c.events[c.events.length - 1]
+                if (last?.text !== CALL_HELD_TEXT) { addEvent(c, by, 'note', CALL_HELD_TEXT); changed = true }
+              } else if (inWindow && gapOk && due) {
                 const r = await placeAttempt(c, b, by)
                 changed = true
-                if (r.reason) toFallback(c, r.reason, by)
+                if (r.held) { /* confirmed state changed mid-tick — try again next tick */ }
+                else if (r.reason) toFallback(c, r.reason, by)
                 else {
                   if (r.ok) out.called++
                   c.nextAttemptAt = new Date(now.getTime() + (r.ok ? settings.gapMinutes : 30) * 60_000).toISOString()

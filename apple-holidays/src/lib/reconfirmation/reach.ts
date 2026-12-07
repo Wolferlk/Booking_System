@@ -142,9 +142,10 @@ export function assessReach(
   }
 }
 
-export function blockersOf(p: { contacts: ContactBook; callDigits: string | null; agendaItems: number; callsOn: boolean }): Blocker[] {
+export function blockersOf(p: { contacts: ContactBook; callDigits: string | null; agendaItems: number; callsOn: boolean; confirmed?: boolean | null }): Blocker[] {
   const out: Blocker[] = []
   if (!p.agendaItems) out.push('NO_AGENDA')
+  else if (p.confirmed === false) out.push('AGENDA_NOT_CONFIRMED')
   if (!p.contacts.emailTo && !p.contacts.waTargets.length) out.push('NO_WRITTEN_CHANNEL')
   if (!p.callsOn) out.push('CALLS_OFF')
   else if (!p.callDigits) out.push('NO_CALL_NUMBER')

@@ -9,6 +9,7 @@ import { prisma } from '@/lib/prisma'
 import { bookingSourceOf } from '@/lib/booking-source'
 import { guestAutoOffRefs } from '@/lib/guest-auto-switches'
 import { parseStatus, KEY as AUTOGEN_KEY } from '@/lib/agenda-auto-generate'
+import { sealedRefSet } from '@/lib/agenda-confirm'
 import { approvalLookup, loadScopeFacts, outOfScope } from './engine'
 import { assessReach, blockersOf, loadDirectory, loadExtras, loadRoutes } from './reach'
 import { daysBetween, getEngineState, getSettings, listCases, localDate, shiftDate, tzOffsetMin } from './store'
@@ -54,7 +55,7 @@ export async function buildBoard(opts: { countries: string[] | null; canManage: 
   const refs = bookings.map(b => b.bookingRef)
 
   const noChart = bookings.filter(b => !(b.tourAgenda?._count.items)).map(b => AUTOGEN_KEY(b.bookingRef))
-  const [cases, facts, callsOff, services, captures, approval, engine, routes, dir, autogen, extras] = await Promise.all([
+  const [cases, facts, callsOff, services, captures, approval, engine, routes, dir, autogen, extras, sealed] = await Promise.all([
     listCases(refs),
     loadScopeFacts(),
     guestAutoOffRefs('calls').then(r => new Set(r)).catch(() => new Set<string>()),
@@ -71,6 +72,7 @@ export async function buildBoard(opts: { countries: string[] | null; canManage: 
       ? prisma.systemSetting.findMany({ where: { key: { in: noChart } } }).catch(() => [])
       : Promise.resolve([] as { key: string; value: string }[]),
     loadExtras(refs),
+    settings.requireConfirmedAgenda ? sealedRefSet(refs) : Promise.resolve(null),
   ])
   const genByRef = new Map(autogen.map(r => [r.key.slice(AUTOGEN_KEY('').length), parseStatus(r.value)]))
   const svcByRef = new Map(services.map(s => [s.booking_ref, s]))
@@ -91,7 +93,9 @@ export async function buildBoard(opts: { countries: string[] | null; canManage: 
     const phone = reach.callDigits
     const callsOn = !callsOff.has(b.bookingRef)
     const agendaItems = b.tourAgenda?._count.items ?? 0
-    const blockers = blockersOf({ contacts: reach.contacts, callDigits: phone, agendaItems, callsOn })
+    const confirmed = sealed ? sealed.has(b.bookingRef.trim().toUpperCase()) : null
+    const blockers = blockersOf({ contacts: reach.contacts, callDigits: phone, agendaItems, callsOn, confirmed })
+    const notConfirmed = blockers.includes('AGENDA_NOT_CONFIRMED')
     const anyAnswered = !!c?.attempts.some(a => a.result === 'answered') || !!cap
     const noWritten = blockers.includes('NO_WRITTEN_CHANNEL')
 
@@ -103,7 +107,7 @@ export async function buildBoard(opts: { countries: string[] | null; canManage: 
     // Shown as Needs attention before the engine's next tick catches up:
     // waiting for the final agenda with no agenda / nobody to send to, or on
     // the desk with no way to reach anyone at all.
-    if ((stage === 'FALLBACK_PENDING' && (noWritten || !agendaItems)) ||
+    if ((stage === 'FALLBACK_PENDING' && (noWritten || !agendaItems || notConfirmed)) ||
         ((stage === 'QUEUED' || stage === 'CALLING') && dMinus <= settings.leadDays && noWritten && (blockers.includes('NO_CALL_NUMBER') || !callsOn))) {
       stage = 'FAILED'
     }
@@ -134,6 +138,7 @@ export async function buildBoard(opts: { countries: string[] | null; canManage: 
         teStatus: svc?.status ?? null,
         approval: approval(svc?.call_phone ?? phone, anyAnswered),
         agendaItems,
+        agendaConfirmed: confirmed,
         guestEmail: reach.contacts.emailSource === 'guest',
         agentEmail: reach.contacts.emailSource === 'agent' || reach.contacts.emailSource === 'directory',
         whatsapp: reach.contacts.waTargets.length > 0,
@@ -143,10 +148,10 @@ export async function buildBoard(opts: { countries: string[] | null; canManage: 
       blockers,
       attention: c?.attention ?? (stage === 'FAILED' && c?.stage !== 'FAILED'
         ? {
-          code: noWritten ? 'NO_CONTACT' : 'NO_AGENDA',
+          code: noWritten ? 'NO_CONTACT' : !agendaItems ? 'NO_AGENDA' : 'NOT_CONFIRMED',
           at: new Date().toISOString(),
           missing: blockers.filter(x => BLOCKER_META[x].severity === 'hard').map(x => BLOCKER_META[x].label),
-          text: ATTENTION_META[noWritten ? 'NO_CONTACT' : 'NO_AGENDA'].hint,
+          text: ATTENTION_META[noWritten ? 'NO_CONTACT' : !agendaItems ? 'NO_AGENDA' : 'NOT_CONFIRMED'].hint,
         }
         : null),
       agendaGen: !agendaItems && gen ? { state: gen.state, error: gen.error ?? null, at: gen.finishedAt ?? gen.startedAt ?? null } : null,
@@ -162,7 +167,7 @@ export async function buildBoard(opts: { countries: string[] | null; canManage: 
   const byMethod: Partial<Record<DoneMethod, number>> = {}
   const runwayMap = new Map<string, BoardStats['runway'][number]>()
   let inWindow = 0, inWindowDone = 0, attemptsToday = 0, answeredToday = 0
-  const blockerCounts: Record<Blocker, number> = { NO_AGENDA: 0, NO_WRITTEN_CHANNEL: 0, NO_CALL_NUMBER: 0, CALLS_OFF: 0 }
+  const blockerCounts: Record<Blocker, number> = { NO_AGENDA: 0, AGENDA_NOT_CONFIRMED: 0, NO_WRITTEN_CHANNEL: 0, NO_CALL_NUMBER: 0, CALLS_OFF: 0 }
   let openCount = 0, readyCount = 0
   const fixable: BoardRow[] = []
   const FIX_HORIZON = settings.leadDays + 7

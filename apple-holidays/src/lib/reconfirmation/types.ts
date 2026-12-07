@@ -123,6 +123,7 @@ export type AttentionCode =
   | 'NO_CONTACT'    // no guest/agent email and no WhatsApp number — nobody to send to
   | 'NO_AGENDA'     // no movement chart — nothing to attach
   | 'NOT_REACHED'   // sends were tried and every channel failed
+  | 'NOT_CONFIRMED' // TE has not confirmed the agenda — no call / final agenda until it is
 
 export interface CaseAttention {
   code: AttentionCode
@@ -181,6 +182,11 @@ export interface ReconfirmSettings {
   skipClientConfirmed: boolean
   /** (Automatic on) Build a missing movement chart with AI for bookings on the desk. */
   autoBuildAgenda: boolean
+  /**
+   * Guests get AI reconfirmation calls and the final-agenda email / WhatsApp
+   * only once Travel Experience has confirmed the agenda (slide-to-confirm seal).
+   */
+  requireConfirmedAgenda: boolean
   updatedAt?: string | null
   updatedBy?: string | null
 }
@@ -199,6 +205,7 @@ export const DEFAULT_SETTINGS: ReconfirmSettings = {
   countries: [],
   skipClientConfirmed: false,
   autoBuildAgenda: true,
+  requireConfirmedAgenda: true,
 }
 
 // ─── The notice ───────────────────────────────────────────────────────────────
@@ -260,13 +267,15 @@ export const ATTENTION_META: Record<AttentionCode, { label: string; hint: string
   NO_CONTACT:  { label: 'No email or WhatsApp', hint: 'There is no guest / agent email and no WhatsApp number, so the final agenda cannot go anywhere. Add one and it goes.' },
   NO_AGENDA:   { label: 'No agenda',            hint: 'The booking has no movement chart, so there is no agenda PDF to send. Generate it with AI or build it by hand.' },
   NOT_REACHED: { label: 'Sends failed',         hint: 'The email and WhatsApp sends were tried and failed. Check the numbers / addresses, or reconfirm by phone.' },
+  NOT_CONFIRMED: { label: 'Agenda not confirmed', hint: 'Travel Experience has not confirmed the agenda yet, so no AI call and no final agenda goes to the guest. Open the agenda, check it and slide "Confirm agenda" — it moves on by itself.' },
 }
 
 /** Something that stops the desk from reconfirming a booking on its own. */
-export type Blocker = 'NO_AGENDA' | 'NO_CALL_NUMBER' | 'NO_WRITTEN_CHANNEL' | 'CALLS_OFF'
+export type Blocker = 'NO_AGENDA' | 'AGENDA_NOT_CONFIRMED' | 'NO_CALL_NUMBER' | 'NO_WRITTEN_CHANNEL' | 'CALLS_OFF'
 
 export const BLOCKER_META: Record<Blocker, { label: string; short: string; hint: string; severity: 'hard' | 'soft' }> = {
   NO_AGENDA:          { label: 'Agenda not generated',      short: 'No agenda',     severity: 'hard', hint: 'Nothing to attach — generate the movement chart' },
+  AGENDA_NOT_CONFIRMED: { label: 'Agenda not confirmed by TE', short: 'Not confirmed', severity: 'hard', hint: 'No AI call or final agenda goes until TE confirms the agenda' },
   NO_WRITTEN_CHANNEL: { label: 'No guest / agent email or WhatsApp', short: 'No email / WA', severity: 'hard', hint: 'The final agenda has nowhere to go — add an email or a WhatsApp number' },
   NO_CALL_NUMBER:     { label: 'No number for AI calls',    short: 'No call no.',   severity: 'soft', hint: 'The AI cannot ring — add the guest WhatsApp with its country code' },
   CALLS_OFF:          { label: 'AI calls switched off',     short: 'Calls off',     severity: 'soft', hint: 'AI calls are off for this booking — it goes straight to the final agenda' },
@@ -322,6 +331,8 @@ export interface BoardRow {
     teStatus: string | null
     approval: 'approved' | 'pending' | 'not_requested'
     agendaItems: number
+    /** TE confirmed the agenda (seal). Null when the desk does not require it. */
+    agendaConfirmed: boolean | null
     guestEmail: boolean
     agentEmail: boolean
     whatsapp: boolean

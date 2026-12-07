@@ -114,6 +114,21 @@ export async function sealedRefSet(refs: string[]): Promise<Set<string>> {
   }
 }
 
+/**
+ * Full seals (sealed or released) for many refs in one query, keyed by the
+ * upper-cased ref. Refs with no row are absent. Never throws.
+ */
+export async function readAgendaSeals(refs: string[]): Promise<Map<string, AgendaSeal>> {
+  const keys = Array.from(new Set(refs.filter(Boolean).map(keyOf)))
+  const out = new Map<string, AgendaSeal>()
+  if (!keys.length) return out
+  try {
+    const rows = await prisma.systemSetting.findMany({ where: { key: { in: keys } }, select: { key: true, value: true } })
+    for (const r of rows) out.set(r.key.slice(SEAL_KEY_PREFIX.length), parse(r.value))
+  } catch { /* treated as "no seals" — the caller then holds, never sends */ }
+  return out
+}
+
 export function sealMessage(seal: AgendaSeal, ref?: string): string {
   const who = seal.by?.name || 'Travel Experience'
   return `${ref ? `${ref}: ` : ''}this agenda was confirmed by ${who}${seal.at ? ` on ${seal.at.slice(0, 10)}` : ''} and is locked. Slide the seal back on the Movement Chart to edit it.`

@@ -174,7 +174,7 @@ export default function AgendaSealCard({
       if (action === 'confirm') {
         setJustSealed(true)
         setTimeout(() => setJustSealed(false), 1600)
-        toast.success('Agenda confirmed', { description: 'Locked — no automation will change it until it is unlocked.' })
+        toast.success('Agenda confirmed', { description: 'Locked against automations and released to the guest — it goes by email + WhatsApp from D-3 (now, if D-3 has already come).' })
       } else {
         toast.success('Agenda unlocked', { description: 'You can edit now. Slide to confirm again when it is right.' })
       }
@@ -272,6 +272,9 @@ export default function AgendaSealCard({
               <p className="text-sm font-bold text-slate-800">Is this agenda correct?</p>
               <p className="mt-0.5 text-xs text-slate-500">
                 Slide to confirm it. Once confirmed it is locked, and nothing changes it automatically until someone slides it back open.
+              </p>
+              <p className="mt-1 inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2 py-0.5 text-[11px] font-semibold text-emerald-800 ring-1 ring-emerald-200">
+                🛡️ Confirming releases it to the guest — D-3 email + WhatsApp and the AI reconfirmation call wait for this.
               </p>
               {seal.history[0]?.action === 'released' && (
                 <p className="mt-1 text-[11px] text-amber-700">

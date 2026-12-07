@@ -27,6 +27,7 @@ import {
 } from '@/lib/ai-messages/shared'
 import { isB2cBooking, type BookingSource } from '@/lib/booking-source'
 import { ChannelSwitch, type ChannelFilter } from '@/components/channel-switch'
+import AgendaReleasePanel from './agenda-release-panel'
 
 /** B2B / B2C of the booking a message was filed under; null when it is not a booking (agent digest, driver board, unlinked chat). */
 const channelOf = (m: SentMessage): BookingSource | null => (m.bookingRef ? (isB2cBooking(m.agent) ? 'B2C' : 'B2B') : null)
@@ -495,6 +496,9 @@ export default function MessagesOverview() {
       {meta.truncated && (
         <div className="flex items-center gap-2 px-4 py-2.5 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-700"><AlertCircle className="w-4 h-4" /> This window has more messages than the board loads at once — the newest 6,000 are shown. Pick a shorter range to see them all.</div>
       )}
+
+      {/* ── Confirmed agenda · D-3 — only TE-confirmed agendas reach the guest ── */}
+      <AgendaReleasePanel channel={channel} />
 
       {/* ── KPI hero ── */}
       <div className="grid grid-cols-2 md:grid-cols-4 xl:grid-cols-8 gap-3">

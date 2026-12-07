@@ -270,6 +270,7 @@ export default function VnSheetChecklistPanel({ bookingRef }: { bookingRef: stri
   // ── Main ───────────────────────────────────────────────────────────────────
 
   const profit = tour.pnlIncurredVnd
+  const fromBooking = tour.moneySource === 'booking'
   const mismatch = tour.totalEstimateVnd !== null && Math.abs(tour.linesTotalVnd - tour.totalEstimateVnd) > 1000
   const route = (tour.itinerary ?? '').split(/\s*[-–>]+\s*/).filter(Boolean)
   const paidPct = tour.lineCount ? tour.paidLineCount / tour.lineCount : 0
@@ -321,17 +322,27 @@ export default function VnSheetChecklistPanel({ bookingRef }: { bookingRef: stri
       {/* KPIs */}
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-[repeat(4,minmax(0,1fr))_auto]">
         <Kpi icon={Wallet} label="Revenue" tone="indigo" value={fmtUsd(tour.revenueUsd)}
-          sub={tour.quotedUsd !== null && tour.quotedUsd !== tour.revenueUsd ? `Quoted ${fmtUsd(tour.quotedUsd)}` : tour.exchangeRate ? `@ ${tour.exchangeRate.toLocaleString()} ₫` : undefined} />
-        <Kpi icon={Sparkles} label="Total VND" tone="slate" value={fmtVnd(tour.totalVnd, { compact: true })} sub={fmtVnd(tour.totalVnd)} />
+          sub={fromBooking
+            ? `OPS booking quote${tour.exchangeRate ? ` · @ ${tour.exchangeRate.toLocaleString()} ₫` : ''}`
+            : tour.quotedUsd !== null && tour.quotedUsd !== tour.revenueUsd ? `Quoted ${fmtUsd(tour.quotedUsd)}` : tour.exchangeRate ? `@ ${tour.exchangeRate.toLocaleString()} ₫` : undefined} />
+        <Kpi icon={Sparkles} label="Total VND" tone="slate" value={fmtVnd(tour.totalVnd, { compact: true })}
+          sub={fromBooking ? `${fmtVnd(tour.totalVnd)} · est.` : fmtVnd(tour.totalVnd)} />
         <Kpi icon={Receipt} label="Total estimate" tone="amber" value={fmtVnd(tour.totalEstimateVnd, { compact: true })}
           sub={`${tour.lineCount} payment line${tour.lineCount === 1 ? '' : 's'}`} />
         <Kpi icon={profit !== null && profit < 0 ? TrendingDown : TrendingUp} label="PNL incurred"
           tone={profit === null ? 'slate' : profit < 0 ? 'rose' : 'emerald'}
-          value={fmtVnd(profit, { compact: true })} sub={fmtVnd(profit)} />
+          value={fmtVnd(profit, { compact: true })} sub={fromBooking ? `${fmtVnd(profit)} · est.` : fmtVnd(profit)} />
         <div className="col-span-2 flex items-center justify-center rounded-xl border border-slate-200/80 bg-gradient-to-br from-white to-slate-50 px-4 py-2 lg:col-span-1">
           <MarginRing value={tour.profitMargin} />
         </div>
       </div>
+      {fromBooking && (
+        <p className="-mt-2 flex items-center gap-1.5 text-[11px] text-slate-400">
+          <AlertTriangle className="h-3 w-3 shrink-0 text-amber-400" />
+          The sheet&apos;s REVENUE USD / Total VND / PNL cells are blank for this tour — figures shown are from the OPS booking&apos;s quoted total
+          {tour.exchangeRate ? ` at the sheet's house rate ${tour.exchangeRate.toLocaleString()} ₫` : ''}, less the Total estimate.
+        </p>
+      )}
 
       {/* Payment progress + cost mix */}
       <div className="grid gap-4 lg:grid-cols-5">
