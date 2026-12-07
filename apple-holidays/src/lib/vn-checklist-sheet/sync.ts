@@ -21,7 +21,7 @@ import { downloadDriveItem, graphFetch } from '@/lib/graph-client'
 import { isMissingTable } from '@/lib/vn-includes/includes'
 import { parseChecklistWorkbook, type ParsedLine, type ParsedTour } from './parse'
 import {
-  DEFAULT_CHECKLIST_SHEET_URL, DEFAULT_SYNC_INTERVAL_HOURS, SHEET_SETTINGS, fmtVnd,
+  DEFAULT_CHECKLIST_SHEET_URL, DEFAULT_SYNC_INTERVAL_HOURS, RETIRED_CHECKLIST_SHEET_URLS, SHEET_SETTINGS, fmtVnd,
   type SheetSyncInfo,
 } from './shared'
 
@@ -40,6 +40,12 @@ async function setSetting(key: string, value: string): Promise<void> {
   await prisma.systemSetting.upsert({ where: { key }, create: { key, value }, update: { value } })
 }
 
+/** The saved link, or the default when it is blank or a retired (deleted) share link. */
+function liveSheetUrl(saved: string | undefined): string {
+  const url = saved?.trim()
+  return url && !RETIRED_CHECKLIST_SHEET_URLS.includes(url) ? url : DEFAULT_CHECKLIST_SHEET_URL
+}
+
 export async function getSheetConfig(): Promise<SheetConfig> {
   const rows = await prisma.systemSetting.findMany({
     where: { key: { in: [SHEET_SETTINGS.url, SHEET_SETTINGS.tabs, SHEET_SETTINGS.enabled, SHEET_SETTINGS.intervalHours] } },
@@ -47,7 +53,7 @@ export async function getSheetConfig(): Promise<SheetConfig> {
   const map = new Map(rows.map(r => [r.key, r.value]))
   const hours = Number(map.get(SHEET_SETTINGS.intervalHours))
   return {
-    sheetUrl: map.get(SHEET_SETTINGS.url)?.trim() || DEFAULT_CHECKLIST_SHEET_URL,
+    sheetUrl: liveSheetUrl(map.get(SHEET_SETTINGS.url)),
     tabs: (map.get(SHEET_SETTINGS.tabs) ?? '').split(',').map(t => t.trim()).filter(Boolean),
     enabled: map.get(SHEET_SETTINGS.enabled) !== 'false',
     intervalHours: Number.isFinite(hours) && hours >= 0.5 && hours <= 24 ? hours : DEFAULT_SYNC_INTERVAL_HOURS,
@@ -62,7 +68,7 @@ export async function saveSheetConfig(input: Partial<{ sheetUrl: string; tabs: s
       throw new Error('That does not look like a SharePoint / OneDrive share link')
     }
     await setSetting(SHEET_SETTINGS.url, url)
-    if ((url || DEFAULT_CHECKLIST_SHEET_URL) !== current.sheetUrl) await setSetting(SHEET_SETTINGS.ref, '')
+    if (liveSheetUrl(url) !== current.sheetUrl) await setSetting(SHEET_SETTINGS.ref, '')
   }
   if (input.tabs !== undefined) {
     const tabs = input.tabs.split(',').map(t => t.trim()).filter(Boolean)

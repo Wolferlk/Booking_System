@@ -14,9 +14,21 @@
  * Safe to import from the browser: constants, types and pure helpers only.
  */
 
-/** The workbook the desk shared on 24 Sep 2026. Overridable in Settings. */
+/**
+ * The workbook's share link ("Checklist 2026.xlsx" on tina_asiacharm's OneDrive).
+ * Re-shared 5 Dec 2026; overridable in Settings.
+ */
 export const DEFAULT_CHECKLIST_SHEET_URL =
-  'https://aahaas-my.sharepoint.com/:x:/p/tina_asiacharm/IQAFry6wGspUS7GODy3xioXCAa_l2s-DxkE-5MtF8eo6c4g?e=HQPUqe'
+  'https://aahaas-my.sharepoint.com/:x:/p/tina_asiacharm/IQAFry6wGspUS7GODy3xioXCAd-u0y5O-usHUBRrA1iZRV0?e=dwBuIb'
+
+/**
+ * Share links that were deleted on OneDrive (Graph answers 404 "Requested sharing
+ * link could not be found"). A saved setting still holding one reads as the default.
+ */
+export const RETIRED_CHECKLIST_SHEET_URLS: readonly string[] = [
+  // The desk's first link, 24 Sep 2026 — removed by early Dec 2026.
+  'https://aahaas-my.sharepoint.com/:x:/p/tina_asiacharm/IQAFry6wGspUS7GODy3xioXCAa_l2s-DxkE-5MtF8eo6c4g?e=HQPUqe',
+]
 
 export const DEFAULT_SYNC_INTERVAL_HOURS = 2
 

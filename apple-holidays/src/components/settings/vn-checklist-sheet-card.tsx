@@ -27,6 +27,8 @@ interface Snapshot {
   lastSuccessAt: string | null
   nextDueAt: string | null
   file: { fileName: string; webUrl: string; modifiedAt: string | null } | null
+  /** Graph's answer when the link did not resolve. */
+  fileError?: string | null
   canAdmin: boolean
 }
 
@@ -162,7 +164,7 @@ export default function VnChecklistSheetCard() {
                   )}
                 </div>
                 <p className="mt-1 text-[11px] text-slate-400">
-                  {snap.file ? <>Resolves to <span className="font-medium text-slate-600">{snap.file.fileName}</span></> : <span className="text-rose-500">The link could not be reached with the Graph account.</span>}
+                  {snap.file ? <>Resolves to <span className="font-medium text-slate-600">{snap.file.fileName}</span></> : <span className="text-rose-500" title={snap.fileError ?? undefined}>The link could not be reached with the Graph account{snap.fileError ? ` — ${snap.fileError}` : '.'}</span>}
                   {snap.config.isDefaultUrl && ' · default link'}
                 </p>
               </div>

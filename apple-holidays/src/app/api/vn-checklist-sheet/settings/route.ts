@@ -52,19 +52,32 @@ async function snapshot() {
   }
 }
 
+/**
+ * The snapshot every answer returns — GET, PUT and POST alike. PUT and POST used
+ * to send it without `file` and `canAdmin`, so after "Sync now" the card showed
+ * "The link could not be reached with the Graph account" (no file) and lost its
+ * Save / Full re-read buttons (no admin flag) until the page was reloaded.
+ */
+async function fullSnapshot(role: unknown) {
+  const snap = await snapshot()
+  const canAdmin = ADMIN_ROLES.includes(role as string)
+  // The file's current name and web link, for the "Open in Excel" button.
+  let file: { fileName: string; webUrl: string; modifiedAt: string | null } | null = null
+  let fileError: string | null = null
+  try {
+    const f = await resolveSheetFile(snap.config.sheetUrl)
+    file = { fileName: f.fileName, webUrl: f.webUrl, modifiedAt: f.modifiedAt }
+  } catch (err) {
+    fileError = err instanceof Error ? err.message.slice(0, 300) : 'Unknown error'
+  }
+  return { ...snap, file, fileError, canAdmin }
+}
+
 export async function GET() {
   const auth = await checklistSession(false)
   if ('error' in auth) return buildApiError(auth.error, auth.status)
   try {
-    const snap = await snapshot()
-    const canAdmin = ADMIN_ROLES.includes(auth.session.user.role as string)
-    // The file's current name and web link, for the "Open in Excel" button.
-    let file: { fileName: string; webUrl: string; modifiedAt: string | null } | null = null
-    try {
-      const f = await resolveSheetFile(snap.config.sheetUrl)
-      file = { fileName: f.fileName, webUrl: f.webUrl, modifiedAt: f.modifiedAt }
-    } catch { /* shown as "could not reach the file" */ }
-    return buildApiSuccess({ ...snap, file, canAdmin })
+    return buildApiSuccess(await fullSnapshot(auth.session.user.role))
   } catch (err) {
     return buildApiError(err instanceof Error ? err.message : 'Could not load settings', 500)
   }
@@ -87,7 +100,7 @@ export async function PUT(req: NextRequest) {
       void runSheetSync({ trigger: 'SETTINGS', force: true, triggeredBy: session.user.name ?? session.user.email })
         .catch(() => { /* recorded on the run row */ })
     }
-    return buildApiSuccess(await snapshot(), sourceChanged ? 'Saved — re-reading the workbook now' : 'Saved')
+    return buildApiSuccess(await fullSnapshot(session.user.role), sourceChanged ? 'Saved — re-reading the workbook now' : 'Saved')
   } catch (err) {
     return buildApiError(err instanceof Error ? err.message : 'Could not save', 400)
   }
@@ -105,12 +118,12 @@ export async function POST(req: NextRequest) {
       force: Boolean(force) && admin,
       triggeredBy: auth.session.user.name ?? auth.session.user.email,
     })
-    if (!res) return buildApiSuccess(await snapshot(), 'A sync is already running — it will finish on its own')
+    if (!res) return buildApiSuccess(await fullSnapshot(auth.session.user.role), 'A sync is already running — it will finish on its own')
     if (res.status === 'FAILED') return buildApiError(`Sync failed: ${res.error}`, 502)
     const msg = res.status === 'UNCHANGED'
       ? 'The workbook has not changed since the last sync'
       : `Synced ${res.tours.toLocaleString()} tours — ${res.added} new, ${res.changed} changed, ${res.removed} removed`
-    return buildApiSuccess(await snapshot(), msg)
+    return buildApiSuccess(await fullSnapshot(auth.session.user.role), msg)
   } catch (err) {
     if (isMissingTable(err)) return buildApiError(SHEET_NOT_INSTALLED, 503)
     return buildApiError(err instanceof Error ? err.message : 'Sync failed', 502)
