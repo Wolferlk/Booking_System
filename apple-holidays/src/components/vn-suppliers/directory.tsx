@@ -9,12 +9,13 @@ import { useCallback, useEffect, useMemo, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { toast } from 'sonner'
 import {
-  CheckCircle2, CloudDownload, ExternalLink, FileSpreadsheet, Loader2, Mail, MapPin, Pencil, Phone, Plus, Power,
+  CheckCircle2, CloudDownload, Eye, ExternalLink, FileSpreadsheet, Loader2, Mail, MapPin, Pencil, Phone, Plus, Power,
   Search, X, XCircle,
 } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { KIND_CONFIG, SERVICE_KINDS, type ServiceKind, type SupplierSyncMeta, type VnSupplierRow } from '@/lib/vn-services/shared'
 import { KindTile } from '@/components/agenda/vn-services/parts'
+import type { SupplierPreview } from '@/lib/vn-services/suppliers'
 
 type Data = { installed: boolean; suppliers: VnSupplierRow[]; sync: SupplierSyncMeta | null; canEdit: boolean; isAdmin: boolean }
 
@@ -28,6 +29,8 @@ export default function SupplierDirectory() {
   const [loading, setLoading] = useState(false)
   const [syncing, setSyncing] = useState(false)
   const [editing, setEditing] = useState<VnSupplierRow | 'new' | null>(null)
+  const [previewing, setPreviewing] = useState(false)
+  const [preview, setPreview] = useState<SupplierPreview | null>(null)
 
   const load = useCallback(async () => {
     setLoading(true)
@@ -49,6 +52,18 @@ export default function SupplierDirectory() {
       else { toast.error(j.error || 'Sync failed'); void load() }
     } finally {
       setSyncing(false)
+    }
+  }
+
+  // Reads the workbook and shows what a sync would do — writes nothing.
+  const runPreview = async () => {
+    setPreviewing(true)
+    try {
+      const j = await fetch('/api/vn-suppliers/sync').then(r => r.json())
+      if (j.success) setPreview(j.data)
+      else toast.error(j.error || 'Could not read the workbook')
+    } finally {
+      setPreviewing(false)
     }
   }
 
@@ -95,6 +110,11 @@ export default function SupplierDirectory() {
               {sm.ok ? ` — +${sm.added} new, ${sm.updated} updated, ${sm.retired} no longer listed${sm.servicesUpdated ? `, ${sm.servicesUpdated} planned services got new contacts` : ''}` : ` — ${sm.error}`}
             </p>
           ) : <p className="text-xs text-slate-500">Not synced yet. Rows are read from every tab; the tab name (Hotels, Restaurant, Day Cruise…) sets the type.</p>}
+          {sm?.ok && sm.tabs.length > 0 && (
+            <p className="mt-1 text-[11px] text-slate-500">
+              {sm.tabs.filter(t => !t.skipped).map(t => `${t.tab}: ${t.rows}`).join(' · ')}
+            </p>
+          )}
           {sm?.tabs.some(t => t.skipped) && (
             <p className="mt-1 text-[11px] text-amber-700">Skipped tabs: {sm.tabs.filter(t => t.skipped).map(t => `${t.tab} (${t.skipped})`).join(' · ')}</p>
           )}
@@ -103,6 +123,12 @@ export default function SupplierDirectory() {
           <a href={sm.webUrl} target="_blank" rel="noreferrer" className="flex items-center gap-1 rounded-lg px-3 py-2 text-xs font-semibold text-slate-600 hover:bg-slate-100">
             <ExternalLink className="h-3.5 w-3.5" />Open workbook
           </a>
+        )}
+        {data?.canEdit && (
+          <button onClick={runPreview} disabled={previewing || syncing} title="Read the workbook and show what a sync would add, change and switch off. Nothing is saved."
+            className="flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50">
+            {previewing ? <Loader2 className="h-4 w-4 animate-spin" /> : <Eye className="h-4 w-4" />}Preview
+          </button>
         )}
         {data?.canEdit && (
           <button onClick={sync} disabled={syncing}
@@ -189,6 +215,7 @@ export default function SupplierDirectory() {
       )}
 
       {editing && <SupplierForm value={editing === 'new' ? null : editing} onClose={() => setEditing(null)} onSaved={() => { setEditing(null); void load() }} />}
+      {preview && <SyncPreview preview={preview} syncing={syncing} onClose={() => setPreview(null)} onSync={async () => { await sync(); setPreview(null) }} />}
     </div>
   )
 }
@@ -259,6 +286,117 @@ function SupplierForm({ value, onClose, onSaved }: { value: VnSupplierRow | null
             {busy && <Loader2 className="h-4 w-4 animate-spin" />}Save
           </button>
         </footer>
+      </aside>
+    </div>,
+    document.body,
+  )
+}
+
+const CHANGE_CHIP: Record<'new' | 'updated' | 'same', string> = {
+  new: 'bg-emerald-50 text-emerald-700 ring-emerald-200',
+  updated: 'bg-amber-50 text-amber-700 ring-amber-200',
+  same: 'bg-slate-50 text-slate-500 ring-slate-200',
+}
+
+/** What "Sync now" would do, read from the workbook and saved nowhere. */
+function SyncPreview({ preview, syncing, onClose, onSync }: {
+  preview: SupplierPreview; syncing: boolean; onClose: () => void; onSync: () => void
+}) {
+  const [kind, setKind] = useState<ServiceKind | null>(null)
+  const [onlyChanges, setOnlyChanges] = useState(false)
+  const { meta, suppliers, retire } = preview
+  const rows = suppliers.filter(s => (!kind || s.kind === kind) && (!onlyChanges || s.change !== 'same'))
+  const counts = Object.fromEntries(SERVICE_KINDS.map(k => [k, suppliers.filter(s => s.kind === k).length])) as Record<ServiceKind, number>
+  return createPortal(
+    <div className="fixed inset-0 z-[80] flex justify-end bg-slate-900/30" onMouseDown={e => { if (e.target === e.currentTarget) onClose() }}>
+      <aside className="flex h-full w-full max-w-4xl flex-col bg-white shadow-2xl">
+        <header className="flex items-center gap-3 border-b border-slate-200 px-5 py-4">
+          <Eye className="h-5 w-5 text-slate-500" />
+          <div className="min-w-0 flex-1">
+            <h3 className="text-base font-bold text-slate-900">Sync preview · {meta.fileName}</h3>
+            <p className="text-xs text-slate-500">
+              {suppliers.length} suppliers read — {meta.added} new, {meta.updated} changed, {retire.length} would be switched off. Nothing has been saved.
+            </p>
+          </div>
+          <button onClick={onSync} disabled={syncing}
+            className="flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3 py-2 text-xs font-semibold text-white shadow-sm hover:bg-emerald-700 disabled:opacity-50">
+            {syncing ? <Loader2 className="h-4 w-4 animate-spin" /> : <CloudDownload className="h-4 w-4" />}Sync now
+          </button>
+          <button onClick={onClose} className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100"><X className="h-5 w-5" /></button>
+        </header>
+        <div className="min-h-0 flex-1 space-y-4 overflow-y-auto p-5">
+          {/* Per tab: which columns were used, what was not a supplier */}
+          <section className="space-y-2">
+            {meta.tabs.map(t => (
+              <div key={t.tab} className={cn('rounded-xl border px-3 py-2 text-xs', t.skipped ? 'border-amber-200 bg-amber-50' : 'border-slate-200 bg-slate-50')}>
+                <p className="font-semibold text-slate-800">
+                  {t.tab} <span className="font-normal text-slate-500">— {t.skipped ? t.skipped : `${t.rows} suppliers${t.mode === 'products' ? ' (from the product list)' : ''}`}</span>
+                </p>
+                {Object.keys(t.columns).length > 0 && (
+                  <p className="mt-0.5 text-[11px] text-slate-500">
+                    Columns: {Object.entries(t.columns).map(([f, h]) => `${f} ← "${h}"`).join(' · ')}
+                  </p>
+                )}
+                {!!t.ignoredCount && (
+                  <details className="mt-1 text-[11px] text-slate-600">
+                    <summary className="cursor-pointer">{t.ignoredCount} rows are not suppliers</summary>
+                    <ul className="mt-1 space-y-0.5">
+                      {t.ignored?.map((i, n) => <li key={n}>Row {i.row}: “{i.value}” — {i.why}</li>)}
+                    </ul>
+                  </details>
+                )}
+              </div>
+            ))}
+          </section>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <button onClick={() => setKind(null)} className={cn('rounded-full px-3 py-1.5 text-xs font-semibold', !kind ? 'bg-slate-800 text-white' : 'bg-white text-slate-600 ring-1 ring-slate-200')}>
+              All <span className="opacity-60">{suppliers.length}</span>
+            </button>
+            {SERVICE_KINDS.map(k => (
+              <button key={k} onClick={() => setKind(x => (x === k ? null : k))}
+                className={cn('rounded-full border px-3 py-1.5 text-xs font-semibold', kind === k ? 'border-slate-800 bg-slate-800 text-white' : KIND_CONFIG[k].tone.chip)}>
+                {KIND_CONFIG[k].label} <span className="opacity-60">{counts[k]}</span>
+              </button>
+            ))}
+            <label className="ml-auto flex items-center gap-1.5 text-xs text-slate-600">
+              <input type="checkbox" checked={onlyChanges} onChange={e => setOnlyChanges(e.target.checked)} />Only new / changed
+            </label>
+          </div>
+
+          <div className="overflow-x-auto rounded-xl border border-slate-200">
+            <table className="w-full text-left text-xs">
+              <thead className="bg-slate-50 text-[11px] uppercase tracking-wide text-slate-500">
+                <tr><th className="px-3 py-2">Supplier</th><th className="px-3 py-2">City</th><th className="px-3 py-2">Phone</th><th className="px-3 py-2">Email</th><th className="px-3 py-2">From</th></tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {rows.map(s => (
+                  <tr key={s.key} className="align-top">
+                    <td className="px-3 py-2">
+                      <div className="flex items-center gap-1.5">
+                        <span className={cn('rounded px-1.5 py-0.5 text-[10px] font-semibold ring-1', CHANGE_CHIP[s.change])}>{s.change}</span>
+                        <span className="font-semibold text-slate-800">{s.name}</span>
+                        <span className="text-[10px] text-slate-400">{KIND_CONFIG[s.kind].label}</span>
+                      </div>
+                      {s.sheetNotes.length > 0 && <p className="mt-0.5 line-clamp-2 text-[11px] text-slate-500">{s.sheetNotes.join(' · ')}</p>}
+                    </td>
+                    <td className="px-3 py-2 text-slate-600">{s.city ?? '—'}</td>
+                    <td className="px-3 py-2 text-slate-600">{s.phone ?? s.whatsapp ?? '—'}</td>
+                    <td className="px-3 py-2 text-slate-600">{s.email ?? '—'}{s.ccEmails ? <span className="block text-slate-400">cc {s.ccEmails}</span> : null}</td>
+                    <td className="px-3 py-2 text-slate-400">{s.sheetTab} r{s.sheetRow}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+
+          {retire.length > 0 && (
+            <section className="rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-800">
+              <p className="font-semibold">Would be switched off ({retire.length}) — in the directory from an earlier sync, not in the workbook now. Never deleted.</p>
+              <p className="mt-1 text-[11px]">{retire.slice(0, 80).map(r => r.name).join(' · ')}{retire.length > 80 ? ' …' : ''}</p>
+            </section>
+          )}
+        </div>
       </aside>
     </div>,
     document.body,

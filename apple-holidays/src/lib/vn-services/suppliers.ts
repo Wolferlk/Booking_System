@@ -18,10 +18,11 @@ import type { VnSupplier } from '@prisma/client'
 import { prisma } from '@/lib/prisma'
 import { graphFetch } from '@/lib/graph-client'
 import { searchForm } from '@/lib/vn-includes/shared'
+import { mergeSupplierNotes, parseSupplierWorkbook, supplierKey, type Cell, type ParsedSupplier, type SheetTab } from './supplier-sheet'
 import { isMissingTable } from './server'
 import { SYNC_META_KEY, getVnSettings, readJsonSetting, writeJsonSetting } from './settings'
 import {
-  isServiceKind, kindFromText,
+  isServiceKind,
   type ServiceKind, type SupplierSyncMeta, type VnSupplierRow,
 } from './shared'
 
@@ -48,7 +49,7 @@ export function toSupplier(r: Row): VnSupplierRow {
   }
 }
 
-export const sheetKeyFor = (kind: ServiceKind, name: string) => `${kind}|${searchForm(name)}`.slice(0, 191)
+export const sheetKeyFor = supplierKey
 
 export async function listSuppliers(opts: { kind?: ServiceKind | null; q?: string; includeInactive?: boolean; withStats?: boolean } = {}) {
   const q = opts.q?.trim()
@@ -129,138 +130,120 @@ export function cleanSupplierInput(raw: unknown): { ok: true; value: SupplierInp
 }
 
 // ── Sheet sync ───────────────────────────────────────────────────────────────
-
-type Cell = string | number | boolean | null
+// How each tab is read lives in supplier-sheet.ts (pure, testable).
 
 function encodeShareUrl(url: string): string {
   return 'u!' + Buffer.from(url, 'utf8').toString('base64').replace(/=+$/, '').replace(/\//g, '_').replace(/\+/g, '-')
 }
 
-/** Heading synonyms → field. Matched on the accent-free, lower-case heading. */
-const HEADINGS: Record<string, RegExp> = {
-  name:        /^(supplier( name)?|vendor( name)?|name|company( name)?|nha cung cap|ten( nha cung cap| ncc)?|ncc|hotel( name)?|restaurant( name)?|cruise( name)?|operator)$/,
-  kind:        /^(type|category|service( type)?|kind|loai( dich vu)?|dich vu)$/,
-  contactName: /^(contact( person| name)?|person in charge|pic|nguoi lien he|lien he|sales( person)?)$/,
-  phone:       /^(phone( no| number)?|mobile|tel(ephone)?|contact (no|number)|hotline|so dien thoai|sdt|dien thoai)$/,
-  whatsapp:    /^(whatsapp|zalo|whatsapp ?\/ ?zalo|zalo ?\/ ?whatsapp)$/,
-  email:       /^(e-?mail( address)?|mail|booking email|reservation email)$/,
-  ccEmails:    /^(cc|cc e-?mails?|cc mail)$/,
-  city:        /^(city|location|area|destination|province|tinh|thanh pho|khu vuc|dia diem)$/,
-  address:     /^(address|dia chi)$/,
-  notes:       /^(notes?|remarks?|ghi chu|comment)$/,
+/** Every tab of the supplier workbook, as values. Reads only. */
+async function readWorkbook(url: string): Promise<{ fileName: string; webUrl: string; tabs: SheetTab[] }> {
+  const item = await graphFetch<{ id: string; name: string; webUrl: string; parentReference?: { driveId?: string } }>(
+    `/shares/${encodeShareUrl(url)}/driveItem?$select=id,name,webUrl,parentReference`,
+  )
+  const driveId = item.parentReference?.driveId
+  if (!driveId) throw new Error('The link did not open a file — use a share link to the workbook itself')
+  const wb = `/drives/${driveId}/items/${item.id}/workbook`
+  const sheets = await graphFetch<{ value: { name: string; position: number; visibility?: string }[] }>(`${wb}/worksheets?$select=name,position,visibility`)
+  const tabs: SheetTab[] = []
+  for (const ws of sheets.value.sort((a, b) => a.position - b.position)) {
+    if (ws.visibility && ws.visibility !== 'Visible') continue
+    const used = await graphFetch<{ address: string; values: Cell[][] }>(
+      `${wb}/worksheets('${encodeURIComponent(ws.name.replace(/'/g, "''"))}')/usedRange(valuesOnly=true)?$select=address,values`,
+    )
+    tabs.push({
+      name: ws.name,
+      values: used.values ?? [],
+      firstRow: Number(/!\$?[A-Z]+\$?(\d+)/.exec(used.address ?? '')?.[1] ?? 1),
+    })
+  }
+  return { fileName: item.name, webUrl: item.webUrl, tabs }
 }
 
-const norm = (v: Cell) => String(v ?? '').normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/đ/gi, 'd')
-  .toLowerCase().replace(/[^a-z0-9/&@ -]+/g, ' ').replace(/\s+/g, ' ').trim()
-
-function findHeader(values: Cell[][]): { row: number; map: Record<string, number> } | null {
-  for (let r = 0; r < Math.min(15, values.length); r++) {
-    const map: Record<string, number> = {}
-    values[r].forEach((cell, c) => {
-      const h = norm(cell)
-      if (!h) return
-      for (const [field, re] of Object.entries(HEADINGS)) {
-        if (map[field] === undefined && re.test(h)) { map[field] = c; break }
-      }
-    })
-    if (map.name !== undefined && Object.keys(map).length >= 2) return { row: r, map }
-  }
-  return null
+export interface SupplierPreview {
+  meta: SupplierSyncMeta
+  suppliers: (ParsedSupplier & { change: 'new' | 'updated' | 'same' })[]
+  /** Sheet suppliers in the directory that this read would switch off. */
+  retire: { id: string; kind: string; name: string }[]
 }
 
 let running: Promise<SupplierSyncMeta> | null = null
 
 export function syncSuppliersFromSheet(trigger: 'manual' | 'daily'): Promise<SupplierSyncMeta> {
-  if (!running) running = doSync(trigger).finally(() => { running = null })
+  if (!running) running = doSync(trigger, false).then(r => r.meta).finally(() => { running = null })
   return running
 }
 
-async function doSync(trigger: 'manual' | 'daily'): Promise<SupplierSyncMeta> {
+/** What a sync would do, written nowhere. */
+export async function previewSuppliersFromSheet(): Promise<SupplierPreview> {
+  return doSync('manual', true)
+}
+
+const CONTACT_FIELDS = ['contactName', 'phone', 'whatsapp', 'email', 'ccEmails', 'city', 'address'] as const
+
+async function doSync(trigger: 'manual' | 'daily', dryRun: boolean): Promise<SupplierPreview> {
   const settings = await getVnSettings(true)
   const meta: SupplierSyncMeta = {
     at: new Date().toISOString(), ok: false, error: null, fileName: null, webUrl: null,
     tabs: [], added: 0, updated: 0, retired: 0, servicesUpdated: 0, trigger,
   }
+  const preview: SupplierPreview = { meta, suppliers: [], retire: [] }
   try {
     if (!settings.supplierSheetUrl) throw new Error('No supplier workbook link is set (VN Suppliers → Settings)')
-    const item = await graphFetch<{ id: string; name: string; webUrl: string; parentReference?: { driveId?: string } }>(
-      `/shares/${encodeShareUrl(settings.supplierSheetUrl)}/driveItem?$select=id,name,webUrl,parentReference`,
-    )
-    const driveId = item.parentReference?.driveId
-    if (!driveId) throw new Error('The link did not open a file — use a share link to the workbook itself')
-    meta.fileName = item.name
-    meta.webUrl = item.webUrl
-    const wb = `/drives/${driveId}/items/${item.id}/workbook`
-    const sheets = await graphFetch<{ value: { name: string; position: number }[] }>(`${wb}/worksheets?$select=name,position`)
+    const wb = await readWorkbook(settings.supplierSheetUrl)
+    meta.fileName = wb.fileName
+    meta.webUrl = wb.webUrl
+    const parsed = parseSupplierWorkbook(wb.tabs)
+    meta.tabs = parsed.tabs
 
-    const seen = new Set<string>()
+    const existing = await prisma.vnSupplier.findMany({ where: { sheetKey: { in: parsed.suppliers.map(s => s.key) } } })
+    const byKey = new Map(existing.map(e => [e.sheetKey!, e]))
     const now = new Date()
-    for (const ws of sheets.value.sort((a, b) => a.position - b.position)) {
-      const used = await graphFetch<{ address: string; values: Cell[][] }>(
-        `${wb}/worksheets('${encodeURIComponent(ws.name.replace(/'/g, "''"))}')/usedRange(valuesOnly=true)?$select=address,values`,
-      )
-      const values = used.values ?? []
-      const firstRow = Number(/!\$?[A-Z]+\$?(\d+)/.exec(used.address ?? '')?.[1] ?? 1)
-      const header = findHeader(values)
-      const tabKind = kindFromText(ws.name)
-      if (!header) { meta.tabs.push({ tab: ws.name, kind: tabKind, rows: 0, columns: {}, skipped: 'No header row with a supplier name column' }); continue }
-      const columns = Object.fromEntries(Object.entries(header.map).map(([f, c]) => [f, String(values[header.row][c] ?? '')]))
-      let rows = 0
-      for (let r = header.row + 1; r < values.length; r++) {
-        const row = values[r]
-        const get = (f: string) => (header.map[f] === undefined ? null : String(row[header.map[f]] ?? '').trim() || null)
-        const name = get('name')
-        if (!name) continue
-        const kind = kindFromText(get('kind')) ?? tabKind
-        if (!kind) continue
-        const key = sheetKeyFor(kind, name)
-        if (seen.has(key)) continue
-        seen.add(key)
-        rows++
-        const data = {
-          kind, name: name.slice(0, 191),
-          contactName: get('contactName')?.slice(0, 191) ?? null,
-          phone: get('phone')?.slice(0, 64) ?? null,
-          whatsapp: get('whatsapp')?.slice(0, 64) ?? null,
-          email: (get('email')?.split(/[,;\s]+/).find(e => e.includes('@')) ?? null)?.slice(0, 191) ?? null,
-          ccEmails: get('ccEmails')?.slice(0, 1000) ?? null,
-          city: get('city')?.slice(0, 120) ?? null,
-          address: get('address')?.slice(0, 1000) ?? null,
-          notes: get('notes')?.slice(0, 4000) ?? null,
-          isActive: true, source: 'SHEET', sheetTab: ws.name.slice(0, 120), sheetRow: firstRow + r, lastSeenAt: now,
-        }
-        const prev = await prisma.vnSupplier.findUnique({ where: { sheetKey: key } })
-        if (!prev) {
-          await prisma.vnSupplier.create({ data: { ...data, sheetKey: key, createdByName: 'Supplier sheet' } })
-          meta.added++
-        } else {
-          const changed = (['contactName', 'phone', 'whatsapp', 'email', 'ccEmails', 'city', 'address', 'notes'] as const)
-            .some(f => (prev[f] ?? null) !== data[f]) || !prev.isActive || prev.name !== data.name
-          await prisma.vnSupplier.update({ where: { id: prev.id }, data: { ...data, ...(changed ? { updatedByName: 'Supplier sheet' } : {}) } })
-          if (changed) {
-            meta.updated++
-            meta.servicesUpdated += await pushContactToPlanned(kind, data.name, data)
-          }
-        }
+
+    for (const s of parsed.suppliers) {
+      const prev = byKey.get(s.key)
+      const data = {
+        kind: s.kind, name: s.name,
+        contactName: s.contactName, phone: s.phone, whatsapp: s.whatsapp, email: s.email,
+        ccEmails: s.ccEmails, city: s.city, address: s.address,
+        // The desk's own notes stay; only the workbook block is rewritten.
+        notes: mergeSupplierNotes(prev?.notes, s.sheetNotes),
+        isActive: true, source: 'SHEET', sheetTab: s.sheetTab, sheetRow: s.sheetRow, lastSeenAt: now,
       }
-      meta.tabs.push({ tab: ws.name, kind: tabKind, rows, columns })
+      const contactChanged = !!prev && CONTACT_FIELDS.some(f => (prev[f] ?? null) !== data[f])
+      const changed = !!prev && (contactChanged || (prev.notes ?? null) !== data.notes || !prev.isActive || prev.name !== data.name)
+      preview.suppliers.push({ ...s, change: !prev ? 'new' : changed ? 'updated' : 'same' })
+      if (dryRun) { if (!prev) meta.added++; else if (changed) meta.updated++; continue }
+
+      if (!prev) {
+        await prisma.vnSupplier.create({ data: { ...data, sheetKey: s.key, createdByName: 'Supplier sheet' } })
+        meta.added++
+      } else {
+        await prisma.vnSupplier.update({ where: { id: prev.id }, data: { ...data, ...(changed ? { updatedByName: 'Supplier sheet' } : {}) } })
+        if (changed) meta.updated++
+        if (contactChanged) meta.servicesUpdated += await pushContactToPlanned(s.kind, data.name, data)
+      }
     }
 
-    // An empty read (renamed columns, blank tab) must never switch everyone off.
-    if (seen.size) {
-      const gone = await prisma.vnSupplier.updateMany({
-        where: { source: 'SHEET', isActive: true, sheetKey: { notIn: Array.from(seen) } },
-        data: { isActive: false, updatedByName: 'Supplier sheet (no longer listed)' },
-      })
-      meta.retired = gone.count
+    // An empty read (renamed columns, blank tabs) must never switch everyone off.
+    const seen = parsed.suppliers.map(s => s.key)
+    if (seen.length) {
+      const where = { source: 'SHEET', isActive: true, sheetKey: { notIn: seen } }
+      if (dryRun) {
+        preview.retire = await prisma.vnSupplier.findMany({ where, select: { id: true, kind: true, name: true }, take: 500 })
+        meta.retired = preview.retire.length
+      } else {
+        const gone = await prisma.vnSupplier.updateMany({ where, data: { isActive: false, updatedByName: 'Supplier sheet (no longer listed)' } })
+        meta.retired = gone.count
+      }
     }
     meta.ok = true
   } catch (err) {
     meta.error = err instanceof Error ? err.message : String(err)
-    console.error('[vn-suppliers] sync failed:', meta.error)
+    console.error(`[vn-suppliers] ${dryRun ? 'preview' : 'sync'} failed:`, meta.error)
   }
-  await writeJsonSetting(SYNC_META_KEY, meta).catch(() => undefined)
-  return meta
+  if (!dryRun) await writeJsonSetting(SYNC_META_KEY, meta).catch(() => undefined)
+  return preview
 }
 
 /** New phone / email / contact → onto services of that supplier not yet sent. */

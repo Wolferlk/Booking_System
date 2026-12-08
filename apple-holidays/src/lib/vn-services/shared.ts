@@ -809,7 +809,14 @@ export interface SupplierSyncMeta {
   error: string | null
   fileName: string | null
   webUrl: string | null
-  tabs: { tab: string; kind: ServiceKind | null; rows: number; columns: Record<string, string>; skipped?: string }[]
+  tabs: {
+    tab: string; kind: ServiceKind | null; rows: number; columns: Record<string, string>; skipped?: string
+    /** 'products': one row per product, suppliers listed once with their products. */
+    mode?: 'suppliers' | 'products'
+    /** Rows that are not suppliers (rate lines, booking methods…), first few per reason. */
+    ignored?: { row: number; value: string; why: string }[]
+    ignoredCount?: number
+  }[]
   added: number
   updated: number
   retired: number
