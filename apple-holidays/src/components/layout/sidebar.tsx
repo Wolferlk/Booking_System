@@ -78,6 +78,9 @@ const COMPLAINTS_ROLES: readonly string[] = AI_MESSAGES_ROLES.filter(r => r !== 
 // Reconfirmation desk — D-7 AI calls, then the final agenda by email + WhatsApp.
 // Same desks as Complaints (lib/reconfirmation/session.ts RECONFIRM_ROLES).
 const RECONFIRM_NAV_ITEM = { label: 'Reconfirmation', href: '/dashboard/te/reconfirmation', icon: 'PhoneCall' }
+// Agenda Confirmation desk — D-10 queue, review + slide-to-confirm, guest messages/calls.
+// Same desks as Reconfirmation (the API uses lib/reconfirmation/session.ts).
+const AGENDA_CONFIRM_NAV_ITEM = { label: 'Agenda Confirmation', href: '/dashboard/agenda-confirmation', icon: 'CalendarClock' }
 /** Trip Journey board — every staff desk (CLIENT never reaches the sidebar list). */
 const JOURNEY_NAV_ITEM = { label: 'Trip Journey', href: '/dashboard/journey', icon: 'Route' }
 
@@ -462,6 +465,7 @@ const QUICK_ACCESS_HREFS = [
   '/dashboard/whatsapp',
   '/dashboard/te/ai-call-bot',
   '/dashboard/te/reconfirmation',
+  '/dashboard/agenda-confirmation',
   '/dashboard/ai-messages',
   '/dashboard/complaints',
   '/dashboard/srilanka/driver-allocation',
@@ -517,6 +521,7 @@ function classifyNavItem(item: NavItem): NavGroupId {
   if (h.startsWith('/dashboard/driver-auto')) return 'ops'
   if (h.startsWith('/dashboard/driver-app')) return 'ops'
   if (h.startsWith('/dashboard/driver-log')) return 'ops'
+  if (h.startsWith('/dashboard/agenda-confirmation')) return 'te'
   if (h.startsWith('/dashboard/te')) return 'te'
   if (h.startsWith('/dashboard/accounts')) return 'finance'
   if (h.startsWith('/dashboard/admin')) return 'admin'
@@ -689,7 +694,7 @@ export default function Sidebar() {
     if (!role || role === 'CLIENT') return items
     const withMessages = AI_MESSAGES_ROLES.includes(role) ? [...items, AI_MESSAGES_NAV_ITEM] : items
     const withComplaints = COMPLAINTS_ROLES.includes(role) ? [...withMessages, COMPLAINTS_NAV_ITEM] : withMessages
-    const withReconfirm = COMPLAINTS_ROLES.includes(role) ? [...withComplaints, RECONFIRM_NAV_ITEM] : withComplaints
+    const withReconfirm = COMPLAINTS_ROLES.includes(role) ? [...withComplaints, RECONFIRM_NAV_ITEM, AGENDA_CONFIRM_NAV_ITEM] : withComplaints
     const base = [...withReconfirm, JOURNEY_NAV_ITEM]
     // Mail Box settings, likewise appended rather than repeated across the role
     // arrays — the desks that maintain templates and the agent directory are
