@@ -220,7 +220,10 @@ export interface ProviderSuggestion {
   email: string | null
   uses: number
   lastUsed: string | null
-  source: 'history' | 'vehicle_vendor' | 'tour_vendor'
+  source: 'directory' | 'history' | 'vehicle_vendor' | 'tour_vendor'
+  /** VN Suppliers directory id, when it came from there. */
+  supplierId?: string
+  city?: string | null
 }
 
 export const CURRENCIES = ['VND', 'USD'] as const
@@ -243,6 +246,12 @@ export interface MovementContext {
 
 export interface BookingContext {
   bookingRef: string
+  /** Who requests are signed by (Settings → brand). Defaults to REQUEST_SENDER. */
+  sender?: string | null
+  guestPhone?: string | null
+  guestEmail?: string | null
+  /** "Adult 34, Adult 31, Child 3" — when the passenger list has ages. */
+  paxAges?: string | null
   leadName?: string | null
   agent?: string | null
   paxAdults?: number | null
@@ -533,8 +542,8 @@ export function buildSupplierRequest(s: Pick<VnService,
   const time = s.timeFrom ? `${to12h(s.timeFrom)}${s.timeTo ? ` – ${to12h(s.timeTo)}` : ''}` : null
   const lines: (string | null)[] = [
     opts.cancel
-      ? `[ HUỶ / CANCEL ] ${REQUEST_SENDER} – ${b.bookingRef}`
-      : `${REQUEST_SENDER} đặt dịch vụ, vui lòng xác nhận thông tin dưới đây.`,
+      ? `[ HUỶ / CANCEL ] ${b.sender || REQUEST_SENDER} – ${b.bookingRef}`
+      : `${b.sender || REQUEST_SENDER} đặt dịch vụ, vui lòng xác nhận thông tin dưới đây.`,
     opts.cancel ? 'Vui lòng huỷ dịch vụ dưới đây. / Please cancel the service below.' : 'Please confirm the booking below.',
     '',
     `Tour code: ${b.bookingRef}`,
@@ -545,8 +554,10 @@ export function buildSupplierRequest(s: Pick<VnService,
       : line('Ngày', 'Date', longDate(s.serviceDate)),
     s.kind !== 'HOTEL' ? line('Giờ', 'Time', time) : null,
     line('Tên khách', 'Guest name', b.leadName ? `${b.leadName} (Lead)` : null),
+    line('Liên hệ khách', 'Guest contact', [b.guestPhone, b.guestEmail].filter(Boolean).join(' · ') || null),
     line('Số khách', 'No. of guests', paxLabel(s.adults, s.children)),
-    line('Tuổi trẻ em', 'Child age', b.childAges || null),
+    line('Tuổi khách', 'Pax ages', b.paxAges || null),
+    line('Tuổi trẻ em', 'Child age', b.paxAges ? null : b.childAges || null),
     s.kind === 'TICKET' ? line('Số lượng vé', 'Tickets', s.quantity) : null,
   ]
   switch (s.kind) {
@@ -609,8 +620,8 @@ export function buildSupplierSchedule(provider: string, services: VnService[], b
   const a = b.paxAdults ?? 0
   const c = b.paxChildren ?? 0
   return [
-    `${REQUEST_SENDER} – ${b.bookingRef} – ${provider}`,
-    `${REQUEST_SENDER} đặt dịch vụ, vui lòng xác nhận thông tin dưới đây. / Please confirm the services below.`,
+    `${b.sender || REQUEST_SENDER} – ${b.bookingRef} – ${provider}`,
+    `${b.sender || REQUEST_SENDER} đặt dịch vụ, vui lòng xác nhận thông tin dưới đây. / Please confirm the services below.`,
     '',
     `Tour code: ${b.bookingRef}`,
     b.agent ? `• Agent: ${b.agent}` : null,
@@ -655,4 +666,192 @@ export function summarise(services: Pick<VnService, 'status' | 'kind' | 'costAmo
     pct: live.length ? Math.round((confirmed / live.length) * 100) : 0,
     costVnd, costUsd, byKind,
   }
+}
+
+// ── Supplier requests (email + confirmation link) ───────────────────────────
+
+/** Vietnamese labels for the kind-specific fields, for supplier-facing text. */
+export const META_VI: Record<string, string> = {
+  transferType: 'Loại', vehicleType: 'Loại xe', pickupPoint: 'Điểm đón', dropPoint: 'Điểm trả', flight: 'Chuyến bay',
+  driverName: 'Tài xế', driverPhone: 'SĐT tài xế', mealType: 'Bữa', menu: 'Thực đơn', dietary: 'Ăn kiêng',
+  address: 'Địa chỉ', roomType: 'Loại phòng', rooms: 'Số phòng', mealPlan: 'Bữa ăn', cruiseType: 'Loại',
+  route: 'Lịch trình', transferIncluded: 'Bao gồm xe đưa đón', mealIncluded: 'Bao gồm ăn trưa',
+  venue: 'Địa điểm', delivery: 'Hình thức vé',
+}
+
+export interface DetailLine { vi: string; en: string; value: string }
+
+/** The kind-specific details of a service, bilingual, empty ones left out. */
+export function detailLines(s: Pick<VnService, 'kind' | 'meta'>): DetailLine[] {
+  const out: DetailLine[] = []
+  for (const f of KIND_FIELDS[s.kind]) {
+    const v = s.meta?.[f.key]
+    if (v === null || v === undefined || v === '' || v === false) continue
+    out.push({ vi: META_VI[f.key] ?? f.label, en: f.label, value: v === true ? 'Có / Yes' : String(v) })
+  }
+  return out
+}
+
+export type PartAnswer = 'CONFIRMED' | 'DECLINED'
+
+/** One supplier answer for one service, from the confirmation page. */
+export interface PartResponse {
+  answer: PartAnswer
+  ref: string | null
+  note: string | null
+  at: string
+  by: string | null
+}
+
+export const REQUEST_STATUSES = ['SENT', 'FAILED', 'PARTLY_CONFIRMED', 'CONFIRMED', 'DECLINED'] as const
+export type RequestStatus = (typeof REQUEST_STATUSES)[number]
+
+export const REQUEST_STATUS_CONFIG: Record<RequestStatus, { label: string; chip: string }> = {
+  SENT:             { label: 'Emailed · waiting',   chip: 'bg-amber-50 text-amber-700 border-amber-200' },
+  FAILED:           { label: 'Email failed',        chip: 'bg-rose-50 text-rose-700 border-rose-200' },
+  PARTLY_CONFIRMED: { label: 'Partly confirmed',    chip: 'bg-teal-50 text-teal-700 border-teal-200' },
+  CONFIRMED:        { label: 'Supplier confirmed',  chip: 'bg-emerald-50 text-emerald-700 border-emerald-200' },
+  DECLINED:         { label: 'Supplier declined',   chip: 'bg-rose-50 text-rose-700 border-rose-200' },
+}
+
+/** A request as the movement chart sees it. */
+export interface SupplierRequest {
+  id: string
+  providerName: string
+  serviceIds: string[]
+  toAddresses: string
+  ccAddresses: string
+  subject: string
+  status: RequestStatus
+  error: string | null
+  responses: Record<string, PartResponse>
+  responderName: string | null
+  openedAt: string | null
+  respondedAt: string | null
+  expiresAt: string
+  sentAt: string
+  sentByName: string | null
+  replyCount: number
+  lastReply: { at: string; from: string; snippet: string } | null
+  /** OpenAI's reading of the latest email reply. */
+  aiVerdict: AiVerdict | null
+  notifiedAt: string | null
+}
+
+/** Status of a request from its answers: every part confirmed, some, a refusal, or none yet. */
+export function requestStatusFrom(serviceIds: string[], responses: Record<string, PartResponse>): RequestStatus {
+  const answers = serviceIds.map(id => responses[id]?.answer).filter(Boolean)
+  if (!answers.length) return 'SENT'
+  if (answers.length === serviceIds.length && answers.every(a => a === 'CONFIRMED')) return 'CONFIRMED'
+  if (answers.some(a => a === 'DECLINED') && answers.length === serviceIds.length) return 'DECLINED'
+  return answers.some(a => a === 'CONFIRMED') ? 'PARTLY_CONFIRMED' : 'DECLINED'
+}
+
+/** What the supplier's confirmation page shows — no guest contact details. */
+export interface PublicRequestView {
+  bookingRef: string
+  providerName: string
+  sender: string
+  sentByName: string | null
+  leadName: string | null
+  paxLabel: string
+  childAges: string | null
+  note: string | null
+  expired: boolean
+  respondedAt: string | null
+  responderName: string | null
+  parts: {
+    id: string
+    kind: ServiceKind
+    kindLabel: string
+    kindVi: string
+    title: string
+    serviceDate: string
+    endDate: string | null
+    timeFrom: string | null
+    timeTo: string | null
+    pax: string
+    quantity: number
+    details: DetailLine[]
+    notes: string | null
+    cancelled: boolean
+    confirmationRef: string | null
+    response: PartResponse | null
+  }[]
+}
+
+// ── Supplier directory ───────────────────────────────────────────────────────
+
+export interface VnSupplierRow {
+  id: string
+  kind: ServiceKind
+  name: string
+  contactName: string | null
+  phone: string | null
+  whatsapp: string | null
+  email: string | null
+  ccEmails: string | null
+  city: string | null
+  address: string | null
+  notes: string | null
+  isActive: boolean
+  source: 'SHEET' | 'MANUAL'
+  sheetTab: string | null
+  sheetRow: number | null
+  updatedAt: string
+  /** Usage on bookings (from agenda_item_services), filled by the list API. */
+  stats?: { total: number; confirmed: number; declined: number; lastUsed: string | null }
+}
+
+export interface SupplierSyncMeta {
+  at: string
+  ok: boolean
+  error: string | null
+  fileName: string | null
+  webUrl: string | null
+  tabs: { tab: string; kind: ServiceKind | null; rows: number; columns: Record<string, string>; skipped?: string }[]
+  added: number
+  updated: number
+  retired: number
+  servicesUpdated: number
+  trigger: 'manual' | 'daily'
+}
+
+/** "Day cruise", "Du thuyền", "Ha Long cruise" → DAY_CRUISE … ; null when it says nothing. */
+export function kindFromText(text: string | null | undefined): ServiceKind | null {
+  const t = String(text ?? '').normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/đ/gi, 'd').toLowerCase()
+  if (!t.trim()) return null
+  if (/cruise|du thuyen|junk|boat|tau/.test(t)) return 'DAY_CRUISE'
+  if (/restaur|f ?& ?b|food|meal|nha hang|an uong|dining/.test(t)) return 'RESTAURANT'
+  if (/hotel|resort|khach san|accommodation|homestay|villa/.test(t)) return 'HOTEL'
+  if (/ticket|entrance|attraction|ve |^ve$|admission|park|vinwonder/.test(t)) return 'TICKET'
+  if (/transport|transfer|car|bus|vehicle|driver|xe|van chuyen|limousine/.test(t)) return 'TRANSPORT'
+  return null
+}
+
+// ── AI reading of supplier email replies ────────────────────────────────────
+
+export type AiDecision = 'APPROVED' | 'REJECTED' | 'PARTIAL' | 'QUESTION' | 'UNCLEAR'
+
+export interface AiVerdict {
+  decision: AiDecision
+  /** 0–1 */
+  confidence: number
+  confirmationRef: string | null
+  /** One line, in English, of why. */
+  reason: string
+  parts: { id: string; decision: 'APPROVED' | 'REJECTED' | 'UNKNOWN'; ref?: string | null }[]
+  messageId: string
+  from: string
+  at: string
+  /** True once its answers were written to the parts (automatically or by staff). */
+  applied: boolean
+}
+
+export const AI_DECISION_LABEL: Record<AiDecision, { label: string; chip: string }> = {
+  APPROVED: { label: 'AI: approved',          chip: 'bg-emerald-50 text-emerald-700 border-emerald-200' },
+  REJECTED: { label: 'AI: rejected',          chip: 'bg-rose-50 text-rose-700 border-rose-200' },
+  PARTIAL:  { label: 'AI: partly approved',   chip: 'bg-teal-50 text-teal-700 border-teal-200' },
+  QUESTION: { label: 'AI: supplier asks something', chip: 'bg-sky-50 text-sky-700 border-sky-200' },
+  UNCLEAR:  { label: 'AI: unclear',           chip: 'bg-slate-50 text-slate-600 border-slate-200' },
 }

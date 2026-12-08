@@ -57,6 +57,7 @@ import { useVnServices } from '@/components/agenda/vn-services/use-vn-services'
 import MovementServices from '@/components/agenda/vn-services/movement-services'
 import ServicesBoard from '@/components/agenda/vn-services/services-board'
 import ServiceEditor, { type EditorTarget } from '@/components/agenda/vn-services/service-editor'
+import RequestPanel, { type PanelTarget, type SendTarget } from '@/components/agenda/vn-services/request-panel'
 import type { BookingContext as VnBookingContext, VnService } from '@/lib/vn-services/shared'
 
 /** Stored codes ("B", "BL") read as their full name — see mealPlanFullName. */
@@ -645,6 +646,23 @@ export default function AgendaPage() {
   const isVnBooking = Boolean(booking && (booking.operationCountry === 'VIETNAM' || (!booking.operationCountry && /^VN/i.test(ref))))
   const vnServices  = useVnServices(ref, isVnBooking, items.map(i => i.id))
   const [svcTarget, setSvcTarget] = useState<EditorTarget | null>(null)
+  const [requestPanel, setRequestPanel] = useState<PanelTarget | null>(null)
+  /** Board / editor → the right-side request panel, composing to that supplier. */
+  const openSupplierRequest = (t: SendTarget) => {
+    setSvcTarget(null)
+    setRequestPanel({ providerName: t.providerName, preselect: t.preselect })
+  }
+  /** Email one service's supplier — the request panel on that supplier. */
+  const emailVnSupplier = (s: VnService) => {
+    const name = s.providerName?.trim()
+    const m = items.find(x => x.id && x.id === s.agendaItemId)
+    setSvcTarget(null)
+    setRequestPanel({
+      movement: m?.id ? { id: m.id, date: String(m.date).slice(0, 10), activity: m.toPoint || m.location || '' } : null,
+      providerName: name || null,
+      preselect: [s.id],
+    })
+  }
   const vnBookingCtx = useMemo<VnBookingContext>(() => {
     const pax  = booking?.passengers ?? []
     const lead = pax.find(p => p.isLead) ?? pax[0]
@@ -663,6 +681,21 @@ export default function AgendaPage() {
     const m = items.find(x => x.id && x.id === s.agendaItemId)
     setSvcTarget({ type: 'edit', service: s, movement: m ?? null })
   }
+  // VN Suppliers board → "Request" / "Open request" lands here with ?vnRequest=<serviceId>:
+  // open the request panel on that part once the services have loaded (once).
+  const vnDeepLinked = useRef(false)
+  useEffect(() => {
+    if (vnDeepLinked.current || !vnServices.all.length || typeof window === 'undefined') return
+    const id = new URLSearchParams(window.location.search).get('vnRequest')
+    if (!id) { vnDeepLinked.current = true; return }
+    const s = vnServices.all.find(x => x.id === id)
+    if (!s) return
+    vnDeepLinked.current = true
+    if (s.status === 'PLANNED' && s.providerName) { emailVnSupplier(s); return }
+    const m = items.find(x => x.id && x.id === s.agendaItemId)
+    setRequestPanel({ movement: m?.id ? { id: m.id, date: String(m.date).slice(0, 10), activity: m.toPoint || m.location || '' } : null })
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [vnServices.all])
 
   useEffect(() => {
     fetch('/api/settings/flight-pickup')
@@ -2534,6 +2567,7 @@ export default function AgendaPage() {
             movements={items}
             canEdit={canAssign}
             onOpen={openVnService}
+            onSendEmail={openSupplierRequest}
           />
         )}
         {isVnBooking && (
@@ -2543,6 +2577,18 @@ export default function AgendaPage() {
             booking={vnBookingCtx}
             state={vnServices}
             canEdit={canAssign}
+            onSendEmail={emailVnSupplier}
+          />
+        )}
+        {isVnBooking && (
+          <RequestPanel
+            target={requestPanel}
+            onClose={() => setRequestPanel(null)}
+            state={vnServices}
+            bookingRef={ref}
+            myEmail={session?.user?.email ?? null}
+            canEdit={canAssign}
+            onOpenService={openVnService}
           />
         )}
 
@@ -3209,6 +3255,9 @@ export default function AgendaPage() {
                         compact={!canAssign}
                         onAdd={kind => { if (item.id) setSvcTarget({ type: 'create', kind, movement: { ...item, id: item.id } }) }}
                         onOpen={openVnService}
+                        onRequest={item.id ? () => setRequestPanel({
+                          movement: { id: item.id!, date: String(item.date).slice(0, 10), activity: item.toPoint || item.location || '' },
+                        }) : undefined}
                       />
                     </div>
                   )}

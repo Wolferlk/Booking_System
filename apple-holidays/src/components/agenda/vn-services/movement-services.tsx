@@ -7,14 +7,14 @@
  * own text suggests it needs.
  */
 import { useState } from 'react'
-import { ArrowRight, Clock, Loader2, Plus, Sparkles, Store } from 'lucide-react'
+import { ArrowRight, Clock, Loader2, Mail, Plus, Repeat2, Sparkles, Store } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { to12h } from '@/lib/clock-time'
 import {
   KIND_CONFIG, SERVICE_KINDS, STATUS_CONFIG, nextStatus, suggestKinds, summarise,
-  type MovementContext, type ServiceKind, type VnService,
+  type MovementContext, type PartResponse, type ServiceKind, type VnService,
 } from '@/lib/vn-services/shared'
-import { KIND_ICON, ReadinessBar, StatusPill } from './parts'
+import { KIND_ICON, ReadinessBar, StatusPill, SupplierAnswer } from './parts'
 import type { VnServicesState } from './use-vn-services'
 
 interface Props {
@@ -26,9 +26,13 @@ interface Props {
   onOpen: (service: VnService) => void
   /** Compact: the read-only chart view — chips only, no add bar. */
   compact?: boolean
+  /** Opens the availability request panel on this movement. */
+  onRequest?: () => void
 }
 
-export function ServiceChip({ s, onOpen, onAdvance, busy }: { s: VnService; onOpen: () => void; onAdvance?: () => void; busy?: boolean }) {
+export function ServiceChip({ s, onOpen, onAdvance, busy, answer }: {
+  s: VnService; onOpen: () => void; onAdvance?: () => void; busy?: boolean; answer?: PartResponse
+}) {
   const k = KIND_CONFIG[s.kind]
   const Icon = KIND_ICON[s.kind]
   const next = nextStatus(s.status)
@@ -50,6 +54,7 @@ export function ServiceChip({ s, onOpen, onAdvance, busy }: { s: VnService; onOp
               ? <span className="flex max-w-[150px] items-center gap-0.5 truncate"><Store className="h-2.5 w-2.5" />{s.providerName}</span>
               : <span className="italic text-amber-600">no supplier yet</span>}
             {s.confirmationRef && <span className="font-mono text-emerald-700">#{s.confirmationRef}</span>}
+            {answer?.answer === 'DECLINED' && s.status !== 'CONFIRMED' && <SupplierAnswer r={answer} />}
           </span>
         </span>
         <StatusPill status={s.status} className="ml-1" />
@@ -67,7 +72,7 @@ export function ServiceChip({ s, onOpen, onAdvance, busy }: { s: VnService; onOp
   )
 }
 
-export default function MovementServices({ movement, services, state, canEdit, onAdd, onOpen, compact }: Props) {
+export default function MovementServices({ movement, services, state, canEdit, onAdd, onOpen, compact, onRequest }: Props) {
   const [busyId, setBusyId] = useState<string | null>(null)
   if (!state.enabled) return null
 
@@ -89,6 +94,10 @@ export default function MovementServices({ movement, services, state, canEdit, o
 
   if (compact && !services.length) return null
 
+  const live = services.filter(s => s.status !== 'CANCELLED')
+  const declined = live.filter(s => s.status !== 'CONFIRMED' && state.responses[s.id]?.answer === 'DECLINED').length
+  const toAsk = live.filter(s => s.status === 'PLANNED').length
+
   return (
     <div className={cn('rounded-xl', !compact && 'border border-indigo-100 bg-gradient-to-r from-indigo-50/60 via-white to-white p-2.5')}>
       {!compact && (
@@ -104,6 +113,15 @@ export default function MovementServices({ movement, services, state, canEdit, o
           )}
           {canEdit && (
             <div className="ml-auto flex flex-wrap items-center gap-1">
+              {onRequest && live.length > 0 && (
+                <button type="button" onClick={onRequest}
+                  title="Open the availability request panel — email the suppliers, see their answers, reassign"
+                  className={cn('mr-1 flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-bold text-white shadow-sm transition-all hover:shadow',
+                    declined ? 'bg-rose-600 hover:bg-rose-700' : 'bg-teal-600 hover:bg-teal-700')}>
+                  {declined ? <Repeat2 className="h-3 w-3" /> : <Mail className="h-3 w-3" />}
+                  {declined ? `Reassign ${declined}` : toAsk ? `Request ${toAsk}` : 'Requests'}
+                </button>
+              )}
               {SERVICE_KINDS.map(kind => {
                 const Icon = KIND_ICON[kind]
                 const k = KIND_CONFIG[kind]
@@ -128,7 +146,7 @@ export default function MovementServices({ movement, services, state, canEdit, o
       {services.length > 0 ? (
         <div className="flex flex-wrap gap-1.5">
           {services.map(s => (
-            <ServiceChip key={s.id} s={s} onOpen={() => onOpen(s)} busy={busyId === s.id}
+            <ServiceChip key={s.id} s={s} onOpen={() => onOpen(s)} busy={busyId === s.id} answer={state.responses[s.id]}
               onAdvance={canEdit ? () => advance(s) : undefined} />
           ))}
         </div>

@@ -15,15 +15,12 @@
  * is sent to any supplier from here.
  */
 import { NextRequest } from 'next/server'
-import { getServerSession } from 'next-auth'
-import type { UserRole } from '@prisma/client'
-import { authOptions } from '@/lib/auth'
 import { prisma } from '@/lib/prisma'
 import { buildApiError, buildApiSuccess } from '@/lib/utils'
-import { canSeeAllCountries, hasPermission } from '@/lib/rbac'
-import { isInCountryScope } from '@/lib/country-detection'
 import { isAssignLocked, assignLockMessage } from '@/lib/booking-assign-lock'
 import { logBookingEvent } from '@/lib/booking-logs'
+import { vnServicesGuard } from '@/lib/vn-services/guard'
+import { getVnSettings } from '@/lib/vn-services/settings'
 import {
   STATUS_CONFIG, isServiceKind, isServiceStatus, sanitiseServiceInput, type ServiceInput,
 } from '@/lib/vn-services/shared'
@@ -39,31 +36,8 @@ const NOT_INSTALLED =
 
 const MAX_PER_REQUEST = 20
 
-async function guard(ref: string, need: 'agenda:read' | 'agenda:edit') {
-  const session = await getServerSession(authOptions)
-  if (!session) return { error: buildApiError('Unauthorized', 401) } as const
-  const role = session.user.role as UserRole
-  if (!hasPermission(role, need)) return { error: buildApiError('Forbidden', 403) } as const
-
-  const booking = await prisma.booking.findUnique({
-    where: { bookingRef: ref },
-    select: { id: true, bookingRef: true, status: true, operationCountry: true },
-  })
-  if (!booking) return { error: buildApiError('Booking not found', 404) } as const
-
-  const userCountry = session.user.country as string | undefined
-  if (!canSeeAllCountries(role, userCountry as never) && userCountry && userCountry !== 'ALL'
-    && !isInCountryScope(booking.operationCountry, userCountry)) {
-    return { error: buildApiError('Forbidden', 403) } as const
-  }
-  const isVietnam = booking.operationCountry === 'VIETNAM' || (!booking.operationCountry && /^VN/i.test(booking.bookingRef))
-  if (!isVietnam) return { error: buildApiError('VN services are for Vietnam bookings only', 400) } as const
-
-  return { session, booking, actor: { id: session.user.id, name: session.user.name } } as const
-}
-
 export async function GET(req: NextRequest, { params }: { params: { ref: string } }) {
-  const g = await guard(params.ref, 'agenda:read')
+  const g = await vnServicesGuard(params.ref, 'agenda:read')
   if ('error' in g) return g.error
 
   const sp = req.nextUrl.searchParams
@@ -78,8 +52,11 @@ export async function GET(req: NextRequest, { params }: { params: { ref: string 
     orderBy: [{ date: 'asc' }, { sortOrder: 'asc' }],
   })
   try {
+    // Settings → VN services OFF hides the strip on every agenda (data is kept).
+    const settings = await getVnSettings()
+    if (!settings.enabled) return buildApiSuccess({ installed: true, switchedOn: false, byItem: {}, unplaced: [] })
     const { byItem, unplaced, installed } = await loadServices(g.booking.bookingRef, items)
-    return buildApiSuccess({ installed, byItem, unplaced })
+    return buildApiSuccess({ installed, switchedOn: true, byItem, unplaced })
   } catch (err) {
     console.error('[vn-services GET] failed:', err)
     return buildApiError('Could not load VN services', 500)
@@ -87,7 +64,7 @@ export async function GET(req: NextRequest, { params }: { params: { ref: string 
 }
 
 export async function POST(req: NextRequest, { params }: { params: { ref: string } }) {
-  const g = await guard(params.ref, 'agenda:edit')
+  const g = await vnServicesGuard(params.ref, 'agenda:edit')
   if ('error' in g) return g.error
   if (isAssignLocked(g.booking.status)) return buildApiError(assignLockMessage(g.booking.status, g.booking.bookingRef), 409)
 
@@ -127,7 +104,7 @@ export async function POST(req: NextRequest, { params }: { params: { ref: string
 }
 
 export async function PATCH(req: NextRequest, { params }: { params: { ref: string } }) {
-  const g = await guard(params.ref, 'agenda:edit')
+  const g = await vnServicesGuard(params.ref, 'agenda:edit')
   if ('error' in g) return g.error
 
   const body = await req.json().catch(() => ({})) as {
@@ -191,7 +168,7 @@ export async function PATCH(req: NextRequest, { params }: { params: { ref: strin
 }
 
 export async function DELETE(req: NextRequest, { params }: { params: { ref: string } }) {
-  const g = await guard(params.ref, 'agenda:edit')
+  const g = await vnServicesGuard(params.ref, 'agenda:edit')
   if ('error' in g) return g.error
   const id = req.nextUrl.searchParams.get('id')
   if (!id) return buildApiError('id is required')

@@ -309,6 +309,24 @@ export async function providerSuggestions(kind: ServiceKind | null, q = ''): Pro
   }
   const like = q.trim() ? { contains: q.trim().slice(0, 60) } : undefined
 
+  // 1. The VN Suppliers directory (synced from the desk's workbook).
+  try {
+    const dir = await prisma.vnSupplier.findMany({
+      where: { isActive: true, ...(kind ? { kind } : {}), ...(like ? { name: like } : {}) },
+      orderBy: { name: 'asc' },
+      take: 300,
+    })
+    for (const d of dir) {
+      if (!isServiceKind(d.kind)) continue
+      push({
+        kind: d.kind, name: d.name, contactName: d.contactName, phone: d.whatsapp || d.phone, email: d.email,
+        uses: 0, lastUsed: null, source: 'directory', supplierId: d.id, city: d.city,
+      })
+    }
+  } catch (err) {
+    if (!isMissingTable(err)) console.warn('[vn-services] supplier directory failed (non-fatal):', err)
+  }
+
   try {
     const history = await prisma.agendaItemService.groupBy({
       by: ['kind', 'providerName', 'contactName', 'contactPhone', 'contactEmail'],
@@ -351,7 +369,7 @@ export async function providerSuggestions(kind: ServiceKind | null, q = ''): Pro
   } catch (err) {
     console.warn('[vn-services] partner directory failed (non-fatal):', err)
   }
-  return out.slice(0, 80)
+  return out.slice(0, 400)
 }
 
 /** One line for the booking log — "Day Cruise · Cozy Bay (Cozy Travel) — Requested". */

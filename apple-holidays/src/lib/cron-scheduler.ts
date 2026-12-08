@@ -540,6 +540,13 @@ export function startCronJobs() {
     .then(m => m.startComplaintScheduler())
     .catch(err => console.error('[Scheduler] complaints sweep error:', err instanceof Error ? err.message : err))
 
+  // VN Suppliers: every 10 min read supplier email replies (OpenAI approve /
+  // reject per Settings) + the supplier workbook once a day. Never emails a
+  // supplier. Idle until its tables exist / while switched off.
+  void import('./vn-services/scheduler')
+    .then(m => m.startVnSupplierScheduler())
+    .catch(err => console.error('[Scheduler] VN suppliers sweep error:', err instanceof Error ? err.message : err))
+
   // Reconfirmation desk: every 2 min read AI reconfirmation-call results back;
   // with Settings → Automatic ON (default OFF) also open D-7 cases, place up to
   // 3 AI tries and send the final agenda by email + WhatsApp when they fail.

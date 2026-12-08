@@ -1,8 +1,8 @@
 'use client'
 
-import { BedDouble, Bus, Check, Ship, Ticket, UtensilsCrossed, X, type LucideIcon } from 'lucide-react'
+import { BedDouble, Bus, Check, CheckCircle2, Ship, Ticket, UtensilsCrossed, X, XCircle, type LucideIcon } from 'lucide-react'
 import { cn } from '@/lib/utils'
-import { KIND_CONFIG, STATUS_CONFIG, type ServiceKind, type ServiceStatus } from '@/lib/vn-services/shared'
+import { KIND_CONFIG, STATUS_CONFIG, type PartResponse, type ServiceKind, type ServiceStatus } from '@/lib/vn-services/shared'
 
 export const KIND_ICON: Record<ServiceKind, LucideIcon> = {
   TRANSPORT: Bus,
@@ -117,5 +117,21 @@ export function ProgressRing({ pct, size = 56 }: { pct: number; size?: number })
         {pct}%
       </text>
     </svg>
+  )
+}
+
+/** What the supplier said about one part on their confirmation page. */
+export function SupplierAnswer({ r }: { r: PartResponse | undefined }) {
+  if (!r) return null
+  return r.answer === 'CONFIRMED' ? (
+    <span title={`Confirmed by ${r.by ?? 'supplier'} · ${new Date(r.at).toLocaleString()}`}
+      className="inline-flex items-center gap-0.5 rounded-full bg-emerald-600 px-1.5 py-px text-[9px] font-bold text-white">
+      <CheckCircle2 className="h-2.5 w-2.5" /> supplier{r.ref ? ` #${r.ref}` : ''}
+    </span>
+  ) : (
+    <span title={`${r.by ?? 'Supplier'}: ${r.note ?? ''}`}
+      className="inline-flex max-w-[220px] items-center gap-0.5 truncate rounded-full bg-rose-600 px-1.5 py-px text-[9px] font-bold text-white">
+      <XCircle className="h-2.5 w-2.5 flex-shrink-0" /> can&apos;t do: {r.note}
+    </span>
   )
 }

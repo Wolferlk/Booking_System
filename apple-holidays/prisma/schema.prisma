@@ -572,6 +572,83 @@ model AgendaItemService {
   @@map("agenda_item_services")
 }
 
+/// A booking request emailed to a supplier for one or more AgendaItemService
+/// rows. The email carries a link (/supplier-confirm/<token>); the supplier's
+/// answers land in `responses` and confirm the services. Only the token's
+/// SHA-256 is stored. No FK by design. See src/lib/vn-services/requests.ts.
+/// Created by prisma/sql/2026-12-08-vn-service-requests.sql — never `db push`.
+model AgendaServiceRequest {
+  id            String    @id @default(cuid())
+  bookingRef    String
+  providerName  String
+  tokenHash     String    @unique(map: "agenda_service_requests_tokenHash_key") @db.VarChar(64)
+  serviceIds    Json
+  toAddresses   String    @db.Text
+  ccAddresses   String    @db.Text
+  subject       String    @db.VarChar(500)
+  note          String?   @db.Text
+  /// 'SENT' | 'FAILED' | 'PARTLY_CONFIRMED' | 'CONFIRMED' | 'DECLINED'
+  status        String    @default("SENT") @db.VarChar(20)
+  error         String?   @db.Text
+  mailThreadId  String?
+  responses     Json?
+  responderName String?
+  /// OpenAI's reading of the supplier's latest email reply (decision, confidence, reason…).
+  aiVerdict     Json?
+  aiCheckedMessageId String? @db.VarChar(255)
+  aiCheckedAt   DateTime?
+  /// When the desk was told the supplier declined.
+  notifiedAt    DateTime?
+  sentByEmail   String?
+  openedAt      DateTime?
+  respondedAt   DateTime?
+  expiresAt     DateTime
+  sentById      String?
+  sentByName    String?
+  sentAt        DateTime  @default(now())
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+
+  @@index([bookingRef, sentAt], map: "agenda_service_requests_bookingRef_idx")
+  @@index([status], map: "agenda_service_requests_status_idx")
+  @@map("agenda_service_requests")
+}
+
+/// VN Suppliers directory — transport, restaurant, hotel, day cruise and ticket
+/// suppliers. SHEET rows are synced from the desk's SharePoint workbook (never
+/// deleted, only made inactive); MANUAL rows are typed in on /dashboard/vn-suppliers.
+/// Created by prisma/sql/2026-12-08-vn-suppliers.sql — never `db push`.
+model VnSupplier {
+  id            String    @id @default(cuid())
+  /// 'TRANSPORT' | 'RESTAURANT' | 'HOTEL' | 'DAY_CRUISE' | 'TICKET'
+  kind          String    @db.VarChar(24)
+  name          String
+  contactName   String?
+  phone         String?   @db.VarChar(64)
+  whatsapp      String?   @db.VarChar(64)
+  email         String?
+  ccEmails      String?   @db.Text
+  city          String?   @db.VarChar(120)
+  address       String?   @db.Text
+  notes         String?   @db.Text
+  isActive      Boolean   @default(true)
+  /// 'SHEET' | 'MANUAL'
+  source        String    @default("MANUAL") @db.VarChar(10)
+  sheetTab      String?   @db.VarChar(120)
+  sheetRow      Int?
+  sheetKey      String?   @unique(map: "vn_suppliers_sheetKey_key")
+  lastSeenAt    DateTime?
+  createdById   String?
+  createdByName String?
+  updatedByName String?
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+
+  @@index([kind, isActive], map: "vn_suppliers_kind_idx")
+  @@index([name], map: "vn_suppliers_name_idx")
+  @@map("vn_suppliers")
+}
+
 /// Vietnam booking checklist — the desk's per-booking costing sheet. One row per
 /// booking; NULL revenue / rate mean "use the live value". Keyed by bookingRef,
 /// no FK by design — see prisma/sql/2026-09-23-vn-booking-checklist.sql.

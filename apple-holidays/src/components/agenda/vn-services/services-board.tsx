@@ -13,17 +13,23 @@
 import { useEffect, useMemo, useState } from 'react'
 import { toast } from 'sonner'
 import {
-  AlertTriangle, CalendarDays, ChevronDown, ChevronUp, ClipboardCopy, Layers, Loader2, Mail, MessageCircle,
-  RefreshCw, Send, Store, Trash2,
+  AlertTriangle, CalendarDays, CheckCircle2, ChevronDown, ChevronUp, ClipboardCopy, Eye, Layers, Loader2, Mail,
+  MessageCircle, RefreshCw, Reply, Send, Store, Trash2, XCircle,
 } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { to12h } from '@/lib/clock-time'
 import {
-  KIND_CONFIG, SERVICE_KINDS, buildSupplierSchedule, formatMoney, longDate, mailtoLink, summarise, whatsappLink,
+  KIND_CONFIG, REQUEST_STATUS_CONFIG, SERVICE_KINDS, buildSupplierSchedule, formatMoney, longDate, summarise, whatsappLink,
   type BookingContext, type ServiceKind, type VnService,
 } from '@/lib/vn-services/shared'
-import { KIND_ICON, KindTile, ProgressRing, ReadinessBar, StatusPill } from './parts'
+import { KIND_ICON, KindTile, ProgressRing, ReadinessBar, StatusPill, SupplierAnswer } from './parts'
 import type { VnServicesState } from './use-vn-services'
+import type { SendTarget } from './request-panel'
+
+const ago = (iso: string) => {
+  const m = Math.round((Date.now() - new Date(iso).getTime()) / 60_000)
+  return m < 1 ? 'just now' : m < 60 ? `${m} min ago` : m < 1440 ? `${Math.round(m / 60)} h ago` : `${Math.round(m / 1440)} d ago`
+}
 
 export interface BoardMovement { id?: string; date: string; location?: string | null; toPoint?: string | null }
 
@@ -33,6 +39,8 @@ interface Props {
   movements: BoardMovement[]
   canEdit: boolean
   onOpen: (s: VnService) => void
+  /** Open the "email booking request" dialog for one supplier. */
+  onSendEmail?: (t: SendTarget) => void
 }
 
 type Tab = 'timeline' | 'supplier' | 'unplaced'
@@ -41,7 +49,7 @@ const OPEN_KEY = 'vn-services-board-open'
 const movementLabel = (m: BoardMovement | undefined) =>
   m ? `${longDate(m.date)} · ${(m.toPoint || m.location || 'Movement').slice(0, 70)}` : 'Not on the chart'
 
-export default function ServicesBoard({ state, booking, movements, canEdit, onOpen }: Props) {
+export default function ServicesBoard({ state, booking, movements, canEdit, onOpen, onSendEmail }: Props) {
   const [open, setOpen] = useState(true)
   const [tab, setTab] = useState<Tab>('timeline')
   const [kindFilter, setKindFilter] = useState<ServiceKind | null>(null)
@@ -139,6 +147,37 @@ export default function ServicesBoard({ state, booking, movements, canEdit, onOp
           </div>
         ) : (
           <div className="p-4">
+            {/* All parts done? */}
+            {sum.total > 0 && (sum.confirmed === sum.total ? (
+              <div className="mb-3 flex items-center gap-3 rounded-xl bg-gradient-to-r from-emerald-500 to-teal-500 px-4 py-3 text-white shadow-sm">
+                <CheckCircle2 className="h-6 w-6 flex-shrink-0" />
+                <div>
+                  <p className="text-sm font-bold">All parts confirmed</p>
+                  <p className="text-xs text-white/85">Every transport, restaurant, hotel, cruise and ticket on this trip is confirmed by its supplier.</p>
+                </div>
+              </div>
+            ) : (() => {
+              const waiting = state.all.filter(x => x.status === 'PLANNED' || x.status === 'REQUESTED')
+              const declined = waiting.filter(x => state.responses[x.id]?.answer === 'DECLINED')
+              const who = Array.from(new Set(waiting.map(x => x.providerName || 'no supplier'))).slice(0, 4)
+              return (
+                <div className={cn('mb-3 flex flex-wrap items-center gap-x-3 gap-y-1 rounded-xl border px-4 py-2.5 text-xs',
+                  declined.length ? 'border-rose-200 bg-rose-50 text-rose-800' : 'border-amber-200 bg-amber-50 text-amber-800')}>
+                  {declined.length ? <XCircle className="h-4 w-4" /> : <AlertTriangle className="h-4 w-4" />}
+                  <span className="font-semibold">
+                    {waiting.length} part{waiting.length === 1 ? '' : 's'} not confirmed yet
+                    {declined.length ? ` · ${declined.length} declined by the supplier` : ''}
+                  </span>
+                  <span className="text-[11px] opacity-80">waiting on {who.join(', ')}{waiting.length > 4 ? '…' : ''}</span>
+                  {suppliers.some(([n]) => n) && (
+                    <button onClick={() => setTab('supplier')} className="ml-auto rounded-full bg-white/70 px-2.5 py-1 font-semibold hover:bg-white">
+                      Email suppliers →
+                    </button>
+                  )}
+                </div>
+              )
+            })())}
+
             {/* Kind tiles */}
             <div className="grid grid-cols-2 gap-2 sm:grid-cols-5">
               {SERVICE_KINDS.map(kind => {
@@ -214,6 +253,7 @@ export default function ServicesBoard({ state, booking, movements, canEdit, onOp
                               </span>
                               <span className="max-w-[180px] truncate text-slate-500">{s.providerName || <i className="text-amber-600">no supplier</i>}</span>
                               {s.costAmount !== null && <span className="text-slate-500">{formatMoney(s.costAmount, s.currency)}</span>}
+                              <SupplierAnswer r={state.responses[s.id]} />
                               <StatusPill status={s.status} />
                               <span className="w-full truncate pl-[76px] text-[10px] text-slate-400">
                                 on {movementLabel(s.agendaItemId ? byId.get(s.agendaItemId) : undefined)}
@@ -238,8 +278,10 @@ export default function ServicesBoard({ state, booking, movements, canEdit, onOp
                     const contact = list.find(s => s.contactPhone || s.contactEmail)
                     const text = name ? buildSupplierSchedule(name, list, booking) : ''
                     const wa = name ? whatsappLink(contact?.contactPhone, text) : null
-                    const mail = name ? mailtoLink(contact?.contactEmail, `${booking.bookingRef} – ${name}`, text) : null
                     const s = summarise(list)
+                    const reqs = state.requests.filter(r => r.providerName === name)
+                    const latest = reqs[0]
+                    const all = state.all.filter(x => (x.providerName?.trim() || '') === name)
                     return (
                       <div key={name || '—'} className={cn('rounded-xl border p-3', name ? 'border-slate-200' : 'border-dashed border-amber-300 bg-amber-50/40')}>
                         <div className="flex items-start gap-2">
@@ -254,6 +296,30 @@ export default function ServicesBoard({ state, booking, movements, canEdit, onOp
                           </div>
                           <span className="text-[11px] text-slate-500">{s.confirmed}/{s.total} ✓</span>
                         </div>
+                        {latest && (
+                          <div className="mt-2 space-y-1 rounded-lg bg-slate-50 px-2.5 py-2 text-[11px]">
+                            <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                              <span className={cn('rounded-full border px-2 py-px font-semibold', REQUEST_STATUS_CONFIG[latest.status].chip)}>
+                                {REQUEST_STATUS_CONFIG[latest.status].label}
+                              </span>
+                              <span className="text-slate-500">
+                                <Mail className="mr-0.5 inline h-3 w-3" />{ago(latest.sentAt)}{latest.sentByName ? ` by ${latest.sentByName}` : ''}
+                                {reqs.length > 1 ? ` · ${reqs.length} emails` : ''}
+                              </span>
+                              {latest.openedAt && <span className="text-sky-600"><Eye className="mr-0.5 inline h-3 w-3" />link opened</span>}
+                              {latest.respondedAt && <span className="text-emerald-700">answered by {latest.responderName} · {ago(latest.respondedAt)}</span>}
+                            </div>
+                            {latest.status === 'FAILED' && latest.error && <p className="text-rose-600">{latest.error}</p>}
+                            {latest.lastReply && (
+                              <p className="text-slate-600" title={latest.lastReply.snippet}>
+                                <Reply className="mr-0.5 inline h-3 w-3 text-indigo-500" />
+                                <b>{latest.replyCount} email repl{latest.replyCount === 1 ? 'y' : 'ies'}</b> · {latest.lastReply.from}, {ago(latest.lastReply.at)}:
+                                <span className="italic"> “{latest.lastReply.snippet.slice(0, 140)}{latest.lastReply.snippet.length > 140 ? '…' : ''}”</span>
+                                {canEdit && <span className="text-slate-400"> — mark the parts Confirmed if this confirms them.</span>}
+                              </p>
+                            )}
+                          </div>
+                        )}
                         <ul className="mt-2 space-y-1">
                           {list.map(x => {
                             const Icon = KIND_ICON[x.kind]
@@ -263,6 +329,7 @@ export default function ServicesBoard({ state, booking, movements, canEdit, onOp
                                   <Icon className={cn('h-3.5 w-3.5', KIND_CONFIG[x.kind].tone.icon)} />
                                   <span className="w-24 text-slate-500">{longDate(x.serviceDate).replace(/ \d{4}$/, '')}</span>
                                   <span className="min-w-0 flex-1 truncate text-slate-700">{x.title}</span>
+                                  <SupplierAnswer r={state.responses[x.id]} />
                                   <StatusPill status={x.status} />
                                 </button>
                               </li>
@@ -279,10 +346,11 @@ export default function ServicesBoard({ state, booking, movements, canEdit, onOp
                                 <MessageCircle className="h-3 w-3" /> WhatsApp
                               </a>
                             )}
-                            {mail && (
-                              <a href={mail} className="flex items-center gap-1 rounded-lg bg-sky-500 px-2.5 py-1.5 text-[11px] font-semibold text-white hover:bg-sky-600">
-                                <Mail className="h-3 w-3" /> Email
-                              </a>
+                            {canEdit && onSendEmail && state.requestsInstalled && (
+                              <button onClick={() => onSendEmail({ providerName: name, services: all })}
+                                className="flex items-center gap-1 rounded-lg bg-sky-600 px-2.5 py-1.5 text-[11px] font-semibold text-white hover:bg-sky-700">
+                                <Mail className="h-3 w-3" /> {latest ? 'Remind / send again' : 'Send email'}
+                              </button>
                             )}
                             {canEdit && s.planned > 0 && (
                               <button onClick={() => markAllRequested(list)} disabled={busy === 'bulk'}

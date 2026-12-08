@@ -42,6 +42,8 @@ interface Props {
   booking: BookingContext
   state: VnServicesState
   canEdit: boolean
+  /** Edit mode: email this service's supplier a booking request (with a confirm link). */
+  onSendEmail?: (s: VnService) => void
 }
 
 /** Form state — numbers kept as text so a field can be empty while typing. */
@@ -276,7 +278,7 @@ function CatalogTitle({ kind, value, onChange, onPick, placeholder, disabled, au
 
 const providerCache = new Map<string, ProviderSuggestion[]>()
 
-function ProviderInput({ bookingRef, kind, value, onChange, onPick, disabled }: {
+export function ProviderInput({ bookingRef, kind, value, onChange, onPick, disabled }: {
   bookingRef: string; kind: ServiceKind; value: string; onChange: (v: string) => void
   onPick: (p: ProviderSuggestion) => void; disabled?: boolean
 }) {
@@ -333,7 +335,7 @@ function ProviderInput({ bookingRef, kind, value, onChange, onPick, disabled }: 
 
 // ── Editor ───────────────────────────────────────────────────────────────────
 
-export default function ServiceEditor({ target, onClose, booking, state, canEdit }: Props) {
+export default function ServiceEditor({ target, onClose, booking, state, canEdit, onSendEmail }: Props) {
   const isCreate = target?.type === 'create'
   const [form, setForm] = useState<Form | null>(null)
   const [tickets, setTickets] = useState<TicketRow[]>([])
@@ -658,14 +660,22 @@ export default function ServiceEditor({ target, onClose, booking, state, canEdit
                 className={cn('flex items-center justify-center gap-1.5 rounded-lg px-2 py-2 text-xs font-semibold', wa ? 'bg-emerald-500 text-white hover:bg-emerald-600' : 'bg-white/5 text-slate-500')}>
                 <MessageCircle className="h-3.5 w-3.5" /> WhatsApp
               </a>
-              <a href={mail ?? undefined}
-                aria-disabled={!mail} onClick={e => { if (!mail) { e.preventDefault(); toast.info('Add the supplier email first') } }}
-                className={cn('flex items-center justify-center gap-1.5 rounded-lg px-2 py-2 text-xs font-semibold', mail ? 'bg-sky-500 text-white hover:bg-sky-600' : 'bg-white/5 text-slate-500')}>
-                <Mail className="h-3.5 w-3.5" /> Email
-              </a>
+              {target.type === 'edit' && onSendEmail && canEdit && state.requestsInstalled ? (
+                <button type="button" onClick={() => onSendEmail(target.service)}
+                  title="Email the supplier from OPS with a Confirm link — their answer updates this chart"
+                  className="flex items-center justify-center gap-1.5 rounded-lg bg-sky-500 px-2 py-2 text-xs font-semibold text-white hover:bg-sky-600">
+                  <Send className="h-3.5 w-3.5" /> Send email
+                </button>
+              ) : (
+                <a href={mail ?? undefined}
+                  aria-disabled={!mail} onClick={e => { if (!mail) { e.preventDefault(); toast.info(isCreate ? 'Save first, then send the email' : 'Add the supplier email first') } }}
+                  className={cn('flex items-center justify-center gap-1.5 rounded-lg px-2 py-2 text-xs font-semibold', mail ? 'bg-sky-500 text-white hover:bg-sky-600' : 'bg-white/5 text-slate-500')}>
+                  <Mail className="h-3.5 w-3.5" /> Email
+                </a>
+              )}
             </div>
             <p className="mt-2 text-[10px] leading-snug text-slate-400">
-              Nothing is sent from OPS. WhatsApp and Email open on your device with this text ready; you press send.
+              WhatsApp opens on your device with this text ready. &quot;Send email&quot; sends from OPS only after you review it and press Send.
             </p>
           </aside>
         </div>
