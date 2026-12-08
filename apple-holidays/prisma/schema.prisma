@@ -519,6 +519,59 @@ model AgendaItemInclude {
   @@map("agenda_item_includes")
 }
 
+/// A supplier service booked on a Vietnam movement — transport company,
+/// restaurant, hotel, day cruise or ticket — with its own Planned → Requested →
+/// Confirmed status. Keyed by bookingRef with a snapshot of the movement (the
+/// chart's rows are recreated on every save; the save carries agendaItemId and
+/// the read re-attaches by date + activity). No FK by design. See src/lib/vn-services/.
+/// Created by prisma/sql/2026-12-08-vn-agenda-services.sql — never `db push`.
+model AgendaItemService {
+  id              String    @id @default(cuid())
+  bookingRef      String
+  agendaItemId    String?
+  itemDate        DateTime  @db.Date
+  itemServiceType String?   @db.VarChar(64)
+  itemLocation    String?
+  itemActivity    String?   @db.Text
+  /// 'TRANSPORT' | 'RESTAURANT' | 'HOTEL' | 'DAY_CRUISE' | 'TICKET'
+  kind            String    @db.VarChar(24)
+  /// 'PLANNED' | 'REQUESTED' | 'CONFIRMED' | 'CANCELLED'
+  status          String    @default("PLANNED") @db.VarChar(16)
+  title           String    @db.VarChar(500)
+  providerName    String?
+  contactName     String?
+  contactPhone    String?   @db.VarChar(64)
+  contactEmail    String?
+  serviceDate     DateTime  @db.Date
+  endDate         DateTime? @db.Date
+  timeFrom        String?   @db.VarChar(16)
+  timeTo          String?   @db.VarChar(16)
+  adults          Int?
+  children        Int?
+  quantity        Int       @default(1)
+  /// Kind-specific details (vehicle, pickup/drop, meal, room, cabin, ticket type…).
+  meta            Json?
+  confirmationRef String?
+  costAmount      Decimal?  @db.Decimal(16, 2)
+  currency        String    @default("VND") @db.VarChar(8)
+  notes           String?   @db.Text
+  position        Int       @default(0)
+  requestedAt     DateTime?
+  confirmedAt     DateTime?
+  createdById     String?
+  createdByName   String?
+  updatedById     String?
+  updatedByName   String?
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+
+  @@index([bookingRef, itemDate], map: "agenda_item_services_bookingRef_idx")
+  @@index([agendaItemId], map: "agenda_item_services_agendaItemId_idx")
+  @@index([kind, serviceDate], map: "agenda_item_services_kind_date_idx")
+  @@index([providerName], map: "agenda_item_services_provider_idx")
+  @@map("agenda_item_services")
+}
+
 /// Vietnam booking checklist — the desk's per-booking costing sheet. One row per
 /// booking; NULL revenue / rate mean "use the live value". Keyed by bookingRef,
 /// no FK by design — see prisma/sql/2026-09-23-vn-booking-checklist.sql.

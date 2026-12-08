@@ -9,7 +9,7 @@
  */
 import { prisma } from '@/lib/prisma'
 import { rowsInScope } from '@/lib/whatsapp-message-report'
-import { failureDetailsFor, receiptTimesFor, NON_RETRYABLE_FAILURES } from '@/lib/whatsapp-shared-inbox-sync'
+import { failureDetailsFor, receiptTimesFor } from '@/lib/whatsapp-shared-inbox-sync'
 import { testBookingGuestBlockRefs } from '@/lib/test-bookings'
 import { dateInTz, shiftDate, zonedDayStart } from '@/lib/reports/report-window'
 import { TEMPLATE_GUEST_MESSAGE } from '@/lib/guest-message-template'
@@ -215,7 +215,7 @@ export async function buildMessagesBoard(o: BoardOptions): Promise<MessagesBoard
         ? {
             code: fd?.code ?? null,
             reason: fd?.reason ?? (r.waMessageId ? 'WhatsApp did not say why.' : 'The send was refused before it reached WhatsApp (no message id).'),
-            retryable: !(fd?.code != null && NON_RETRYABLE_FAILURES.has(fd.code)),
+            retryable: fd?.retryable ?? true,
           }
         : null,
       // Meta 131047 = "plain text outside the 24h window" — proof it went as free text.

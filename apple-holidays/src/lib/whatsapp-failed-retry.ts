@@ -19,7 +19,7 @@ import {
   findBookingByPhone, isGuestNumberOfBooking, isWithin24hWindow, normalisePhone, sendViaMetaApi, sendViaMetaTemplate,
 } from '@/lib/whatsapp'
 import { sendGuestMessageTemplate, GuestTemplateUnavailableError } from '@/lib/guest-message-template'
-import { failureDetailsFor, NON_RETRYABLE_FAILURES } from '@/lib/whatsapp-shared-inbox-sync'
+import { failureDetailsFor, HELD_BACK_WAIT_MS } from '@/lib/whatsapp-shared-inbox-sync'
 import { rowsInScope } from '@/lib/whatsapp-message-report'
 
 /** Meta's code for "the business account has a payment problem". */
@@ -67,6 +67,13 @@ function resendable(senderName: string | null): boolean {
   return s.startsWith('[') ? RESENDABLE_TAGS.some(t => s.startsWith(t)) : true
 }
 
+/** When a held-back message may be resent, as Colombo/desk-readable local time ("2:45 PM"). */
+function heldBackUntil(sentAt: Date): string {
+  return new Date(sentAt.getTime() + HELD_BACK_WAIT_MS).toLocaleTimeString('en-US', {
+    hour: 'numeric', minute: '2-digit', timeZone: 'Asia/Colombo',
+  })
+}
+
 function tagOf(senderName: string | null): string {
   return /^\[[A-Z0-9-]+\]/.exec(senderName ?? '')?.[0] ?? (senderName ? 'Desk' : 'System')
 }
@@ -93,7 +100,10 @@ export async function listFailedSince(since: Date, role: string | undefined | nu
       !resendable(r.senderName)               ? 'Automated send — resend it from the screen that sent it' :
       !text                                   ? 'No text to resend' :
       /^\[Template: /.test(text)              ? 'Template with unknown details — use "Send template" in the chat' :
-      d?.code != null && NON_RETRYABLE_FAILURES.has(d.code) ? 'Meta says a retry cannot reach this number' :
+      d && !d.retryable                       ? 'Meta says a retry cannot reach this number' :
+      // Meta held it back: an immediate resend hits the same limit, a later one usually lands.
+      d?.heldBack && Date.now() - r.createdAt.getTime() < HELD_BACK_WAIT_MS
+        ? `Meta is holding messages to this guest back — retry after ${heldBackUntil(r.createdAt)}` :
       null
     return {
       id: r.id, phone: r.phone, bookingRef: r.bookingRef, tag: tagOf(r.senderName),

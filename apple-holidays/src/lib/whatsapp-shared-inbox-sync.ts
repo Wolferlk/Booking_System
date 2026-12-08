@@ -612,7 +612,7 @@ export async function receiptTimesFor(wamids: string[]): Promise<Map<string, Rec
  * nobody whether to retry, call the guest or wait — these say which.
  */
 const FAILURE_HINTS: Record<number, string> = {
-  131049: 'Meta held it back to protect the guest from too many business messages (per-user limit). Retrying will not help; call the guest or wait for them to write.',
+  131049: 'Meta held it back to protect the guest from too many business messages (per-user limit). Do not resend straight away: try again in a few hours, or call the guest.',
   131026: 'This number cannot receive WhatsApp messages (not on WhatsApp, old app version, or it has not accepted the latest terms).',
   131047: 'More than 24 hours since the guest last wrote, so plain text was dropped. Send an approved template instead.',
   131050: 'The guest has stopped business messages from us on WhatsApp.',
@@ -625,37 +625,123 @@ const FAILURE_HINTS: Record<number, string> = {
   131000: 'WhatsApp had an internal error. Try sending again.',
 }
 
+/**
+ * 131026 on a number that HAS had our messages delivered (or has written to
+ * us). It is not "not on WhatsApp" then: Meta held this one message back,
+ * most often its per-guest limit on business messages, and a later send
+ * usually gets through (IS49254, 7 → 8 Dec 2026).
+ */
+const HELD_BACK_HINT =
+  'Meta held this message back. This number does get our WhatsApp messages (an earlier one was delivered, or the guest has written to us), ' +
+  "so it is usually Meta's limit on business messages per guest. Send it again in a few hours, or call the guest."
+
 /** Meta failure codes where sending the same message again cannot help. */
 export const NON_RETRYABLE_FAILURES = new Set([131026, 131049, 131050])
+
+/**
+ * Codes that mean "Meta is holding messages to this guest back for now": a
+ * later resend can work, an immediate one will not. 131026 only counts when
+ * the number is known to be on WhatsApp (see `reachable`).
+ */
+export const HELD_BACK_FAILURES = new Set([131026, 131049])
+
+/** Minimum gap before resending a held-back message, by hand or automatically. */
+export const HELD_BACK_WAIT_MS = 60 * 60_000
+
+export interface FailureDetail {
+  code: number | null
+  reason: string
+  /** Sending it again can work (possibly only later — see `heldBack`). */
+  retryable: boolean
+  /** Meta held it back for now (131049, or 131026 on a number that does get our messages). */
+  heldBack: boolean
+}
+
+/**
+ * Of these numbers, the ones known to be on WhatsApp: a message of ours was
+ * delivered or read there, or the guest has written to us. Never throws.
+ */
+export async function reachableNumbers(phones: string[]): Promise<Set<string>> {
+  const out = new Set<string>()
+  const all = Array.from(new Set(phones.map(p => normalisePhone(p)).filter(Boolean)))
+  if (all.length === 0) return out
+  try {
+    const rows = await prisma.whatsAppMessage.findMany({
+      where: {
+        phone: { in: all },
+        OR: [{ direction: 'inbound' }, { direction: 'outbound', status: { in: ['delivered', 'read'] } }],
+      },
+      distinct: ['phone'],
+      select:   { phone: true },
+    })
+    for (const r of rows) out.add(r.phone)
+  } catch (err) {
+    console.error('[WA SharedSync] reachable lookup (OPS) failed:', err instanceof Error ? err.message : err)
+  }
+  const db = getPool()
+  const rest = all.filter(p => !out.has(p))
+  if (!db || rest.length === 0) return out
+  try {
+    for (let i = 0; i < rest.length; i += 500) {
+      const ids = rest.slice(i, i + 500)
+      const [rows] = await db.query<mysql.RowDataPacket[]>(
+        `SELECT DISTINCT recipient_id
+         FROM tbl_whatsapp_status_receipts
+         WHERE status IN ('delivered', 'read') AND recipient_id IN (${ids.map(() => '?').join(',')})`,
+        ids,
+      )
+      for (const r of rows as unknown as { recipient_id: string }[]) out.add(String(r.recipient_id))
+    }
+  } catch (err) {
+    const code = (err as { code?: string })?.code
+    if (code !== 'ER_NO_SUCH_TABLE') {
+      console.error('[WA SharedSync] reachable lookup (receipts) failed:', err instanceof Error ? err.message : err)
+    }
+  }
+  return out
+}
 
 /**
  * Why each failed message failed, by wamid, from n8n's receipts — Meta's code
  * and the reason in plain words. Empty when the shared DB is not configured or
  * the query fails — never throws.
  */
-export async function failureDetailsFor(wamids: string[]): Promise<Map<string, { code: number | null; reason: string }>> {
-  const out = new Map<string, { code: number | null; reason: string }>()
+export async function failureDetailsFor(wamids: string[]): Promise<Map<string, FailureDetail>> {
+  const out = new Map<string, FailureDetail>()
   const db = getPool()
   const all = Array.from(new Set(wamids.filter(Boolean)))
   if (!db || all.length === 0) return out
   try {
+    const failed: (SharedReceipt & { recipient_id: string | null })[] = []
     for (let i = 0; i < all.length; i += 500) {
       const ids = all.slice(i, i + 500)
       const [rows] = await db.query<mysql.RowDataPacket[]>(
-        `SELECT wa_message_id, error_code, error_title
+        `SELECT wa_message_id, recipient_id, error_code, error_title
          FROM tbl_whatsapp_status_receipts
          WHERE status = 'failed' AND wa_message_id IN (${ids.map(() => '?').join(',')})`,
         ids,
       )
-      for (const r of rows as unknown as SharedReceipt[]) {
-        const code = r.error_code != null ? Number(r.error_code) : null
-        const hint = code != null ? FAILURE_HINTS[code] : undefined
-        const meta = [code != null ? `Meta ${code}` : null, r.error_title].filter(Boolean).join(': ')
-        out.set(r.wa_message_id, {
-          code,
-          reason: hint ? `${hint}${meta ? ` (${meta})` : ''}` : meta || 'WhatsApp could not deliver this message.',
-        })
-      }
+      failed.push(...(rows as unknown as (SharedReceipt & { recipient_id: string | null })[]))
+    }
+
+    // 131026 means two different things: a number not on WhatsApp, or Meta
+    // holding back one message to a number that is. Only history tells them apart.
+    const reachable = await reachableNumbers(
+      failed.filter(r => Number(r.error_code) === 131026 && r.recipient_id).map(r => String(r.recipient_id)),
+    )
+
+    for (const r of failed) {
+      const code = r.error_code != null ? Number(r.error_code) : null
+      const heldBack = code === 131049 ||
+        (code === 131026 && !!r.recipient_id && reachable.has(normalisePhone(String(r.recipient_id))))
+      const hint = code === 131026 && heldBack ? HELD_BACK_HINT : code != null ? FAILURE_HINTS[code] : undefined
+      const meta = [code != null ? `Meta ${code}` : null, r.error_title].filter(Boolean).join(': ')
+      out.set(r.wa_message_id, {
+        code,
+        reason: hint ? `${hint}${meta ? ` (${meta})` : ''}` : meta || 'WhatsApp could not deliver this message.',
+        retryable: heldBack || !(code != null && NON_RETRYABLE_FAILURES.has(code)),
+        heldBack,
+      })
     }
   } catch (err) {
     const code = (err as { code?: string })?.code

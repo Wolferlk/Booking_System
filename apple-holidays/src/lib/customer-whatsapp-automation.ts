@@ -596,6 +596,10 @@ export async function runDueCustomerDailyBriefings(): Promise<AutomationRunResul
   const result: AutomationRunResult = { sent: 0, skipped: 0, errors: [] }
   if (!(await settingEnabled(SETTING_DAILY_BRIEFING))) return result
 
+  // Plans Meta held back a few hours ago get their one second try.
+  await retryHeldBackDailyBriefings().catch(err =>
+    console.error('[CustomerBriefing] held-back retry error:', err instanceof Error ? err.message : err))
+
   const defaultTime = await getDefaultBriefingTime()
   const overrideRows = await prisma.systemSetting.findMany({
     where: { key: { startsWith: SETTING_BRIEFING_TIME_PREFIX } },
@@ -665,6 +669,140 @@ export async function runDueCustomerDailyBriefings(): Promise<AutomationRunResul
     console.log(`[CustomerBriefing] Due sweep — sent: ${result.sent}, skipped: ${result.skipped}, errors: ${result.errors.length}`)
   }
   return result
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// 1b. Held-back plans — one automatic second try
+// ─────────────────────────────────────────────────────────────────────────────
+
+/**
+ * Meta sometimes refuses one message to a number that does get ours (131026 on
+ * a number with earlier deliveries, or 131049, its per-guest limit). An
+ * immediate resend hits the same wall; one a few hours later usually lands
+ * (IS49254: plan refused 7 Dec 12:00, the same template accepted 8 Dec).
+ *
+ * So a plan refused that way is sent once more, RETRY_AFTER later, to the same
+ * number, as the same text. Exactly once: the original row is claimed by
+ * moving it to `retried` before sending, and the resend's tag carries
+ * BRIEFING_RETRY_SUFFIX so it is never retried itself. When Meta refuses the
+ * resend too, the booking's logs say so, so the desk calls the guest.
+ *
+ * Skipped when the guest already has that day's plan by another send (desk
+ * resend, later briefing), when automatic messages are off for the booking,
+ * and for test bookings. A number Meta says is not on WhatsApp is never retried.
+ */
+const BRIEFING_RETRY_AFTER_MS = 3 * 3_600_000
+/** Older refusals are left alone — the day they describe is too close or gone. */
+const BRIEFING_RETRY_WINDOW_MS = 12 * 3_600_000
+export const BRIEFING_RETRY_SUFFIX = ' · auto-retry'
+
+const DAY_LABEL_RE = /(?:Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday), \d{1,2} [A-Z][a-z]+ \d{4}/
+
+export async function retryHeldBackDailyBriefings(): Promise<{ retried: number; refusedAgain: number }> {
+  const out = { retried: 0, refusedAgain: 0 }
+  const now = Date.now()
+  const { failureDetailsFor } = await import('@/lib/whatsapp-shared-inbox-sync')
+
+  // Receipts reach OPS rows only when a chat syncs, so read Meta's verdict
+  // from the receipts themselves: any not-yet-final row may be a refusal.
+  const rows = await prisma.whatsAppMessage.findMany({
+    where: {
+      direction:   'outbound',
+      senderName:  { startsWith: TAG_DAILY_BRIEFING },
+      status:      { in: ['failed', 'sent', 'accepted', 'held'] },
+      waMessageId: { not: null },
+      createdAt:   { gte: new Date(now - BRIEFING_RETRY_WINDOW_MS - 12 * 3_600_000), lte: new Date(now - 10 * 60_000) },
+    },
+    select:  { id: true, bookingRef: true, phone: true, body: true, senderName: true, status: true, waMessageId: true, createdAt: true },
+    orderBy: { createdAt: 'asc' },
+    take:    300,
+  })
+  if (rows.length === 0) return out
+  const details = await failureDetailsFor(rows.map(r => r.waMessageId!))
+
+  for (const row of rows) {
+    const d = details.get(row.waMessageId!)
+    if (!d) continue // not refused
+    const isRetry = (row.senderName ?? '').endsWith(BRIEFING_RETRY_SUFFIX)
+    const day = DAY_LABEL_RE.exec(row.body ?? '')?.[0] ?? null
+
+    // The second try was refused too — tell the desk once, never send a third.
+    if (isRetry) {
+      await logBookingEventOnce({
+        bookingRef: row.bookingRef, section: 'messages', action: 'failed', status: 'failed', source: 'scheduler',
+        summary: `Daily trip plan${day ? ` for ${day}` : ''} — Meta refused the automatic resend too`,
+        reason: `Call the guest on +${row.phone} or reach them another way. ${d.reason}`,
+      }).catch(() => undefined)
+      out.refusedAgain++
+      continue
+    }
+
+    if (!d.heldBack) continue
+    const age = now - row.createdAt.getTime()
+    if (age < BRIEFING_RETRY_AFTER_MS || age > BRIEFING_RETRY_AFTER_MS + BRIEFING_RETRY_WINDOW_MS) continue
+    if (!row.body?.trim()) continue
+
+    // Already reached the guest another way (desk resend, a later send)?
+    if (day) {
+      const later = await prisma.whatsAppMessage.findFirst({
+        where: {
+          bookingRef: row.bookingRef, phone: row.phone, direction: 'outbound',
+          createdAt: { gt: row.createdAt }, status: { notIn: ['failed', 'retried'] },
+          body: { contains: day },
+        },
+        select: { id: true },
+      })
+      if (later) continue
+    }
+    if (await isGuestAutoOff(row.bookingRef, 'messages')) continue
+    if (await isTestBookingForGuestMessages(row.bookingRef)) continue
+
+    // Claim it first: two ticks (or two servers) must never both resend.
+    const claim = await prisma.whatsAppMessage.updateMany({
+      where: { id: row.id, status: row.status },
+      data:  { status: 'retried' },
+    })
+    if (claim.count !== 1) continue
+
+    const tag = `${row.senderName}${BRIEFING_RETRY_SUFFIX}`
+    try {
+      const booking = await prisma.booking.findUnique({
+        where:  { bookingRef: row.bookingRef },
+        select: { agent: true, passengers: { where: { isLead: true }, take: 1, select: { name: true } } },
+      })
+      // Same branding the first send used (Super Partner guests see the brand).
+      const audience: BrandAudience = isSuperPartner(booking?.agent ?? null, await getSuperPartners())
+        ? 'superPartnerGuest' : 'guest'
+      const sent = await deliverToGuest({
+        phone: row.phone, text: row.body, guestName: booking?.passengers[0]?.name ?? null,
+        bookingRef: row.bookingRef, tag, audience,
+      })
+      if (!sent.ok) {
+        await logBookingEventOnce({
+          bookingRef: row.bookingRef, section: 'messages', action: 'failed', status: 'failed', source: 'scheduler',
+          summary: `Daily trip plan${day ? ` for ${day}` : ''} — automatic resend failed`,
+          reason: `${sent.reason ?? 'send failed'}. Call the guest on +${row.phone}.`,
+        }).catch(() => undefined)
+        continue
+      }
+      await prisma.whatsAppMessage.create({
+        data: {
+          bookingRef: row.bookingRef, phone: row.phone, direction: 'outbound',
+          body: row.body, waMessageId: sent.waMessageId, status: 'sent', senderName: tag,
+        },
+      })
+      await logBookingEventOnce({
+        bookingRef: row.bookingRef, section: 'messages', action: 'sent', status: 'ok', source: 'scheduler',
+        summary: `Daily trip plan${day ? ` for ${day}` : ''} — sent again automatically`,
+        reason: `Meta held the first send back (${d.code ?? 'no code'}); resent ${Math.round(age / 3_600_000)} h later.`,
+      }).catch(() => undefined)
+      out.retried++
+      console.log(`[CustomerBriefing] 🔁 resent held-back plan ${row.bookingRef} → ${row.phone}`)
+    } catch (err) {
+      console.error(`[CustomerBriefing] held-back resend ${row.bookingRef} failed:`, err instanceof Error ? err.message : err)
+    }
+  }
+  return out
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
