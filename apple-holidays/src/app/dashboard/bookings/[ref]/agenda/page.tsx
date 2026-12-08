@@ -1,6 +1,6 @@
 'use client'
 
-import { Fragment, useCallback, useEffect, useState, useRef } from 'react'
+import { Fragment, useCallback, useEffect, useMemo, useState, useRef } from 'react'
 import { useParams, useRouter } from 'next/navigation'
 import { useSession } from 'next-auth/react'
 import { toast } from 'sonner'
@@ -53,6 +53,11 @@ import FlightTimeFillPanel, { type LocalFill } from '@/components/agenda/flight-
 import AgendaSealCard from '@/components/agenda/agenda-seal-card'
 import AgendaReleaseCard from '@/components/agenda/agenda-release-card'
 import { rowKey as flightTimeRowKey } from '@/lib/agenda-flight-time-plan'
+import { useVnServices } from '@/components/agenda/vn-services/use-vn-services'
+import MovementServices from '@/components/agenda/vn-services/movement-services'
+import ServicesBoard from '@/components/agenda/vn-services/services-board'
+import ServiceEditor, { type EditorTarget } from '@/components/agenda/vn-services/service-editor'
+import type { BookingContext as VnBookingContext, VnService } from '@/lib/vn-services/shared'
 
 /** Stored codes ("B", "BL") read as their full name — see mealPlanFullName. */
 function normalizeMealPlan(raw: string | null | undefined): string {
@@ -633,6 +638,31 @@ export default function AgendaPage() {
   // Settings is admin-only, so only they get the link from a flight chip to its timings.
   const isAdmin   = ['SUPER_ADMIN', 'ULTRA_SUPER_ADMIN'].includes(role)
   const canAssign = ['GT_USER', 'GT_VN_USER', 'GT_TE_USER', 'SUPER_ADMIN', 'ULTRA_SUPER_ADMIN'].includes(role)
+
+  // VN Services — transport, restaurant, hotel, day cruise and tickets booked
+  // per movement (Vietnam only). Saved straight away through their own API, like
+  // a driver assignment; a chart Save carries them to the recreated rows.
+  const isVnBooking = Boolean(booking && (booking.operationCountry === 'VIETNAM' || (!booking.operationCountry && /^VN/i.test(ref))))
+  const vnServices  = useVnServices(ref, isVnBooking, items.map(i => i.id))
+  const [svcTarget, setSvcTarget] = useState<EditorTarget | null>(null)
+  const vnBookingCtx = useMemo<VnBookingContext>(() => {
+    const pax  = booking?.passengers ?? []
+    const lead = pax.find(p => p.isLead) ?? pax[0]
+    return {
+      bookingRef:  ref,
+      leadName:    lead?.name ?? null,
+      agent:       booking?.agent ?? null,
+      paxAdults:   booking?.paxAdults ?? null,
+      paxChildren: booking?.paxChildren ?? null,
+      childAges:   pax.filter(p => /child/i.test(p.type) && p.age != null).map(p => `${p.age} yrs`).join(', ') || null,
+      accommodations: booking?.accommodations ?? [],
+      flights:     booking?.flights ?? [],
+    }
+  }, [booking, ref])
+  const openVnService = (s: VnService) => {
+    const m = items.find(x => x.id && x.id === s.agendaItemId)
+    setSvcTarget({ type: 'edit', service: s, movement: m ?? null })
+  }
 
   useEffect(() => {
     fetch('/api/settings/flight-pickup')
@@ -2496,6 +2526,26 @@ export default function AgendaPage() {
 
         {/* VN Vendor Sync panel (Excel checklist → Tour Vendor) retired 2026-11-12. */}
 
+        {/* VN Services board — the trip's transport / restaurants / hotels / cruises / tickets. */}
+        {!generating && isVnBooking && items.some(x => x.id) && (
+          <ServicesBoard
+            state={vnServices}
+            booking={vnBookingCtx}
+            movements={items}
+            canEdit={canAssign}
+            onOpen={openVnService}
+          />
+        )}
+        {isVnBooking && (
+          <ServiceEditor
+            target={svcTarget}
+            onClose={() => setSvcTarget(null)}
+            booking={vnBookingCtx}
+            state={vnServices}
+            canEdit={canAssign}
+          />
+        )}
+
         {/* ── MOVEMENT ITEMS ── */}
         {!generating && items.map((item, i) => {
           // A custom (typed-in) type has no entry of its own — show it as a plain badge.
@@ -3148,6 +3198,20 @@ export default function AgendaPage() {
                     </div>
                   )}
 
+                  {/* VN Services on this movement — same place in edit and read-only view. */}
+                  {isVnBooking && (
+                    <div className="mt-3">
+                      <MovementServices
+                        movement={item}
+                        services={item.id ? vnServices.byItem[item.id] ?? [] : []}
+                        state={vnServices}
+                        canEdit={canAssign}
+                        compact={!canAssign}
+                        onAdd={kind => { if (item.id) setSvcTarget({ type: 'create', kind, movement: { ...item, id: item.id } }) }}
+                        onOpen={openVnService}
+                      />
+                    </div>
+                  )}
                 </div>
               </div>
             </Card>

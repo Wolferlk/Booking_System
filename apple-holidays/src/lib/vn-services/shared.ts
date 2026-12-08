@@ -1,0 +1,658 @@
+/**
+ * Vietnam agenda services — shared, client-safe.
+ *
+ * A Vietnam movement is run by more than its driver: a transport company, a
+ * restaurant, a hotel night, a Ha Long day cruise and one or several attraction
+ * tickets can all hang off the same day. Each one is a "service" here, booked
+ * with its own supplier and moved Planned → Requested → Confirmed on its own.
+ *
+ * Everything in this file is pure: the kinds and their forms, the statuses,
+ * what a movement suggests, how a new service is pre-filled from the movement
+ * and the booking, input validation (used by the API), and the supplier request
+ * text staff copy into WhatsApp or email. Nothing here sends anything.
+ */
+
+import { parse12h, to12h } from '@/lib/clock-time'
+
+// ── Kinds ────────────────────────────────────────────────────────────────────
+
+export const SERVICE_KINDS = ['TRANSPORT', 'RESTAURANT', 'HOTEL', 'DAY_CRUISE', 'TICKET'] as const
+export type ServiceKind = (typeof SERVICE_KINDS)[number]
+
+export function isServiceKind(v: unknown): v is ServiceKind {
+  return typeof v === 'string' && (SERVICE_KINDS as readonly string[]).includes(v)
+}
+
+export const SERVICE_STATUSES = ['PLANNED', 'REQUESTED', 'CONFIRMED', 'CANCELLED'] as const
+export type ServiceStatus = (typeof SERVICE_STATUSES)[number]
+
+export function isServiceStatus(v: unknown): v is ServiceStatus {
+  return typeof v === 'string' && (SERVICE_STATUSES as readonly string[]).includes(v)
+}
+
+export interface KindConfig {
+  label: string
+  plural: string
+  /** Vietnamese label for the supplier request. */
+  vi: string
+  /** Who the supplier is, in the form ("Transport company", "Restaurant"…). */
+  providerLabel: string
+  titleLabel: string
+  titlePlaceholder: string
+  /** Vietnam product sheet codes the title box searches. */
+  catalogCodes: string[]
+  /** Tailwind classes — chip, icon tile, accent bar, soft panel. */
+  tone: { chip: string; tile: string; icon: string; bar: string; soft: string; ring: string }
+  /** Whether the service usually spans nights (hotel) rather than a time slot. */
+  spansNights?: boolean
+  /** Several can be added in one go (tickets). */
+  multi?: boolean
+}
+
+export const KIND_CONFIG: Record<ServiceKind, KindConfig> = {
+  TRANSPORT: {
+    label: 'Transport', plural: 'Transport', vi: 'Xe / Vận chuyển',
+    providerLabel: 'Transport company', titleLabel: 'Service', titlePlaceholder: 'e.g. Airport pickup — Noi Bai → Hanoi Old Quarter',
+    catalogCodes: ['Trans'],
+    tone: { chip: 'bg-blue-50 text-blue-700 border-blue-200', tile: 'bg-blue-100', icon: 'text-blue-600', bar: 'bg-blue-500', soft: 'bg-blue-50/60', ring: 'ring-blue-200' },
+  },
+  RESTAURANT: {
+    label: 'Restaurant', plural: 'Restaurants', vi: 'Nhà hàng',
+    providerLabel: 'Restaurant', titleLabel: 'Meal', titlePlaceholder: 'e.g. Set lunch — Vietnamese menu',
+    catalogCodes: ['F&B'],
+    tone: { chip: 'bg-orange-50 text-orange-700 border-orange-200', tile: 'bg-orange-100', icon: 'text-orange-600', bar: 'bg-orange-500', soft: 'bg-orange-50/60', ring: 'ring-orange-200' },
+  },
+  HOTEL: {
+    label: 'Hotel', plural: 'Hotels', vi: 'Khách sạn',
+    providerLabel: 'Hotel', titleLabel: 'Stay', titlePlaceholder: 'e.g. Deluxe Double, breakfast included',
+    catalogCodes: ['Hotel'],
+    spansNights: true,
+    tone: { chip: 'bg-amber-50 text-amber-700 border-amber-200', tile: 'bg-amber-100', icon: 'text-amber-600', bar: 'bg-amber-500', soft: 'bg-amber-50/60', ring: 'ring-amber-200' },
+  },
+  DAY_CRUISE: {
+    label: 'Day Cruise', plural: 'Day Cruises', vi: 'Du thuyền',
+    providerLabel: 'Cruise operator', titleLabel: 'Cruise', titlePlaceholder: 'e.g. Ha Long Cozy Bay 5★ day cruise',
+    catalogCodes: ['Day Cruise', 'Cruise'],
+    tone: { chip: 'bg-cyan-50 text-cyan-700 border-cyan-200', tile: 'bg-cyan-100', icon: 'text-cyan-600', bar: 'bg-cyan-500', soft: 'bg-cyan-50/60', ring: 'ring-cyan-200' },
+  },
+  TICKET: {
+    label: 'Ticket', plural: 'Tickets', vi: 'Vé tham quan',
+    providerLabel: 'Ticket supplier', titleLabel: 'Ticket', titlePlaceholder: 'e.g. VinWonders Phu Quoc — full day',
+    catalogCodes: ['Ticket'],
+    multi: true,
+    tone: { chip: 'bg-purple-50 text-purple-700 border-purple-200', tile: 'bg-purple-100', icon: 'text-purple-600', bar: 'bg-purple-500', soft: 'bg-purple-50/60', ring: 'ring-purple-200' },
+  },
+}
+
+export const STATUS_CONFIG: Record<ServiceStatus, { label: string; vi: string; chip: string; dot: string; step: number }> = {
+  PLANNED:   { label: 'Planned',   vi: 'Dự kiến',   chip: 'bg-slate-100 text-slate-600 border-slate-200',       dot: 'bg-slate-400',   step: 0 },
+  REQUESTED: { label: 'Requested', vi: 'Đã gửi',    chip: 'bg-amber-50 text-amber-700 border-amber-200',       dot: 'bg-amber-500',   step: 1 },
+  CONFIRMED: { label: 'Confirmed', vi: 'Đã xác nhận', chip: 'bg-emerald-50 text-emerald-700 border-emerald-200', dot: 'bg-emerald-500', step: 2 },
+  CANCELLED: { label: 'Cancelled', vi: 'Đã huỷ',    chip: 'bg-rose-50 text-rose-600 border-rose-200 line-through', dot: 'bg-rose-400', step: -1 },
+}
+
+/** The next step a one-click "advance" takes; null once confirmed or cancelled. */
+export function nextStatus(s: ServiceStatus): ServiceStatus | null {
+  return s === 'PLANNED' ? 'REQUESTED' : s === 'REQUESTED' ? 'CONFIRMED' : null
+}
+
+// ── Kind-specific fields ─────────────────────────────────────────────────────
+
+export interface MetaField {
+  key: string
+  label: string
+  type: 'text' | 'select' | 'chips' | 'toggle'
+  options?: string[]
+  placeholder?: string
+  /** Grid width on a wide screen — 1 (third), 2 (two thirds) or 3 (full). */
+  span?: 1 | 2 | 3
+}
+
+export const VEHICLE_OPTIONS = ['4 seater', '7 seater', '16 seater', '29 seater', '35 seater', '45 seater', 'Limousine 9', 'Limousine 11']
+
+export const KIND_FIELDS: Record<ServiceKind, MetaField[]> = {
+  TRANSPORT: [
+    { key: 'transferType', label: 'Type',          type: 'chips',  options: ['Private', 'SIC / Shared'] },
+    { key: 'vehicleType',  label: 'Vehicle',       type: 'chips',  options: VEHICLE_OPTIONS, span: 2 },
+    { key: 'pickupPoint',  label: 'Pickup point',  type: 'text',   placeholder: 'Hotel / airport / address', span: 3 },
+    { key: 'dropPoint',    label: 'Drop point',    type: 'text',   placeholder: 'Where the guests are dropped', span: 3 },
+    { key: 'flight',       label: 'Flight',        type: 'text',   placeholder: 'e.g. VN160 HAN 13:40' },
+    { key: 'driverName',   label: 'Driver (if known)', type: 'text' },
+    { key: 'driverPhone',  label: 'Driver phone',  type: 'text' },
+  ],
+  RESTAURANT: [
+    { key: 'mealType',     label: 'Meal',          type: 'chips',  options: ['Breakfast', 'Lunch', 'Dinner', 'Snack'] },
+    { key: 'menu',         label: 'Menu',          type: 'chips',  options: ['Set menu', 'Buffet', 'À la carte', 'BBQ'], span: 2 },
+    { key: 'dietary',      label: 'Dietary notes', type: 'text',   placeholder: 'Vegetarian ×2, no pork…', span: 3 },
+    { key: 'address',      label: 'Address',       type: 'text',   span: 3 },
+  ],
+  HOTEL: [
+    { key: 'roomType',     label: 'Room type',     type: 'text',   placeholder: 'Deluxe Double', span: 2 },
+    { key: 'rooms',        label: 'Rooms',         type: 'text',   placeholder: '1' },
+    { key: 'mealPlan',     label: 'Meal plan',     type: 'chips',  options: ['Room only', 'Breakfast', 'Half board', 'Full board', 'All inclusive'], span: 3 },
+    { key: 'address',      label: 'Address',       type: 'text',   span: 3 },
+  ],
+  DAY_CRUISE: [
+    { key: 'cruiseType',   label: 'Type',          type: 'chips',  options: ['SIC / Shared', 'Private'] },
+    { key: 'route',        label: 'Route',         type: 'text',   placeholder: 'Sung Sot Cave + Luon Cave + Titop Island', span: 2 },
+    { key: 'pickupPoint',  label: 'Pickup point',  type: 'text',   placeholder: 'Hotel / transfer point (e.g. 79 Hang Trung, Circle K)', span: 3 },
+    { key: 'transferIncluded', label: 'Transfer included', type: 'toggle' },
+    { key: 'mealIncluded', label: 'Lunch included', type: 'toggle' },
+  ],
+  TICKET: [
+    { key: 'venue',        label: 'Venue',         type: 'text',   placeholder: 'VinWonders, Sun World Ba Na Hills…', span: 2 },
+    { key: 'delivery',     label: 'Delivery',      type: 'chips',  options: ['E-ticket', 'At the gate', 'Paper'] },
+  ],
+}
+
+// ── Records ──────────────────────────────────────────────────────────────────
+
+export type ServiceMeta = Record<string, string | boolean | null>
+
+/** A service as the API returns it and the chart holds it. */
+export interface VnService {
+  id: string
+  bookingRef: string
+  agendaItemId: string | null
+  kind: ServiceKind
+  status: ServiceStatus
+  title: string
+  providerName: string | null
+  contactName: string | null
+  contactPhone: string | null
+  contactEmail: string | null
+  serviceDate: string          // YYYY-MM-DD
+  endDate: string | null       // YYYY-MM-DD (hotel check-out)
+  timeFrom: string | null
+  timeTo: string | null
+  adults: number | null
+  children: number | null
+  quantity: number
+  meta: ServiceMeta
+  confirmationRef: string | null
+  costAmount: number | null
+  currency: string
+  notes: string | null
+  position: number
+  requestedAt: string | null
+  confirmedAt: string | null
+  createdByName: string | null
+  updatedByName: string | null
+  createdAt: string
+  updatedAt: string
+}
+
+/** A service that no movement on the current chart could take. */
+export interface UnplacedService extends VnService {
+  itemDate: string
+  itemActivity: string | null
+}
+
+/** What the editor sends to create or update one service. */
+export interface ServiceInput {
+  kind: ServiceKind
+  status?: ServiceStatus
+  title: string
+  providerName?: string | null
+  contactName?: string | null
+  contactPhone?: string | null
+  contactEmail?: string | null
+  serviceDate: string
+  endDate?: string | null
+  timeFrom?: string | null
+  timeTo?: string | null
+  adults?: number | null
+  children?: number | null
+  quantity?: number
+  meta?: ServiceMeta
+  confirmationRef?: string | null
+  costAmount?: number | null
+  currency?: string
+  notes?: string | null
+}
+
+/** A supplier the editor can pick — from past services or the partner directory. */
+export interface ProviderSuggestion {
+  kind: ServiceKind | 'ANY'
+  name: string
+  contactName: string | null
+  phone: string | null
+  email: string | null
+  uses: number
+  lastUsed: string | null
+  source: 'history' | 'vehicle_vendor' | 'tour_vendor'
+}
+
+export const CURRENCIES = ['VND', 'USD'] as const
+
+// ── Movement & booking context ───────────────────────────────────────────────
+
+export interface MovementContext {
+  id?: string
+  date: string
+  location?: string | null
+  fromPoint?: string | null
+  toPoint?: string | null
+  details?: string | null
+  mealPlan?: string | null
+  meetingTime?: string | null
+  timeFrom?: string | null
+  timeTo?: string | null
+  serviceType?: string | null
+}
+
+export interface BookingContext {
+  bookingRef: string
+  leadName?: string | null
+  agent?: string | null
+  paxAdults?: number | null
+  paxChildren?: number | null
+  childAges?: string | null
+  accommodations?: { hotel: string; city?: string | null; checkIn: string; checkOut: string; roomType?: string | null; mealType?: string | null }[]
+  flights?: { flightNo: string; date: string; fromApt: string; toApt: string; depTime?: string | null; arrTime?: string | null }[]
+}
+
+const day = (s: string | null | undefined) => String(s ?? '').slice(0, 10)
+
+const has = (text: string, re: RegExp) => re.test(text)
+
+/** Plain search text for a movement — activity, places, details, type. */
+function movementText(m: MovementContext): string {
+  return [m.serviceType, m.location, m.fromPoint, m.toPoint, m.details, m.mealPlan]
+    .filter(Boolean).join(' ')
+    .normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase()
+}
+
+const RE = {
+  cruise:   /\b(cruise|du thuyen|halong bay|ha long bay|lan ha|bai tu long|junk|boat trip|yacht)\b/,
+  ticket:   /\b(ticket|entrance|admission|vinwonders?|vinpearl|safari|grand world|sun world|ba na|cable car|water park|aquatopia|show|museum|hoa lu|trang an|tam coc|ve )\b/,
+  meal:     /\b(lunch|dinner|breakfast|meal|restaurant|buffet|set menu|food tour|bbq)\b/,
+  // Stay wording only — a hotel *name* in a pickup point ("Calido Hotel") is not a stay.
+  hotel:    /\b(check[- ]?in|check[- ]?out|overnight|homestay|stay at|night at)\b/,
+  transfer: /\b(transfer|pickup|pick up|drop|airport|station|pvt|private car|shuttle|bus)\b/,
+}
+
+export interface KindSuggestion { kind: ServiceKind; reason: string }
+
+/**
+ * Which services a movement reads like it needs, strongest first. A hint only:
+ * a kind already on the movement is left out, and the operator decides.
+ */
+export function suggestKinds(m: MovementContext, present: ServiceKind[] = []): KindSuggestion[] {
+  const t = movementText(m)
+  const out: KindSuggestion[] = []
+  const add = (kind: ServiceKind, reason: string) => {
+    if (!present.includes(kind) && !out.some(o => o.kind === kind)) out.push({ kind, reason })
+  }
+  if (has(t, RE.cruise)) add('DAY_CRUISE', 'The movement mentions a cruise')
+  if (has(t, RE.ticket)) add('TICKET', 'Entrance / attraction in the movement')
+  const meal = String(m.mealPlan ?? '').toLowerCase()
+  if (/lunch|dinner/.test(meal) || has(t, RE.meal)) add('RESTAURANT', meal ? `Meal plan: ${m.mealPlan}` : 'A meal is mentioned')
+  if (has(t, RE.transfer) || /TRANSFER/.test(String(m.serviceType ?? ''))) add('TRANSPORT', 'Transfer movement')
+  const stayText = [m.toPoint, m.details].filter(Boolean).join(' ').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase()
+  if (has(stayText, RE.hotel) || /HOTEL/.test(String(m.serviceType ?? ''))) add('HOTEL', 'Hotel check-in / stay mentioned')
+  return out
+}
+
+/** The hotel the guests sleep in on a date (check-in ≤ date < check-out). */
+export type Stay = NonNullable<BookingContext['accommodations']>[number]
+
+export function stayOn(date: string, b: BookingContext): Stay | null {
+  const d = day(date)
+  return (b.accommodations ?? []).find(x => day(x.checkIn) <= d && d < day(x.checkOut)) ?? null
+}
+
+const MEAL_TIMES: Record<string, [string, string]> = {
+  Breakfast: ['07:00', '08:00'],
+  Lunch:     ['12:00', '13:00'],
+  Dinner:    ['18:30', '20:00'],
+  Snack:     ['15:00', '15:30'],
+}
+
+/**
+ * A new service pre-filled from its movement and the booking, so the operator
+ * mostly confirms rather than types: the date, pax, the movement's places and
+ * times, the hotel the guests are staying in that night, the meal from the
+ * meal plan, a flight on the same day.
+ */
+export function prefillService(kind: ServiceKind, m: MovementContext, b: BookingContext): ServiceInput {
+  const date = day(m.date)
+  const base: ServiceInput = {
+    kind,
+    status: 'PLANNED',
+    title: '',
+    serviceDate: date,
+    timeFrom: m.timeFrom || m.meetingTime || null,
+    timeTo: m.timeTo || null,
+    adults: b.paxAdults ?? null,
+    children: b.paxChildren ?? null,
+    quantity: 1,
+    currency: 'VND',
+    meta: {},
+  }
+  const stay = stayOn(date, b)
+  const activity = String(m.toPoint ?? '').trim()
+
+  switch (kind) {
+    case 'TRANSPORT': {
+      const flight = (b.flights ?? []).find(f => day(f.date) === date)
+      return {
+        ...base,
+        title: activity ? `${m.fromPoint ? `${m.fromPoint} → ` : ''}${activity}`.slice(0, 300) : '',
+        meta: {
+          transferType: /SIC/.test(String(m.serviceType ?? '')) ? 'SIC / Shared' : 'Private',
+          vehicleType: null,
+          pickupPoint: m.fromPoint || stay?.hotel || null,
+          dropPoint: activity || null,
+          flight: flight ? `${flight.flightNo} ${flight.fromApt}→${flight.toApt} ${flight.depTime ?? ''}${flight.arrTime ? `–${flight.arrTime}` : ''}`.trim() : null,
+        },
+      }
+    }
+    case 'RESTAURANT': {
+      const plan = String(m.mealPlan ?? '')
+      const mealType = /dinner/i.test(plan) ? 'Dinner' : /lunch/i.test(plan) ? 'Lunch' : /breakfast/i.test(plan) ? 'Breakfast' : 'Lunch'
+      const [from, to] = MEAL_TIMES[mealType]
+      return {
+        ...base,
+        title: `${mealType}${m.location ? ` in ${m.location}` : ''}`,
+        timeFrom: from,
+        timeTo: to,
+        meta: { mealType, menu: 'Set menu' },
+      }
+    }
+    case 'HOTEL': {
+      return {
+        ...base,
+        title: stay?.roomType ? stay.roomType : 'Room',
+        providerName: stay?.hotel ?? null,
+        serviceDate: stay ? day(stay.checkIn) : date,
+        endDate: stay ? day(stay.checkOut) : null,
+        timeFrom: '14:00',
+        timeTo: '12:00',
+        meta: { roomType: stay?.roomType ?? null, rooms: '1', mealPlan: stay?.mealType ? 'Breakfast' : null },
+      }
+    }
+    case 'DAY_CRUISE': {
+      return {
+        ...base,
+        title: RE.cruise.test(movementText(m)) ? activity.slice(0, 300) : '',
+        meta: {
+          cruiseType: /SIC|shared/i.test(`${m.serviceType} ${activity}`) ? 'SIC / Shared' : 'Private',
+          pickupPoint: stay?.hotel ?? m.fromPoint ?? null,
+          transferIncluded: /transfer/i.test(activity),
+          mealIncluded: /lunch/i.test(`${activity} ${m.mealPlan ?? ''}`),
+        },
+      }
+    }
+    case 'TICKET': {
+      return {
+        ...base,
+        title: RE.ticket.test(movementText(m)) ? activity.slice(0, 300) : '',
+        quantity: Math.max(1, (b.paxAdults ?? 0) + (b.paxChildren ?? 0)),
+        meta: { delivery: 'E-ticket' },
+      }
+    }
+  }
+}
+
+// ── Validation (API) ─────────────────────────────────────────────────────────
+
+const str = (v: unknown, max: number): string | null => {
+  if (v === null || v === undefined) return null
+  const s = String(v).replace(/\s+/g, ' ').trim()
+  return s ? s.slice(0, max) : null
+}
+
+const int = (v: unknown, min: number, max: number): number | null => {
+  if (v === null || v === undefined || v === '') return null
+  const n = Math.round(Number(v))
+  return Number.isFinite(n) ? Math.max(min, Math.min(max, n)) : null
+}
+
+const isoDay = (v: unknown): string | null => {
+  const s = String(v ?? '').trim().slice(0, 10)
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(s)) return null
+  const y = Number(s.slice(0, 4))
+  return y >= 2000 && y <= 2200 && !Number.isNaN(new Date(`${s}T00:00:00Z`).getTime()) ? s : null
+}
+
+/** Stored as 24-hour "HH:MM" like the chart; text that is not a time is kept as typed. */
+const time = (v: unknown): string | null => {
+  const s = str(v, 16)
+  return s ? (parse12h(s) ?? s) : null
+}
+
+function cleanMeta(kind: ServiceKind, raw: unknown): ServiceMeta {
+  const out: ServiceMeta = {}
+  if (!raw || typeof raw !== 'object') return out
+  const allowed = new Set(KIND_FIELDS[kind].map(f => f.key))
+  for (const [k, v] of Object.entries(raw as Record<string, unknown>)) {
+    if (!allowed.has(k)) continue
+    if (typeof v === 'boolean') out[k] = v
+    else if (v === null || v === undefined || v === '') out[k] = null
+    else out[k] = String(v).slice(0, 500)
+  }
+  return out
+}
+
+/** Validate one service from the editor. Returns the clean input or a message. */
+export function sanitiseServiceInput(raw: unknown): { ok: true; value: ServiceInput } | { ok: false; error: string } {
+  if (!raw || typeof raw !== 'object') return { ok: false, error: 'No service given' }
+  const r = raw as Record<string, unknown>
+  if (!isServiceKind(r.kind)) return { ok: false, error: 'Unknown service kind' }
+  const kind = r.kind
+  const title = str(r.title, 500)
+  if (!title) return { ok: false, error: `${KIND_CONFIG[kind].titleLabel} is required` }
+  const serviceDate = isoDay(r.serviceDate)
+  if (!serviceDate) return { ok: false, error: 'The date is missing or invalid' }
+  const endDate = r.endDate ? isoDay(r.endDate) : null
+  if (r.endDate && !endDate) return { ok: false, error: 'The end date is invalid' }
+  if (endDate && endDate < serviceDate) return { ok: false, error: 'Check-out is before check-in' }
+  const email = str(r.contactEmail, 191)
+  if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return { ok: false, error: 'The contact email does not look right' }
+  let cost: number | null = null
+  if (r.costAmount !== null && r.costAmount !== undefined && r.costAmount !== '') {
+    cost = Number(String(r.costAmount).replace(/[,\s₫$]/g, ''))
+    if (!Number.isFinite(cost) || cost < 0 || cost > 1e13) return { ok: false, error: 'The cost must be a positive number' }
+  }
+  const currency = (CURRENCIES as readonly string[]).includes(String(r.currency)) ? String(r.currency) : 'VND'
+  return {
+    ok: true,
+    value: {
+      kind,
+      status: isServiceStatus(r.status) ? r.status : 'PLANNED',
+      title,
+      providerName: str(r.providerName, 191),
+      contactName: str(r.contactName, 191),
+      contactPhone: str(r.contactPhone, 64),
+      contactEmail: email,
+      serviceDate,
+      endDate,
+      timeFrom: time(r.timeFrom),
+      timeTo: time(r.timeTo),
+      adults: int(r.adults, 0, 999),
+      children: int(r.children, 0, 999),
+      quantity: int(r.quantity, 1, 999) ?? 1,
+      meta: cleanMeta(kind, r.meta),
+      confirmationRef: str(r.confirmationRef, 191),
+      costAmount: cost,
+      currency,
+      notes: r.notes === null || r.notes === undefined ? null : String(r.notes).trim().slice(0, 4000) || null,
+    },
+  }
+}
+
+// ── Display helpers ──────────────────────────────────────────────────────────
+
+export function formatMoney(amount: number | null | undefined, currency = 'VND'): string {
+  if (amount === null || amount === undefined || !Number.isFinite(amount)) return '—'
+  return currency === 'VND'
+    ? `${Math.round(amount).toLocaleString('en-US')} ₫`
+    : `${currency} ${amount.toLocaleString('en-US', { maximumFractionDigits: 2 })}`
+}
+
+export function paxLabel(adults: number | null | undefined, children: number | null | undefined): string {
+  const a = adults ?? 0
+  const c = children ?? 0
+  if (!a && !c) return '—'
+  return `${a} Adult${a === 1 ? '' : 's'}${c ? ` | ${c} Child${c === 1 ? '' : 'ren'}` : ''}`
+}
+
+export function nightsBetween(from: string | null | undefined, to: string | null | undefined): number {
+  if (!from || !to) return 0
+  const ms = new Date(`${day(to)}T00:00:00Z`).getTime() - new Date(`${day(from)}T00:00:00Z`).getTime()
+  return Number.isFinite(ms) ? Math.max(0, Math.round(ms / 86_400_000)) : 0
+}
+
+export function longDate(iso: string | null | undefined): string {
+  const d = day(iso)
+  if (!d) return ''
+  const dt = new Date(`${d}T00:00:00Z`)
+  return dt.toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' })
+}
+
+// ── Supplier request ─────────────────────────────────────────────────────────
+
+/** The name the Vietnam desk signs its supplier requests with. */
+export const REQUEST_SENDER = 'ASIA CHARM'
+
+/**
+ * The booking request a supplier receives, in the desk's usual bilingual
+ * "Tour code / LỊCH TRÌNH" layout. Plain text so it pastes cleanly into
+ * WhatsApp, Zalo or an email. Built here, sent by a person — never automatic.
+ */
+export function buildSupplierRequest(s: Pick<VnService,
+  'kind' | 'title' | 'providerName' | 'serviceDate' | 'endDate' | 'timeFrom' | 'timeTo' | 'adults' | 'children'
+  | 'quantity' | 'meta' | 'notes' | 'status' | 'confirmationRef'>, b: BookingContext, opts: { cancel?: boolean } = {}): string {
+  const k = KIND_CONFIG[s.kind]
+  const m = s.meta ?? {}
+  const line = (vi: string, en: string, v: unknown) => {
+    if (v === null || v === undefined || v === '' || v === false) return null
+    return `• ${vi} / ${en}: ${v === true ? 'Có / Yes' : v}`
+  }
+  const time = s.timeFrom ? `${to12h(s.timeFrom)}${s.timeTo ? ` – ${to12h(s.timeTo)}` : ''}` : null
+  const lines: (string | null)[] = [
+    opts.cancel
+      ? `[ HUỶ / CANCEL ] ${REQUEST_SENDER} – ${b.bookingRef}`
+      : `${REQUEST_SENDER} đặt dịch vụ, vui lòng xác nhận thông tin dưới đây.`,
+    opts.cancel ? 'Vui lòng huỷ dịch vụ dưới đây. / Please cancel the service below.' : 'Please confirm the booking below.',
+    '',
+    `Tour code: ${b.bookingRef}`,
+    line('Dịch vụ', 'Service', `${k.vi} (${k.label}) — ${s.title}`),
+    s.providerName ? line(k.providerLabel === 'Hotel' ? 'Khách sạn' : 'Nhà cung cấp', 'Supplier', s.providerName) : null,
+    s.kind === 'HOTEL'
+      ? line('Nhận phòng – Trả phòng', 'Check-in – Check-out', `${longDate(s.serviceDate)} → ${longDate(s.endDate)} (${nightsBetween(s.serviceDate, s.endDate)} đêm / nights)`)
+      : line('Ngày', 'Date', longDate(s.serviceDate)),
+    s.kind !== 'HOTEL' ? line('Giờ', 'Time', time) : null,
+    line('Tên khách', 'Guest name', b.leadName ? `${b.leadName} (Lead)` : null),
+    line('Số khách', 'No. of guests', paxLabel(s.adults, s.children)),
+    line('Tuổi trẻ em', 'Child age', b.childAges || null),
+    s.kind === 'TICKET' ? line('Số lượng vé', 'Tickets', s.quantity) : null,
+  ]
+  switch (s.kind) {
+    case 'TRANSPORT':
+      lines.push(
+        line('Loại', 'Type', m.transferType),
+        line('Loại xe', 'Vehicle', m.vehicleType),
+        line('Điểm đón', 'Pickup', m.pickupPoint),
+        line('Điểm trả', 'Drop-off', m.dropPoint),
+        line('Chuyến bay', 'Flight', m.flight),
+      )
+      break
+    case 'RESTAURANT':
+      lines.push(line('Bữa', 'Meal', m.mealType), line('Thực đơn', 'Menu', m.menu), line('Ăn kiêng', 'Dietary', m.dietary))
+      break
+    case 'HOTEL':
+      lines.push(line('Loại phòng', 'Room type', m.roomType), line('Số phòng', 'Rooms', m.rooms), line('Bữa ăn', 'Meal plan', m.mealPlan))
+      break
+    case 'DAY_CRUISE':
+      lines.push(
+        line('Loại', 'Type', m.cruiseType),
+        line('Lịch trình', 'Route', m.route),
+        line('Điểm đón', 'Pickup', m.pickupPoint),
+        line('Bao gồm xe đưa đón', 'Transfer included', m.transferIncluded),
+        line('Bao gồm ăn trưa', 'Lunch included', m.mealIncluded),
+      )
+      break
+    case 'TICKET':
+      lines.push(line('Địa điểm', 'Venue', m.venue), line('Hình thức vé', 'Delivery', m.delivery))
+      break
+  }
+  lines.push(line('Ghi chú', 'Notes', s.notes), line('Mã xác nhận', 'Confirmation no.', s.confirmationRef))
+  lines.push('', 'Trân trọng / Best regards')
+  return lines.filter((l): l is string => l !== null).join('\n')
+}
+
+/** One schedule line — "Fri, 11 Dec 2026 · 14:10 · Noi Bai Airport → Hanoi Grandeur Hotel · 7 seater". */
+export function scheduleLine(s: Pick<VnService, 'kind' | 'title' | 'serviceDate' | 'endDate' | 'timeFrom' | 'timeTo' | 'quantity' | 'meta' | 'adults' | 'children'>): string {
+  const m = s.meta ?? {}
+  const bits: (string | null | undefined | false)[] = [
+    s.kind === 'HOTEL' ? `${longDate(s.serviceDate)} → ${longDate(s.endDate)}` : longDate(s.serviceDate),
+    s.kind !== 'HOTEL' && s.timeFrom ? `${to12h(s.timeFrom)}${s.timeTo ? `–${to12h(s.timeTo)}` : ''}` : null,
+    `${KIND_CONFIG[s.kind].vi}: ${s.title}`,
+  ]
+  if (s.kind === 'TRANSPORT') bits.push(m.pickupPoint && m.dropPoint ? `${m.pickupPoint} → ${m.dropPoint}` : null, m.vehicleType as string, m.flight as string)
+  if (s.kind === 'DAY_CRUISE') bits.push(m.cruiseType as string, m.pickupPoint ? `đón / pickup: ${m.pickupPoint}` : null)
+  if (s.kind === 'RESTAURANT') bits.push(m.mealType as string, m.menu as string)
+  if (s.kind === 'HOTEL') bits.push(m.roomType as string, m.rooms ? `${m.rooms} phòng / room(s)` : null)
+  if (s.kind === 'TICKET') bits.push(`${s.quantity} vé / tickets`)
+  bits.push(paxLabel(s.adults, s.children))
+  return bits.filter(Boolean).join(' · ')
+}
+
+/**
+ * Every service one supplier runs on this trip, as one request — the desk's
+ * "LỊCH TRÌNH" schedule (e.g. GoAir doing both airport transfers).
+ */
+export function buildSupplierSchedule(provider: string, services: VnService[], b: BookingContext): string {
+  const sorted = [...services].sort((x, y) => `${x.serviceDate} ${x.timeFrom ?? ''}`.localeCompare(`${y.serviceDate} ${y.timeFrom ?? ''}`))
+  const a = b.paxAdults ?? 0
+  const c = b.paxChildren ?? 0
+  return [
+    `${REQUEST_SENDER} – ${b.bookingRef} – ${provider}`,
+    `${REQUEST_SENDER} đặt dịch vụ, vui lòng xác nhận thông tin dưới đây. / Please confirm the services below.`,
+    '',
+    `Tour code: ${b.bookingRef}`,
+    b.agent ? `• Agent: ${b.agent}` : null,
+    b.leadName ? `• Tên khách / Guest name: ${b.leadName} (Lead)` : null,
+    `• Số khách / No. of guests: ${paxLabel(a, c)}`,
+    b.childAges ? `• Tuổi trẻ em / Child age: ${b.childAges}` : null,
+    '',
+    'LỊCH TRÌNH / SCHEDULE:',
+    ...sorted.map((s, i) => `${i + 1}) ${scheduleLine(s)}${s.notes ? `\n   Ghi chú / Note: ${s.notes}` : ''}`),
+    '',
+    'Trân trọng / Best regards',
+  ].filter((l): l is string => l !== null).join('\n')
+}
+
+/** wa.me link with the text pre-filled — opens WhatsApp, the person presses send. */
+export function whatsappLink(phone: string | null | undefined, text: string): string | null {
+  const digits = String(phone ?? '').replace(/[^\d]/g, '')
+  if (digits.length < 8) return null
+  // Vietnamese local numbers (0905…) → +84
+  const intl = digits.startsWith('0') ? `84${digits.slice(1)}` : digits
+  return `https://wa.me/${intl}?text=${encodeURIComponent(text)}`
+}
+
+/** mailto: link with subject + body — opens the user's mail app, nothing is sent. */
+export function mailtoLink(email: string | null | undefined, subject: string, body: string): string | null {
+  if (!email) return null
+  return `mailto:${encodeURIComponent(email)}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`
+}
+
+/** Readiness of a set of services — what the overview and the movement badge show. */
+export function summarise(services: Pick<VnService, 'status' | 'kind' | 'costAmount' | 'currency'>[]) {
+  const live = services.filter(s => s.status !== 'CANCELLED')
+  const confirmed = live.filter(s => s.status === 'CONFIRMED').length
+  const requested = live.filter(s => s.status === 'REQUESTED').length
+  const planned = live.filter(s => s.status === 'PLANNED').length
+  const costVnd = live.filter(s => s.currency === 'VND').reduce((n, s) => n + (s.costAmount ?? 0), 0)
+  const costUsd = live.filter(s => s.currency === 'USD').reduce((n, s) => n + (s.costAmount ?? 0), 0)
+  const byKind = Object.fromEntries(SERVICE_KINDS.map(k => [k, live.filter(s => s.kind === k).length])) as Record<ServiceKind, number>
+  return {
+    total: live.length, confirmed, requested, planned,
+    cancelled: services.length - live.length,
+    pct: live.length ? Math.round((confirmed / live.length) * 100) : 0,
+    costVnd, costUsd, byKind,
+  }
+}

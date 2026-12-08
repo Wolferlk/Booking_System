@@ -30,6 +30,7 @@ import { carryTransRecon } from '@/lib/trans-recon/server'
 import { carryMcDone } from '@/lib/mc-done'
 import { queueAgendaFlightTimeSync } from '@/lib/agenda-flight-time-sync'
 import { carryMcSupplier } from '@/lib/mc-supplier'
+import { carryServices as carryVnServices } from '@/lib/vn-services/server'
 import { carryMcExcelFeed } from '@/lib/mc-excel-feed/config'
 import type { UserRole } from '@prisma/client'
 import { logAgendaSave, logAssignment, logMovementEdit, snapshotAgenda, type AgendaSaveOrigin } from '@/lib/booking-logs-agenda'
@@ -411,6 +412,9 @@ export async function POST(
     .filter((p): p is [string, string] => typeof p[0] === 'string' && Boolean(p[0]) && Boolean(p[1]))
   if (booking.operationCountry === 'VIETNAM') {
     await carryTicketsControl(booking.bookingRef, movedIds)
+    // VN services (transport / restaurant / hotel / cruise / tickets) follow
+    // their movement to its new id. Non-fatal: the read re-attaches by date.
+    await carryVnServices(booking.bookingRef, movedIds)
   }
   await carryMcDetails(booking.bookingRef, movedIds)
   await carryMcDone(booking.bookingRef, movedIds)
