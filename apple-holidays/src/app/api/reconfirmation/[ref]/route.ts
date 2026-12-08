@@ -19,7 +19,7 @@ import { getCase } from '@/lib/reconfirmation/store'
 export const dynamic = 'force-dynamic'
 export const maxDuration = 120
 
-const ACTIONS = new Set(['open', 'call', 'send_fallback', 'mark_done', 'pause', 'resume', 'exclude', 'include', 'reset', 'note', 'test_send', 'refresh', 'recheck'])
+const ACTIONS = new Set(['open', 'call', 'send_fallback', 'mark_done', 'pause', 'resume', 'exclude', 'include', 'reset', 'note', 'test_send', 'refresh', 'recheck', 'send_confirm_mail'])
 const MANAGER_ONLY = new Set(['reset', 'exclude', 'include'])
 
 async function scoped(ref: string, countries: string[] | null): Promise<boolean> {

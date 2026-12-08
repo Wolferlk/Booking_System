@@ -54,6 +54,7 @@ export function normaliseSettings(raw: Partial<ReconfirmSettings> | null | undef
     skipClientConfirmed: r.skipClientConfirmed === true,
     autoBuildAgenda: r.autoBuildAgenda !== false,
     requireConfirmedAgenda: r.requireConfirmedAgenda !== false,
+    callConfirmEmail: r.callConfirmEmail !== false,
     updatedAt: r.updatedAt ?? null,
     updatedBy: r.updatedBy ?? null,
   }

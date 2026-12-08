@@ -11,7 +11,7 @@ import Link from 'next/link'
 import { toast } from 'sonner'
 import {
   AlertTriangle, Ban, Bot, CalendarCheck, Check, CheckCircle2, ChevronRight, Clock, Download, ExternalLink,
-  FileText, FlaskConical, Loader2, Mail, MessageCircle, Pause, Phone, PhoneCall, Play, RefreshCw, RotateCcw,
+  FileText, FlaskConical, Loader2, Mail, MailCheck, MessageCircle, Pause, Phone, PhoneCall, Play, RefreshCw, RotateCcw,
   Send, ShieldCheck, StickyNote, Wrench, X,
 } from 'lucide-react'
 import { cn } from '@/lib/utils'
@@ -106,6 +106,8 @@ export default function CaseDrawer({ row, canManage, onClose, onChanged, walk }:
   const attempts = kase?.attempts ?? row.attempts
   const fallback = kase?.fallback ?? row.fallback
   const done = kase?.done ?? row.done
+  const confirmMail = kase ? (kase.confirmMail ?? null) : row.confirmMail
+  const byCall = done?.method === 'AI_CALL'
   const events = useMemo(() => [...(kase?.events ?? [])].reverse(), [kase])
   const ringing = attempts.some(a => a.result === 'ringing')
   const reached = !!fallback && ((!!fallback.email?.ok && fallback.email.reachedClient) || fallback.whatsapp.some(w => w.ok))
@@ -118,8 +120,9 @@ export default function CaseDrawer({ row, canManage, onClose, onChanged, walk }:
       done: !!attempts[i],
       tone: attempts[i] ? ATTEMPT_META[attempts[i].result].dot : undefined,
     })),
-    { key: 'fallback', label: fallback && !reached ? 'Final agenda — reached nobody' : 'Final agenda', done: reached, skipped: done?.method === 'AI_CALL', tone: fallback && !reached ? 'bg-rose-500' : undefined },
+    { key: 'fallback', label: byCall ? 'Final agenda — not needed' : fallback && !reached ? 'Final agenda — reached nobody' : 'Final agenda', done: reached, skipped: byCall, tone: fallback && !reached ? 'bg-rose-500' : undefined },
     { key: 'done', label: 'Reconfirmed', done: stage === 'DONE' },
+    ...(byCall ? [{ key: 'mail', label: confirmMail?.skipped ? 'Transcript email — no email' : 'Transcript email', done: !!confirmMail?.ok, skipped: !!confirmMail?.skipped }] : []),
   ]
 
   const r = row.ready
@@ -183,7 +186,7 @@ export default function CaseDrawer({ row, canManage, onClose, onChanged, walk }:
             className="inline-flex items-center gap-1.5 rounded-lg bg-violet-600 px-3 py-1.5 text-sm font-semibold text-white shadow-sm hover:bg-violet-700 disabled:opacity-40">
             {busy === 'call' ? <Loader2 className="h-4 w-4 animate-spin" /> : <PhoneCall className="h-4 w-4" />} AI call now
           </button>
-          <button disabled={!!busy || stage === 'DONE'} onClick={() => setCompose(true)}
+          <button disabled={!!busy || stage === 'DONE'} onClick={() => setCompose(true)} title="Only for tours the AI calls could not reconfirm"
             className="inline-flex items-center gap-1.5 rounded-lg bg-amber-500 px-3 py-1.5 text-sm font-semibold text-white shadow-sm hover:bg-amber-600 disabled:opacity-40">
             <Send className="h-4 w-4" /> Send final agenda
           </button>
@@ -218,6 +221,32 @@ export default function CaseDrawer({ row, canManage, onClose, onChanged, walk }:
                 <p className="text-xs text-emerald-700/80">{fmtDateTime(done.at)} · by {done.by}{done.note ? ` · ${done.note}` : ''}</p>
                 {done.summary && <p className="mt-2 text-sm text-slate-700">{done.summary}</p>}
                 {done.outcome && done.outcome !== 'answered' && <Pill className="mt-2 border-emerald-200 bg-white text-emerald-700">Call outcome: {done.outcome}</Pill>}
+                {byCall && (
+                  <div className="mt-3 rounded-lg border border-emerald-200 bg-white/70 p-2.5 text-xs text-slate-600">
+                    <p className="flex items-center gap-1.5 font-semibold text-slate-700"><MailCheck className="h-3.5 w-3.5 text-emerald-600" /> No final agenda — the call reconfirmed the tour.</p>
+                    <p className="mt-1">
+                      {confirmMail?.ok ? <>Transcript email sent to <b>{confirmMail.to}</b>{confirmMail.cc.length ? ` (cc ${confirmMail.cc.join(', ')})` : ''} · {fmtDateTime(confirmMail.at)}{confirmMail.transcriptLines ? ` · ${confirmMail.transcriptLines} transcript lines` : ' · no transcript stored'}</>
+                        : confirmMail?.skipped ? <>Transcript email not sent: {confirmMail.skipped}</>
+                        : confirmMail?.error ? <span className="text-rose-600">Transcript email failed ({confirmMail.tries}×): {confirmMail.error}</span>
+                        : row.contacts.emailTo ? <>The &quot;tour reconfirmed&quot; email with the call transcript goes to <b>{row.contacts.emailTo}</b> automatically (Automatic on), or send it now.</>
+                        : <>No guest / agent email — nothing to send, and nothing missing.</>}
+                    </p>
+                    {row.contacts.emailTo && (
+                      <div className="mt-2 flex flex-wrap gap-2">
+                        <button disabled={!!busy}
+                          onClick={() => act('send_confirm_mail', {}, `Email the "tour reconfirmed" note with the call transcript to ${row.contacts.emailTo}?${confirmMail?.ok ? ' It was already sent once — this sends it again.' : ''}`)}
+                          className="inline-flex items-center gap-1 rounded-md bg-emerald-600 px-2 py-1 text-[11px] font-bold text-white hover:bg-emerald-700 disabled:opacity-40">
+                          {busy === 'send_confirm_mail' ? <Loader2 className="h-3 w-3 animate-spin" /> : <Mail className="h-3 w-3" />} {confirmMail?.ok ? 'Send again' : 'Send transcript email now'}
+                        </button>
+                        <button disabled={!!busy}
+                          onClick={() => { const e = window.prompt('Send a TEST copy of the transcript email to (your email):'); if (e?.trim()) void act('send_confirm_mail', { testEmail: e.trim() }) }}
+                          className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-white px-2 py-1 text-[11px] font-semibold text-slate-600 hover:bg-slate-50 disabled:opacity-40">
+                          <FlaskConical className="h-3 w-3" /> Test copy to me
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                )}
               </div>
             </div>
           )}

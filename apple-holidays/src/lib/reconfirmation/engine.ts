@@ -18,7 +18,11 @@
  *   fallback  (auto on + autoFallback) Tries exhausted, call request never
  *             approved, the guest cannot be called, or the trip is about to
  *             start → final agenda by email + WhatsApp; the case closes with the
- *             channel that reached them.
+ *             channel that reached them. ONLY then — a tour the AI call
+ *             reconfirmed never gets the final agenda.
+ *   confirm   (auto on + callConfirmEmail) Answered call → "tour reconfirmed"
+ *             email with the call summary + transcript, only when the booking
+ *             has a guest / agent email (call-confirm.ts). No email = no send.
  *
  * With the master switch off the tick still observes, so a "Call now" pressed
  * on the page still gets its result written back — nothing goes out on its own.
@@ -41,6 +45,7 @@ import {
 import {
   buildFallbackPdf, loadFallbackBooking, reasonText, resolveFallbackRecipients, sendFallbackEmail, sendFallbackWhatsapp,
 } from './fallback'
+import { confirmMailDue, sendCallConfirmMail } from './call-confirm'
 import {
   ATTENTION_META, BLOCKER_META, METHOD_META,
   type AttemptResult, type AttentionCode, type CaseStage, type ContactBook, type DoneMethod, type FallbackReason,
@@ -56,6 +61,7 @@ const FALLBACK_RETRY_MS = 30 * 60_000
 const MAX_FALLBACK_TRIES = 3
 const MAX_PLACE_ERRORS = 3
 const MAX_AGENDA_BUILDS_PER_TICK = 2
+const MAX_CONFIRM_MAILS_PER_TICK = 8
 
 const CANCELLED = ['CANCELLED', 'PENDING_CANCELLATION', 'DRAFT']
 const CLIENT_CONFIRMED_STATUSES = new Set([
@@ -557,6 +563,7 @@ export interface TickResult {
   observed: number
   called: number
   fallbacks: number
+  confirmMails: number
   done: number
   errors: string[]
   skipped?: string
@@ -567,7 +574,7 @@ let busy = false
 export async function runReconfirmEngine(opts: { by?: string; force?: boolean } = {}): Promise<TickResult> {
   const by = opts.by ?? 'engine'
   const settings = await getSettings()
-  const out: TickResult = { enabled: settings.enabled, opened: 0, attention: 0, healed: 0, agendaBuilds: 0, observed: 0, called: 0, fallbacks: 0, done: 0, errors: [] }
+  const out: TickResult = { enabled: settings.enabled, opened: 0, attention: 0, healed: 0, agendaBuilds: 0, observed: 0, called: 0, fallbacks: 0, confirmMails: 0, done: 0, errors: [] }
   if (busy) return { ...out, skipped: 'a tick is already running' }
 
   // Cross-instance guard: a second server (or a laptop with the live .env)
@@ -620,7 +627,10 @@ export async function runReconfirmEngine(opts: { by?: string; force?: boolean } 
     }
 
     // ── observe + act ──
-    const active = Array.from(cases.values()).filter(c => ACTIVE.includes(c.stage) || c.stage === 'FALLBACK_PENDING' || c.stage === 'FAILED')
+    const nowMs = now.getTime()
+    const mailOn = settings.enabled && settings.callConfirmEmail
+    const active = Array.from(cases.values()).filter(c =>
+      ACTIVE.includes(c.stage) || c.stage === 'FALLBACK_PENDING' || c.stage === 'FAILED' || (mailOn && confirmMailDue(c, nowMs)))
     if (active.length) {
       const refs = active.map(c => c.ref)
       const [bookings, dir, routes, callsOffRefs, autoGenOn, extras, sealed] = await Promise.all([
@@ -710,6 +720,16 @@ export async function runReconfirmEngine(opts: { by?: string; force?: boolean } 
               changed = true
             }
           }
+          // Reconfirmed by the AI call → no final agenda; a short "tour
+          // reconfirmed" email with the transcript, only if there is an email.
+          if (mailOn && out.confirmMails < MAX_CONFIRM_MAILS_PER_TICK && confirmMailDue(c, Date.now())) {
+            const r = await sendCallConfirmMail(c, settings, { by, wait: true })
+            if (r) {
+              changed = true
+              if (r.ok) out.confirmMails++
+              else if (!c.confirmMail?.skipped) out.errors.push(`${c.ref}: ${r.message}`)
+            }
+          }
           if (c.stage === 'DONE') out.done++
           if (changed) await saveCase(c)
         } catch (err) {
@@ -719,7 +739,7 @@ export async function runReconfirmEngine(opts: { by?: string; force?: boolean } 
     }
   } finally {
     busy = false
-    const summary = `opened ${out.opened} · observed ${out.observed} · called ${out.called} · fallback ${out.fallbacks}${out.attention ? ` · ${out.attention} need attention` : ''}${out.healed ? ` · ${out.healed} fixed` : ''}${out.agendaBuilds ? ` · ${out.agendaBuilds} agenda build(s)` : ''}${out.errors.length ? ` · ${out.errors.length} error(s)` : ''}${settings.enabled ? '' : ' · auto OFF'}`
+    const summary = `opened ${out.opened} · observed ${out.observed} · called ${out.called} · fallback ${out.fallbacks}${out.confirmMails ? ` · ${out.confirmMails} call-confirm email(s)` : ''}${out.attention ? ` · ${out.attention} need attention` : ''}${out.healed ? ` · ${out.healed} fixed` : ''}${out.agendaBuilds ? ` · ${out.agendaBuilds} agenda build(s)` : ''}${out.errors.length ? ` · ${out.errors.length} error(s)` : ''}${settings.enabled ? '' : ' · auto OFF'}`
     await writeEngineState({ lastTickAt: new Date().toISOString(), lastSummary: summary, lockUntil: null }).catch(() => {})
   }
   return out
@@ -739,6 +759,7 @@ export type CaseAction =
   | { action: 'test_send'; email?: string | null; phone?: string | null; note?: string | null }
   | { action: 'refresh' }
   | { action: 'recheck'; text?: string | null }
+  | { action: 'send_confirm_mail'; testEmail?: string | null }
 
 export class CaseActionError extends Error {}
 
@@ -850,6 +871,15 @@ export async function actOnCase(ref: string, act: CaseAction, by: string): Promi
       const r = await sendCaseFallback(cc, settings, { by, note: act.note, test: { email: act.email?.trim() || null, phone: act.phone?.trim() || null } })
       message = r.message
       if (!r.ok) { await saveCase(cc); throw new CaseActionError(r.message) }
+      break
+    }
+    case 'send_confirm_mail': {
+      const cc = await ensure()
+      if (cc.stage !== 'DONE' || cc.done?.method !== 'AI_CALL') throw new CaseActionError('Only for a tour reconfirmed by the AI call')
+      const testEmail = act.testEmail?.trim() || null
+      const r = await sendCallConfirmMail(cc, settings, { by, test: testEmail ? { email: testEmail } : undefined })
+      if (!r || !r.ok) { await saveCase(cc); throw new CaseActionError(r?.message ?? 'Not sent') }
+      message = r.message
       break
     }
     case 'refresh': {

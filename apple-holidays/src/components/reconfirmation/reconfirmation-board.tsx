@@ -4,6 +4,8 @@
  * Reconfirmation desk — the control room.
  *
  *   hero      engine pulse, reconfirmed-% ring, today's call numbers
+ *   today     D-7 today · pending · tomorrow's planned calls (times) ·
+ *             reconfirmed yesterday — the board opens on "D-7 today + pending"
  *   fix-it    bookings that cannot be reconfirmed on their own (no agenda,
  *             no email / WhatsApp, no call number) + a guided "fix them one
  *             by one" walk
@@ -30,6 +32,7 @@ import {
 import { AttemptDots, DPill, MethodPill, Ring, StagePill, TONE, ago, api, fmtDay, methodTone, stageTone } from './ui'
 import CaseDrawer from './case-drawer'
 import SettingsModal from './settings-modal'
+import TodayStrip, { inTodayScope, type Scope } from './today-strip'
 
 const REFRESH_S = 60
 const PIPELINE: BoardStage[] = ['NOT_DUE', 'QUEUED', 'CALLING', 'FALLBACK_PENDING', 'DONE']
@@ -57,7 +60,9 @@ export default function ReconfirmationBoard() {
   const [methodF, setMethodF] = useState<DoneMethod | null>(null)
   const [dayF, setDayF] = useState<string | null>(null)
   const [needsAction, setNeedsAction] = useState(false)
-  const [windowOnly, setWindowOnly] = useState(true)
+  // Default: what needs reconfirming now — D-7 today + every pending tour in the window.
+  const [scope, setScope] = useState<Scope>('today')
+  const [d7Only, setD7Only] = useState(false)
   const [openRef, setOpenRef] = useState<string | null>(params.get('ref'))
   const [settingsOpen, setSettingsOpen] = useState(false)
   const [running, setRunning] = useState(false)
@@ -107,22 +112,29 @@ export default function ReconfirmationBoard() {
   const rows = useMemo(() => data?.rows ?? [], [data])
   const lead = data?.settings.leadDays ?? 7
 
+  const matches = useCallback((r: { country: string | null; channel: 'B2B' | 'B2C' }) => {
+    if (country === 'SGMY' ? !['SINGAPORE', 'MALAYSIA', 'SINGAPORE_MALAYSIA'].includes(r.country ?? '') : country !== 'ALL' && r.country !== country) return false
+    return channel === 'ALL' || r.channel === channel
+  }, [country, channel])
+
   const filtered = useMemo(() => {
     const term = q.trim().toLowerCase()
+    const picked = !!(stageF || dayF || missingF || methodF)
     return rows.filter(r => {
-      if (country === 'SGMY' ? !['SINGAPORE', 'MALAYSIA', 'SINGAPORE_MALAYSIA'].includes(r.country ?? '') : country !== 'ALL' && r.country !== country) return false
-      if (channel !== 'ALL' && r.channel !== channel) return false
+      if (!matches(r)) return false
       if (stageF && r.stage !== stageF) return false
       if (methodF && r.method !== methodF) return false
       if (dayF && r.arrival !== dayF) return false
-      if (windowOnly && !stageF && !dayF && !missingF && r.stage === 'NOT_DUE') return false
-      if (windowOnly && !stageF && r.stage === 'OUT_OF_SCOPE') return false
+      if (d7Only && r.dMinus !== lead) return false
+      if (scope === 'today' && !picked && !d7Only && !term && !inTodayScope(r, lead, data?.today ?? '')) return false
+      if (scope === 'window' && !picked && r.stage === 'NOT_DUE') return false
+      if (scope !== 'all' && !stageF && r.stage === 'OUT_OF_SCOPE') return false
       if (missingF && (!r.blockers.includes(missingF) || CLOSED_STAGES.has(r.stage))) return false
       if (needsAction && !(ACTION_STAGES.has(r.stage) || needsFix(r))) return false
       if (term && ![r.ref, r.isNumber, r.guest, r.agent].some(v => v?.toLowerCase().includes(term))) return false
       return true
     })
-  }, [rows, q, country, channel, stageF, methodF, dayF, needsAction, windowOnly, missingF])
+  }, [rows, q, matches, stageF, methodF, dayF, needsAction, scope, d7Only, lead, data?.today, missingF])
 
   const counts = useMemo(() => {
     const c: Partial<Record<BoardStage, number>> = {}
@@ -147,7 +159,7 @@ export default function ReconfirmationBoard() {
 
   const openRow = rows.find(r => r.ref === openRef) ?? null
   const engineFresh = !!data?.engine.lastTickAt && Date.now() - Date.parse(data.engine.lastTickAt) < 6 * 60_000
-  const anyFilter = !!(q || country !== 'ALL' || channel !== 'ALL' || stageF || methodF || dayF || needsAction || missingF)
+  const anyFilter = !!(q || country !== 'ALL' || channel !== 'ALL' || stageF || methodF || dayF || needsAction || missingF || d7Only)
 
   // ── Fix-it walk: open the blocked bookings one after another ──
   const startWalk = (only?: Blocker) => {
@@ -231,6 +243,10 @@ export default function ReconfirmationBoard() {
         </div>
       </section>
 
+      <TodayStrip rows={rows} focus={data.focus} lead={lead} today={data.today} scope={scope} enabled={data.settings.enabled}
+        matches={matches} onOpen={openCase}
+        onScope={(s, only) => { setScope(s); setD7Only(!!only); setStageF(null); setDayF(null); setMethodF(null); setMissingF(null) }} />
+
       <FixItCentre stats={st} active={missingF} lead={lead}
         onPick={b => { setMissingF(missingF === b ? null : b); setStageF(null) }}
         onWalk={startWalk} />
@@ -289,17 +305,23 @@ export default function ReconfirmationBoard() {
           className={cn('inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-xs font-semibold', needsAction ? 'border-rose-300 bg-rose-50 text-rose-700' : 'border-slate-200 text-slate-600 hover:bg-slate-50')}>
           <AlertTriangle className="h-3.5 w-3.5" /> Needs me
         </button>
-        <button onClick={() => setWindowOnly(v => !v)}
-          className={cn('inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-xs font-semibold', windowOnly ? 'border-violet-300 bg-violet-50 text-violet-700' : 'border-slate-200 text-slate-600 hover:bg-slate-50')}>
-          <Filter className="h-3.5 w-3.5" /> D-{lead} window only
-        </button>
+        <Seg value={scope} onChange={v => { setScope(v as Scope); setD7Only(false) }} options={[
+          { v: 'today', label: <span className="flex items-center gap-1"><Filter className="h-3.5 w-3.5" /> D-{lead} today + pending</span> },
+          { v: 'window', label: `D-${lead} window` },
+          { v: 'all', label: 'All' },
+        ]} />
+        {d7Only && (
+          <button onClick={() => setD7Only(false)} className="inline-flex items-center gap-1 rounded-lg border border-violet-300 bg-violet-50 px-2.5 py-1.5 text-xs font-semibold text-violet-700">
+            <PhoneCall className="h-3.5 w-3.5" /> D-{lead} today only <X className="h-3 w-3" />
+          </button>
+        )}
         {missingF && (
           <button onClick={() => setMissingF(null)} className="inline-flex items-center gap-1 rounded-lg border border-rose-300 bg-rose-50 px-2.5 py-1.5 text-xs font-semibold text-rose-700">
             <Wrench className="h-3.5 w-3.5" /> {BLOCKER_META[missingF].short} <X className="h-3 w-3" />
           </button>
         )}
         {anyFilter && (
-          <button onClick={() => { setQ(''); setCountry('ALL'); setChannel('ALL'); setStageF(null); setMethodF(null); setDayF(null); setNeedsAction(false); setMissingF(null) }}
+          <button onClick={() => { setQ(''); setCountry('ALL'); setChannel('ALL'); setStageF(null); setMethodF(null); setDayF(null); setNeedsAction(false); setMissingF(null); setD7Only(false) }}
             className="text-xs text-slate-500 hover:text-slate-800">Clear</button>
         )}
         <span className="ml-auto text-xs text-slate-500">{filtered.length} of {rows.length}</span>
@@ -316,7 +338,8 @@ export default function ReconfirmationBoard() {
               <CheckCircle2 className="mx-auto mb-2 h-8 w-8 text-emerald-400" /> Nothing here with these filters.
             </div>
           ) : view === 'lanes' ? (
-            <Lanes rows={filtered} stageF={stageF} onOpen={openCase} onQuick={quick} busyRef={busyRef} lead={lead} />
+            <Lanes rows={filtered} stageF={stageF} onOpen={openCase} onQuick={quick} busyRef={busyRef} lead={lead}
+              doneLabel={scope === 'today' && !stageF && !methodF && !dayF ? 'Reconfirmed today' : undefined} />
           ) : (
             <Table rows={filtered} onOpen={openCase} onQuick={quick} busyRef={busyRef} lead={lead} />
           )}
@@ -525,6 +548,15 @@ function FixItCentre({ stats, active, lead, onPick, onWalk }: {
 }
 
 function NextLine({ r, lead }: { r: BoardRow; lead: number }) {
+  if (r.method === 'AI_CALL') {
+    const m = r.confirmMail
+    return (
+      <span className="flex items-center gap-1">
+        <MethodPill method={r.method} compact />
+        {m?.ok && <Mail className="h-3.5 w-3.5 text-emerald-600" aria-label="Transcript email sent" />}
+      </span>
+    )
+  }
   if (r.method) return <MethodPill method={r.method} compact />
   if (r.stage === 'NOT_DUE') return <span className="text-xs text-slate-400">Opens in {r.dMinus - lead > 0 ? `${r.dMinus - lead}d` : 'soon'}</span>
   if (r.stage === 'OUT_OF_SCOPE') return <span className="text-xs text-slate-400">{r.scopeNote}</span>
@@ -546,6 +578,9 @@ function Card({ r, onOpen, onQuick, busy, lead }: { r: BoardRow; onOpen: (ref: s
       <div className="flex items-start justify-between gap-2 pl-1">
         <div className="min-w-0">
           <p className="truncate text-sm font-bold text-slate-900">{r.guest}</p>
+          {r.dMinus === lead && r.stage !== 'DONE' && (
+            <span className="mb-0.5 inline-flex items-center gap-1 rounded bg-violet-600 px-1.5 py-px text-[9px] font-black uppercase tracking-wider text-white">D-{lead} today</span>
+          )}
           <p className="flex items-center gap-1 text-[11px] text-slate-500">
             <CountryFlag country={r.country} className="h-2.5 w-3.5 rounded-[1px]" />
             <span className="font-mono">{r.ref}</span> · {r.pax} · {r.channel}
@@ -578,7 +613,7 @@ function Card({ r, onOpen, onQuick, busy, lead }: { r: BoardRow; onOpen: (ref: s
   )
 }
 
-function Lanes({ rows, stageF, onOpen, onQuick, busyRef, lead }: { rows: BoardRow[]; stageF: BoardStage | null; lead: number; onOpen: (r: string) => void; onQuick: (r: BoardRow, a: 'call' | 'open') => void; busyRef: string | null }) {
+function Lanes({ rows, stageF, onOpen, onQuick, busyRef, lead, doneLabel }: { rows: BoardRow[]; stageF: BoardStage | null; lead: number; onOpen: (r: string) => void; onQuick: (r: BoardRow, a: 'call' | 'open') => void; busyRef: string | null; doneLabel?: string }) {
   const lanes = stageF && !LANES.includes(stageF) ? [stageF] : LANES
   const extra = rows.filter(r => !lanes.includes(r.stage))
   return (
@@ -591,7 +626,7 @@ function Lanes({ rows, stageF, onOpen, onQuick, busyRef, lead }: { rows: BoardRo
             <div key={s} className={cn('flex max-h-[70vh] flex-col rounded-2xl border border-slate-200', t.soft)}>
               <div className="flex items-center justify-between px-3 pb-2 pt-3">
                 <span className={cn('flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider', t.text)}>
-                  <span className={cn('h-2 w-2 rounded-full', t.dot, s === 'CALLING' && 'animate-pulse')} />{STAGE_META[s].label}
+                  <span className={cn('h-2 w-2 rounded-full', t.dot, s === 'CALLING' && 'animate-pulse')} />{s === 'DONE' && doneLabel ? doneLabel : STAGE_META[s].label}
                 </span>
                 <span className="rounded-full bg-white px-2 text-xs font-bold text-slate-700 shadow-sm">{list.length}</span>
               </div>

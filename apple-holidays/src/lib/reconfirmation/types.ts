@@ -18,6 +18,10 @@
  *   3. Done         The case closes with HOW it was reconfirmed: AI call,
  *                   email, WhatsApp, email + WhatsApp, or by hand.
  *
+ * Reconfirmed by the AI call → NO final agenda goes out. When the booking has
+ * a guest / agent email, a short "tour reconfirmed" email with the call summary
+ * and transcript is sent instead (optional — no email, nothing is missing).
+ *
  * Case state lives in `system_settings` (`reconfirm_case:<REF>`), so the feature
  * needs no new table and no SQL before it can run.
  */
@@ -104,6 +108,21 @@ export interface CaseFallback {
   tries: number
 }
 
+/** The "tour reconfirmed" email after an answered AI call (never the final agenda). */
+export interface CallConfirmMail {
+  at: string
+  by: string
+  ok: boolean
+  to: string | null
+  cc: string[]
+  source: FallbackEmailResult['source']
+  /** Why nothing was sent (no email address, test booking…) — final, not an error. */
+  skipped?: string | null
+  error?: string | null
+  tries: number
+  transcriptLines: number
+}
+
 export interface CaseDone {
   method: DoneMethod
   at: string
@@ -153,6 +172,8 @@ export interface ReconfirmCase {
   done: CaseDone | null
   /** Why it needs a human (stage FAILED). Missing on older cases. */
   attention?: CaseAttention | null
+  /** Set once the post-call "tour reconfirmed" email went (or was skipped). */
+  confirmMail?: CallConfirmMail | null
   events: CaseEvent[]
   updatedAt: string
 }
@@ -187,6 +208,12 @@ export interface ReconfirmSettings {
    * only once Travel Experience has confirmed the agenda (slide-to-confirm seal).
    */
   requireConfirmedAgenda: boolean
+  /**
+   * After the AI call reconfirms the tour: email the guest / agent a short
+   * "tour reconfirmed" note with the call summary + transcript. Only when the
+   * booking has an email address; no address = nothing sent, nothing flagged.
+   */
+  callConfirmEmail: boolean
   updatedAt?: string | null
   updatedBy?: string | null
 }
@@ -206,6 +233,7 @@ export const DEFAULT_SETTINGS: ReconfirmSettings = {
   skipClientConfirmed: false,
   autoBuildAgenda: true,
   requireConfirmedAgenda: true,
+  callConfirmEmail: true,
 }
 
 // ─── The notice ───────────────────────────────────────────────────────────────
@@ -345,8 +373,47 @@ export interface BoardRow {
   agendaGen: { state: string; error: string | null; at: string | null } | null
   fallback: CaseFallback | null
   done: CaseDone | null
+  confirmMail: CallConfirmMail | null
   lastEvent: CaseEvent | null
   hasCase: boolean
+}
+
+/** One booking the desk will ring tomorrow, with the planned try times. */
+export interface ScheduledCall {
+  ref: string
+  guest: string
+  country: string | null
+  channel: 'B2B' | 'B2C'
+  arrival: string
+  /** D-number tomorrow (guest-local). */
+  dMinus: number
+  /** first = opens at D-7 tomorrow; retry = tries left over from today. */
+  kind: 'first' | 'retry'
+  /** Planned try instants (UTC ISO), inside the guest's call window. */
+  tries: string[]
+  /** Guest-local offset, minutes east of UTC — to print the guest's clock. */
+  offsetMin: number
+  triesDone: number
+  /** Why the call will not ring by itself (agenda not confirmed, no number…). */
+  held: string | null
+}
+
+export interface DayDone {
+  ref: string
+  guest: string
+  country: string | null
+  channel: 'B2B' | 'B2C'
+  method: DoneMethod
+  at: string
+}
+
+export interface BoardFocus {
+  /** Colombo dates. */
+  yesterday: string
+  tomorrow: string
+  scheduled: ScheduledCall[]
+  doneYesterday: DayDone[]
+  doneToday: DayDone[]
 }
 
 export interface BoardStats {
@@ -376,5 +443,6 @@ export interface BoardPayload {
   settings: ReconfirmSettings
   engine: { lastTickAt: string | null; lastSummary: string | null }
   activity: (CaseEvent & { ref: string })[]
+  focus: BoardFocus
   canManage: boolean
 }

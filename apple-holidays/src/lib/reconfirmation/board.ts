@@ -4,6 +4,10 @@
  * Every booking arriving from yesterday to `leadDays + 7` days out, with its
  * case (if the desk has opened one), readiness for the automation, the AI-call
  * tries and how it was reconfirmed.
+ *
+ * Plus the "today" strip (`focus`): tomorrow's planned AI calls with their
+ * times (the same window / gap / try rules the engine uses), and how many
+ * tours were reconfirmed yesterday and today.
  */
 import { prisma } from '@/lib/prisma'
 import { bookingSourceOf } from '@/lib/booking-source'
@@ -12,16 +16,76 @@ import { parseStatus, KEY as AUTOGEN_KEY } from '@/lib/agenda-auto-generate'
 import { sealedRefSet } from '@/lib/agenda-confirm'
 import { approvalLookup, loadScopeFacts, outOfScope } from './engine'
 import { assessReach, blockersOf, loadDirectory, loadExtras, loadRoutes } from './reach'
-import { daysBetween, getEngineState, getSettings, listCases, localDate, shiftDate, tzOffsetMin } from './store'
+import {
+  CASE_PREFIX, daysBetween, getEngineState, getSettings, listCases, localDate, localHour, localInstant, shiftDate, tzOffsetMin,
+} from './store'
 import {
   ATTENTION_META, BLOCKER_META,
-  type BoardPayload, type BoardRow, type BoardStage, type BoardStats, type Blocker, type CaseEvent, type DoneMethod,
+  type BoardPayload, type BoardRow, type BoardStage, type BoardStats, type Blocker, type CaseEvent, type DayDone, type DoneMethod,
+  type ReconfirmCase, type ReconfirmSettings, type ScheduledCall,
 } from './types'
 
 const CANCELLED = ['CANCELLED', 'PENDING_CANCELLATION', 'DRAFT']
 
 function paxText(a: number, c: number, i: number): string {
   return [a ? `${a}A` : '', c ? `${c}C` : '', i ? `${i}I` : ''].filter(Boolean).join(' ') || '—'
+}
+
+/**
+ * The try instants the engine would place from `startMs` on: inside the
+ * guest-local call window, `gapMinutes` apart, never after `untilMs` (the
+ * evening before arrival — after that the case goes to the final agenda).
+ */
+function planTries(startMs: number, remaining: number, off: number, s: ReconfirmSettings, untilMs: number): number[] {
+  const out: number[] = []
+  let t = startMs
+  for (let guard = 0; out.length < remaining && t < untilMs && guard < 60; guard++) {
+    const at = new Date(t)
+    const h = localHour(off, at)
+    if (h < s.windowStart) { t = localInstant(localDate(off, at), s.windowStart, off).getTime(); continue }
+    if (h >= s.windowEnd - 0.25) { t = localInstant(shiftDate(localDate(off, at), 1), s.windowStart, off).getTime(); continue }
+    out.push(t)
+    t += s.gapMinutes * 60_000
+  }
+  return out
+}
+
+/** Cases reconfirmed on the given Colombo dates (only rows touched since then are read). */
+async function doneOn(dates: string[], countries: string[] | null): Promise<Map<string, DayDone[]>> {
+  const out = new Map<string, DayDone[]>(dates.map(d => [d, []]))
+  const first = dates.slice().sort()[0]
+  const since = new Date(Date.parse(`${first}T00:00:00Z`) - 330 * 60_000)
+  const rows = await prisma.systemSetting.findMany({
+    where: { key: { startsWith: CASE_PREFIX }, updatedAt: { gte: since } },
+    select: { value: true },
+  }).catch(() => [])
+  const hits: { c: ReconfirmCase; date: string }[] = []
+  for (const r of rows) {
+    let c: ReconfirmCase | null = null
+    try { c = JSON.parse(r.value) as ReconfirmCase } catch { continue }
+    if (!c?.done || c.stage !== 'DONE') continue
+    const date = localDate(330, new Date(c.done.at))
+    if (out.has(date)) hits.push({ c, date })
+  }
+  if (!hits.length) return out
+  const bookings = await prisma.booking.findMany({
+    where: {
+      bookingRef: { in: hits.map(h => h.c.ref) },
+      ...(countries ? { operationCountry: { in: countries as never[] } } : {}),
+    },
+    select: { bookingRef: true, agent: true, operationCountry: true, passengers: { orderBy: [{ isLead: 'desc' }, { name: 'asc' }], take: 1, select: { name: true } } },
+  })
+  const byRef = new Map(bookings.map(b => [b.bookingRef, b]))
+  for (const h of hits) {
+    const b = byRef.get(h.c.ref)
+    if (!b) continue // outside the viewer's countries
+    out.get(h.date)!.push({
+      ref: h.c.ref, guest: b.passengers[0]?.name ?? '—', country: b.operationCountry, channel: bookingSourceOf(b.agent),
+      method: h.c.done!.method, at: h.c.done!.at,
+    })
+  }
+  for (const list of Array.from(out.values())) list.sort((a, b) => b.at.localeCompare(a.at))
+  return out
 }
 
 export async function buildBoard(opts: { countries: string[] | null; canManage: boolean }): Promise<BoardPayload> {
@@ -74,6 +138,10 @@ export async function buildBoard(opts: { countries: string[] | null; canManage: 
     loadExtras(refs),
     settings.requireConfirmedAgenda ? sealedRefSet(refs) : Promise.resolve(null),
   ])
+  const yesterday = shiftDate(today, -1)
+  const doneDays = await doneOn([yesterday, today], opts.countries)
+  const scheduled: ScheduledCall[] = []
+  const nowMs = Date.now()
   const genByRef = new Map(autogen.map(r => [r.key.slice(AUTOGEN_KEY('').length), parseStatus(r.value)]))
   const svcByRef = new Map(services.map(s => [s.booking_ref, s]))
   const capByRef = new Map<string, (typeof captures)[number]>()
@@ -112,6 +180,31 @@ export async function buildBoard(opts: { countries: string[] | null; canManage: 
       stage = 'FAILED'
     }
     const gen = genByRef.get(b.bookingRef) ?? null
+
+    // ── tomorrow's planned AI calls ──
+    const ringing = !!c?.attempts.some(a => a.result === 'ringing')
+    const tries = c?.attempts.length ?? 0
+    if ((stage === 'NOT_DUE' || stage === 'QUEUED' || stage === 'CALLING' || (stage === 'FAILED' && !c)) && !ringing && tries < settings.maxAttempts && !scope) {
+      const tomorrowLocal = shiftDate(localDate(off), 1)
+      const opensMs = localInstant(shiftDate(arrival, -settings.leadDays), 0, off).getTime()
+      const nextMs = c?.nextAttemptAt ? Date.parse(c.nextAttemptAt) : 0
+      const start = Math.max(nowMs, nextMs, opensMs)
+      const until = localInstant(shiftDate(arrival, -1), settings.windowEnd, off).getTime()
+      const plan = planTries(start, settings.maxAttempts - tries, off, settings, until)
+        .filter(t => localDate(off, new Date(t)) === tomorrowLocal)
+      if (plan.length) {
+        const held = !agendaItems ? 'No agenda — generate it first'
+          : notConfirmed ? 'Agenda not confirmed by TE — call held'
+          : !callsOn ? 'AI calls switched off — goes to the final agenda'
+          : !phone ? 'No call number — goes to the final agenda'
+          : null
+        scheduled.push({
+          ref: b.bookingRef, guest: b.passengers[0]?.name ?? '—', country: b.operationCountry, channel: bookingSourceOf(b.agent),
+          arrival, dMinus: dMinus - 1, kind: tries ? 'retry' : 'first',
+          tries: plan.map(t => new Date(t).toISOString()), offsetMin: off, triesDone: tries, held,
+        })
+      }
+    }
 
     rows.push({
       ref: b.bookingRef,
@@ -157,6 +250,7 @@ export async function buildBoard(opts: { countries: string[] | null; canManage: 
       agendaGen: !agendaItems && gen ? { state: gen.state, error: gen.error ?? null, at: gen.finishedAt ?? gen.startedAt ?? null } : null,
       fallback: c?.fallback ?? null,
       done: c?.done ?? null,
+      confirmMail: c?.confirmMail ?? null,
       lastEvent: c?.events[c.events.length - 1] ?? null,
       hasCase: !!c,
     })
@@ -227,6 +321,13 @@ export async function buildBoard(opts: { countries: string[] | null; canManage: 
     settings,
     engine: { lastTickAt: engine.lastTickAt, lastSummary: engine.lastSummary },
     activity: activity.slice(0, 40),
+    focus: {
+      yesterday,
+      tomorrow: shiftDate(today, 1),
+      scheduled: scheduled.sort((a, b) => a.tries[0].localeCompare(b.tries[0]) || a.ref.localeCompare(b.ref)),
+      doneYesterday: doneDays.get(yesterday) ?? [],
+      doneToday: doneDays.get(today) ?? [],
+    },
     canManage: opts.canManage,
   }
 }

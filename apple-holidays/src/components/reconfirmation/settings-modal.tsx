@@ -3,7 +3,7 @@
 /** Reconfirmation desk → Settings: the automation, timing, channels, template. */
 import { useEffect, useState } from 'react'
 import { toast } from 'sonner'
-import { Bot, Clock, Loader2, Mail, MessageCircle, Power, Send, Settings2, X, Sparkles, ShieldCheck } from 'lucide-react'
+import { Bot, Clock, Loader2, Mail, MailCheck, MessageCircle, Power, Send, Settings2, X, Sparkles, ShieldCheck } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { FINAL_AGENDA_NOTICE, type ReconfirmSettings } from '@/lib/reconfirmation/types'
 import { api } from './ui'
@@ -36,7 +36,8 @@ export default function SettingsModal({ initial, canManage, onClose, onSaved }: 
     if (s.enabled && !initial.enabled && !window.confirm(
       'Turn AUTOMATIC reconfirmation ON?\n\nFrom the next tick (≤ 2 min) the system will:\n' +
       `• open every tour arriving within ${s.leadDays} days\n• ring guests with AI calls (up to ${s.maxAttempts} tries, ${s.windowStart}:00–${s.windowEnd}:00 guest time)\n` +
-      `${s.autoFallback ? '• email + WhatsApp the final agenda to guests/agents when the calls fail\n' : ''}` +
+      `${s.autoFallback ? '• email + WhatsApp the final agenda to guests/agents ONLY when the calls fail\n' : ''}` +
+      `${s.callConfirmEmail ? '• email a "tour reconfirmed" note + call transcript after an answered call (only when there is an email)\n' : ''}` +
       `${s.autoBuildAgenda ? '• build missing movement charts with AI (uses AI tokens)\n' : ''}\nThese reach real customers.`,
     )) return
     setSaving(true)
@@ -95,8 +96,9 @@ export default function SettingsModal({ initial, canManage, onClose, onSaved }: 
           <div className="flex flex-wrap items-center gap-2 rounded-xl bg-slate-900 p-3 text-xs font-semibold text-white">
             <span className="rounded-full bg-white/10 px-2.5 py-1">D-{s.leadDays} opens</span>→
             <span className="rounded-full bg-violet-500/30 px-2.5 py-1"><Bot className="mr-1 inline h-3 w-3" />{s.maxAttempts} AI tries · every {s.gapMinutes >= 60 ? `${+(s.gapMinutes / 60).toFixed(1)}h` : `${s.gapMinutes}m`}</span>→
-            <span className="rounded-full bg-amber-500/30 px-2.5 py-1">{s.autoFallback ? 'auto' : 'manual'} final agenda {[s.fallbackEmail && 'email', s.fallbackWhatsapp && 'WhatsApp'].filter(Boolean).join(' + ')}</span>→
-            <span className="rounded-full bg-emerald-500/30 px-2.5 py-1">Reconfirmed</span>
+            <span className="rounded-full bg-emerald-500/30 px-2.5 py-1">Answered → Reconfirmed{s.callConfirmEmail ? ' + transcript email (if email)' : ''}</span>
+            <span className="text-white/40">·</span>
+            <span className="rounded-full bg-amber-500/30 px-2.5 py-1">Not answered → {s.autoFallback ? 'auto' : 'manual'} final agenda {[s.fallbackEmail && 'email', s.fallbackWhatsapp && 'WhatsApp'].filter(Boolean).join(' + ')}</span>
           </div>
 
           <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
@@ -114,6 +116,7 @@ export default function SettingsModal({ initial, canManage, onClose, onSaved }: 
             <Toggle on={s.skipClientConfirmed} ro={ro} onChange={v => set('skipClientConfirmed', v)} icon={Bot} title='Skip "Client Confirmed"' sub="status already counts as reconfirmed" />
             <Toggle on={s.autoBuildAgenda} ro={ro} onChange={v => set('autoBuildAgenda', v)} icon={Sparkles} title="Build missing agendas with AI" sub="for bookings on the desk with no movement chart (2 per tick)" />
             <Toggle on={s.requireConfirmedAgenda} ro={ro} onChange={v => set('requireConfirmedAgenda', v)} icon={ShieldCheck} title="Only after TE confirms the agenda" sub="no AI call or final agenda until the agenda is slid to Confirmed" />
+            <Toggle on={s.callConfirmEmail} ro={ro} onChange={v => set('callConfirmEmail', v)} icon={MailCheck} title="Call answered → transcript email" sub="tour-reconfirmed note + call transcript, only if there is an email (no final agenda)" />
           </div>
 
           <div>

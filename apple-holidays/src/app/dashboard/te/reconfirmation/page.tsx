@@ -23,7 +23,7 @@ export default function ReconfirmationPage() {
     <div className="flex min-h-screen flex-col bg-slate-50">
       <Header
         title={<span className="flex items-center gap-2"><PhoneCall className="h-5 w-5 text-violet-600" /> Reconfirmation</span>}
-        subtitle="D-7 AI calls · 3 tries · final agenda by email + WhatsApp · reconfirmed, and how"
+        subtitle="D-7 AI calls · 3 tries · answered = reconfirmed (+ transcript email if any) · not answered = final agenda by email + WhatsApp"
         actions={<ThemeSwitch theme={theme} onToggle={toggle} />}
       />
       <div className="mx-auto w-full max-w-[1700px] px-4 py-5 sm:px-6">
