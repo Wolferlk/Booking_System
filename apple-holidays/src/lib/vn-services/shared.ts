@@ -525,73 +525,126 @@ export function longDate(iso: string | null | undefined): string {
 /** The name the Vietnam desk signs its supplier requests with. */
 export const REQUEST_SENDER = 'ASIA CHARM'
 
-/**
- * The booking request a supplier receives, in the desk's usual bilingual
- * "Tour code / LỊCH TRÌNH" layout. Plain text so it pastes cleanly into
- * WhatsApp, Zalo or an email. Built here, sent by a person — never automatic.
- */
-export function buildSupplierRequest(s: Pick<VnService,
+/** Language of a supplier request: English (the default), Vietnamese, or both side by side. */
+export type RequestLang = 'en' | 'vi' | 'both'
+export const REQUEST_LANGS: { value: RequestLang; label: string }[] = [
+  { value: 'en', label: 'English' }, { value: 'vi', label: 'Tiếng Việt' }, { value: 'both', label: 'VI + EN' },
+]
+
+/** One supplier request, as parts — the panel renders it as an email, the text joins it. */
+export interface SupplierRequestDoc {
+  cancel: boolean
+  subject: string
+  greeting: string
+  intro: string
+  rows: { label: string; value: string }[]
+  closing: string
+  signOff: string
+  sender: string
+}
+
+type RequestService = Pick<VnService,
   'kind' | 'title' | 'providerName' | 'serviceDate' | 'endDate' | 'timeFrom' | 'timeTo' | 'adults' | 'children'
-  | 'quantity' | 'meta' | 'notes' | 'status' | 'confirmationRef'>, b: BookingContext, opts: { cancel?: boolean } = {}): string {
+  | 'quantity' | 'meta' | 'notes' | 'status' | 'confirmationRef'>
+
+export function supplierRequestDoc(s: RequestService, b: BookingContext, opts: { cancel?: boolean; lang?: RequestLang } = {}): SupplierRequestDoc {
+  const lang = opts.lang ?? 'en'
+  const cancel = !!opts.cancel
+  const t = (vi: string, en: string) => (lang === 'en' ? en : lang === 'vi' ? vi : `${vi} / ${en}`)
   const k = KIND_CONFIG[s.kind]
   const m = s.meta ?? {}
-  const line = (vi: string, en: string, v: unknown) => {
-    if (v === null || v === undefined || v === '' || v === false) return null
-    return `• ${vi} / ${en}: ${v === true ? 'Có / Yes' : v}`
+  const sender = b.sender || REQUEST_SENDER
+  const kindName = t(k.vi, k.label)
+  // The English sentences always name the service in English, whatever the labels are in.
+  const kindLower = k.label.toLowerCase()
+
+  const rows: { label: string; value: string }[] = []
+  const row = (vi: string, en: string, v: unknown) => {
+    if (v === null || v === undefined || v === '' || v === false) return
+    rows.push({ label: t(vi, en), value: v === true ? t('Có', 'Yes') : String(v) })
   }
   const time = s.timeFrom ? `${to12h(s.timeFrom)}${s.timeTo ? ` – ${to12h(s.timeTo)}` : ''}` : null
-  const lines: (string | null)[] = [
-    opts.cancel
-      ? `[ HUỶ / CANCEL ] ${b.sender || REQUEST_SENDER} – ${b.bookingRef}`
-      : `${b.sender || REQUEST_SENDER} đặt dịch vụ, vui lòng xác nhận thông tin dưới đây.`,
-    opts.cancel ? 'Vui lòng huỷ dịch vụ dưới đây. / Please cancel the service below.' : 'Please confirm the booking below.',
-    '',
-    `Tour code: ${b.bookingRef}`,
-    line('Dịch vụ', 'Service', `${k.vi} (${k.label}) — ${s.title}`),
-    s.providerName ? line(k.providerLabel === 'Hotel' ? 'Khách sạn' : 'Nhà cung cấp', 'Supplier', s.providerName) : null,
-    s.kind === 'HOTEL'
-      ? line('Nhận phòng – Trả phòng', 'Check-in – Check-out', `${longDate(s.serviceDate)} → ${longDate(s.endDate)} (${nightsBetween(s.serviceDate, s.endDate)} đêm / nights)`)
-      : line('Ngày', 'Date', longDate(s.serviceDate)),
-    s.kind !== 'HOTEL' ? line('Giờ', 'Time', time) : null,
-    line('Tên khách', 'Guest name', b.leadName ? `${b.leadName} (Lead)` : null),
-    line('Liên hệ khách', 'Guest contact', [b.guestPhone, b.guestEmail].filter(Boolean).join(' · ') || null),
-    line('Số khách', 'No. of guests', paxLabel(s.adults, s.children)),
-    line('Tuổi khách', 'Pax ages', b.paxAges || null),
-    line('Tuổi trẻ em', 'Child age', b.paxAges ? null : b.childAges || null),
-    s.kind === 'TICKET' ? line('Số lượng vé', 'Tickets', s.quantity) : null,
-  ]
+  const nights = nightsBetween(s.serviceDate, s.endDate)
+
+  row('Mã tour', 'Tour code', b.bookingRef)
+  row('Dịch vụ', 'Service', `${kindName} — ${s.title}`)
+  if (s.providerName) row(k.providerLabel === 'Hotel' ? 'Khách sạn' : 'Nhà cung cấp', 'Supplier', s.providerName)
+  if (s.kind === 'HOTEL') {
+    row('Nhận phòng – Trả phòng', 'Check-in – Check-out',
+      `${longDate(s.serviceDate)} → ${longDate(s.endDate)} (${nights} ${t('đêm', nights === 1 ? 'night' : 'nights')})`)
+  } else {
+    row('Ngày', 'Date', longDate(s.serviceDate))
+    row('Giờ', 'Time', time)
+  }
+  row('Tên khách', 'Guest name', b.leadName ? `${b.leadName} (Lead)` : null)
+  row('Liên hệ khách', 'Guest contact', [b.guestPhone, b.guestEmail].filter(Boolean).join(' · ') || null)
+  row('Số khách', 'No. of guests', paxLabel(s.adults, s.children))
+  row('Tuổi khách', 'Pax ages', b.paxAges || null)
+  if (!b.paxAges) row('Tuổi trẻ em', 'Child age', b.childAges || null)
+  if (s.kind === 'TICKET') row('Số lượng vé', 'Tickets', s.quantity)
   switch (s.kind) {
     case 'TRANSPORT':
-      lines.push(
-        line('Loại', 'Type', m.transferType),
-        line('Loại xe', 'Vehicle', m.vehicleType),
-        line('Điểm đón', 'Pickup', m.pickupPoint),
-        line('Điểm trả', 'Drop-off', m.dropPoint),
-        line('Chuyến bay', 'Flight', m.flight),
-      )
+      row('Loại', 'Type', m.transferType); row('Loại xe', 'Vehicle', m.vehicleType)
+      row('Điểm đón', 'Pickup', m.pickupPoint); row('Điểm trả', 'Drop-off', m.dropPoint); row('Chuyến bay', 'Flight', m.flight)
       break
     case 'RESTAURANT':
-      lines.push(line('Bữa', 'Meal', m.mealType), line('Thực đơn', 'Menu', m.menu), line('Ăn kiêng', 'Dietary', m.dietary))
+      row('Bữa', 'Meal', m.mealType); row('Thực đơn', 'Menu', m.menu); row('Ăn kiêng', 'Dietary', m.dietary)
       break
     case 'HOTEL':
-      lines.push(line('Loại phòng', 'Room type', m.roomType), line('Số phòng', 'Rooms', m.rooms), line('Bữa ăn', 'Meal plan', m.mealPlan))
+      row('Loại phòng', 'Room type', m.roomType); row('Số phòng', 'Rooms', m.rooms); row('Bữa ăn', 'Meal plan', m.mealPlan)
       break
     case 'DAY_CRUISE':
-      lines.push(
-        line('Loại', 'Type', m.cruiseType),
-        line('Lịch trình', 'Route', m.route),
-        line('Điểm đón', 'Pickup', m.pickupPoint),
-        line('Bao gồm xe đưa đón', 'Transfer included', m.transferIncluded),
-        line('Bao gồm ăn trưa', 'Lunch included', m.mealIncluded),
-      )
+      row('Loại', 'Type', m.cruiseType); row('Lịch trình', 'Route', m.route); row('Điểm đón', 'Pickup', m.pickupPoint)
+      row('Bao gồm xe đưa đón', 'Transfer included', m.transferIncluded); row('Bao gồm ăn trưa', 'Lunch included', m.mealIncluded)
       break
     case 'TICKET':
-      lines.push(line('Địa điểm', 'Venue', m.venue), line('Hình thức vé', 'Delivery', m.delivery))
+      row('Địa điểm', 'Venue', m.venue); row('Hình thức vé', 'Delivery', m.delivery)
       break
   }
-  lines.push(line('Ghi chú', 'Notes', s.notes), line('Mã xác nhận', 'Confirmation no.', s.confirmationRef))
-  lines.push('', 'Trân trọng / Best regards')
-  return lines.filter((l): l is string => l !== null).join('\n')
+  row('Ghi chú', 'Notes', s.notes)
+  row('Mã xác nhận', 'Confirmation no.', s.confirmationRef)
+
+  const who = s.providerName?.trim()
+  const greetEn = `Dear ${who || 'partner'},`
+  const greetVi = `Kính gửi Quý đối tác${who ? ` ${who}` : ''},`
+  const introEn = cancel
+    ? `Please cancel the ${kindLower} below for our guests, and reply to confirm the cancellation. Thank you.`
+    : `Greetings from ${sender}! We would like to book the ${kindLower} below for our guests. Could you please confirm availability and reply with your confirmation number?`
+  const introVi = cancel
+    ? 'Vui lòng huỷ dịch vụ dưới đây và phản hồi xác nhận huỷ. Xin cảm ơn.'
+    : `${sender} đặt dịch vụ, vui lòng xác nhận thông tin dưới đây và gửi lại mã xác nhận.`
+  const closeEn = cancel ? 'Thank you for your understanding.' : 'Thank you for your support — we look forward to your confirmation.'
+  const closeVi = cancel ? 'Cảm ơn Quý đối tác.' : 'Cảm ơn sự hỗ trợ của Quý đối tác. Rất mong nhận được xác nhận sớm.'
+  const pick = (vi: string, en: string) => (lang === 'en' ? en : lang === 'vi' ? vi : `${vi}\n${en}`)
+
+  return {
+    cancel,
+    subject: `${cancel ? `${t('HUỶ', 'CANCELLATION')} – ` : ''}${sender} – ${b.bookingRef} – ${k.label}${s.title ? `: ${s.title}` : ''}`.slice(0, 250),
+    greeting: pick(greetVi, greetEn),
+    intro: pick(introVi, introEn),
+    rows,
+    closing: pick(closeVi, closeEn),
+    signOff: t('Trân trọng', 'Best regards'),
+    sender,
+  }
+}
+
+/**
+ * The booking request a supplier receives — English by default, Vietnamese or
+ * both on request. Plain text so it pastes cleanly into WhatsApp, Zalo or an
+ * email. Built here, sent by a person — never automatic.
+ */
+export function buildSupplierRequest(s: RequestService, b: BookingContext, opts: { cancel?: boolean; lang?: RequestLang } = {}): string {
+  return supplierRequestText(supplierRequestDoc(s, b, opts))
+}
+
+/** A request as plain text — the same wording the panel shows as an email. */
+export function supplierRequestText(d: SupplierRequestDoc): string {
+  return [
+    d.greeting, '', d.intro, '',
+    ...d.rows.map(r => `• ${r.label}: ${r.value}`),
+    '', d.closing, '', `${d.signOff},`, d.sender,
+  ].join('\n')
 }
 
 /** One schedule line — "Fri, 11 Dec 2026 · 14:10 · Noi Bai Airport → Hanoi Grandeur Hotel · 7 seater". */

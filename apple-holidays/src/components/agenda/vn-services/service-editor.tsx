@@ -17,7 +17,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { toast } from 'sonner'
 import {
-  CalendarDays, Check, ClipboardCopy, Clock, Loader2, Mail, MessageCircle, Minus, Plus, Search, Send,
+  CalendarDays, Check, ClipboardCopy, Clock, FileText, Loader2, Mail, MessageCircle, Minus, Plus, Search, Send,
   Sparkles, Store, Trash2, Users, Wallet, X, History, Building2,
 } from 'lucide-react'
 import { cn } from '@/lib/utils'
@@ -25,7 +25,8 @@ import { TimeInput } from '@/components/ui/time-input'
 import { formatVnd, type IncludeProduct } from '@/lib/vn-includes/shared'
 import {
   CURRENCIES, KIND_CONFIG, KIND_FIELDS, SERVICE_KINDS,
-  buildSupplierRequest, longDate, mailtoLink, nightsBetween, prefillService, whatsappLink,
+  REQUEST_LANGS, longDate, mailtoLink, nightsBetween, prefillService, supplierRequestDoc, supplierRequestText, whatsappLink,
+  type RequestLang, type SupplierRequestDoc,
   type BookingContext, type MovementContext, type ProviderSuggestion, type ServiceInput, type ServiceKind,
   type ServiceMeta, type ServiceStatus, type VnService,
 } from '@/lib/vn-services/shared'
@@ -341,6 +342,19 @@ export default function ServiceEditor({ target, onClose, booking, state, canEdit
   const [tickets, setTickets] = useState<TicketRow[]>([])
   const [saving, setSaving] = useState(false)
   const [confirmDelete, setConfirmDelete] = useState(false)
+  // Supplier request: English email by default; the desk's last choice is remembered.
+  const [reqLang, setReqLang] = useState<RequestLang>('en')
+  const [reqView, setReqView] = useState<'email' | 'text'>('email')
+  useEffect(() => {
+    try {
+      const l = localStorage.getItem(REQ_LANG_KEY)
+      if (l === 'en' || l === 'vi' || l === 'both') setReqLang(l)
+      const v = localStorage.getItem(REQ_VIEW_KEY)
+      if (v === 'email' || v === 'text') setReqView(v)
+    } catch { /* private mode */ }
+  }, [])
+  const chooseLang = (l: RequestLang) => { setReqLang(l); try { localStorage.setItem(REQ_LANG_KEY, l) } catch { /* ignore */ } }
+  const chooseView = (v: 'email' | 'text') => { setReqView(v); try { localStorage.setItem(REQ_VIEW_KEY, v) } catch { /* ignore */ } }
   const ticketKey = useRef(1)
 
   const movement: MovementContext | null = target?.type === 'create' ? target.movement : target?.movement ?? null
@@ -372,23 +386,26 @@ export default function ServiceEditor({ target, onClose, booking, state, canEdit
   const multiTickets = isCreate && form?.kind === 'TICKET'
   const readOnly = !canEdit
 
-  const preview = useMemo(() => {
-    if (!form) return ''
+  const requestDoc = useMemo<SupplierRequestDoc | null>(() => {
+    if (!form) return null
     const first = multiTickets ? tickets[0] : null
     const input = toInput(form, first ? {
       title: tickets.map(t => t.title.trim()).filter(Boolean).join(' + ') || form.title,
       quantity: tickets.reduce((n, t) => n + (s2n(t.quantity) ?? 0), 0) || 1,
       adults: s2n(first.adults), children: s2n(first.children),
     } : {})
-    return buildSupplierRequest({ ...input, meta: input.meta ?? {}, endDate: input.endDate ?? null, timeFrom: input.timeFrom ?? null, timeTo: input.timeTo ?? null, adults: input.adults ?? null, children: input.children ?? null, quantity: input.quantity ?? 1, notes: input.notes ?? null, providerName: input.providerName ?? null, status: input.status ?? 'PLANNED', confirmationRef: input.confirmationRef ?? null }, booking, { cancel: form.status === 'CANCELLED' })
-  }, [form, tickets, multiTickets, booking])
+    const svc = { ...input, meta: input.meta ?? {}, endDate: input.endDate ?? null, timeFrom: input.timeFrom ?? null, timeTo: input.timeTo ?? null, adults: input.adults ?? null, children: input.children ?? null, quantity: input.quantity ?? 1, notes: input.notes ?? null, providerName: input.providerName ?? null, status: input.status ?? 'PLANNED', confirmationRef: input.confirmationRef ?? null }
+    return supplierRequestDoc(svc, booking, { cancel: form.status === 'CANCELLED', lang: reqLang })
+  }, [form, tickets, multiTickets, booking, reqLang])
+  // The same request as text — what Copy, WhatsApp and the mail link carry.
+  const preview = useMemo(() => (requestDoc ? supplierRequestText(requestDoc) : ''), [requestDoc])
 
   if (!target || !form) return null
   const k = KIND_CONFIG[form.kind]
   const KindIcon = KIND_ICON[form.kind]
   const nights = form.kind === 'HOTEL' ? nightsBetween(form.serviceDate, form.endDate) : 0
   const wa = whatsappLink(form.contactPhone, preview)
-  const mail = mailtoLink(form.contactEmail, `${booking.bookingRef} – ${k.label} – ${form.title || k.label}`, preview)
+  const mail = mailtoLink(form.contactEmail, requestDoc?.subject ?? `${booking.bookingRef} – ${k.label} – ${form.title || k.label}`, preview)
 
   async function save(after?: 'request') {
     if (!form || !target || saving) return
@@ -639,17 +656,41 @@ export default function ServiceEditor({ target, onClose, booking, state, canEdit
 
           {/* ── Live supplier request ── */}
           <aside className="flex min-h-0 flex-col border-t border-slate-200 bg-gradient-to-b from-slate-900 to-slate-800 p-4 text-slate-100 lg:border-l lg:border-t-0">
-            <div className="mb-2 flex items-center justify-between">
+            <div className="mb-2 flex flex-wrap items-center gap-2">
               <p className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-slate-300">
                 <Send className="h-3.5 w-3.5" /> Supplier request
               </p>
               <span className={cn('rounded-full px-2 py-0.5 text-[10px] font-semibold', form.status === 'CANCELLED' ? 'bg-rose-500/20 text-rose-200' : 'bg-white/10 text-slate-300')}>
-                {form.status === 'CANCELLED' ? 'Cancellation' : 'Booking'} · VI / EN
+                {form.status === 'CANCELLED' ? 'Cancellation' : 'Booking'}
               </span>
+              <div className="ml-auto flex items-center gap-1.5">
+                <div className="flex rounded-lg bg-white/10 p-0.5" role="group" aria-label="Request language">
+                  {REQUEST_LANGS.map(l => (
+                    <button key={l.value} type="button" onClick={() => chooseLang(l.value)}
+                      className={cn('rounded-md px-2 py-0.5 text-[10px] font-semibold', reqLang === l.value ? 'bg-white text-slate-900' : 'text-slate-300 hover:text-white')}>
+                      {l.value === 'en' ? 'EN' : l.value === 'vi' ? 'VI' : 'VI + EN'}
+                    </button>
+                  ))}
+                </div>
+                <div className="flex rounded-lg bg-white/10 p-0.5" role="group" aria-label="Request view">
+                  <button type="button" onClick={() => chooseView('email')} title="As the supplier sees the email"
+                    className={cn('flex items-center gap-1 rounded-md px-2 py-0.5 text-[10px] font-semibold', reqView === 'email' ? 'bg-white text-slate-900' : 'text-slate-300 hover:text-white')}>
+                    <Mail className="h-3 w-3" />Email
+                  </button>
+                  <button type="button" onClick={() => chooseView('text')} title="Plain text, as Copy and WhatsApp send it"
+                    className={cn('flex items-center gap-1 rounded-md px-2 py-0.5 text-[10px] font-semibold', reqView === 'text' ? 'bg-white text-slate-900' : 'text-slate-300 hover:text-white')}>
+                    <FileText className="h-3 w-3" />Text
+                  </button>
+                </div>
+              </div>
             </div>
-            <pre className="min-h-[180px] flex-1 overflow-auto whitespace-pre-wrap rounded-xl bg-black/30 p-3 font-sans text-[12px] leading-relaxed text-slate-100 ring-1 ring-white/10">
-              {preview}
-            </pre>
+            {reqView === 'email' && requestDoc ? (
+              <RequestEmailCard doc={requestDoc} to={form.contactEmail} kind={form.kind} />
+            ) : (
+              <pre className="min-h-[180px] flex-1 overflow-auto whitespace-pre-wrap rounded-xl bg-black/30 p-3 font-sans text-[12px] leading-relaxed text-slate-100 ring-1 ring-white/10">
+                {preview}
+              </pre>
+            )}
             <div className="mt-3 grid grid-cols-3 gap-2">
               <button type="button" onClick={copy}
                 className="flex items-center justify-center gap-1.5 rounded-lg bg-white/10 px-2 py-2 text-xs font-semibold hover:bg-white/20">
@@ -722,3 +763,45 @@ export default function ServiceEditor({ target, onClose, booking, state, canEdit
   )
 }
 
+const REQ_LANG_KEY = 'vn-services:request-lang'
+const REQ_VIEW_KEY = 'vn-services:request-view'
+
+/** The supplier request as the supplier will see it in their inbox. */
+function RequestEmailCard({ doc, to, kind }: { doc: SupplierRequestDoc; to: string; kind: ServiceKind }) {
+  const k = KIND_CONFIG[kind]
+  const KindIcon = KIND_ICON[kind]
+  const lines = (t: string) => t.split('\n').map((l, i) => <span key={i} className={cn('block', i > 0 && 'text-slate-500')}>{l}</span>)
+  return (
+    <div className="min-h-[180px] flex-1 overflow-auto rounded-xl bg-white text-slate-800 shadow-lg ring-1 ring-white/10">
+      {/* Inbox header */}
+      <div className="space-y-0.5 border-b border-slate-100 px-4 py-2.5 text-[11px] text-slate-500">
+        <p><span className="inline-block w-12 font-semibold text-slate-400">To</span>{to.trim() || <span className="italic text-slate-400">supplier email not set</span>}</p>
+        <p className="truncate"><span className="inline-block w-12 font-semibold text-slate-400">Subject</span><span className="font-semibold text-slate-800">{doc.subject}</span></p>
+      </div>
+      {/* Brand band */}
+      <div className={cn('flex items-center gap-2 px-4 py-3 text-white', doc.cancel ? 'bg-gradient-to-r from-rose-600 to-rose-500' : 'bg-gradient-to-r from-teal-700 to-emerald-600')}>
+        <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-white/15"><KindIcon className="h-4 w-4" /></span>
+        <div className="min-w-0">
+          <p className="text-[13px] font-extrabold tracking-wide">{doc.sender}</p>
+          <p className="text-[10px] uppercase tracking-wider text-white/80">{doc.cancel ? 'Cancellation request' : `${k.label} booking request`}</p>
+        </div>
+      </div>
+      <div className="space-y-3 px-4 py-3 text-[12.5px] leading-relaxed">
+        <p className="font-semibold">{lines(doc.greeting)}</p>
+        <p>{lines(doc.intro)}</p>
+        <table className="w-full overflow-hidden rounded-lg text-[12px] ring-1 ring-slate-200">
+          <tbody>
+            {doc.rows.map((r, i) => (
+              <tr key={i} className={i % 2 ? 'bg-white' : 'bg-slate-50'}>
+                <td className="w-[38%] border-r border-slate-200 px-2.5 py-1.5 align-top font-medium text-slate-500">{r.label}</td>
+                <td className="px-2.5 py-1.5 align-top font-semibold text-slate-800">{r.value}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+        <p>{lines(doc.closing)}</p>
+        <p>{doc.signOff},<br /><span className="font-bold text-teal-700">{doc.sender}</span></p>
+      </div>
+    </div>
+  )
+}
