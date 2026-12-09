@@ -184,8 +184,8 @@ export default function VnSheetChecklistPanel({ bookingRef }: { bookingRef: stri
   // ── States ─────────────────────────────────────────────────────────────────
 
   const shell = (children: React.ReactNode) => (
-    <section data-nav="Checklist VN 2.1" data-nav-icon="checklist"
-      className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-card">
+    <section id="checklist-vn" data-nav="Checklist VN 2.1" data-nav-icon="checklist"
+      className="scroll-mt-24 overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-card">
       {children}
     </section>
   )

@@ -2126,9 +2126,15 @@ Wishing you a wonderful trip! ✈️
               {/* Check List — the Vietnam desk's costing sheet (vendors, unit price x qty, paid, margin) */}
               {booking.operationCountry === 'VIETNAM' && canViewChecklist(role) && (
                 <button
-                  onClick={() => setChecklistOpen(true)}
+                  onClick={() => {
+                    // Jump to the Checklist VN panel further down this page.
+                    // Fall back to the costing modal if the panel isn't rendered.
+                    const el = document.getElementById('checklist-vn')
+                    if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' })
+                    else setChecklistOpen(true)
+                  }}
                   className="btn btn-sm bg-gradient-to-r from-rose-600 to-amber-500 text-white border border-rose-700 hover:from-rose-700 hover:to-amber-600 flex items-center gap-1.5 shadow-sm"
-                  title="Open the Vietnam costing checklist — payables, vendors, totals, PNL and margin"
+                  title="Go to the Checklist VN section of this booking"
                 >
                   <ListChecks className="w-3.5 h-3.5" /> Check List
                 </button>
