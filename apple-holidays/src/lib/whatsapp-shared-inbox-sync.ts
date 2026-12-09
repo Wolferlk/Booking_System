@@ -27,6 +27,8 @@ import mysql from 'mysql2/promise'
 import { prisma } from '@/lib/prisma'
 import { findBookingByPhone, normalisePhone } from '@/lib/whatsapp'
 import { applyDeliveryStatuses, type MetaDeliveryStatus } from '@/lib/whatsapp-delivery-status'
+import { checkLivePermissions } from '@/lib/te/call-approvals'
+import { normalizePhone } from '@/lib/te/te-api'
 
 // n8n's inbox media proxy — relative media_url paths are served from here.
 const DEFAULT_MEDIA_BASE = 'https://travel-parser-live.aahaas.com'
@@ -112,6 +114,18 @@ function callPermissionResponse(meta: Record<string, any> | null): string | null
   return typeof response === 'string' ? response.toLowerCase() : null
 }
 
+/** Inbox labels for a guest's answer to our "Allow WhatsApp calls?" request. */
+export const CALL_REQUEST_APPROVED = '✅ Approved WhatsApp call request'
+export const CALL_REQUEST_DECLINED = '❌ Declined WhatsApp call request'
+/** Stand-in until the answer is known — n8n does not keep the reply object. */
+export const CALL_REQUEST_ANSWERED = '📞 Answered the WhatsApp call request'
+
+/**
+ * A "declined" read is only trusted on a fresh reply: later, "not allowed" can
+ * just mean Meta's permission expired, not that the guest tapped Decline.
+ */
+const DECLINE_TRUST_MS = 60 * 60_000
+
 const MEDIA_LABEL: Record<string, string> = {
   image:    '📷 Photo',
   video:    '🎬 Video',
@@ -126,6 +140,22 @@ const MEDIA_LABEL: Record<string, string> = {
  * call-permission tap, a reaction or a photo with no caption has no text, and
  * these rows used to be dropped and shown as "[customer replied]".
  */
+/**
+ * Meta's live call permission for the numbers that just answered a call
+ * request. Bounded and cached in checkLivePermissions; a number it cannot
+ * reach is left out, and its reply keeps the stand-in label.
+ */
+async function resolveCallRequestAnswers(rows: { phone: string; at: Date | string }[]): Promise<Map<string, boolean>> {
+  if (!rows.length) return new Map()
+  return checkLivePermissions(rows.map(r => ({ phone: r.phone }))).catch(() => new Map<string, boolean>())
+}
+
+function answerLabel(allowed: boolean | undefined, at: Date | string): string | null {
+  if (allowed === true) return CALL_REQUEST_APPROVED
+  if (allowed === false && Date.now() - new Date(at).getTime() < DECLINE_TRUST_MS) return CALL_REQUEST_DECLINED
+  return null
+}
+
 export function describeInbound(row: Pick<SharedRow, 'message_type' | 'body' | 'media_caption' | 'media_url' | 'meta'>): string | null {
   const text = (row.body ?? row.media_caption ?? '').trim()
   if (text) return text
@@ -142,11 +172,12 @@ export function describeInbound(row: Pick<SharedRow, 'message_type' | 'body' | '
 
   if (type === 'interactive') {
     const response = callPermissionResponse(meta)
-    if (response === 'accept') return '✅ Allowed WhatsApp calls'
-    if (response === 'reject') return '❌ Declined WhatsApp calls'
+    if (response === 'accept') return CALL_REQUEST_APPROVED
+    if (response === 'reject') return CALL_REQUEST_DECLINED
     // With no text on it, an interactive reply is the answer to a call request:
-    // every button/list reply carries its title as the body.
-    return '📞 Answered the WhatsApp call request'
+    // every button/list reply carries its title as the body. Which answer is
+    // settled afterwards from Meta's live permission (resolveCallRequestAnswers).
+    return CALL_REQUEST_ANSWERED
   }
 
   if (type === 'button')   return '🔘 Tapped a button'
@@ -319,6 +350,38 @@ async function syncInboundLocked(
           createdAt:   r.created_at,
         }
       })
+
+    // Earlier imports still showing the stand-in: settle them too (approved only
+    // — see DECLINE_TRUST_MS). Bounded to the numbers being synced.
+    const pending = await prisma.whatsAppMessage.findMany({
+      where: {
+        direction: 'inbound', body: CALL_REQUEST_ANSWERED, createdAt: { gte: since },
+        phone: { in: Array.from(new Set(shared.map(r => normalisePhone(r.wa_id)))) },
+      },
+      select: { id: true, phone: true, createdAt: true },
+      take: 200,
+    }).catch(() => [])
+
+    const answers = await resolveCallRequestAnswers([
+      ...incoming.filter(r => r.body === CALL_REQUEST_ANSWERED).map(r => ({ phone: r.phone, at: r.createdAt })),
+      ...pending.map(p => ({ phone: p.phone, at: p.createdAt })),
+    ])
+    if (answers.size) {
+      for (const r of incoming) {
+        if (r.body !== CALL_REQUEST_ANSWERED) continue
+        const label = answerLabel(answers.get(normalizePhone(r.phone)), r.createdAt)
+        if (label) r.body = label
+      }
+      for (const p of pending) {
+        const label = answerLabel(answers.get(normalizePhone(p.phone)), p.createdAt)
+        if (label) {
+          await prisma.whatsAppMessage.updateMany({
+            where: { id: p.id, body: CALL_REQUEST_ANSWERED },
+            data:  { body: label },
+          }).catch(() => {})
+        }
+      }
+    }
 
     if (incoming.length === 0) return 0
 
