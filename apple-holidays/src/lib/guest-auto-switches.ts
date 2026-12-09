@@ -8,7 +8,9 @@
  *
  * Two kinds of row, both in `system_settings` (no schema change, low volume):
  *
- *   guest_auto:<REF>    The two switches. Absent = both ON (the default).
+ *   guest_auto:<REF>    The switches (messages, calls, emails). Absent = all ON.
+ *                       `emails` only acts while Settings → "Also email guests"
+ *                       (guest-email-automation.ts) is on; that master is OFF by default.
  *                       Turning one OFF needs an emailed code (GUEST_AUTOMATION_OFF);
  *                       turning it back ON does not.
  *   guest_engage:<REF>  The approval journey started when a WhatsApp number is
@@ -22,18 +24,20 @@ export const ENGAGE_PREFIX = 'guest_engage:'
 /** Global kill-switch for "assigning a number engages the guest". Default ON. */
 export const SETTING_ENGAGE_ON_ASSIGN = 'auto_guest_engage_on_assign_enabled'
 
-export type GuestAutoKind = 'messages' | 'calls'
+export type GuestAutoKind = 'messages' | 'calls' | 'emails'
 
 export interface GuestAutoSwitches {
   messages: boolean
   calls: boolean
+  /** Email copies of the automatic guest messages (daily plan, feedback, portal links). */
+  emails: boolean
   /** Last change to either switch — the audit line shown on the booking. */
   changedBy: string | null
   changedAt: string | null
   reason: string | null
 }
 
-const DEFAULT_SWITCHES: GuestAutoSwitches = { messages: true, calls: true, changedBy: null, changedAt: null, reason: null }
+const DEFAULT_SWITCHES: GuestAutoSwitches = { messages: true, calls: true, emails: true, changedBy: null, changedAt: null, reason: null }
 
 function parse<T>(v: string | null | undefined): T | null {
   if (!v) return null

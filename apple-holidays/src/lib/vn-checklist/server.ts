@@ -9,6 +9,7 @@ import { Prisma } from '@prisma/client'
 import { prisma } from '@/lib/prisma'
 import { computePNLTotals } from '@/lib/utils'
 import { isMissingTable } from '@/lib/vn-includes/includes'
+import { refsInCode } from '@/lib/vn-checklist-sheet/shared'
 import {
   DEFAULT_VND_RATE, computeTotals, parseNum,
   type ChecklistBookingInfo, type ChecklistHeader, type ChecklistItem, type ChecklistLive,
@@ -291,8 +292,114 @@ export interface BoardRow {
   pax: number
   header: ChecklistHeader | null
   totals: ChecklistTotals
-  revenueSource: ChecklistLive['revenueSource']
+  revenueSource: ChecklistLive['revenueSource'] | 'SHEET'
   pnlCostUsd: number | null
+  /**
+   * Where Total estimate / PNL / margin come from: the OPS checklist rows, or —
+   * when the booking has none — the desk's Excel "Checklist 2026" mirror
+   * (Checklist VN 2.1). Null = no cost anywhere.
+   */
+  costSource: 'OPS' | 'SHEET' | null
+  /** The sheet tour the cost was read from, when costSource is SHEET. */
+  sheet: { tourCode: string; shared: boolean; lineCount: number; paidLineCount: number } | null
+}
+
+type SheetCost = { tourCode: string; costVnd: number; revenueUsd: number | null; shared: boolean; lineCount: number; paidLineCount: number }
+
+/**
+ * Cost per booking from the Checklist 2.1 sheet mirror (vn_sheet_checklist_tours).
+ *
+ * The VN desk keeps its costing in the Excel workbook, not in OPS checklist rows
+ * (none exist), so without this the board's PNL and margin are blank for every
+ * booking. A combined block ("VN42712 + VN42783") is one cost for several
+ * bookings: it is split by each booking's quoted USD, evenly when any is unquoted.
+ * Never fails the board: a missing table just means no sheet figures.
+ */
+async function sheetCostsFor(bookings: BookingWithPnl[]): Promise<Map<string, SheetCost>> {
+  const out = new Map<string, SheetCost>()
+  if (!bookings.length) return out
+  const refs = bookings.map(b => b.bookingRef)
+  const times = bookings.map(b => b.arrivalDate.getTime())
+  const pad = 45 * 86400000 // sheet dates can be day/month-flipped (see parse.ts reconcileTourDates)
+  let tours: Prisma.VnSheetTourGetPayload<object>[] = []
+  try {
+    tours = await prisma.vnSheetTour.findMany({
+      where: {
+        isActive: true,
+        OR: [
+          { primaryRef: { in: refs } },
+          { arrivalDate: { gte: new Date(Math.min(...times) - pad), lte: new Date(Math.max(...times) + pad) } },
+        ],
+      },
+      orderBy: { changedAt: 'desc' },
+    })
+  } catch (err) {
+    if (isMissingTable(err)) return out
+    throw err
+  }
+
+  const quote = new Map<string, number>()
+  for (const b of bookings) {
+    const q = liveFor(b).revenueUsd
+    if (q !== null && q > 0) quote.set(b.bookingRef, q)
+  }
+  const wanted = new Set(refs)
+  const extra = Array.from(new Set(tours.flatMap(t => refsInCode(t.tourCode)).filter(r => !wanted.has(r))))
+  if (extra.length) {
+    const more = await prisma.booking.findMany({
+      where: { bookingRef: { in: extra } },
+      select: { bookingRef: true, quotedTotal: true, currency: true },
+    })
+    for (const m of more) {
+      const v = dec(m.quotedTotal)
+      if (v !== null && v > 0 && String(m.currency || 'USD').toUpperCase() === 'USD') quote.set(m.bookingRef, v)
+    }
+  }
+
+  for (const t of tours) {
+    const codeRefs = refsInCode(t.tourCode)
+    const cost = dec(t.totalEstimateVnd) ?? (t.lineCount > 0 ? Number(t.linesTotalVnd) : null)
+    if (!codeRefs.length || cost === null) continue
+    const allQuoted = codeRefs.every(r => quote.has(r))
+    const sum = allQuoted ? codeRefs.reduce((s, r) => s + quote.get(r)!, 0) : 0
+    for (const r of codeRefs) {
+      if (!wanted.has(r) || out.has(r)) continue // first (most recently changed) tour wins
+      const share = codeRefs.length === 1 ? 1 : allQuoted && sum > 0 ? quote.get(r)! / sum : 1 / codeRefs.length
+      out.set(r, {
+        tourCode: t.tourCode,
+        costVnd: Math.round(cost * share * 100) / 100,
+        revenueUsd: codeRefs.length === 1 ? dec(t.revenueUsd) : null,
+        shared: codeRefs.length > 1,
+        lineCount: t.lineCount,
+        paidLineCount: t.paidLineCount,
+      })
+    }
+  }
+  return out
+}
+
+/** Board totals with the sheet's cost standing in for missing OPS checklist rows. */
+function withSheetCost(totals: ChecklistTotals, sc: SheetCost | undefined): { totals: ChecklistTotals; usedRevenue: boolean } {
+  if (!sc || totals.itemCount > 0) return { totals, usedRevenue: false }
+  const usedRevenue = totals.revenueUsd === null && sc.revenueUsd !== null && sc.revenueUsd > 0
+  const revenueUsd = usedRevenue ? sc.revenueUsd : totals.revenueUsd
+  const r2 = (n: number) => Math.round(n * 100) / 100
+  const totalVnd = revenueUsd !== null ? r2(revenueUsd * totals.rate) : null
+  const pnl = totalVnd !== null ? r2(totalVnd - sc.costVnd) : null
+  const costUsd = r2(sc.costVnd / totals.rate)
+  return {
+    usedRevenue,
+    totals: {
+      ...totals,
+      revenueUsd,
+      totalVnd,
+      totalEstimateVnd: sc.costVnd,
+      pnlIncurredVnd: pnl,
+      profitMargin: pnl !== null && totalVnd && totalVnd > 0 ? pnl / totalVnd : null,
+      costUsd,
+      profitUsd: pnl !== null ? r2(pnl / totals.rate) : null,
+    },
+  }
 }
 
 export async function loadBoard(opts: {
@@ -341,18 +448,25 @@ export async function loadBoard(opts: {
     iBy.set(r.bookingRef, list)
   }
 
-  const rows = bookings.map(b => {
+  const sheetCosts = await sheetCostsFor(bookings)
+
+  const rows: BoardRow[] = bookings.map(b => {
     const live = liveFor(b)
     const h = hBy.get(b.bookingRef) ?? null
     const header = toHeader(b.bookingRef, h)
     const list = iBy.get(b.bookingRef) ?? []
+    const sc = sheetCosts.get(b.bookingRef)
+    const { totals, usedRevenue } = withSheetCost(computeTotals(header, list, live), sc)
+    const fromSheet = list.length === 0 && !!sc
     return {
       booking: bookingInfo(b),
       pax: b.paxAdults + b.paxChildren,
       header: h || list.length ? header : null,
-      totals: computeTotals(header, list, live),
-      revenueSource: live.revenueSource,
+      totals,
+      revenueSource: usedRevenue ? 'SHEET' : live.revenueSource,
       pnlCostUsd: live.pnlCostUsd,
+      costSource: list.length > 0 ? 'OPS' : fromSheet ? 'SHEET' : null,
+      sheet: fromSheet ? { tourCode: sc.tourCode, shared: sc.shared, lineCount: sc.lineCount, paidLineCount: sc.paidLineCount } : null,
     }
   })
 

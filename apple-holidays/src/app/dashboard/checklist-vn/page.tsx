@@ -25,8 +25,11 @@ interface Row {
   pax: number
   header: ChecklistHeader | null
   totals: ChecklistTotals
-  revenueSource: 'PNL' | 'QUOTED' | null
+  revenueSource: 'PNL' | 'QUOTED' | 'SHEET' | null
   pnlCostUsd: number | null
+  /** OPS = checklist rows in OPS; SHEET = the desk's Excel mirror (Checklist VN 2.1). */
+  costSource?: 'OPS' | 'SHEET' | null
+  sheet?: { tourCode: string; shared: boolean; lineCount: number; paidLineCount: number } | null
 }
 
 type Filter = 'ALL' | 'NONE' | 'DRAFT' | 'CHECKED' | 'FINAL' | 'LOSS' | 'UNPAID'
@@ -238,9 +241,17 @@ export default function ChecklistVnPage() {
                       <td className="px-2 text-right tabular-nums">
                         {fmtUsd(t.revenueUsd)}
                         {r.header?.revenueUsdOverride !== null && r.header?.revenueUsdOverride !== undefined && <div className="text-[10px] text-amber-600">typed</div>}
+                        {r.revenueSource === 'SHEET' && <div className="text-[10px] text-sky-600">sheet 2.1</div>}
                       </td>
                       <td className="px-2 text-right tabular-nums text-slate-700">{fmtVnd(t.totalVnd)}</td>
-                      <td className="px-2 text-right tabular-nums text-slate-700">{fmtVnd(t.totalEstimateVnd)}</td>
+                      <td className="px-2 text-right tabular-nums text-slate-700">
+                        {fmtVnd(t.totalEstimateVnd)}
+                        {r.costSource === 'SHEET' && r.sheet && (
+                          <div className="text-[10px] text-sky-600" title={`Cost from Checklist VN 2.1 (${r.sheet.tourCode})${r.sheet.shared ? ' — combined block, split by quoted USD' : ''}`}>
+                            sheet 2.1{r.sheet.shared ? ' · shared' : ''}
+                          </div>
+                        )}
+                      </td>
                       <td className={cn('px-2 text-right tabular-nums font-semibold', tone === 'neg' ? 'text-rose-600' : tone === 'none' ? 'text-slate-400' : 'text-emerald-600')}>{fmtVnd(t.pnlIncurredVnd)}</td>
                       <td className="px-2">
                         <div className="flex items-center gap-2">
@@ -256,6 +267,11 @@ export default function ChecklistVnPage() {
                           <>
                             <div className="h-1.5 rounded-full bg-slate-100 overflow-hidden"><div className="h-full bg-emerald-500" style={{ width: `${paid * 100}%` }} /></div>
                             <div className="text-[10px] text-slate-500 mt-0.5">{t.paidCount}/{t.itemCount} paid</div>
+                          </>
+                        ) : r.sheet && r.sheet.lineCount > 0 ? (
+                          <>
+                            <div className="h-1.5 rounded-full bg-slate-100 overflow-hidden"><div className="h-full bg-sky-500" style={{ width: `${(r.sheet.paidLineCount / r.sheet.lineCount) * 100}%` }} /></div>
+                            <div className="text-[10px] text-slate-500 mt-0.5">{r.sheet.paidLineCount}/{r.sheet.lineCount} paid · sheet</div>
                           </>
                         ) : <span className="text-[11px] text-slate-300">—</span>}
                       </td>

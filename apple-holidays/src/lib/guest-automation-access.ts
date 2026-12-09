@@ -13,7 +13,7 @@ export const GUEST_AUTOMATION_ROLES: string[] = [
 
 export function guestAutomationKinds(raw: unknown): GuestAutoKind[] {
   const list = Array.isArray(raw) ? raw : [raw]
-  const kinds = list.filter((k): k is GuestAutoKind => k === 'messages' || k === 'calls')
+  const kinds = list.filter((k): k is GuestAutoKind => k === 'messages' || k === 'calls' || k === 'emails')
   return Array.from(new Set(kinds)).sort()
 }
 

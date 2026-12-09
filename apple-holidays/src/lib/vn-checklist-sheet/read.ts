@@ -157,11 +157,34 @@ function boardWhere(q: BoardQuery): Prisma.VnSheetTourWhereInput {
     and.push({ arrivalDate: { gte: new Date(Date.UTC(y, m - 1, 1)), lt: new Date(Date.UTC(y, m, 1)) } })
   }
   if (q.agent?.trim()) and.push({ agent: { contains: q.agent.trim() } })
-  if (q.status === 'open') and.push({ openLineCount: { gt: 0 } })
-  if (q.status === 'check') and.push({ checkLineCount: { gt: 0 } })
-  if (q.status === 'settled') and.push({ openLineCount: 0, checkLineCount: 0, lineCount: { gt: 0 } })
-  if (q.status === 'loss') and.push({ pnlIncurredVnd: { lt: 0 } })
+  const status = statusClause(q.status)
+  if (status) and.push(status)
   return and.length ? { AND: and } : {}
+}
+
+type BoardStatus = NonNullable<BoardQuery['status']>
+
+function statusClause(status: BoardQuery['status']): Prisma.VnSheetTourWhereInput | null {
+  if (status === 'open') return { openLineCount: { gt: 0 } }
+  if (status === 'check') return { checkLineCount: { gt: 0 } }
+  if (status === 'settled') return { openLineCount: 0, checkLineCount: 0, lineCount: { gt: 0 } }
+  if (status === 'loss') return { pnlIncurredVnd: { lt: 0 } }
+  return null
+}
+
+/**
+ * How many tours each status chip would show under the other filters — so an
+ * empty "Has Check" / "Fully paid" on a month the desk has not marked yet reads
+ * as "0 tours" on the chip, not as a filter that does nothing.
+ */
+async function statusCounts(q: BoardQuery): Promise<Record<BoardStatus, number>> {
+  const base = boardWhere({ ...q, status: 'all' })
+  const keys: BoardStatus[] = ['all', 'open', 'check', 'settled', 'loss']
+  const counts = await Promise.all(keys.map(k => {
+    const c = statusClause(k)
+    return prisma.vnSheetTour.count({ where: c ? { AND: [base, c] } : base })
+  }))
+  return Object.fromEntries(keys.map((k, i) => [k, counts[i]])) as Record<BoardStatus, number>
 }
 
 export async function boardTours(q: BoardQuery) {
@@ -175,7 +198,7 @@ export async function boardTours(q: BoardQuery) {
           : q.sort === 'changed' ? [{ changedAt: 'desc' }]
             : [{ arrivalDate: 'asc' }]
 
-  const [rows, total, agg, buckets] = await Promise.all([
+  const [rows, total, agg, buckets, counts] = await Promise.all([
     prisma.vnSheetTour.findMany({ where, orderBy, skip: (page - 1) * pageSize, take: pageSize }),
     prisma.vnSheetTour.count({ where }),
     prisma.vnSheetTour.aggregate({
@@ -183,6 +206,7 @@ export async function boardTours(q: BoardQuery) {
       _sum: { revenueUsd: true, totalVnd: true, totalEstimateVnd: true, pnlIncurredVnd: true, pax: true, lineCount: true, paidLineCount: true, checkLineCount: true, openLineCount: true },
     }),
     prisma.vnSheetTour.groupBy({ by: ['agent'], where, _count: { _all: true }, orderBy: { _count: { agent: 'desc' } }, take: 8 }),
+    statusCounts(q),
   ])
 
   // Which of these tours OPS already has as a booking — for the "open booking" link.
@@ -214,6 +238,7 @@ export async function boardTours(q: BoardQuery) {
       openLines: s.openLineCount ?? 0,
     },
     agents: buckets.map(b => ({ agent: b.agent ?? '—', tours: b._count._all })),
+    statusCounts: counts,
   }
 }
 

@@ -34,6 +34,7 @@ import { logBookingEventOnce } from '@/lib/booking-logs'
 import { testBookingRefs, isTestBookingForGuestMessages, TEST_BOOKING_GUEST_SKIP } from '@/lib/test-bookings'
 import { sentViaTempWhatsApp } from '@/lib/temp-wa/dedupe'
 import { contactCandidateOr, messageTargetsFor } from '@/lib/guest-route'
+import { emailGuestCopy, guestEmailDue, emailMutedFilter, emailCandidateOr } from '@/lib/guest-email-automation'
 
 // Same fixed-offset convention as /api/cron/driver-notify (UTC+7 Vietnam default)
 const TZ_OFFSET_HOURS = Number(process.env.CUSTOMER_MSG_TZ_OFFSET_HOURS ?? '7')
@@ -82,7 +83,7 @@ function dayBounds(dateStr: string): { start: Date; end: Date } {
  * imported as DRAFT; the ones put on AI calls by `b2c-guest-engage.ts` (guest's
  * own WhatsApp, not cancelled in the store) count as live too.
  */
-export async function liveBookingWhere(): Promise<Prisma.BookingWhereInput> {
+export async function liveBookingWhere(opts: { emailCopies?: boolean } = {}): Promise<Prisma.BookingWhereInput> {
   const live: Prisma.BookingWhereInput = { status: { notIn: ['CANCELLED', 'PENDING_CANCELLATION', 'DRAFT'] } }
   const engaged = await engagedB2cRefs().catch((err) => {
     console.error('[CustomerWhatsApp] B2C guest list unavailable (non-fatal):', err)
@@ -97,7 +98,9 @@ export async function liveBookingWhere(): Promise<Prisma.BookingWhereInput> {
     ? live
     : { OR: [live, { status: 'DRAFT', agent: B2C_AGENT_NAME, bookingRef: { in: engaged } }] }
   // Staff turned automatic guest messages OFF for these (OTP-confirmed, guest-auto-switches.ts).
-  const muted = await guestAutoOffRefs('messages').catch(() => [] as string[])
+  // The guest-message sweeps (emailCopies) keep a muted booking whose Auto emails is still on.
+  const messagesOff = await guestAutoOffRefs('messages').catch(() => [] as string[])
+  const muted = opts.emailCopies ? await emailMutedFilter(messagesOff).catch(() => messagesOff) : messagesOff
   // Marked as a test booking (shared Test Bookings register) — never message the guest.
   const tests = await testBookingRefs().then(r => r.refs).catch(() => [] as string[])
   const excluded = [...replaced, ...muted, ...tests]
@@ -337,9 +340,17 @@ async function sendDailyBriefingForBookingInner(
   })
   if (!b) return { ok: false, reason: 'Booking not found' }
 
+  // Auto emails (Settings master, OFF by default): an automatic send also emails
+  // the plan to the guest. Null when not due — then everything below is as before.
+  const emailKey = `daily:${targetDateStr}`
+  const emailTo = (!opts.force && !opts.dryRun && !opts.test && !opts.to)
+    ? await guestEmailDue(bookingRef, emailKey).catch(() => null)
+    : null
+
   // Automatic sends respect the booking's "auto messages OFF"; a manual
   // (forced) send from the panel is still the desk's own decision.
-  if (!opts.force && !opts.dryRun && await isGuestAutoOff(bookingRef, 'messages')) {
+  const waOff = !opts.force && !opts.dryRun && await isGuestAutoOff(bookingRef, 'messages')
+  if (waOff && !emailTo) {
     return { ok: false, reason: 'Automatic messages are turned off for this booking' }
   }
 
@@ -349,7 +360,8 @@ async function sendDailyBriefingForBookingInner(
     return { ok: false, reason: TEST_BOOKING_GUEST_SKIP }
   }
 
-  if (!opts.force && await alreadySentForDay(bookingRef, targetDateStr)) {
+  const waDone = !waOff && !opts.force && await alreadySentForDay(bookingRef, targetDateStr)
+  if (waDone && !emailTo) {
     return { ok: false, reason: 'Already sent for this day' }
   }
 
@@ -467,13 +479,33 @@ async function sendDailyBriefingForBookingInner(
 
   if (opts.dryRun) return { ok: true, message: msg, attachments: attachments.length }
 
+  // The email copy goes first and on its own: the guest may have no WhatsApp,
+  // or WhatsApp may be muted / already sent for this day.
+  let emailed = false
+  if (emailTo) {
+    const e = await emailGuestCopy({
+      bookingRef: b.bookingRef, itemKey: emailKey, to: emailTo, audience: brandAudience,
+      label: `Daily trip plan for ${targetDateStr}`,
+      subject: `Your trip plan for ${briefingDayLabel(`${targetDateStr}T00:00:00.000Z`)} — ${b.bookingRef}`,
+      text: msg,
+      links: attachments.map(a => ({ label: a.caption, url: a.url })),
+    })
+    emailed = e.ok
+  }
+  if (waOff) {
+    return emailed ? { ok: true, message: msg } : { ok: false, reason: 'Automatic messages are turned off for this booking' }
+  }
+  if (waDone) {
+    return emailed ? { ok: true, message: msg } : { ok: false, reason: 'Already sent for this day' }
+  }
+
   // Agent Contact card: the guest, the agent, or both get the plan.
   const phones = (opts.test || opts.to)
     ? [opts.to!]
     : (await messageTargetsFor(b.bookingRef, b)).map(t => t.phone)
   const targets = phones.filter(p => p && normalisePhone(p))
   if (!targets.length) {
-    return { ok: false, reason: 'No WhatsApp/phone contact on this booking' }
+    return emailed ? { ok: true, message: msg } : { ok: false, reason: 'No WhatsApp/phone contact on this booking' }
   }
 
   // A test copy is word-for-word the guest's message — only the log tag differs.
@@ -521,7 +553,7 @@ async function sendDailyBriefingForBookingInner(
       }
     }
   }
-  if (!anyOk) return { ok: false, reason: failures.join('; '), message: body }
+  if (!anyOk) return emailed ? { ok: true, message: body } : { ok: false, reason: failures.join('; '), message: body }
 
   return { ok: true, message: msg, unconfirmed, attachments: attachments.length }
 }
@@ -552,10 +584,10 @@ export async function runCustomerDailyBriefing(): Promise<AutomationRunResult> {
   // Bookings whose trip covers tomorrow, with a reachable WhatsApp/phone contact
   const candidates = await prisma.booking.findMany({
     where: {
-      AND: [await liveBookingWhere()],
+      AND: [await liveBookingWhere({ emailCopies: true })],
       arrivalDate:   { lte: dayEnd },
       departureDate: { gte: dayStart },
-      OR: await contactCandidateOr(),
+      OR: [...await contactCandidateOr(), ...await emailCandidateOr()],
     },
     select: { bookingRef: true },
   })
@@ -606,10 +638,10 @@ export async function runDueCustomerDailyBriefings(): Promise<AutomationRunResul
   const utcToday = new Date().toISOString().slice(0, 10)
   const candidates = await prisma.booking.findMany({
     where: {
-      AND: [await liveBookingWhere()],
+      AND: [await liveBookingWhere({ emailCopies: true })],
       arrivalDate:   { lte: new Date(`${addDays(utcToday, 2)}T23:59:59.999Z`) },
       departureDate: { gte: new Date(`${addDays(utcToday, -1)}T00:00:00.000Z`) },
-      OR: await contactCandidateOr(),
+      OR: [...await contactCandidateOr(), ...await emailCandidateOr()],
     },
     select: { bookingRef: true, operationCountry: true, arrivalDate: true, departureDate: true },
   })
@@ -838,7 +870,12 @@ async function sendFeedbackRequestForBookingInner(
   })
   if (!b) return { ok: false, reason: 'Booking not found' }
   if (b.guestFeedback && !opts.dryRun) return { ok: false, reason: 'Feedback already received' }
-  if (!opts.force && !opts.dryRun && await isGuestAutoOff(bookingRef, 'messages')) {
+  // Auto emails: an automatic invite is also emailed (null = not due → as before).
+  const emailTo = (!opts.force && !opts.dryRun)
+    ? await guestEmailDue(bookingRef, 'feedback').catch(() => null)
+    : null
+  const waOff = !opts.force && !opts.dryRun && await isGuestAutoOff(bookingRef, 'messages')
+  if (waOff && !emailTo) {
     return { ok: false, reason: 'Automatic messages are turned off for this booking' }
   }
   if (!opts.dryRun && await isTestBookingForGuestMessages(bookingRef)) {
@@ -847,7 +884,8 @@ async function sendFeedbackRequestForBookingInner(
 
   // One invite per trip: the sweep now ticks every 5 min from the send time on,
   // so look back a few days rather than at "today" in a fixed timezone.
-  if (!opts.force && (await feedbackRequestedRecently([bookingRef])).has(bookingRef)) {
+  const waDone = !waOff && !opts.force && (await feedbackRequestedRecently([bookingRef])).has(bookingRef)
+  if (waDone && !emailTo) {
     return { ok: false, reason: 'Already sent for this trip' }
   }
 
@@ -861,10 +899,29 @@ async function sendFeedbackRequestForBookingInner(
 
   if (opts.dryRun) return { ok: true, message: msg }
 
+  let emailed = false
+  if (emailTo) {
+    const superPartner = isSuperPartner(b.agent, await getSuperPartners().catch(() => [] as string[]))
+    const e = await emailGuestCopy({
+      bookingRef: b.bookingRef, itemKey: 'feedback', to: emailTo,
+      audience: superPartner ? 'superPartnerGuest' : 'guest',
+      label: 'Feedback request',
+      subject: `We'd love your feedback — ${b.bookingRef}`,
+      text: msg,
+    })
+    emailed = e.ok
+  }
+  if (waOff) {
+    return emailed ? { ok: true, message: msg } : { ok: false, reason: 'Automatic messages are turned off for this booking' }
+  }
+  if (waDone) {
+    return emailed ? { ok: true, message: msg } : { ok: false, reason: 'Already sent for this trip' }
+  }
+
   // Agent Contact card: the guest, the agent, or both get the request.
   const targets = (await messageTargetsFor(b.bookingRef, b)).filter(t => normalisePhone(t.phone))
   if (!targets.length) {
-    return { ok: false, reason: 'No WhatsApp/phone contact on this booking' }
+    return emailed ? { ok: true, message: msg } : { ok: false, reason: 'No WhatsApp/phone contact on this booking' }
   }
 
   const tag = `${TAG_FEEDBACK_REQUEST} ${b.passengers[0]?.name ?? 'Guest'}`
@@ -888,7 +945,7 @@ async function sendFeedbackRequestForBookingInner(
       },
     })
   }
-  if (!anyOk) return { ok: false, reason: failures.join('; '), message: msg }
+  if (!anyOk) return emailed ? { ok: true, message: msg } : { ok: false, reason: failures.join('; '), message: msg }
   return { ok: true, message: msg }
 }
 
@@ -915,10 +972,10 @@ export async function runCustomerFeedbackRequest(
   const utcToday = new Date().toISOString().slice(0, 10)
   const rows = await prisma.booking.findMany({
     where: {
-      AND: [await liveBookingWhere()],
+      AND: [await liveBookingWhere({ emailCopies: true })],
       departureDate: { gte: dayBounds(addDays(utcToday, -1)).start, lte: dayBounds(addDays(utcToday, 1)).end },
       guestFeedback: null,
-      OR: await contactCandidateOr(),
+      OR: [...await contactCandidateOr(), ...await emailCandidateOr()],
     },
     select: { bookingRef: true, departureDate: true, operationCountry: true },
   })

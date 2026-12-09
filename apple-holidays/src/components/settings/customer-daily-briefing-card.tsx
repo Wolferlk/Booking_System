@@ -15,7 +15,7 @@
 
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { toast } from 'sonner'
-import { Clock, Crown, FileText, Loader2, MessageCircle, Plus, RefreshCw, RotateCcw, Send, X } from 'lucide-react'
+import { Clock, Crown, FileText, Loader2, Mail, MessageCircle, Plus, RefreshCw, RotateCcw, Send, X } from 'lucide-react'
 import { Card, CardHeader, CardBody } from '@/components/ui/card'
 import {
   SETTING_SUPER_PARTNERS, DEFAULT_SUPER_PARTNERS, parseSuperPartners, isSuperPartner,
@@ -23,6 +23,8 @@ import {
 
 const KEY_TIME    = 'auto_whatsapp_daily_briefing_time'
 const KEY_ENABLED = 'auto_whatsapp_daily_briefing_enabled'
+/** lib/guest-email-automation.ts SETTING_GUEST_EMAIL — OFF unless exactly 'true'. */
+const KEY_EMAIL   = 'auto_guest_email_enabled'
 const FALLBACK_TIME = '18:00'
 const PRESETS = ['07:00', '08:00', '17:00', '18:00', '19:00', '20:00']
 
@@ -35,6 +37,7 @@ interface Props {
 export default function CustomerDailyBriefingCard({ settings, saving, onSave }: Props) {
   const time    = settings[KEY_TIME] || FALLBACK_TIME
   const enabled = settings[KEY_ENABLED] !== 'false'   // default ON
+  const emailOn = settings[KEY_EMAIL] === 'true'      // default OFF
   const sameDay = Number(time.slice(0, 2)) < 12
   const busyTime = saving === KEY_TIME
 
@@ -69,6 +72,27 @@ export default function CustomerDailyBriefingCard({ settings, saving, onSave }: 
             aria-label="Toggle automatic daily send"
           >
             <span className={`inline-block h-4 w-4 transform rounded-full bg-white shadow transition-transform ${enabled ? 'translate-x-6' : 'translate-x-1'}`} />
+          </button>
+        </div>
+
+        <div className="flex items-center justify-between gap-4">
+          <div>
+            <p className="text-sm font-medium text-slate-800 flex items-center gap-1.5">
+              <Mail className="w-4 h-4 text-slate-400" /> Also email guests
+            </p>
+            <p className="text-xs text-slate-400 leading-relaxed">
+              When on, a guest with an email on the booking also gets the automatic daily plan, the
+              feedback request and the trip-page links by email, with the same text as the WhatsApp.
+              Each booking then shows an &ldquo;Auto emails&rdquo; switch in Guest Autopilot. Off by default.
+            </p>
+          </div>
+          <button
+            disabled={saving === KEY_EMAIL}
+            onClick={() => onSave(KEY_EMAIL, emailOn ? 'false' : 'true')}
+            className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors disabled:opacity-50 ${emailOn ? 'bg-emerald-500' : 'bg-slate-300'}`}
+            aria-label="Toggle guest emails"
+          >
+            <span className={`inline-block h-4 w-4 transform rounded-full bg-white shadow transition-transform ${emailOn ? 'translate-x-6' : 'translate-x-1'}`} />
           </button>
         </div>
 

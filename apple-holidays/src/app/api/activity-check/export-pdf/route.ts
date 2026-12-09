@@ -10,10 +10,9 @@ import { NextRequest } from 'next/server'
 import { getServerSession } from 'next-auth'
 import { authOptions } from '@/lib/auth'
 import { buildApiError } from '@/lib/utils'
-import { ACTIVITY_CHECK_ROLES, parseActivityCheckQuery, fetchActivityRows } from '@/lib/activity-check'
+import { ACTIVITY_CHECK_ROLES, ACTIVITY_CHECK_PDF_ROWS, parseActivityCheckQuery, fetchActivityRows } from '@/lib/activity-check'
 import { parseColumns } from '@/lib/activity-check-columns'
 import { buildActivityCheckPdf } from '@/lib/activity-check-pdf'
-import { PdfEngineUnavailableError } from '@/lib/html-to-pdf'
 import type { UserRole } from '@prisma/client'
 
 export const dynamic = 'force-dynamic'
@@ -38,10 +37,18 @@ export async function GET(req: NextRequest) {
   const columns = parseColumns(req.nextUrl.searchParams.get('cols'))
   const portrait = req.nextUrl.searchParams.get('orientation') === 'portrait'
 
+  let loaded: Awaited<ReturnType<typeof fetchActivityRows>>
   try {
     // Capped below the sheet's limit: a PDF is a printout, and 1200 rows is
     // already a thick document.
-    const { rows, truncated } = await fetchActivityRows(q, scope, { now, rowCap: 1_200 })
+    loaded = await fetchActivityRows(q, scope, { now, rowCap: ACTIVITY_CHECK_PDF_ROWS })
+  } catch (error) {
+    console.error('[activity-check/export-pdf]', error)
+    return buildApiError(error instanceof Error ? error.message : 'Failed to load the activity report', 500)
+  }
+  const { rows, truncated } = loaded
+
+  try {
     const pdf = await buildActivityCheckPdf(rows, q, columns, now, {
       generatedBy: session.user.name ?? null,
       truncated,
@@ -59,14 +66,10 @@ export async function GET(req: NextRequest) {
       },
     })
   } catch (error) {
-    if (error instanceof PdfEngineUnavailableError) {
-      console.error('[activity-check/export-pdf] no PDF engine:', error.message)
-      return buildApiError(
-        'PDF rendering is unavailable on this server. Use the HTML download and print it from your browser — it is the same document.',
-        503,
-      )
-    }
-    console.error('[activity-check/export-pdf]', error)
-    return buildApiError(error instanceof Error ? error.message : 'Failed to generate the activity PDF', 500)
+    // The data loaded, so this is Chromium: missing, the wrong CPU (x64 payload
+    // on the arm64 host), or failed to start/print. 503 tells the page to make
+    // the same PDF in the user's browser from the HTML report instead.
+    console.error('[activity-check/export-pdf] no PDF engine:', error instanceof Error ? error.message : error)
+    return buildApiError('PDF rendering is unavailable on this server', 503)
   }
 }

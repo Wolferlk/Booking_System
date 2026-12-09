@@ -33,6 +33,8 @@ interface Board {
     pnlIncurredVnd: number; margin: number | null; lines: number; paidLines: number; checkLines: number; openLines: number
   }
   agents: { agent: string; tours: number }[]
+  /** Tours per status chip under the other filters (month, search, agent). */
+  statusCounts?: Partial<Record<Status, number>>
   lastSync: SheetSyncInfo | null
   lastSuccessAt: string | null
   refreshing: boolean
@@ -227,6 +229,11 @@ export default function ChecklistVnSheetBoard() {
                 className={cn('rounded-full px-3 py-1 text-xs font-semibold transition',
                   status === k ? 'bg-slate-900 text-white' : 'bg-slate-100 text-slate-600 hover:bg-slate-200')}>
                 {label}
+                {board?.statusCounts?.[k] !== undefined && (
+                  <span className={cn('ml-1.5 tabular-nums', status === k ? 'text-white/70' : 'text-slate-400')}>
+                    {board.statusCounts[k]}
+                  </span>
+                )}
               </button>
             ))}
           </div>
@@ -340,7 +347,11 @@ export default function ChecklistVnSheetBoard() {
                 {board?.installed && !loading && !board.tours.length && (
                   <tr><td colSpan={10} className="py-14 text-center text-sm text-slate-400">
                     <AlertTriangle className="mx-auto mb-2 h-5 w-5 text-slate-300" />
-                    {board.lastSuccessAt ? 'No tours match these filters.' : 'Nothing synced yet — press Sync now.'}
+                    {!board.lastSuccessAt ? 'Nothing synced yet — press Sync now.'
+                      : status === 'check' || status === 'settled'
+                        ? <>No tour {status === 'check' ? 'has a “Check” line' : 'is fully paid'} in this month on the sheet yet.
+                            <span className="block mt-1 text-xs">The VN desk fills the Paid column after travel — pick an earlier month, or All arrivals.</span></>
+                        : 'No tours match these filters.'}
                   </td></tr>
                 )}
               </tbody>

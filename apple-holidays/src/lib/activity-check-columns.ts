@@ -20,7 +20,7 @@ export type ColumnKey =
   | 'agent' | 'fileHandler'
   | 'guestName' | 'guestPhone' | 'guestEmail' | 'guestWhatsapp'
   | 'paxAdults' | 'paxChildren' | 'paxInfants' | 'totalPax'
-  | 'arrivalDate' | 'departureDate'
+  | 'arrivalDate' | 'departureDate' | 'tourDates'
   | 'source' | 'activity' | 'location' | 'fromPoint' | 'toPoint'
   | 'serviceType' | 'meetingTime' | 'timeFrom' | 'timeTo' | 'mealPlan'
   | 'details' | 'counterpart' | 'flags'
@@ -86,6 +86,8 @@ export const COLUMNS: ColumnDef[] = [
   { key: 'fileHandler',    label: 'File handler',  group: 'Booking', width: 18, value: r => or(r.fileHandler) },
   { key: 'arrivalDate',    label: 'Arrival',       group: 'Booking', width: 14, value: r => fmtDate(r.arrivalDate) },
   { key: 'departureDate',  label: 'Departure',     group: 'Booking', width: 14, value: r => fmtDate(r.departureDate) },
+  { key: 'tourDates',      label: 'Tour dates',    group: 'Booking', width: 26,
+    value: r => `${fmtDate(r.arrivalDate)} → ${fmtDate(r.departureDate)}` },
 
   // Guest
   { key: 'guestName',     label: 'Lead guest',   group: 'Guest', width: 24, value: r => or(r.guestName) },
@@ -105,7 +107,9 @@ export const COLUMNS: ColumnDef[] = [
   { key: 'toPoint',     label: 'To',            group: 'Activity', width: 30, value: r => or(r.toPoint) },
   { key: 'serviceType', label: 'Service type',  group: 'Activity', width: 22,
     value: r => (r.serviceType ? SERVICE_TYPE_LABELS[r.serviceType] ?? r.serviceType : '') },
-  { key: 'meetingTime', label: 'Meeting time',  group: 'Activity', width: 13, value: r => or(r.meetingTime) },
+  { key: 'meetingTime', label: 'Meeting time',  group: 'Activity', width: 13,
+    // No meeting time set but the movement has a start time → that is when the guest meets the driver.
+    value: r => or(r.meetingTime) || or(r.timeFrom) },
   { key: 'timeFrom',    label: 'Time from',     group: 'Activity', width: 11, value: r => or(r.timeFrom) },
   { key: 'timeTo',      label: 'Time to',       group: 'Activity', width: 11, value: r => or(r.timeTo) },
   { key: 'mealPlan',    label: 'Meal plan',     group: 'Activity', width: 13, value: r => or(r.mealPlan) },
@@ -149,8 +153,8 @@ export const COLUMN_GROUPS: ColumnGroup[] = ['When', 'Booking', 'Guest', 'Activi
  * opening the booking, and narrow enough to print.
  */
 export const DEFAULT_COLUMNS: ColumnKey[] = [
-  'date', 'weekday', 'dayNo', 'bookingRef', 'isNumber', 'agent', 'guestName', 'totalPax',
-  'source', 'activity', 'location', 'serviceType', 'meetingTime',
+  'date', 'weekday', 'dayNo', 'meetingTime', 'bookingRef', 'isNumber', 'tourDates', 'agent', 'guestName', 'totalPax',
+  'source', 'activity', 'location', 'serviceType',
   'driverName', 'tourVendorName', 'matchedTerms',
 ]
 

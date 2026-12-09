@@ -40,7 +40,7 @@ import ActivityExplorer from '@/components/activity-check/activity-explorer'
 
 // ─── Types (mirrors of the server payload) ────────────────────────────────────
 
-type Counterpart = { source: 'AGENDA' | 'ITINERARY'; activity: string; details: string | null; dayNo: number | null }
+type Counterpart = { source: 'AGENDA' | 'ITINERARY'; activity: string; details: string | null; dayNo: number | null; meetingTime?: string | null }
 
 type Row = {
   id: string
@@ -242,6 +242,8 @@ export default function ActivityCheckBoard() {
   const [showExplorer, setShowExplorer] = useState(false)
   const [expanded, setExpanded] = useState<Set<string>>(new Set())
   const [exporting, setExporting] = useState<string | null>(null)
+  // Set after the first 503: later PDFs go straight to the in-browser path.
+  const serverPdfDown = useRef(false)
   const [columns, setColumns] = useState<ColumnKey[]>(DEFAULT_COLUMNS)
 
   const inputRef = useRef<HTMLInputElement>(null)
@@ -360,7 +362,34 @@ export default function ActivityCheckBoard() {
         window.open(`/api/activity-check/${path}?${exportQuery}`, '_blank', 'noopener')
         return
       }
+      // PDF made in the browser from the HTML report — used when the server
+      // has no working Chromium (arm64 host + x64-only Chromium → 503).
+      const browserPdf = async () => {
+        const html = await fetch(`/api/activity-check/export-html?${exportQuery}&for=pdf`, { cache: 'no-store' })
+        if (!html.ok) {
+          const json = await html.json().catch(() => null)
+          throw new Error(json?.error ?? `Export failed (${html.status})`)
+        }
+        const { htmlToPagedPdfDownload } = await import('@/lib/html-document-pdf')
+        const at = new Date().toLocaleString('en-GB', {
+          day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false,
+        })
+        await htmlToPagedPdfDownload(await html.text(), `activity-check-${new Date().toISOString().slice(0, 10)}.pdf`, {
+          landscape: true,
+          footer: `Apple Holidays MMT - Activity Check - ${at}`,
+        })
+        toast.success('PDF downloaded')
+      }
+      if (kind === 'pdf' && serverPdfDown.current) {
+        await browserPdf()
+        return
+      }
       const res = await fetch(`/api/activity-check/${path}?${exportQuery}`)
+      if (kind === 'pdf' && res.status === 503) {
+        serverPdfDown.current = true
+        await browserPdf()
+        return
+      }
       if (!res.ok) {
         const json = await res.json().catch(() => null)
         throw new Error(json?.error ?? `Export failed (${res.status})`)
@@ -1009,7 +1038,9 @@ export default function ActivityCheckBoard() {
                           <SourceChip source={r.source} />
                           {r.location && <span className="inline-flex items-center gap-0.5"><MapPin className="w-2.5 h-2.5" />{r.location}</span>}
                           {r.serviceTypeLabel && <span>{r.serviceTypeLabel}</span>}
-                          {r.meetingTime && <span className="inline-flex items-center gap-0.5"><Clock className="w-2.5 h-2.5" />{r.meetingTime}</span>}
+                          <span className={cn('inline-flex items-center gap-0.5', !(r.meetingTime || r.timeFrom) && 'text-slate-300')}>
+                            <Clock className="w-2.5 h-2.5" />{r.meetingTime || r.timeFrom || 'Meeting time not set'}
+                          </span>
                         </div>
                       </div>
                     </div>
@@ -1108,6 +1139,9 @@ function ActivityRowCard({
   onToggle: () => void
 }) {
   const needsDriver = row.source === 'AGENDA' && !row.assigned && !row.isLeisure && !row.isHotelOnly
+  const meetAt = row.meetingTime || row.timeFrom
+  // Itinerary lines carry the same day's Movement Chart time (see attachCounterparts).
+  const meetFromAgenda = row.source === 'ITINERARY' && !!meetAt
 
   return (
     <div className={cn('px-4 py-3 transition-colors', row.cancelled ? 'bg-red-50/40' : 'hover:bg-brand-50/30')}>
@@ -1119,6 +1153,22 @@ function ActivityRowCard({
         >
           {expanded ? <ChevronDown className="w-4 h-4" /> : <ChevronRight className="w-4 h-4" />}
         </button>
+
+        {/* Tour date + meeting time — always shown, so a blank time is visible as blank. */}
+        <div className="flex-shrink-0 w-[88px] rounded-lg border border-slate-200 bg-slate-50 px-2 py-1.5 text-center">
+          <div className="text-[9px] font-bold uppercase tracking-wide text-slate-400">Tour date</div>
+          <div className="text-[11px] font-bold text-slate-800 leading-tight">
+            {fmtDate(row.date, { weekday: 'short', day: '2-digit', month: 'short' })}
+          </div>
+          <div className="mt-1 text-[9px] font-bold uppercase tracking-wide text-slate-400">Meeting</div>
+          <div
+            className={cn('text-[11px] font-bold leading-tight', meetAt ? 'text-brand-700' : 'text-slate-300')}
+            title={meetFromAgenda ? 'Meeting time from the Movement Chart for this day' : undefined}
+          >
+            {meetAt || 'Not set'}
+          </div>
+          {meetFromAgenda && <div className="text-[8px] text-slate-400">from agenda</div>}
+        </div>
 
         <div className="min-w-0 flex-1">
           <div className="flex flex-wrap items-center gap-2">
@@ -1160,11 +1210,14 @@ function ActivityRowCard({
             {row.serviceTypeLabel && (
               <span className="inline-flex items-center gap-1"><Plane className="w-3 h-3 text-slate-400" />{row.serviceTypeLabel}</span>
             )}
-            {(row.meetingTime || row.timeFrom) && (
+            {row.timeFrom && (
               <span className="inline-flex items-center gap-1"><Clock className="w-3 h-3 text-slate-400" />
-                {row.meetingTime || `${row.timeFrom ?? ''}${row.timeTo ? `–${row.timeTo}` : ''}`}
+                {`${row.timeFrom}${row.timeTo ? `–${row.timeTo}` : ''}`}
               </span>
             )}
+            <span className="inline-flex items-center gap-1 text-slate-400" title="Tour (arrival → departure)">
+              Tour {fmtDate(row.arrivalDate, { day: '2-digit', month: 'short' })} → {fmtDate(row.departureDate, { day: '2-digit', month: 'short' })}
+            </span>
             <span className="inline-flex items-center gap-1"><Users className="w-3 h-3 text-slate-400" />{row.totalPax} pax</span>
             {row.guestName && <span className="truncate max-w-[180px]">{row.guestName}</span>}
             {row.agent && <span className="text-slate-400">· {row.agent}</span>}

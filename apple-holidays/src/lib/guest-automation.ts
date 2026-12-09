@@ -303,6 +303,7 @@ export async function runGuestApprovalReminders(): Promise<ReminderSweepResult> 
  *   calls OFF → AI-call service paused, any running approval journey stopped
  *   calls ON  → a service we paused is resumed; with none, the journey starts
  *   messages  → state only; the sweeps read it (liveBookingWhere etc.)
+ *   emails    → state only; guest-email-automation.ts reads it
  */
 export async function setGuestAutomation(p: {
   bookingRef: string; kind: GuestAutoKind; on: boolean; actor: string; reason?: string | null
@@ -313,7 +314,7 @@ export async function setGuestAutomation(p: {
     changedBy: p.actor, changedAt: new Date().toISOString(), reason: p.reason?.trim() || null,
   }
   await writeGuestAutoSwitches(p.bookingRef, next)
-  if (p.kind === 'messages' || prev[p.kind] === p.on) return { switches: next }
+  if (p.kind !== 'calls' || prev[p.kind] === p.on) return { switches: next }
 
   let note: string | undefined
   const svc = await prisma.tbl_te_service.findUnique({ where: { booking_ref: p.bookingRef }, select: { status: true } }).catch(() => null)

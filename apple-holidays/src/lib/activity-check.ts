@@ -37,6 +37,9 @@ import type { Prisma, UserRole } from '@prisma/client'
  * Who may run it. Read-only across the operational desks — the same reach as
  * the Daily Update sheet, which shows strictly more per booking than this does.
  */
+/** Row cap for a printed report — server PDF and the browser-made fallback alike. */
+export const ACTIVITY_CHECK_PDF_ROWS = 1_200
+
 export const ACTIVITY_CHECK_ROLES: UserRole[] = [
   'BT_USER', 'GT_USER', 'GT_VN_USER', 'GT_TE_USER', 'TE_USER', 'AC_USER', 'RS_USER',
   'SUPER_ADMIN', 'ULTRA_SUPER_ADMIN',
@@ -281,6 +284,8 @@ export type Counterpart = {
   details:     string | null
   /** Itinerary day number, when the counterpart is an itinerary row. */
   dayNo:       number | null
+  /** The day's first agenda meeting time, when the counterpart is an agenda row. */
+  meetingTime?: string | null
 }
 
 export type ActivityRow = {
@@ -846,8 +851,10 @@ async function attachCounterparts(rows: ActivityRow[]): Promise<void> {
           where: { agenda: { bookingId: { in: needAgenda } } },
           select: {
             date: true, toPoint: true, location: true, details: true, serviceType: true,
+            meetingTime: true, timeFrom: true,
             agenda: { select: { bookingId: true } },
           },
+          orderBy: [{ date: 'asc' }, { sortOrder: 'asc' }],
         })
       : Promise.resolve([]),
   ])
@@ -867,13 +874,20 @@ async function attachCounterparts(rows: ActivityRow[]): Promise<void> {
   const agendaByDay = new Map<string, Counterpart>()
   for (const a of agendas) {
     const key = dayKey(a.agenda.bookingId, a.date.toISOString())
-    if (!agendaByDay.has(key)) {
+    const time = (a.meetingTime ?? '').trim() || (a.timeFrom ?? '').trim() || null
+    const seen = agendaByDay.get(key)
+    if (!seen) {
       agendaByDay.set(key, {
         source: 'AGENDA',
         activity: (a.toPoint ?? '').trim() || a.location || 'Movement',
         details: a.details,
         dayNo: null,
+        meetingTime: time,
       })
+    } else if (!seen.meetingTime && time) {
+      // The day's headline movement may have no time yet; the first movement
+      // that does is still when the guest has to be ready.
+      seen.meetingTime = time
     }
   }
 
@@ -882,6 +896,11 @@ async function attachCounterparts(rows: ActivityRow[]): Promise<void> {
     row.counterpart = row.source === 'AGENDA'
       ? itineraryByDay.get(key) ?? null
       : agendaByDay.get(key) ?? null
+    // An itinerary line has no time of its own — the Movement Chart for the
+    // same day is where the meeting time is set, so it is carried across.
+    if (row.source === 'ITINERARY' && !row.meetingTime && row.counterpart?.meetingTime) {
+      row.meetingTime = row.counterpart.meetingTime
+    }
   }
 }
 

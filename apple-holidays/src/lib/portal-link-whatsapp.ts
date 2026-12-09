@@ -25,14 +25,16 @@ import { prisma } from '@/lib/prisma'
 import { readDb } from '@/lib/prisma-read'
 import { normalisePhone, sendViaMetaTemplate } from '@/lib/whatsapp'
 import { portalLinkPath } from '@/lib/portal-link'
-import { guestAutoOffRefs } from '@/lib/guest-auto-switches'
+import { guestAutoOffRefs, isGuestAutoOff } from '@/lib/guest-auto-switches'
+import { emailGuestCopy, guestEmailDue, emailMutedFilter } from '@/lib/guest-email-automation'
 import { testBookingGuestBlockRefs, isTestBookingForGuestMessages, TEST_BOOKING_GUEST_SKIP } from '@/lib/test-bookings'
 import { messageTargetsFor } from '@/lib/guest-route'
 
 /** Drop bookings whose automatic guest messages were turned OFF (OTP-confirmed) or that are test bookings. */
 async function withoutMuted<T extends { bookingRef: string }>(rows: T[]): Promise<T[]> {
   const [muted, tests] = await Promise.all([
-    guestAutoOffRefs('messages').catch(() => [] as string[]),
+    // A muted booking whose Auto emails is on stays in: it may still get the email.
+    guestAutoOffRefs('messages').then(emailMutedFilter).catch(() => [] as string[]),
     testBookingGuestBlockRefs(),
   ])
   const skip = new Set([...muted, ...tests])
@@ -245,13 +247,43 @@ export async function sendPortalLinkForBooking(
     return { ok: false, reason: TEST_BOOKING_GUEST_SKIP }
   }
 
-  if (!opts.force && await alreadySent(bookingRef, cfg.tag)) {
+  // Auto emails (Settings master, OFF by default): the automatic sweep also
+  // emails the link to the guest. Null when not due — then all is as before.
+  const automatic = !opts.force && !opts.to
+  const emailKey = `portal:${stage}`
+  const emailTo = automatic ? await guestEmailDue(bookingRef, emailKey).catch(() => null) : null
+  // The sweep keeps a muted booking only for the email; never WhatsApp it.
+  const waOff = automatic && await isGuestAutoOff(bookingRef, 'messages')
+  if (waOff && !emailTo) {
+    return { ok: false, reason: 'Automatic messages are turned off for this booking' }
+  }
+
+  const waDone = !waOff && !opts.force && await alreadySent(bookingRef, cfg.tag)
+  if (waDone && !emailTo) {
     return { ok: false, reason: `${cfg.label} link already sent for this booking` }
   }
 
   const link      = portalLinkUrl(b.bookingRef)
   const leadName  = b.passengers[0]?.name ?? null
   const firstName = (leadName ?? '').trim().split(/\s+/)[0] || 'there'
+
+  let emailed = false
+  if (emailTo) {
+    const e = await emailGuestCopy({
+      bookingRef: b.bookingRef, itemKey: emailKey, to: emailTo,
+      label: `${cfg.label} portal link`,
+      subject: stage === 'welcome'
+        ? `Your trip page — booking ${b.bookingRef}`
+        : `Ready for your trip? Latest details — booking ${b.bookingRef}`,
+      text: fillTemplate(stage === 'welcome' ? PORTAL_BODY_WELCOME : PORTAL_BODY_REMINDER, PORTAL_FOOTER, [firstName, b.bookingRef, link]),
+    })
+    emailed = e.ok
+  }
+  if (waOff || waDone) {
+    return emailed
+      ? { ok: true, sentTo: [], usedFallback: false, link }
+      : { ok: false, reason: waOff ? 'Automatic messages are turned off for this booking' : `${cfg.label} link already sent for this booking` }
+  }
 
   const override   = opts.to ? normalisePhone(opts.to) : ''
   // Agent Contact card: the guest, the agent, or both get the link.

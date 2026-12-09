@@ -3,7 +3,8 @@
 /**
  * Guest Autopilot — what the system does on its own with the guest's WhatsApp.
  *
- *   ┌ Auto messages ●━━ ┐  ┌ Auto AI calls ●━━ ┐      ← switches (OFF needs an emailed code)
+ *   ┌ Auto messages ●━━ ┐  ┌ Auto AI calls ●━━ ┐  ┌ Auto emails ●━━ ┐  ← switches (OFF needs an emailed code;
+ *                                                    Auto emails only when Settings turns email on)
  *   Assigned ─ Allow request ─ Reminder 1 ─ Reminder 2 ─ Allowed   ← the approval journey
  *
  * Server side: /api/bookings/[ref]/guest-automation (lib/guest-automation.ts).
@@ -13,17 +14,19 @@ import { toast } from 'sonner'
 import {
   Zap, MessageCircle, Bot, Lock, ShieldCheck, Check, Send, Bell, PhoneCall, Hourglass,
   XCircle, RotateCw, Loader2, UserPlus, CheckCheck, AlertTriangle, PhoneIncoming, PhoneMissed, Clock,
-  Smile, Meh, Frown, Quote, Sparkles, CalendarDays, Plane, Maximize2,
+  Smile, Meh, Frown, Quote, Sparkles, CalendarDays, Plane, Maximize2, Mail,
 } from 'lucide-react'
 import VerificationModal, { type VerificationCredentials } from '@/components/security/verification-modal'
 import type { GuestActivity } from '@/lib/guest-autopilot-activity'
 import SectionLogsButton from '@/components/logs/section-logs-button'
 import GuestReach360 from '@/components/bookings/guest-reach-360'
 
-type Kind = 'messages' | 'calls'
+type Kind = 'messages' | 'calls' | 'emails'
+
+const KIND_LABEL: Record<Kind, string> = { messages: 'messages', calls: 'AI calls', emails: 'emails' }
 
 export interface Snapshot {
-  switches: { messages: boolean; calls: boolean; changedBy: string | null; changedAt: string | null; reason: string | null }
+  switches: { messages: boolean; calls: boolean; emails?: boolean; changedBy: string | null; changedAt: string | null; reason: string | null }
   journey: {
     phone: string
     startedAt: string
@@ -44,6 +47,8 @@ export interface Snapshot {
   engageOnAssign: boolean
   allowedAt?: string | null
   activity?: GuestActivity | null
+  /** Auto emails: Settings master switch (OFF by default) + the guest email on file. */
+  email?: { enabled: boolean; email: string | null; sent: { key: string; at: string; to: string | null }[] } | null
   /** Special B2B flight-only booking (agent-portal flight order): automations switched off. */
   flightOnly?: { b2bUserId: number | null; checkedAt: string; switchedOffAt: string | null } | null
 }
@@ -107,7 +112,7 @@ export default function GuestAutopilot({ bookingRef, hasWhatsapp, canEdit, reloa
     setBusy(kind)
     try {
       const d = await post({ action: 'set', kinds: [kind], on: true })
-      toast.success(`Auto ${kind === 'calls' ? 'AI calls' : 'messages'} back ON`, { description: d.notes?.join(' · ') || undefined })
+      toast.success(`Auto ${KIND_LABEL[kind]} back ON`, { description: d.notes?.join(' · ') || undefined })
     } catch (e) { toast.error(e instanceof Error ? e.message : 'Failed') } finally { setBusy(null) }
   }
 
@@ -123,6 +128,8 @@ export default function GuestAutopilot({ bookingRef, hasWhatsapp, canEdit, reloa
 
   if (!snap) return null
   const { switches, journey } = snap
+  const emailFeature = Boolean(snap.email?.enabled)
+  const emailsOn = switches.emails !== false
 
   return (
     <div className="h-full rounded-2xl border border-slate-200 bg-gradient-to-br from-white to-slate-50/60 px-4 py-3 shadow-sm">
@@ -142,6 +149,11 @@ export default function GuestAutopilot({ bookingRef, hasWhatsapp, canEdit, reloa
             onToggle={() => (switches.messages ? setOffKind('messages') : turnOn('messages'))} />
           <Switch label="Auto AI calls" icon={Bot} on={switches.calls} busy={busy === 'calls'} disabled={!canEdit}
             onToggle={() => (switches.calls ? setOffKind('calls') : turnOn('calls'))} />
+          {emailFeature && (
+            <Switch label="Auto emails" icon={Mail} on={emailsOn} busy={busy === 'emails'} disabled={!canEdit}
+              hint={snap.email?.email ? undefined : 'No guest email on this booking — add one in Guest / Tourist Contact'}
+              onToggle={() => (emailsOn ? setOffKind('emails') : turnOn('emails'))} />
+          )}
         </div>
       </div>
 
@@ -161,7 +173,17 @@ export default function GuestAutopilot({ bookingRef, hasWhatsapp, canEdit, reloa
         </div>
       )}
 
-      {(!switches.messages || !switches.calls) && switches.changedBy && (
+      {emailFeature && emailsOn && (
+        <p className="mt-1.5 flex items-center gap-1 text-[11px] text-slate-500">
+          <Mail className="h-3 w-3 text-slate-400" />
+          {snap.email?.email
+            ? <>Daily plan, feedback and trip-page links are also emailed to <span className="font-medium text-slate-700">{snap.email.email}</span>
+                {snap.email.sent.length > 0 && <> · {snap.email.sent.length} sent, last {when(snap.email.sent[0].at)}</>}</>
+            : 'No guest email on this booking, so nothing is emailed. Add one in Guest / Tourist Contact.'}
+        </p>
+      )}
+
+      {(!switches.messages || !switches.calls || (emailFeature && !emailsOn)) && switches.changedBy && (
         <p className="mt-1.5 text-[11px] text-red-600/90 flex items-center gap-1">
           <ShieldCheck className="w-3 h-3" />
           Turned off by {switches.changedBy} · {when(switches.changedAt)}{switches.reason ? ` · “${switches.reason}”` : ''}
@@ -180,12 +202,14 @@ export default function GuestAutopilot({ bookingRef, hasWhatsapp, canEdit, reloa
       {offKind && !verifyOpen && (
         <div className="mt-3 rounded-xl border border-red-200 bg-red-50/70 p-3">
           <p className="text-xs font-semibold text-red-800 flex items-center gap-1.5">
-            <Lock className="w-3.5 h-3.5" /> Turn off auto {offKind === 'calls' ? 'AI calls' : 'messages'} for {bookingRef}?
+            <Lock className="w-3.5 h-3.5" /> Turn off auto {KIND_LABEL[offKind]} for {bookingRef}?
           </p>
           <p className="mt-0.5 text-[11px] text-red-700/80">
             {offKind === 'calls'
               ? 'The AI-call service is paused and no more Allow reminders go out.'
-              : 'No daily trip plan, feedback request, portal or ticket messages go out automatically. Manual sends still work.'}
+              : offKind === 'emails'
+                ? 'The daily trip plan, feedback request and trip-page links stop going to the guest by email. WhatsApp is not affected.'
+                : 'No daily trip plan, feedback request, portal or ticket messages go out automatically. Manual sends still work.'}
             {' '}A code will be emailed to you to confirm.
           </p>
           <input className="form-input mt-2 text-sm" placeholder="Reason (e.g. guest asked us to stop)" value={reason}
@@ -208,12 +232,12 @@ export default function GuestAutopilot({ bookingRef, hasWhatsapp, canEdit, reloa
           action="GUEST_AUTOMATION_OFF"
           bookingRef={bookingRef}
           requestPayload={{ kinds: [offKind] }}
-          summary={<>Turning off <strong>automatic {offKind === 'calls' ? 'AI calls' : 'WhatsApp messages'}</strong> for <strong>{bookingRef}</strong>. You can turn it back on any time.</>}
+          summary={<>Turning off <strong>automatic {offKind === 'calls' ? 'AI calls' : offKind === 'emails' ? 'guest emails' : 'WhatsApp messages'}</strong> for <strong>{bookingRef}</strong>. You can turn it back on any time.</>}
           confirmLabel="Turn off"
           onClose={() => setVerifyOpen(false)}
           onVerified={async (cred: VerificationCredentials) => {
             const d = await post({ action: 'set', kinds: [offKind], on: false, reason, ...cred })
-            toast.success(`Auto ${offKind === 'calls' ? 'AI calls' : 'messages'} turned OFF`, { description: d.notes?.join(' · ') || undefined })
+            toast.success(`Auto ${KIND_LABEL[offKind]} turned OFF`, { description: d.notes?.join(' · ') || undefined })
             setVerifyOpen(false); setOffKind(null); setReason('')
           }}
         />
@@ -222,12 +246,12 @@ export default function GuestAutopilot({ bookingRef, hasWhatsapp, canEdit, reloa
   )
 }
 
-function Switch({ label, icon: Icon, on, busy, disabled, onToggle }: {
-  label: string; icon: typeof Bot; on: boolean; busy: boolean; disabled: boolean; onToggle: () => void
+function Switch({ label, icon: Icon, on, busy, disabled, onToggle, hint }: {
+  label: string; icon: typeof Bot; on: boolean; busy: boolean; disabled: boolean; onToggle: () => void; hint?: string
 }) {
   return (
     <button type="button" role="switch" aria-checked={on} disabled={disabled || busy} onClick={onToggle}
-      title={on ? `${label} ON — turning off needs an emailed code` : `${label} OFF — click to turn back on`}
+      title={hint ?? (on ? `${label} ON — turning off needs an emailed code` : `${label} OFF — click to turn back on`)}
       className={`group inline-flex items-center gap-2 rounded-full border pl-2 pr-1 py-1 text-[11px] font-semibold transition disabled:opacity-60 ${
         on ? 'border-emerald-200 bg-emerald-50 text-emerald-800' : 'border-red-200 bg-red-50 text-red-700'}`}>
       <Icon className="w-3.5 h-3.5" />

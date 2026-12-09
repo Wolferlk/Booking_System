@@ -11,7 +11,7 @@ import { NextRequest } from 'next/server'
 import { getServerSession } from 'next-auth'
 import { authOptions } from '@/lib/auth'
 import { buildApiError } from '@/lib/utils'
-import { ACTIVITY_CHECK_ROLES, parseActivityCheckQuery, fetchActivityRows } from '@/lib/activity-check'
+import { ACTIVITY_CHECK_ROLES, ACTIVITY_CHECK_PDF_ROWS, parseActivityCheckQuery, fetchActivityRows } from '@/lib/activity-check'
 import { parseColumns } from '@/lib/activity-check-columns'
 import { buildActivityCheckHtml } from '@/lib/activity-check-html'
 import type { UserRole } from '@prisma/client'
@@ -37,13 +37,16 @@ export async function GET(req: NextRequest) {
   const columns = parseColumns(req.nextUrl.searchParams.get('cols'))
   // `download=1` saves the file; the default opens it in a tab to print from.
   const asFile = req.nextUrl.searchParams.get('download') === '1'
+  // `for=pdf`: the page is turning this into a PDF in the browser (the server
+  // has no working Chromium) — same row cap and print layout as the server PDF.
+  const forPdf = req.nextUrl.searchParams.get('for') === 'pdf'
 
   try {
-    const { rows, truncated } = await fetchActivityRows(q, scope, { now, rowCap: 3_000 })
+    const { rows, truncated } = await fetchActivityRows(q, scope, { now, rowCap: forPdf ? ACTIVITY_CHECK_PDF_ROWS : 3_000 })
     const html = buildActivityCheckHtml(rows, q, columns, now, {
       generatedBy: session.user.name ?? null,
       truncated,
-      interactive: true,
+      interactive: !forPdf,
     })
 
     const slug = q.terms.join('-').replace(/[^a-zA-Z0-9-]+/g, '-').replace(/-+/g, '-').replace(/^-|-$/g, '').slice(0, 50)

@@ -3,7 +3,7 @@
  *
  *  GET   switches (auto messages / auto AI calls), the approval journey
  *        (request → reminders → allowed), and the AI-call service state.
- *  POST  { action: 'set', kinds: ['messages'|'calls'], on: boolean, reason?,
+ *  POST  { action: 'set', kinds: ['messages'|'calls'|'emails'], on: boolean, reason?,
  *          verificationId?, verificationCode? }
  *          Turning OFF requires the emailed code (GUEST_AUTOMATION_OFF), bound
  *          to exactly these kinds. Turning ON needs no code.
@@ -26,6 +26,7 @@ import { GUEST_AUTOMATION_ROLES, guestAutomationKinds, guestAutomationTarget } f
 import { guestActivity } from '@/lib/guest-autopilot-activity'
 import { getFlightOnlyMark } from '@/lib/b2b-flight-only'
 import { callDigitsFor } from '@/lib/guest-route'
+import { guestEmailState } from '@/lib/guest-email-automation'
 import type { UserRole } from '@prisma/client'
 
 export const dynamic = 'force-dynamic'
@@ -37,7 +38,7 @@ async function gate(ref: string) {
   if (!GUEST_AUTOMATION_ROLES.includes(role)) return { error: buildApiError('Forbidden', 403) }
   const booking = await prisma.booking.findUnique({
     where: { bookingRef: ref },
-    select: { bookingRef: true, operationCountry: true, contactWhatsapp: true, agentWhatsapp: true, agentPhone: true, arrivalDate: true, departureDate: true },
+    select: { bookingRef: true, operationCountry: true, contactWhatsapp: true, contactEmail: true, agentWhatsapp: true, agentPhone: true, arrivalDate: true, departureDate: true },
   })
   if (!booking) return { error: buildApiError('Booking not found', 404) }
   const userCountry = session.user.country as string | undefined
@@ -49,19 +50,21 @@ async function gate(ref: string) {
   return { session, role, booking }
 }
 
-type GateBooking = { bookingRef: string; operationCountry: string | null; contactWhatsapp: string | null; agentWhatsapp?: string | null; agentPhone?: string | null; arrivalDate: Date | null; departureDate: Date | null }
+type GateBooking = { bookingRef: string; operationCountry: string | null; contactWhatsapp: string | null; contactEmail?: string | null; agentWhatsapp?: string | null; agentPhone?: string | null; arrivalDate: Date | null; departureDate: Date | null }
 
 async function snapshot(b: GateBooking) {
   const bookingRef = b.bookingRef
   // The number the automations actually use — the agent's when routed to the agent.
   const whatsapp = await callDigitsFor(bookingRef, b) ?? b.contactWhatsapp
-  const [switches, journey, svc, onAssign, activity, flightOnly] = await Promise.all([
+  const [switches, journey, svc, onAssign, activity, flightOnly, email] = await Promise.all([
     getGuestAutoSwitches(bookingRef),
     getEngageJourney(bookingRef),
     prisma.tbl_te_service.findUnique({ where: { booking_ref: bookingRef }, select: { status: true, call_phone: true } }).catch(() => null),
     prisma.systemSetting.findUnique({ where: { key: SETTING_ENGAGE_ON_ASSIGN } }),
     guestActivity(b).catch(() => null),
     getFlightOnlyMark(bookingRef).catch(() => null),
+    // Auto emails: Settings master (OFF by default) + the guest email on file.
+    guestEmailState(bookingRef, b.contactEmail).catch(() => null),
   ])
   const ledger = whatsapp ? await getApprovalEntry(whatsapp).catch(() => null) : null
   return {
@@ -73,6 +76,7 @@ async function snapshot(b: GateBooking) {
     engageOnAssign: onAssign?.value !== 'false',
     allowedAt: ledger?.approvedAt ? new Date(ledger.approvedAt as string | Date).toISOString() : (journey?.approval.allowedAt ?? null),
     activity,
+    email,
     // Special B2B flight-only booking (agent-portal flight order) — see lib/b2b-flight-only.ts.
     flightOnly: flightOnly?.flightOnly
       ? { b2bUserId: flightOnly.b2bUserId, checkedAt: flightOnly.checkedAt, switchedOffAt: flightOnly.switchedOff?.at ?? null }
@@ -105,7 +109,7 @@ export async function POST(req: NextRequest, { params }: { params: { ref: string
 
   if (body.action !== 'set') return buildApiError('Unknown action')
   const kinds = guestAutomationKinds(body.kinds)
-  if (kinds.length === 0) return buildApiError('Choose messages and/or calls')
+  if (kinds.length === 0) return buildApiError('Choose messages, calls and/or emails')
   const on = body.on === true
 
   if (!on) {
