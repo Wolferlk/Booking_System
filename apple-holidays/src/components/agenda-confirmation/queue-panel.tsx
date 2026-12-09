@@ -7,7 +7,7 @@
 import { forwardRef, useMemo, useState } from 'react'
 import {
   Search, X, SlidersHorizontal, ShieldCheck, Zap, Sparkles, CalendarDays, MessageCircle,
-  PhoneCall, ListChecks, Loader2, ChevronDown, FlaskConical, AlertTriangle, Inbox, RotateCcw,
+  PhoneCall, ListChecks, Loader2, ChevronDown, FlaskConical, AlertTriangle, Inbox, RotateCcw, Briefcase,
 } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import {
@@ -25,6 +25,8 @@ export interface QueueFilters {
   view: SmartView
   countries: string[]
   channel: 'ALL' | 'B2B' | 'B2C'
+  /** Agent names (see agentKey); empty = every agent. */
+  agents: string[]
   text: string
   hideCancelled: boolean
   hideNotNeeded: boolean
@@ -36,7 +38,7 @@ export interface QueueFilters {
 }
 
 export const DEFAULT_FILTERS: QueueFilters = {
-  view: 'all', countries: [], channel: 'ALL', text: '',
+  view: 'all', countries: [], channel: 'ALL', agents: [], text: '',
   hideCancelled: true, hideNotNeeded: true, hideTest: false,
   onlyNew: false, replied: false, silent: false, sort: 'arrival',
 }
@@ -62,6 +64,9 @@ function matchesView(r: QueueRow, v: SmartView): boolean {
   }
 }
 
+/** Agent name as filtered on — '' stands for "no agent on the file". */
+export const agentKey = (r: QueueRow): string => (r.agent ?? '').trim()
+
 /** Everything except the smart view — the view chips count against this. */
 function baseFilter(rows: QueueRow[], f: QueueFilters): QueueRow[] {
   const t = f.text.trim().toLowerCase()
@@ -71,6 +76,7 @@ function baseFilter(rows: QueueRow[], f: QueueFilters): QueueRow[] {
     if (f.hideTest && r.isTest) return false
     if (f.countries.length && !f.countries.includes(r.country ?? '')) return false
     if (f.channel !== 'ALL' && r.channel !== f.channel) return false
+    if (f.agents?.length && !f.agents.includes(agentKey(r))) return false
     if (f.onlyNew && !r.isNew) return false
     if (f.replied && !r.messages.in) return false
     if (f.silent && (r.messages.out || r.calls.placed)) return false
@@ -107,6 +113,7 @@ function activeAdvanced(f: QueueFilters): number {
   if (f.silent) n++
   if (f.sort !== 'arrival') n++
   if (f.channel !== 'ALL') n++
+  if (f.agents?.length) n++
   return n
 }
 
@@ -180,7 +187,10 @@ function RowCard({ row, selected, onSelect }: { row: QueueRow; selected: boolean
             {row.isTest && <FlaskConical className="h-3 w-3 text-slate-400" aria-label="Test booking" />}
             <span className={cn('ml-auto shrink-0 rounded-md px-1.5 py-0.5 text-[10px] font-bold ring-1', dTone(row))}>{dLabel(row.dMinus)}</span>
           </div>
-          <div className="mt-0.5 truncate text-[12.5px] font-medium text-slate-700">{row.guest}</div>
+          <div className="mt-0.5 truncate text-[12.5px] font-medium text-slate-700">
+            {row.guest}
+            {row.agent?.trim() && <span className="font-normal text-slate-400"> · {row.agent.trim()}</span>}
+          </div>
           <div className="mt-1 flex items-center gap-1.5 text-[11px] text-slate-500">
             <span className="rounded bg-slate-100 px-1 font-semibold text-slate-600">{COUNTRY_SHORT[row.country ?? ''] ?? '—'}</span>
             {row.channel === 'B2C' && <span className="rounded bg-pink-50 px-1 font-semibold text-pink-600">B2C</span>}
@@ -259,6 +269,17 @@ const QueuePanel = forwardRef<HTMLInputElement, QueuePanelProps>(function QueueP
     for (const v of VIEWS) c[v.key] = base.filter(r => matchesView(r, v.key)).length
     return c
   }, [base])
+  // Agents with how many files each has under every other filter (agent itself ignored).
+  const agents = useMemo(() => {
+    const m = new Map<string, number>()
+    for (const r of baseFilter(p.rows, { ...f, text: '', agents: [] })) m.set(agentKey(r), (m.get(agentKey(r)) ?? 0) + 1)
+    for (const a of f.agents ?? []) if (!m.has(a)) m.set(a, 0)
+    return Array.from(m, ([name, n]) => ({ name, n }))
+      .sort((a, b) => b.n - a.n || (a.name || '~').localeCompare(b.name || '~'))
+  }, [p.rows, f])
+  const [agentQ, setAgentQ] = useState('')
+  const toggleAgent = (a: string) =>
+    set({ agents: f.agents.includes(a) ? f.agents.filter(x => x !== a) : [...f.agents, a] })
   const countries = useMemo(() => Array.from(new Set(p.rows.map(r => r.country).filter((c): c is string => !!c))).sort(), [p.rows])
 
   const groups = useMemo(() => {
@@ -351,12 +372,64 @@ const QueuePanel = forwardRef<HTMLInputElement, QueuePanelProps>(function QueueP
           </button>
         </div>
 
+        {!!f.agents?.length && (
+          <div className="flex flex-wrap items-center gap-1">
+            <Briefcase className="h-3 w-3 text-slate-400" />
+            {f.agents.map(a => (
+              <button key={a || '_none'} type="button" onClick={() => toggleAgent(a)} title="Remove agent filter"
+                className="inline-flex max-w-[180px] items-center gap-0.5 rounded-full bg-indigo-600 px-2 py-0.5 text-[10.5px] font-semibold text-white">
+                <span className="truncate">{a || 'No agent'}</span><X className="h-3 w-3 shrink-0" />
+              </button>
+            ))}
+            {f.agents.length > 1 && (
+              <button type="button" onClick={() => set({ agents: [] })} className="text-[10.5px] font-semibold text-slate-500 hover:text-slate-800">Clear</button>
+            )}
+          </div>
+        )}
+
         {advOpen && (
           <div className="space-y-2 rounded-xl border border-slate-200 bg-slate-50 p-2.5">
             <div>
               <div className="mb-1 text-[10px] font-bold uppercase tracking-wider text-slate-400">Channel</div>
               <div className="flex gap-1">
                 {(['ALL', 'B2B', 'B2C'] as const).map(c => <Toggle key={c} on={f.channel === c} onClick={() => set({ channel: c })}>{c === 'ALL' ? 'All' : c}</Toggle>)}
+              </div>
+            </div>
+            <div>
+              <div className="mb-1 flex items-center text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                Agent
+                {!!f.agents.length && (
+                  <button type="button" onClick={() => set({ agents: [] })} className="ml-auto normal-case tracking-normal text-indigo-600 hover:underline">
+                    All agents
+                  </button>
+                )}
+              </div>
+              {agents.length > 6 && (
+                <div className="relative mb-1">
+                  <Search className="pointer-events-none absolute left-2 top-1/2 h-3 w-3 -translate-y-1/2 text-slate-400" />
+                  <input value={agentQ} onChange={e => setAgentQ(e.target.value)} placeholder="Find agent…"
+                    className="h-7 w-full rounded-lg border border-slate-200 bg-white pl-6 pr-2 text-[11px] outline-none focus:border-indigo-300" />
+                </div>
+              )}
+              <div className="max-h-40 space-y-px overflow-y-auto rounded-lg border border-slate-200 bg-white p-1">
+                {agents
+                  .filter(a => !agentQ.trim() || (a.name || 'no agent').toLowerCase().includes(agentQ.trim().toLowerCase()))
+                  .map(a => {
+                    const on = f.agents.includes(a.name)
+                    return (
+                      <button key={a.name || '_none'} type="button" onClick={() => toggleAgent(a.name)}
+                        className={cn('flex w-full items-center gap-1.5 rounded-md px-1.5 py-1 text-left text-[11px] transition',
+                          on ? 'bg-indigo-50 font-semibold text-indigo-700' : 'text-slate-600 hover:bg-slate-50')}>
+                        <span className={cn('grid h-3 w-3 shrink-0 place-items-center rounded border',
+                          on ? 'border-indigo-500 bg-indigo-500' : 'border-slate-300')}>
+                          {on && <span className="h-1.5 w-1.5 rounded-sm bg-white" />}
+                        </span>
+                        <span className={cn('truncate', !a.name && 'italic text-slate-400')}>{a.name || 'No agent'}</span>
+                        <span className="ml-auto tabular-nums text-slate-400">{a.n}</span>
+                      </button>
+                    )
+                  })}
+                {!agents.length && <div className="px-1.5 py-1 text-[11px] text-slate-400">No agents in this window</div>}
               </div>
             </div>
             <div>
