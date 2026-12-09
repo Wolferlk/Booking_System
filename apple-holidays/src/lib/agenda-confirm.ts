@@ -143,6 +143,20 @@ export async function sealedRefSet(refs: string[]): Promise<Set<string>> {
 }
 
 /**
+ * Every ref (upper-cased) whose chart is sealed right now — the All Bookings
+ * "Agenda confirmed" filter. One read of the seal rows only (one row per
+ * booking a TE user ever slid). Throws, so a filter never silently lists
+ * everything when the read failed.
+ */
+export async function allSealedRefs(): Promise<string[]> {
+  const rows = await prisma.systemSetting.findMany({
+    where: { key: { startsWith: SEAL_KEY_PREFIX } },
+    select: { key: true, value: true },
+  })
+  return rows.filter(r => parse(r.value).sealed).map(r => r.key.slice(SEAL_KEY_PREFIX.length))
+}
+
+/**
  * Full seals (sealed or released) for many refs in one query, keyed by the
  * upper-cased ref. Refs with no row are absent. Never throws.
  */

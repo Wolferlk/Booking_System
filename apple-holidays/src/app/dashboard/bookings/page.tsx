@@ -148,6 +148,8 @@ interface Booking {
     conflict?: boolean
   } | null
   guestFeedback: { submittedAt: string } | null
+  /** TE agenda seal: sealed = confirmed by `by`; !sealed = slid back by `by`; null = never confirmed. */
+  agendaConfirm?: { sealed: boolean; by: string | null; at: string | null } | null
   tourAgenda: {
     id: string
     items?: { location: string; fromPoint: string | null; toPoint: string | null; details: string | null }[]
@@ -362,20 +364,62 @@ function FilterSwitch({
   )
 }
 
-function BookingsPageInner() {
+/** Where the list keeps its filters for this browser tab, so coming back restores them. */
+const FILTER_STORE_KEY = 'ops:all-bookings:filters:v1'
+type AgendaConfirmFilter = '' | 'confirmed' | 'pending' | 'none'
+const AGENDA_CONFIRM_LABELS: Record<Exclude<AgendaConfirmFilter, ''>, string> = {
+  confirmed: 'Agenda confirmed',
+  pending: 'Agenda not confirmed',
+  none: 'No agenda yet',
+}
+
+/** Agenda column: has a TE user confirmed (sealed) the Movement Chart, and who. */
+function AgendaConfirmBadge({ confirm, hasAgenda }: {
+  confirm: Booking['agendaConfirm']
+  hasAgenda: boolean
+}) {
+  if (confirm?.sealed) {
+    return (
+      <span
+        className="inline-flex flex-col px-2 py-0.5 rounded-md border border-emerald-200 bg-emerald-50 text-[11px] leading-tight text-emerald-800 max-w-[170px]"
+        title={`Agenda confirmed by ${confirm.by ?? 'Travel Experience'}${confirm.at ? ` on ${formatDateTime(confirm.at)}` : ''}`}
+      >
+        <span className="font-semibold">✓ Confirmed</span>
+        <span className="truncate">by {confirm.by ?? 'Travel Experience'}</span>
+        {confirm.at && <span className="text-[10px] text-emerald-600">{formatDateTime(confirm.at)}</span>}
+      </span>
+    )
+  }
+  if (!hasAgenda) return null
+  return (
+    <span
+      className="inline-flex flex-col px-2 py-0.5 rounded-md border border-amber-200 bg-amber-50 text-[11px] leading-tight text-amber-800 max-w-[170px]"
+      title={confirm && !confirm.sealed
+        ? `Agenda was confirmed, then unlocked${confirm.by ? ` by ${confirm.by}` : ''}${confirm.at ? ` on ${formatDateTime(confirm.at)}` : ''} — not confirmed now`
+        : 'No Travel Experience user has confirmed this agenda yet'}
+    >
+      <span className="font-semibold">Not confirmed</span>
+      {confirm && !confirm.sealed && <span className="truncate">unlocked{confirm.by ? ` by ${confirm.by}` : ''}</span>}
+    </span>
+  )
+}
+
+function BookingsPageInner({ seed }: { seed: URLSearchParams }) {
   const { data: session } = useSession()
   const router = useRouter()
-  const searchParams = useSearchParams()
+  // Initial filters: the URL when it carries any (deep links win), otherwise
+  // the filters this tab last used — see BookingsPageGate.
+  const searchParams = seed
   const { countryFilter } = useCountryFilter()
 
   const [bookings, setBookings]         = useState<Booking[]>([])
   const [total, setTotal]               = useState(0)
   const [loading, setLoading]           = useState(true)
   // Unified search input — routes to either 'search' or 'refSearch' based on input type
-  const [displaySearch, setDisplaySearch] = useState(searchParams.get('search') ?? '')
+  const [displaySearch, setDisplaySearch] = useState(searchParams.get('search') || searchParams.get('refSearch') || '')
   const [search, setSearch]             = useState(searchParams.get('search') ?? '')
-  const [refSearch, setRefSearch]       = useState('')
-  const [contentSearch, setContentSearch] = useState('')
+  const [refSearch, setRefSearch]       = useState(searchParams.get('refSearch') ?? '')
+  const [contentSearch, setContentSearch] = useState(searchParams.get('contentSearch') ?? '')
   const [showDownloadMenu, setShowDownloadMenu] = useState(false)
   const [downloadingExcel, setDownloadingExcel] = useState(false)
   const downloadMenuRef = useRef<HTMLDivElement>(null)
@@ -390,6 +434,11 @@ function BookingsPageInner() {
   // Test bookings (shared Test Bookings register) are hidden by default; this
   // switch lists only them. `testHidden` is how many the filters left out.
   const [testsOnly, setTestsOnly] = useState(searchParams.get('tests') === 'only')
+  // TE agenda seal — confirmed / not confirmed / no agenda.
+  const [agendaConfirm, setAgendaConfirm] = useState<AgendaConfirmFilter>(() => {
+    const v = searchParams.get('agendaConfirm') ?? ''
+    return v === 'confirmed' || v === 'pending' || v === 'none' ? v : ''
+  })
   // "Updated from AppleSystem" — today / yesterday / last 7 days / needs review.
   // Seeded from the URL so the Upcoming Updates tab can deep-link here.
   const [asUpdated, setAsUpdated] = useState<string>(() => {
@@ -413,8 +462,11 @@ function BookingsPageInner() {
   const [dateTo, setDateTo]           = useState(searchParams.get('dateTo') ?? '')
   const [sortBy, setSortBy]           = useState<SortField>((searchParams.get('sortBy') ?? 'createdAt') as SortField)
   const [sortDir, setSortDir]         = useState<SortDir>((searchParams.get('sortDir') ?? 'desc') as SortDir)
-  const [page, setPage]               = useState(1)
-  const [limit, setLimit]             = useState(50)
+  const [page, setPage]               = useState(() => Math.max(1, parseInt(searchParams.get('page') ?? '1') || 1))
+  const [limit, setLimit]             = useState(() => {
+    const n = parseInt(searchParams.get('limit') ?? '50')
+    return [20, 50, 100, 200].includes(n) ? n : 50
+  })
 
   // ── Operational quick filter (the stat cards) ─────────────────────────────
   // Seeded from the URL so "on ground right now" is a shareable deep link.
@@ -484,6 +536,7 @@ function BookingsPageInner() {
     if (detailedPnlFilter)                              params.set('detailedPnl',   '1')
     if (testsOnly)                                      params.set('tests',         'only')
     if (asUpdated)                                      params.set('asUpdated',     asUpdated)
+    if (agendaConfirm)                                  params.set('agendaConfirm', agendaConfirm)
     if (countryFilter && countryFilter !== 'ALL')       params.set('country',       countryFilter)
     // The cohort *is* a date question, asked of the accounts ledger rather than
     // of this column — so it replaces the date filters instead of intersecting
@@ -522,7 +575,36 @@ function BookingsPageInner() {
     } finally {
       setLoading(false)
     }
-  }, [search, refSearch, contentSearch, status, source, agents, hotelOnlyFilter, flightOnlyFilter, detailedPnlFilter, testsOnly, asUpdated, dateFilter, dateBasis, dateFrom, dateTo, sortBy, sortDir, countryFilter, quick, cohort, page, limit])
+  }, [search, refSearch, contentSearch, status, source, agents, hotelOnlyFilter, flightOnlyFilter, detailedPnlFilter, testsOnly, asUpdated, agendaConfirm, dateFilter, dateBasis, dateFrom, dateTo, sortBy, sortDir, countryFilter, quick, cohort, page, limit])
+
+  // Remember the filters for this tab, so leaving for a booking (or any other
+  // page) and coming back to All Bookings lands on the same list. Country is
+  // the sidebar's own setting and is kept there.
+  useEffect(() => {
+    const p = new URLSearchParams()
+    if (search)            p.set('search',        search)
+    if (refSearch)         p.set('refSearch',     refSearch)
+    if (contentSearch)     p.set('contentSearch', contentSearch)
+    if (status)            p.set('status',        status)
+    if (source)            p.set('source',        source)
+    for (const a of agents) p.append('agent',     a)
+    if (hotelOnlyFilter)   p.set('hotelOnly',     '1')
+    if (flightOnlyFilter)  p.set('flightOnly',    '1')
+    if (detailedPnlFilter) p.set('detailedPnl',   '1')
+    if (testsOnly)         p.set('tests',         'only')
+    if (asUpdated)         p.set('asUpdated',     asUpdated)
+    if (agendaConfirm)     p.set('agendaConfirm', agendaConfirm)
+    if (quick)             p.set('quick',         quick)
+    if (dateFilter)        p.set('dateFilter',    dateFilter)
+    if (dateFilter || dateFrom || dateTo) p.set('dateField', dateBasis)
+    if (dateFrom)          p.set('dateFrom',      dateFrom)
+    if (dateTo)            p.set('dateTo',        dateTo)
+    p.set('sortBy',  sortBy)
+    p.set('sortDir', sortDir)
+    if (page > 1)          p.set('page',          String(page))
+    if (limit !== 50)      p.set('limit',         String(limit))
+    try { sessionStorage.setItem(FILTER_STORE_KEY, p.toString()) } catch { /* private mode / full — just not remembered */ }
+  }, [search, refSearch, contentSearch, status, source, agents, hotelOnlyFilter, flightOnlyFilter, detailedPnlFilter, testsOnly, asUpdated, agendaConfirm, quick, dateFilter, dateBasis, dateFrom, dateTo, sortBy, sortDir, page, limit])
 
   // Card counts follow the scope filters only (country + channel) — never the
   // search box — so the row of numbers stays a steady operational readout.
@@ -724,6 +806,7 @@ function BookingsPageInner() {
     ...(flightOnlyFilter ? [{ key: 'flight', label: FLIGHT_ONLY_LABEL, onClear: () => { setFlightOnlyFilter(false); setPage(1) } }] : []),
     ...(detailedPnlFilter ? [{ key: 'pnl', label: 'Detailed P&L', onClear: () => { setDetailedPnlFilter(false); setPage(1) } }] : []),
     ...(testsOnly ? [{ key: 'tests', label: 'Test bookings only', onClear: () => { setTestsOnly(false); setPage(1) } }] : []),
+    ...(agendaConfirm ? [{ key: 'agendaConfirm', label: AGENDA_CONFIRM_LABELS[agendaConfirm], onClear: () => { setAgendaConfirm(''); setPage(1) } }] : []),
     ...(cohort
       ? [{ key: 'cohort', label: `Daily report: ${cohort.from === cohort.to ? cohort.from : `${cohort.from} → ${cohort.to}`}`, onClear: () => { setCohort(null); setPage(1) } }]
       : [
@@ -739,6 +822,7 @@ function BookingsPageInner() {
     setDisplaySearch(''); setSearch(''); setRefSearch(''); setContentSearch('')
     setStatus(''); setSource(''); setAgents([]); setAsUpdated('')
     setHotelOnlyFilter(false); setFlightOnlyFilter(false); setDetailedPnlFilter(false); setTestsOnly(false)
+    setAgendaConfirm('')
     setCohort(null); setQuick(null); setDateFilter(''); setDateFrom(''); setDateTo('')
     setPage(1)
   }
@@ -1054,6 +1138,18 @@ function BookingsPageInner() {
               <option value="today">Updated from AS · Today</option>
               <option value="7d">Updated from AS · Last 7 days</option>
               <option value="review">AS update · Needs review</option>
+            </select>
+            {/* Agenda confirmed — the TE "slide to confirm" seal on the Movement Chart. */}
+            <select
+              value={agendaConfirm}
+              onChange={e => { setAgendaConfirm(e.target.value as AgendaConfirmFilter); setPage(1) }}
+              className={`form-select w-full sm:w-52 ${agendaConfirm ? 'border-teal-400 bg-teal-50 text-teal-800 font-semibold' : ''}`}
+              title="Has a Travel Experience user confirmed (sealed) the agenda?"
+            >
+              <option value="">Agenda: all</option>
+              <option value="confirmed">Agenda confirmed</option>
+              <option value="pending">Agenda not confirmed</option>
+              <option value="none">No agenda yet</option>
             </select>
 
             {/* Two narrowing switches. Deliberately toggles, not dropdown
@@ -1655,7 +1751,7 @@ function BookingsPageInner() {
                                 ? 'border-l-4 border-l-sky-400 bg-sky-50/30 hover:bg-sky-50/60'
                                 : 'hover:bg-slate-50'
                         }`}
-                        onClick={() => router.push(`/dashboard/bookings/${b.bookingRef}`)}
+                        onClick={() => window.open(`/dashboard/bookings/${b.bookingRef}`, '_blank', 'noopener')}
                         title={replacedBy ? `Old version — replaced by updated booking ${replacedBy}` : undefined}
                       >
                         {/* Per-row checkbox */}
@@ -1674,6 +1770,8 @@ function BookingsPageInner() {
                         <td onClick={e => e.stopPropagation()}>
                           <Link
                             href={`/dashboard/bookings/${b.bookingRef}`}
+                            target="_blank"
+                            rel="noopener"
                             className={`font-semibold font-mono hover:text-brand-600 ${
                               isCancelled ? 'text-slate-500 line-through decoration-red-400 decoration-2' : 'text-slate-900'
                             }`}
@@ -1685,6 +1783,8 @@ function BookingsPageInner() {
                             {replacedBy && (
                               <Link
                                 href={`/dashboard/bookings/${replacedBy}`}
+                                target="_blank"
+                                rel="noopener"
                                 className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-bold uppercase tracking-wide bg-violet-600 text-white hover:bg-violet-700"
                                 title={`Version ${b.versionLink!.version} — disabled. Open the active booking ${replacedBy}`}
                               >
@@ -1854,21 +1954,28 @@ function BookingsPageInner() {
                         {/* Agenda — hidden during deep search */}
                         {!contentSearch && (
                           <td onClick={e => e.stopPropagation()}>
-                            {b.tourAgenda ? (
-                              <Link
-                                href={`/dashboard/bookings/${b.bookingRef}/agenda`}
-                                className="inline-flex items-center gap-1 text-xs font-medium text-blue-700 bg-blue-50 px-2 py-0.5 rounded-full border border-blue-200 hover:bg-blue-100 transition-colors"
-                              >
-                                <MapPin className="w-3 h-3" /> Agenda
-                              </Link>
-                            ) : (
-                              <Link
-                                href={`/dashboard/bookings/${b.bookingRef}/agenda`}
-                                className="inline-flex items-center gap-1 text-xs font-medium text-slate-400 bg-slate-50 px-2 py-0.5 rounded-full border border-slate-200 hover:bg-slate-100 transition-colors"
-                              >
-                                <MapPin className="w-3 h-3" /> View
-                              </Link>
-                            )}
+                            <div className="flex flex-col items-start gap-1">
+                              {b.tourAgenda ? (
+                                <Link
+                                  href={`/dashboard/bookings/${b.bookingRef}/agenda`}
+                                  target="_blank"
+                                  rel="noopener"
+                                  className="inline-flex items-center gap-1 text-xs font-medium text-blue-700 bg-blue-50 px-2 py-0.5 rounded-full border border-blue-200 hover:bg-blue-100 transition-colors"
+                                >
+                                  <MapPin className="w-3 h-3" /> Agenda
+                                </Link>
+                              ) : (
+                                <Link
+                                  href={`/dashboard/bookings/${b.bookingRef}/agenda`}
+                                  target="_blank"
+                                  rel="noopener"
+                                  className="inline-flex items-center gap-1 text-xs font-medium text-slate-400 bg-slate-50 px-2 py-0.5 rounded-full border border-slate-200 hover:bg-slate-100 transition-colors"
+                                >
+                                  <MapPin className="w-3 h-3" /> View
+                                </Link>
+                              )}
+                              <AgendaConfirmBadge confirm={b.agendaConfirm} hasAgenda={!!b.tourAgenda} />
+                            </div>
                           </td>
                         )}
 
@@ -2087,10 +2194,33 @@ function BookingsPageInner() {
   )
 }
 
+/**
+ * Picks the list's starting filters on the client: the URL's when it has any
+ * (deep links from OPS AI, reports, Upcoming Updates), otherwise the ones this
+ * tab last used — so opening a booking and coming back keeps the filters.
+ */
+function BookingsPageGate() {
+  const searchParams = useSearchParams()
+  const [seed, setSeed] = useState<URLSearchParams | null>(null)
+  useEffect(() => {
+    const fromUrl = searchParams.toString()
+    if (fromUrl) { setSeed(new URLSearchParams(fromUrl)); return }
+    let saved = ''
+    try { saved = sessionStorage.getItem(FILTER_STORE_KEY) ?? '' } catch { /* not available */ }
+    setSeed(new URLSearchParams(saved))
+  // Read once on arrival, like the filters themselves.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
+  if (!seed) {
+    return <div className="flex justify-center h-64"><div className="w-6 h-6 border-2 border-brand-500 border-t-transparent rounded-full animate-spin mt-20" /></div>
+  }
+  return <BookingsPageInner seed={seed} />
+}
+
 export default function BookingsPage() {
   return (
     <Suspense fallback={<div className="flex justify-center h-64"><div className="w-6 h-6 border-2 border-brand-500 border-t-transparent rounded-full animate-spin mt-20" /></div>}>
-      <BookingsPageInner />
+      <BookingsPageGate />
     </Suspense>
   )
 }

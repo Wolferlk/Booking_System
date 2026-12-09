@@ -14,6 +14,7 @@ import { fetchDetailedPnlAvailability, normaliseRef } from '@/lib/detailed-pnl'
 import { fetchInvoicePaymentSummaries, type InvoicePaymentSummary } from '@/lib/accounts-invoice-db'
 import { cohortBookingRefs } from '@/lib/reports/created-reconcile'
 import { testBookingWhere } from '@/lib/test-bookings'
+import { allSealedRefs, readAgendaSeals, type AgendaSeal } from '@/lib/agenda-confirm'
 import { EXTRA_WA_PREFIX } from '@/lib/guest-extra-numbers'
 import { getVersionLinks, versionListContext } from '@/lib/b2c-version-links'
 import {
@@ -451,6 +452,34 @@ export async function GET(req: NextRequest) {
   }
 
   /**
+   * Agenda confirmed — the TE "slide to confirm" seal (agenda-confirm.ts).
+   *   agendaConfirm=confirmed | pending (has an agenda, not sealed) | none (no agenda yet)
+   * Resolved to a ref set from the seal rows. A failed read is an error, never
+   * a silently unfiltered list.
+   */
+  const agendaConfirm = searchParams.get('agendaConfirm')
+  if (agendaConfirm === 'confirmed' || agendaConfirm === 'pending' || agendaConfirm === 'none') {
+    if (session.user.role === 'CLIENT') return buildApiError('Forbidden', 403)
+    if (agendaConfirm === 'none') {
+      andClauses.push({ tourAgenda: { is: null } })
+    } else {
+      let sealed: string[]
+      try {
+        sealed = await allSealedRefs()
+      } catch (err) {
+        console.error('[bookings] agenda seal lookup failed:', err)
+        return buildApiError('Could not read agenda confirmations', 503)
+      }
+      if (agendaConfirm === 'confirmed') {
+        andClauses.push({ bookingRef: { in: sealed } })
+      } else {
+        andClauses.push({ tourAgenda: { isNot: null } })
+        if (sealed.length) andClauses.push({ bookingRef: { notIn: sealed } })
+      }
+    }
+  }
+
+  /**
    * Test bookings — marked on the shared register (src/lib/test-bookings.ts)
    * — are kept out of the list and every count by default. `tests=only` lists
    * just them (the "Test bookings" chip), `tests=include` shows everything.
@@ -598,6 +627,10 @@ export async function GET(req: NextRequest) {
         getPendingUpdates(pageRefs).catch(() => new Map()),
         refsWithConflicts(pageRefs).catch(() => new Set<string>()),
       ])
+  // Agenda confirmation (TE seal) for the rows on this page — one exact-key read.
+  const agendaSeals = session.user.role === 'CLIENT'
+    ? new Map<string, AgendaSeal>()
+    : await readAgendaSeals(pageRefs)
   const today = dateInTz()
   const yesterday = shiftDay(today, -1)
 
@@ -619,6 +652,14 @@ export async function GET(req: NextRequest) {
       ? pnlAvailable.has(normaliseRef(b.isNumber)) || pnlAvailable.has(normaliseRef(b.bookingRef))
       : null,
     invoicePayment: invoiceSummaries?.get(b.bookingRef) ?? null,
+    /** TE agenda seal: confirmed (by/at), or released (who unlocked it), or null = never confirmed. */
+    agendaConfirm: (() => {
+      const seal = agendaSeals.get(b.bookingRef.trim().toUpperCase())
+      if (!seal) return null
+      if (seal.sealed) return { sealed: true, by: seal.by?.name ?? null, at: seal.at }
+      const last = [...seal.history].reverse().find(h => h.action === 'released')
+      return { sealed: false, by: last?.by?.name ?? null, at: last?.at ?? null }
+    })(),
     /** Latest refresh from AppleSystem in the last 7 days, and anything waiting for review. */
     asUpdate: (() => {
       const u = asUpdates.get(b.bookingRef)
