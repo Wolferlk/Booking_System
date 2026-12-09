@@ -428,9 +428,18 @@ export default function ServiceEditor({ target, onClose, booking, state, canEdit
         if (!created) return
         savedIds = created.map(c => c.id)
       } else {
-        const saved = await state.update(target.service.id, toInput({ ...form, status }))
+        // Cancelling a part the supplier already has: save the other edits, then
+        // cancel through the request path so the supplier gets the cancellation
+        // email in their thread (the part is only cancelled once it went).
+        const was = target.service.status
+        const cancelWithSupplier = status === 'CANCELLED' && (was === 'REQUESTED' || was === 'CONFIRMED') && !!form.providerName?.trim()
+        const saved = await state.update(target.service.id, toInput({ ...form, status: cancelWithSupplier ? was : status }))
         if (!saved) return
         savedIds = [saved.id]
+        if (cancelWithSupplier) {
+          const res = await state.cancel([saved.id], { reason: null, notify: state.requestsInstalled })
+          if (!res || res.held.length) return
+        }
       }
       if (after === 'request') {
         await navigator.clipboard.writeText(preview).catch(() => undefined)

@@ -5,6 +5,7 @@
  *   GET                         services on the chart (by movement) + unplaced
  *   GET ?providers=KIND&q=…     supplier suggestions for the editor
  *   POST   { agendaItemId, services: [...] }                 add one or several
+ *   POST   { bulk: [{ agendaItemId, service }] }             the same kind of service on several movements
  *   PATCH  { id, action: 'update', service }                 full edit
  *   PATCH  { id, action: 'status', status, confirmationRef } pipeline step
  *   PATCH  { id, action: 'move', agendaItemId }              onto another movement
@@ -68,7 +69,8 @@ export async function POST(req: NextRequest, { params }: { params: { ref: string
   if ('error' in g) return g.error
   if (isAssignLocked(g.booking.status)) return buildApiError(assignLockMessage(g.booking.status, g.booking.bookingRef), 409)
 
-  const body = await req.json().catch(() => ({})) as { agendaItemId?: unknown; services?: unknown }
+  const body = await req.json().catch(() => ({})) as { agendaItemId?: unknown; services?: unknown; bulk?: unknown }
+  if (Array.isArray(body.bulk)) return addBulk(g.booking.bookingRef, body.bulk, g.actor)
   if (typeof body.agendaItemId !== 'string' || !body.agendaItemId) {
     return buildApiError('Save the chart first — this movement has no id yet')
   }
@@ -185,5 +187,47 @@ export async function DELETE(req: NextRequest, { params }: { params: { ref: stri
     if (isMissingTable(err)) return buildApiError(NOT_INSTALLED, 503)
     console.error('[vn-services DELETE] failed:', err)
     return buildApiError('Could not remove the service', 500)
+  }
+}
+
+const MAX_BULK = 40
+
+/**
+ * Several movements at once (e.g. one transport supplier for the selected
+ * days). Every row is validated and every movement checked before anything is
+ * written; then each movement gets its service.
+ */
+async function addBulk(bookingRef: string, raw: unknown[], actor: { id?: string | null; name?: string | null }) {
+  if (!raw.length) return buildApiError('Nothing to add')
+  if (raw.length > MAX_BULK) return buildApiError(`At most ${MAX_BULK} movements at once`)
+  const rows: { agendaItemId: string; service: ServiceInput }[] = []
+  for (let i = 0; i < raw.length; i++) {
+    const r = raw[i] as { agendaItemId?: unknown; service?: unknown }
+    if (typeof r?.agendaItemId !== 'string' || !r.agendaItemId) return buildApiError(`Row ${i + 1}: save the chart first — that movement has no id yet`)
+    const res = sanitiseServiceInput(r.service)
+    if (!res.ok) return buildApiError(`Row ${i + 1}: ${res.error}`)
+    rows.push({ agendaItemId: r.agendaItemId, service: res.value })
+  }
+  try {
+    const movements = new Map<string, NonNullable<Awaited<ReturnType<typeof findMovement>>>>()
+    for (const id of Array.from(new Set(rows.map(r => r.agendaItemId)))) {
+      const m = await findMovement(bookingRef, id)
+      if (!m) return buildApiError('A selected movement is no longer on the chart — reload the page', 409)
+      movements.set(id, m)
+    }
+    const created = []
+    for (const [id, m] of Array.from(movements.entries())) {
+      created.push(...await createServices(bookingRef, m, rows.filter(r => r.agendaItemId === id).map(r => r.service), actor))
+    }
+    const providers = Array.from(new Set(created.map(c => c.providerName).filter(Boolean)))
+    await logBookingEvent({
+      bookingRef, section: 'agenda', action: 'vn_service_add', actor,
+      summary: `${created.length} VN services added on ${movements.size} movement${movements.size === 1 ? '' : 's'}${providers.length ? ` (${providers.join(', ')})` : ''}: ${created.map(c => `${c.serviceDate} ${c.title}`).join(', ')}`.slice(0, 500),
+    })
+    return buildApiSuccess(created, `${created.length} service${created.length === 1 ? '' : 's'} added on ${movements.size} day${movements.size === 1 ? '' : 's'}`)
+  } catch (err) {
+    if (isMissingTable(err)) return buildApiError(NOT_INSTALLED, 503)
+    console.error('[vn-services POST bulk] failed:', err)
+    return buildApiError('Could not add the services', 500)
   }
 }

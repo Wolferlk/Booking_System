@@ -24,7 +24,7 @@
 import crypto from 'crypto'
 import { Prisma } from '@prisma/client'
 import { prisma } from '@/lib/prisma'
-import { sendTrackedMail, mailboxSenderAddress, normaliseAddresses } from '@/lib/mailbox/send'
+import { sendTrackedMail, mailboxSenderAddress, normaliseAddresses, replyInConversation, ThreadUnavailableError, type TrackedSendResult } from '@/lib/mailbox/send'
 import { syncThreadReplies, htmlToText } from '@/lib/mailbox/sync'
 import { sendMailViaGraph } from '@/lib/send-mail'
 import { logBookingEvent } from '@/lib/booking-logs'
@@ -32,11 +32,11 @@ import { to12h } from '@/lib/clock-time'
 import { isMissingTable, toService } from './server'
 import { getVnSettings } from './settings'
 import { logoFor, senderFor, type VnServicesSettings } from './settings-shared'
-import { classifyReply } from './ai-replies'
+import { classifyReply, stripQuoted } from './ai-replies'
 import {
   KIND_CONFIG, detailLines, longDate, nightsBetween, paxLabel, requestStatusFrom,
   type AiVerdict, type BookingContext, type PartAnswer, type PartResponse, type PublicRequestView,
-  type RequestStatus, type ServiceKind, type SupplierRequest, type VnService,
+  type RequestStatus, type ServiceKind, type SupplierRequest, type ThreadEmail, type VnService,
 } from './shared'
 
 const DAY_MS = 86_400_000
@@ -49,6 +49,27 @@ export function appUrl(): string {
 export const hashToken = (token: string) => crypto.createHash('sha256').update(token).digest('hex')
 const newToken = () => crypto.randomBytes(24).toString('base64url')
 
+/**
+ * The supplier's confirm link is derived from the request id (HMAC with the
+ * server secret), so a later email in the same thread — more services, a
+ * reminder — carries the SAME link. Only its SHA-256 is stored, as before.
+ */
+function derivedToken(id: string): string | null {
+  const secret = process.env.VN_SUPPLIER_LINK_SECRET || process.env.NEXTAUTH_SECRET || ''
+  return secret ? crypto.createHmac('sha256', secret).update(`vn-supplier-request:${id}`).digest('base64url') : null
+}
+const newRequestId = () => `vr${crypto.randomBytes(12).toString('hex')}`
+
+/** The request's confirm link. A request made before links were derived gets a new one (its old link stops working). */
+async function linkFor(r: { id: string; tokenHash: string }): Promise<string> {
+  let token = derivedToken(r.id)
+  if (!token || hashToken(token) !== r.tokenHash) {
+    token = token ?? newToken()
+    await prisma.agendaServiceRequest.update({ where: { id: r.id }, data: { tokenHash: hashToken(token) } })
+  }
+  return `${appUrl()}/supplier-confirm/${token}`
+}
+
 const esc = (v: unknown) => String(v ?? '')
   .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;')
 
@@ -58,7 +79,7 @@ const asIds = (v: Prisma.JsonValue): string[] => (Array.isArray(v) ? v.filter((x
 const asVerdict = (v: Prisma.JsonValue | null): AiVerdict | null =>
   v && typeof v === 'object' && !Array.isArray(v) && 'decision' in v ? v as unknown as AiVerdict : null
 const asStatus = (s: string): RequestStatus =>
-  (['SENT', 'FAILED', 'PARTLY_CONFIRMED', 'CONFIRMED', 'DECLINED'] as const).includes(s as RequestStatus) ? s as RequestStatus : 'SENT'
+  (['SENT', 'FAILED', 'PARTLY_CONFIRMED', 'CONFIRMED', 'DECLINED', 'CANCELLED'] as const).includes(s as RequestStatus) ? s as RequestStatus : 'SENT'
 
 type Actor = { id?: string | null; name?: string | null; email?: string | null }
 
@@ -138,10 +159,15 @@ export function requestSubject(sender: string, bookingRef: string, provider: str
  * The supplier email. `link` may be CONFIRM_LINK_TOKEN while staff edit it;
  * the real link is put in at send time.
  */
+export type RequestMode = 'REQUEST' | 'ADD' | 'REMINDER'
+
 export function renderRequestEmail(opts: {
   provider: string; services: VnService[]; ctx: EmailContext; link: string; note: string | null; senderName: string | null
+  /** ADD / REMINDER go as a reply in the supplier's existing thread. */
+  mode?: RequestMode
 }): string {
   const { provider, services, ctx, link, note, senderName } = opts
+  const mode = opts.mode ?? 'REQUEST'
   const b = ctx.booking
   const cell = 'padding:6px 8px;border:1px solid #cbd5e1;vertical-align:top;font-size:12px'
   const head = `${cell};background:#c7d7f5;font-weight:bold;text-align:left;white-space:nowrap`
@@ -191,7 +217,13 @@ export function renderRequestEmail(opts: {
     <td style="padding:0 0 10px;border-bottom:3px solid #0f766e">${logo}</td>
   </tr></table>
   <p>Kính gửi Quý đối tác <b>${esc(provider)}</b>,<br/><span style="color:#64748b">Dear ${esc(provider)},</span></p>
-  <p>${esc(ctx.sender)} đặt dịch vụ, vui lòng xác nhận thông tin dưới đây.<br/><span style="color:#64748b">Please confirm the booking below.</span></p>
+  ${mode === 'ADD'
+    ? `<p style="margin:0 0 6px;display:inline-block;padding:4px 10px;border-radius:6px;background:#e0f2fe;color:#075985;font-weight:bold">➕ Dịch vụ bổ sung / Additional services</p>
+  <p>${esc(ctx.sender)} đặt thêm dịch vụ cho cùng đoàn khách, vui lòng xác nhận các dịch vụ dưới đây.<br/><span style="color:#64748b">We would like to add the services below for the same guests. Please confirm them — the button shows every service of this booking.</span></p>`
+    : mode === 'REMINDER'
+      ? `<p style="margin:0 0 6px;display:inline-block;padding:4px 10px;border-radius:6px;background:#fef3c7;color:#92400e;font-weight:bold">⏰ Nhắc lại / Kind reminder</p>
+  <p>Chúng tôi chưa nhận được xác nhận cho các dịch vụ dưới đây, vui lòng xác nhận giúp.<br/><span style="color:#64748b">We have not received your confirmation for the services below yet — could you please confirm?</span></p>`
+      : `<p>${esc(ctx.sender)} đặt dịch vụ, vui lòng xác nhận thông tin dưới đây.<br/><span style="color:#64748b">Please confirm the booking below.</span></p>`}
   <table style="border-collapse:collapse;margin:8px 0 16px">${info}</table>
   <p style="font-weight:bold;margin:16px 0 6px">LỊCH TRÌNH / SCHEDULE :</p>
   <table style="border-collapse:collapse;width:100%">
@@ -212,6 +244,47 @@ function confirmButton(link: string): string {
     Bấm nút để xác nhận từng dịch vụ (kèm mã xác nhận), hoặc trả lời email này.<br/>
     Click the button to confirm each service (with your confirmation number), or simply reply to this email.
   </p>`
+}
+
+/** The cancellation email — same look as the request, red banner, no confirm button. */
+export function renderCancelEmail(opts: {
+  provider: string; services: VnService[]; ctx: EmailContext; reason: string | null; senderName: string | null
+}): string {
+  const { provider, services, ctx, reason, senderName } = opts
+  const cell = 'padding:6px 8px;border:1px solid #fecdd3;vertical-align:top;font-size:12px'
+  const head = `${cell};background:#ffe4e6;font-weight:bold;text-align:left;white-space:nowrap`
+  const sorted = [...services].sort((x, y) => `${x.serviceDate} ${x.timeFrom ?? ''}`.localeCompare(`${y.serviceDate} ${y.timeFrom ?? ''}`))
+  const rows = sorted.map(s => {
+    const k = KIND_CONFIG[s.kind]
+    const when = s.kind === 'HOTEL' ? `${esc(longDate(s.serviceDate))} → ${esc(longDate(s.endDate))}` : esc(longDate(s.serviceDate))
+    const time = s.kind !== 'HOTEL' && s.timeFrom ? `${esc(to12h(s.timeFrom))}${s.timeTo ? ` – ${esc(to12h(s.timeTo))}` : ''}` : '&nbsp;'
+    return `<tr>
+      <td style="${cell};white-space:nowrap"><b>${when}</b></td>
+      <td style="${cell};white-space:nowrap">${time}</td>
+      <td style="${cell}"><span style="color:#475569;font-size:11px">${esc(k.vi)} / ${esc(k.label)}</span><br/><b style="text-decoration:line-through">${esc(s.title)}</b></td>
+      <td style="${cell};white-space:nowrap">${esc(paxLabel(s.adults, s.children))}</td>
+      <td style="${cell};white-space:nowrap">${s.confirmationRef ? `#${esc(s.confirmationRef)}` : '&nbsp;'}</td>
+    </tr>`
+  }).join('')
+  const logo = ctx.logoUrl
+    ? `<img src="${esc(ctx.logoUrl)}" alt="${esc(ctx.sender)}" style="max-height:56px;max-width:220px;display:block" />`
+    : `<div style="font-size:22px;font-weight:800;letter-spacing:2px;color:#0f766e">${esc(ctx.sender)}</div>`
+  return `<div style="font-family:Arial,Helvetica,sans-serif;font-size:14px;color:#0f172a;line-height:1.5">
+  <table style="width:100%;border-collapse:collapse;margin-bottom:12px"><tr>
+    <td style="padding:0 0 10px;border-bottom:3px solid #e11d48">${logo}</td>
+  </tr></table>
+  <p style="margin:0 0 10px;display:inline-block;padding:6px 12px;border-radius:6px;background:#e11d48;color:#ffffff;font-weight:bold;letter-spacing:1px">✖ HỦY DỊCH VỤ / CANCELLATION</p>
+  <p>Kính gửi Quý đối tác <b>${esc(provider)}</b>,<br/><span style="color:#64748b">Dear ${esc(provider)},</span></p>
+  <p>Vui lòng <b>HỦY</b> ${services.length > 1 ? `${services.length} dịch vụ` : 'dịch vụ'} dưới đây cho tour <span style="background:#fde047;font-weight:bold;padding:1px 4px">${esc(ctx.booking.bookingRef)}</span> và phản hồi xác nhận huỷ.<br/>
+  <span style="color:#64748b">Please <b>CANCEL</b> the service${services.length > 1 ? 's' : ''} below for tour ${esc(ctx.booking.bookingRef)}${ctx.booking.leadName ? ` (${esc(ctx.booking.leadName)})` : ''} and reply to confirm the cancellation.</span></p>
+  <table style="border-collapse:collapse;width:100%">
+    <tr><th style="${head}">Ngày / Date</th><th style="${head}">Giờ / Time</th><th style="${head}">Dịch vụ / Service</th><th style="${head}">Khách / Pax</th><th style="${head}">Mã xác nhận / Conf. no.</th></tr>
+    ${rows}
+  </table>
+  ${reason ? `<p style="margin:16px 0;padding:10px 12px;background:#fff1f2;border-left:4px solid #e11d48">Lý do / Reason: ${esc(reason).replace(/\n/g, '<br/>')}</p>` : ''}
+  <p>Các dịch vụ khác của tour (nếu có) vẫn giữ nguyên.<br/><span style="color:#64748b">Any other services of this tour stay as booked.</span></p>
+  <p>Xin cảm ơn / Thank you for your understanding.<br/>${senderName ? `${esc(senderName)}<br/>` : ''}<b>${esc(ctx.sender)}</b></p>
+</div>`
 }
 
 /**
@@ -235,12 +308,78 @@ export function finaliseEditedHtml(html: string, link: string): string {
 
 async function servicesFor(bookingRef: string, ids: string[]): Promise<VnService[]> {
   if (!ids.length) return []
-  const rows = await prisma.agendaItemService.findMany({ where: { bookingRef, id: { in: ids.slice(0, 50) } } })
+  const rows = await prisma.agendaItemService.findMany({ where: { bookingRef, id: { in: ids.slice(0, 60) } } })
   return rows.map(toService).filter(s => s.status !== 'CANCELLED')
 }
 
+async function cancelledIdsOf(bookingRef: string, ids: string[]): Promise<Set<string>> {
+  if (!ids.length) return new Set()
+  const rows = await prisma.agendaItemService.findMany({ where: { bookingRef, id: { in: ids }, status: 'CANCELLED' }, select: { id: true } })
+  return new Set(rows.map(r => r.id))
+}
+
+function expiryFor(services: VnService[], atLeast?: Date): Date {
+  const lastDay = services.reduce((d, s) => (s.endDate ?? s.serviceDate) > d ? (s.endDate ?? s.serviceDate) : d, services[0]?.serviceDate ?? day(new Date()))
+  const t = Math.max(new Date(`${lastDay}T00:00:00Z`).getTime() + 7 * DAY_MS, Date.now() + 14 * DAY_MS, atLeast?.getTime() ?? 0)
+  return new Date(t)
+}
+
+const SYNC_EVERY_MS = 3 * 60_000
+const OPEN_WINDOW_MS = 45 * DAY_MS
+const AUTO_APPLY_MIN = 0.75
+
+export interface SupplierThread {
+  req: ReqRow
+  threadId: string
+  conversationId: string
+  mailboxUser: string | null
+}
+
+/**
+ * The supplier's open email thread on this booking: the newest request to them
+ * that was sent (not FAILED) and has a Mail Box conversation. Everything else
+ * for that supplier on this booking goes into it.
+ */
+export async function threadFor(bookingRef: string, providerName: string): Promise<SupplierThread | null> {
+  const rows = await prisma.agendaServiceRequest.findMany({
+    where: { bookingRef, providerName, status: { not: 'FAILED' }, mailThreadId: { not: null }, sentAt: { gte: new Date(Date.now() - OPEN_WINDOW_MS) } },
+    orderBy: { sentAt: 'desc' }, take: 5,
+  })
+  for (const r of rows) {
+    const t = await prisma.mailThread.findUnique({ where: { id: r.mailThreadId! }, select: { id: true, conversationId: true, mailboxUser: true, status: true } })
+    if (t?.conversationId && t.status !== 'FAILED') return { req: r, threadId: t.id, conversationId: t.conversationId, mailboxUser: t.mailboxUser }
+  }
+  return null
+}
+
+/** Keep the Mail Box copy of what we sent, so the thread view shows every email. */
+async function recordOut(threadId: string, sent: TrackedSendResult, subject: string, bodyHtml: string, actor: Actor) {
+  const now = new Date()
+  await prisma.$transaction([
+    prisma.mailThread.update({ where: { id: threadId }, data: { lastMessageAt: now } }),
+    prisma.mailThreadMessage.create({
+      data: {
+        threadId, direction: 'OUT', graphId: sent.graphMessageId,
+        internetMessageId: sent.internetMessageId?.slice(0, 190) ?? null,
+        fromAddress: sent.mailboxUser, fromName: actor.name ?? '',
+        toAddresses: sent.to.join(', '), ccAddresses: sent.cc.join(', '), subject, bodyHtml,
+        bodyText: htmlToText(bodyHtml).slice(0, 100_000), hasAttachments: false, isRead: true, sentAt: now,
+      },
+    }),
+  ]).catch(err => console.warn('[vn-services] thread copy not recorded (non-fatal):', err instanceof Error ? err.message : err))
+}
+
+/** What composing to this supplier would do: a new thread, or a reply adding / reminding in theirs. */
+async function planFor(bookingRef: string, providerName: string, services: VnService[], newThread: boolean) {
+  const thread = newThread ? null : await threadFor(bookingRef, providerName).catch(() => null)
+  if (!thread) return { thread: null, mode: 'REQUEST' as RequestMode, fresh: services }
+  const had = new Set(asIds(thread.req.serviceIds))
+  const fresh = services.filter(s => !had.has(s.id))
+  return { thread, mode: (fresh.length ? 'ADD' : 'REMINDER') as RequestMode, fresh }
+}
+
 /** The email as it would go, with the link as a placeholder — for the panel's editor. */
-export async function composeRequest(input: { bookingRef: string; providerName: string; serviceIds: string[]; note: string | null; senderName: string | null }) {
+export async function composeRequest(input: { bookingRef: string; providerName: string; serviceIds: string[]; note: string | null; senderName: string | null; newThread?: boolean }) {
   const services = await servicesFor(input.bookingRef, input.serviceIds)
   const ctx = await emailContextFor(input.bookingRef, services)
   const settings = await getVnSettings()
@@ -248,14 +387,23 @@ export async function composeRequest(input: { bookingRef: string; providerName: 
     where: { name: input.providerName, isActive: true },
     select: { email: true, ccEmails: true },
   }).catch(() => null)
+  const plan = await planFor(input.bookingRef, input.providerName, services, !!input.newThread)
+  const prev = plan.thread?.req
   return {
-    subject: requestSubject(ctx.sender, input.bookingRef, input.providerName),
-    html: renderRequestEmail({ provider: input.providerName, services, ctx, note: input.note, senderName: input.senderName, link: CONFIRM_LINK_TOKEN }),
+    subject: prev ? `RE: ${prev.subject}` : requestSubject(ctx.sender, input.bookingRef, input.providerName),
+    html: renderRequestEmail({ provider: input.providerName, services, ctx, note: input.note, senderName: input.senderName, link: CONFIRM_LINK_TOKEN, mode: plan.mode }),
     count: services.length,
-    to: Array.from(new Set([...services.map(s => s.contactEmail), supplier?.email].filter((e): e is string => !!e))),
-    cc: Array.from(new Set([...settings.defaultCc, ...String(supplier?.ccEmails ?? '').split(/[,;\s]+/).filter(e => e.includes('@'))])),
+    to: prev
+      ? normaliseAddresses(prev.toAddresses.split(/[,;\s]+/))
+      : Array.from(new Set([...services.map(s => s.contactEmail), supplier?.email].filter((e): e is string => !!e))),
+    cc: prev
+      ? normaliseAddresses(prev.ccAddresses.split(/[,;\s]+/))
+      : Array.from(new Set([...settings.defaultCc, ...String(supplier?.ccEmails ?? '').split(/[,;\s]+/).filter(e => e.includes('@'))])),
     sender: ctx.sender,
     logoUrl: ctx.logoUrl,
+    mode: plan.mode,
+    /** Set when this goes as a reply in the supplier's existing thread. */
+    thread: prev ? { requestId: prev.id, subject: prev.subject, sentAt: prev.sentAt.toISOString(), status: asStatus(prev.status), newParts: plan.fresh.length } : null,
   }
 }
 
@@ -269,10 +417,14 @@ export interface SendInput {
   /** Staff-edited email (from composeRequest). Null = build it fresh. */
   bodyHtml?: string | null
   subject?: string | null
+  /** Start a new email thread even though the supplier has one on this booking. */
+  newThread?: boolean
   actor: Actor
 }
 
-export async function sendSupplierRequest(input: SendInput): Promise<{ ok: true; request: SupplierRequest } | { ok: false; error: string }> {
+type SendResult = { ok: true; request: SupplierRequest; mode: RequestMode; inThread: boolean } | { ok: false; error: string }
+
+export async function sendSupplierRequest(input: SendInput): Promise<SendResult> {
   const to = normaliseAddresses(input.to).slice(0, 10)
   const cc = normaliseAddresses(input.cc).slice(0, 15)
   if (!to.length) return { ok: false, error: 'Add the supplier email address' }
@@ -283,11 +435,76 @@ export async function sendSupplierRequest(input: SendInput): Promise<{ ok: true;
   if (!services.length) return { ok: false, error: 'Pick at least one service that is not cancelled' }
 
   const ctx = await emailContextFor(input.bookingRef, services)
-  const token = newToken()
+  const plan = await planFor(input.bookingRef, input.providerName, services, !!input.newThread)
+  if (plan.thread) {
+    const res = await sendInThread(input, plan.thread, plan.mode, services, ctx, to, cc)
+    if (res !== 'unavailable') return res
+    // The earlier email is gone from the mailbox — fall through to a new thread.
+  }
+  return sendNewThread(input, services, ctx, to, cc)
+}
+
+/** More services / a reminder, as a reply in the supplier's thread. Same request, same confirm link. */
+async function sendInThread(
+  input: SendInput, thread: SupplierThread, mode: RequestMode, services: VnService[], ctx: EmailContext, to: string[], cc: string[],
+): Promise<SendResult | 'unavailable'> {
+  const prev = thread.req
+  const link = await linkFor(prev)
+  const bodyHtml = input.bodyHtml?.trim()
+    ? finaliseEditedHtml(input.bodyHtml, link)
+    : renderRequestEmail({ provider: input.providerName, services, ctx, link, note: input.note, senderName: input.actor.name ?? null, mode })
+
+  let sent: TrackedSendResult
+  try {
+    sent = await replyInConversation({ conversationId: thread.conversationId, mailboxUser: thread.mailboxUser, to, cc, bodyHtml })
+  } catch (err) {
+    if (err instanceof ThreadUnavailableError) {
+      console.warn('[vn-services] supplier thread unavailable, starting a new one:', err.message)
+      return 'unavailable'
+    }
+    const msg = err instanceof Error ? err.message : String(err)
+    await logBookingEvent({
+      bookingRef: input.bookingRef, section: 'agenda', action: 'vn_service_email', status: 'failed', reason: msg,
+      summary: `Supplier email (in thread) to ${input.providerName} failed`, actor: input.actor,
+    })
+    return { ok: false, error: `The email was not sent: ${msg.slice(0, 300)}` }
+  }
+
+  const now = new Date()
+  const ids = Array.from(new Set([...asIds(prev.serviceIds), ...services.map(s => s.id)]))
+  const cancelled = await cancelledIdsOf(input.bookingRef, ids)
+  await prisma.agendaServiceRequest.update({
+    where: { id: prev.id },
+    data: {
+      serviceIds: ids,
+      toAddresses: to.join(', '),
+      ccAddresses: cc.join(', '),
+      status: requestStatusFrom(ids, asResponses(prev.responses), cancelled),
+      expiresAt: expiryFor(services, prev.expiresAt),
+      error: null,
+      ...(input.note ? { note: [prev.note, input.note].filter(Boolean).join('\n').slice(0, 5000) } : {}),
+    },
+  })
+  await recordOut(thread.threadId, sent, `RE: ${prev.subject}`, bodyHtml, input.actor)
+  await prisma.agendaItemService.updateMany({
+    where: { bookingRef: input.bookingRef, id: { in: services.map(s => s.id) }, status: 'PLANNED' },
+    data: { status: 'REQUESTED', requestedAt: now, updatedById: input.actor.id ?? null, updatedByName: input.actor.name ?? null },
+  })
+  await logBookingEvent({
+    bookingRef: input.bookingRef, section: 'agenda', action: 'vn_service_email', status: 'ok',
+    summary: `${mode === 'ADD' ? 'Additional services' : 'Reminder'} emailed to ${input.providerName} in the same thread (${to.join(', ')}): ${services.map(s => s.title).join(', ')}`.slice(0, 500),
+    actor: input.actor,
+  })
+  const fresh = await prisma.agendaServiceRequest.findUniqueOrThrow({ where: { id: prev.id } })
+  return { ok: true, request: (await withThreads([fresh]))[0], mode, inThread: true }
+}
+
+async function sendNewThread(input: SendInput, services: VnService[], ctx: EmailContext, to: string[], cc: string[]): Promise<SendResult> {
+  const id = newRequestId()
+  const token = derivedToken(id) ?? newToken()
   const link = `${appUrl()}/supplier-confirm/${token}`
-  const lastDay = services.reduce((d, s) => (s.endDate ?? s.serviceDate) > d ? (s.endDate ?? s.serviceDate) : d, services[0].serviceDate)
-  const expiresAt = new Date(Math.max(new Date(`${lastDay}T00:00:00Z`).getTime() + 7 * DAY_MS, Date.now() + 14 * DAY_MS))
-  const subject = (input.subject?.replace(/\s+/g, ' ').trim() || requestSubject(ctx.sender, input.bookingRef, input.providerName)).slice(0, 480)
+  const expiresAt = expiryFor(services)
+  const subject = (input.subject?.replace(/\s+/g, ' ').trim().replace(/^RE:\s*/i, '') || requestSubject(ctx.sender, input.bookingRef, input.providerName)).slice(0, 480)
   const bodyHtml = input.bodyHtml?.trim()
     ? finaliseEditedHtml(input.bodyHtml, link)
     : renderRequestEmail({ provider: input.providerName, services, ctx, link, note: input.note, senderName: input.actor.name ?? null })
@@ -295,6 +512,7 @@ export async function sendSupplierRequest(input: SendInput): Promise<{ ok: true;
   // Written first, as FAILED, so a send that throws still leaves a record.
   const req = await prisma.agendaServiceRequest.create({
     data: {
+      id,
       bookingRef: input.bookingRef,
       providerName: input.providerName.slice(0, 191),
       tokenHash: hashToken(token),
@@ -345,25 +563,15 @@ export async function sendSupplierRequest(input: SendInput): Promise<{ ok: true;
   const now = new Date()
   await prisma.agendaServiceRequest.update({ where: { id: req.id }, data: { status: 'SENT', error: null, mailThreadId: threadId, sentAt: now } })
   if (threadId) {
-    await prisma.$transaction([
-      prisma.mailThread.update({
-        where: { id: threadId },
-        data: {
-          status: 'SENT', error: null, conversationId: sent.conversationId,
-          internetMessageId: sent.internetMessageId?.slice(0, 190) ?? null, graphMessageId: sent.graphMessageId,
-          lastMessageAt: now, lastSyncedAt: now,
-        },
-      }),
-      prisma.mailThreadMessage.create({
-        data: {
-          threadId, direction: 'OUT', graphId: sent.graphMessageId,
-          internetMessageId: sent.internetMessageId?.slice(0, 190) ?? null,
-          fromAddress: sent.mailboxUser, fromName: input.actor.name ?? '',
-          toAddresses: to.join(', '), ccAddresses: cc.join(', '), subject, bodyHtml,
-          bodyText: htmlToText(bodyHtml).slice(0, 100_000), hasAttachments: false, isRead: true, sentAt: now,
-        },
-      }),
-    ]).catch(err => console.warn('[vn-services] mail thread update failed (non-fatal):', err))
+    await prisma.mailThread.update({
+      where: { id: threadId },
+      data: {
+        status: 'SENT', error: null, conversationId: sent.conversationId,
+        internetMessageId: sent.internetMessageId?.slice(0, 190) ?? null, graphMessageId: sent.graphMessageId,
+        lastSyncedAt: now,
+      },
+    }).catch(err => console.warn('[vn-services] mail thread update failed (non-fatal):', err))
+    await recordOut(threadId, sent, subject, bodyHtml, input.actor)
   }
 
   await prisma.agendaItemService.updateMany({
@@ -378,7 +586,135 @@ export async function sendSupplierRequest(input: SendInput): Promise<{ ok: true;
   })
 
   const fresh = await prisma.agendaServiceRequest.findUniqueOrThrow({ where: { id: req.id } })
-  return { ok: true, request: toRequest(fresh, null) }
+  return { ok: true, request: (await withThreads([fresh]))[0], mode: 'REQUEST', inThread: false }
+}
+
+// ── Cancel ───────────────────────────────────────────────────────────────────
+
+export interface CancelResult {
+  cancelled: string[]
+  emailed: { provider: string; to: string[]; inThread: boolean; count: number }[]
+  /** Parts NOT cancelled because their supplier could not be told. */
+  held: { provider: string; count: number; why: string }[]
+}
+
+/**
+ * Cancel parts. Parts a supplier already has (Requested / Confirmed) are
+ * cancelled with them by email first — one email per supplier, in their thread
+ * when there is one — and only cancelled here once that email went. Planned
+ * parts (never sent) are just cancelled. `notify: false` cancels without email.
+ */
+export async function cancelServices(input: {
+  bookingRef: string; serviceIds: string[]; reason: string | null; notify: boolean; actor: Actor
+}): Promise<CancelResult> {
+  const rows = await prisma.agendaItemService.findMany({
+    where: { bookingRef: input.bookingRef, id: { in: input.serviceIds.slice(0, 60) }, status: { not: 'CANCELLED' } },
+  })
+  const services = rows.map(toService)
+  const out: CancelResult = { cancelled: [], emailed: [], held: [] }
+  if (!services.length) return out
+
+  const ok = new Set<string>()
+  const toTell = new Map<string, VnService[]>()
+  for (const s of services) {
+    const p = s.providerName?.trim()
+    if (input.notify && p && (s.status === 'REQUESTED' || s.status === 'CONFIRMED')) toTell.set(p, [...(toTell.get(p) ?? []), s])
+    else ok.add(s.id)
+  }
+
+  if (toTell.size) {
+    const settings = await getVnSettings()
+    const ctx = await emailContextFor(input.bookingRef, services)
+    for (const [provider, list] of Array.from(toTell.entries())) {
+      const res = await emailCancellation(input, provider, list, ctx, settings.defaultCc)
+      if (res.ok) {
+        list.forEach(s => ok.add(s.id))
+        out.emailed.push({ provider, to: res.to, inThread: res.inThread, count: list.length })
+      } else {
+        out.held.push({ provider, count: list.length, why: res.error })
+      }
+    }
+  }
+
+  const ids = Array.from(ok)
+  if (!ids.length) return out
+  const stamp = `[Cancelled ${new Date().toISOString().slice(0, 10)}${input.actor.name ? ` by ${input.actor.name}` : ''}${input.reason ? `: ${input.reason}` : ''}]`
+  await prisma.$transaction(services.filter(s => ok.has(s.id)).map(s => prisma.agendaItemService.update({
+    where: { id: s.id },
+    data: {
+      status: 'CANCELLED',
+      notes: [s.notes, stamp].filter(Boolean).join('\n').slice(0, 5000),
+      updatedById: input.actor.id ?? null, updatedByName: `Cancelled by ${input.actor.name ?? 'staff'}`.slice(0, 191),
+    },
+  })))
+  out.cancelled = ids
+
+  // Requests covering these parts: recount without them (all cancelled → CANCELLED).
+  const reqs = await prisma.agendaServiceRequest.findMany({ where: { bookingRef: input.bookingRef, status: { not: 'FAILED' } }, take: 200 })
+  for (const r of reqs) {
+    const rIds = asIds(r.serviceIds)
+    if (!rIds.some(id => ok.has(id))) continue
+    const cancelled = await cancelledIdsOf(input.bookingRef, rIds)
+    await prisma.agendaServiceRequest.update({ where: { id: r.id }, data: { status: requestStatusFrom(rIds, asResponses(r.responses), cancelled) } })
+  }
+
+  const done = services.filter(s => ok.has(s.id))
+  await logBookingEvent({
+    bookingRef: input.bookingRef, section: 'agenda', action: 'vn_service_cancel', actor: input.actor,
+    status: out.held.length ? 'failed' : 'ok',
+    summary: [
+      `${done.length} VN service${done.length === 1 ? '' : 's'} cancelled: ${done.map(s => `${s.title}${s.providerName ? ` (${s.providerName})` : ''}`).join(', ')}`,
+      out.emailed.length ? `supplier told by email: ${out.emailed.map(e => e.provider).join(', ')}` : null,
+      out.held.length ? `NOT cancelled (supplier not told): ${out.held.map(h => `${h.provider} — ${h.why}`).join('; ')}` : null,
+    ].filter(Boolean).join(' — ').slice(0, 500),
+    reason: input.reason,
+  })
+  return out
+}
+
+async function emailCancellation(
+  input: { bookingRef: string; reason: string | null; actor: Actor }, provider: string, list: VnService[], ctx: EmailContext, defaultCc: string[],
+): Promise<{ ok: true; to: string[]; inThread: boolean } | { ok: false; error: string }> {
+  const bodyHtml = renderCancelEmail({ provider, services: list, ctx, reason: input.reason, senderName: input.actor.name ?? null })
+  const thread = await threadFor(input.bookingRef, provider).catch(() => null)
+  try {
+    if (thread) {
+      const to = normaliseAddresses(thread.req.toAddresses.split(/[,;\s]+/))
+      const cc = normaliseAddresses([...thread.req.ccAddresses.split(/[,;\s]+/), input.actor.email])
+      if (to.length) {
+        try {
+          const sent = await replyInConversation({ conversationId: thread.conversationId, mailboxUser: thread.mailboxUser, to, cc, bodyHtml })
+          await recordOut(thread.threadId, sent, `RE: ${thread.req.subject}`, bodyHtml, input.actor)
+          return { ok: true, to, inThread: true }
+        } catch (err) {
+          if (!(err instanceof ThreadUnavailableError)) throw err
+          console.warn('[vn-services] cancel: thread unavailable, sending a new email:', err.message)
+        }
+      }
+    }
+    // No thread (or it is gone): a new email to the supplier's saved address.
+    const supplier = await prisma.vnSupplier.findFirst({ where: { name: provider, isActive: true }, select: { email: true, ccEmails: true } }).catch(() => null)
+    const to = normaliseAddresses([...(thread ? thread.req.toAddresses.split(/[,;\s]+/) : []), ...list.map(s => s.contactEmail), supplier?.email])
+    if (!to.length) return { ok: false, error: 'no email address saved for this supplier' }
+    const cc = normaliseAddresses([...defaultCc, ...String(supplier?.ccEmails ?? '').split(/[,;\s]+/), input.actor.email])
+    const subject = `HỦY / CANCELLATION - ${requestSubject(ctx.sender, input.bookingRef, provider)}`.slice(0, 480)
+    const sent = await sendTrackedMail({ to, cc, subject, bodyHtml })
+    const t = await prisma.mailThread.create({
+      data: {
+        bookingRef: input.bookingRef, subject, toAddresses: sent.to.join(', '), ccAddresses: sent.cc.join(', '),
+        mailboxUser: sent.mailboxUser, status: 'SENT', conversationId: sent.conversationId,
+        internetMessageId: sent.internetMessageId?.slice(0, 190) ?? null, graphMessageId: sent.graphMessageId,
+        sentByName: input.actor.name ?? null, sentByEmail: input.actor.email ?? null,
+        operationCountry: 'VIETNAM', lastMessageAt: new Date(), lastSyncedAt: new Date(),
+      },
+    }).catch(() => null)
+    if (t) await recordOut(t.id, sent, subject, bodyHtml, input.actor)
+    return { ok: true, to, inThread: false }
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err)
+    console.warn('[vn-services] cancellation email failed:', msg)
+    return { ok: false, error: `email failed: ${msg.slice(0, 200)}` }
+  }
 }
 
 // ── Answers (supplier page, AI, staff) ───────────────────────────────────────
@@ -401,6 +737,7 @@ export async function applyAnswers(r: ReqRow, answers: PartAnswerInput[], by: st
   const responses = { ...asResponses(r.responses) }
   const confirmed: string[] = []
   const declined: { title: string; reason: string | null; isNew: boolean }[] = []
+  const cancelledIds = await cancelledIdsOf(r.bookingRef, Array.from(ids))
 
   await prisma.$transaction(async tx => {
     for (const a of mine) {
@@ -437,12 +774,12 @@ export async function applyAnswers(r: ReqRow, answers: PartAnswerInput[], by: st
         responses: responses as unknown as Prisma.InputJsonValue,
         ...(source === 'supplier' ? { responderName: by.slice(0, 191) } : {}),
         respondedAt: now,
-        status: requestStatusFrom(Array.from(ids), responses),
+        status: requestStatusFrom(Array.from(ids), responses, cancelledIds),
       },
     })
   })
 
-  const status = requestStatusFrom(Array.from(ids), responses)
+  const status = requestStatusFrom(Array.from(ids), responses, cancelledIds)
   await logBookingEvent({
     bookingRef: r.bookingRef, section: 'agenda', action: 'vn_service_supplier',
     source: source === 'staff' ? undefined : source,
@@ -493,7 +830,15 @@ async function notifyDecline(r: ReqRow, declined: { title: string; reason: strin
 
 // ── Email replies + AI ───────────────────────────────────────────────────────
 
-type ThreadInfo = { replyCount: number; lastReply: SupplierRequest['lastReply'] }
+type ThreadInfo = { replyCount: number; lastReply: SupplierRequest['lastReply']; emails: ThreadEmail[] }
+
+/** What one of our emails was, from its own text (we never store the quoted history on OUT rows). */
+function outKind(text: string): ThreadEmail['kind'] {
+  if (/HỦY DỊCH VỤ|CANCELLATION/.test(text)) return 'CANCEL'
+  if (/Additional services|Dịch vụ bổ sung/.test(text)) return 'ADD'
+  if (/Kind reminder|Nhắc lại/.test(text)) return 'REMINDER'
+  return 'REQUEST'
+}
 
 function toRequest(r: ReqRow, t: ThreadInfo | null): SupplierRequest {
   return {
@@ -516,12 +861,9 @@ function toRequest(r: ReqRow, t: ThreadInfo | null): SupplierRequest {
     lastReply: t?.lastReply ?? null,
     aiVerdict: asVerdict(r.aiVerdict),
     notifiedAt: r.notifiedAt?.toISOString() ?? null,
+    emails: t?.emails ?? [],
   }
 }
-
-const SYNC_EVERY_MS = 3 * 60_000
-const OPEN_WINDOW_MS = 45 * DAY_MS
-const AUTO_APPLY_MIN = 0.75
 
 /**
  * Re-read one request's Mail Box thread (throttled) and, when there is a new
@@ -561,12 +903,15 @@ export async function checkReplies(r: ReqRow, settings: VnServicesSettings, forc
   if (!claim.count) return r
 
   const ids = asIds(r.serviceIds)
-  const svc = await prisma.agendaItemService.findMany({ where: { bookingRef: r.bookingRef, id: { in: ids } }, select: { id: true, title: true, serviceDate: true, kind: true } })
+  const svc = await prisma.agendaItemService.findMany({ where: { bookingRef: r.bookingRef, id: { in: ids } }, select: { id: true, title: true, serviceDate: true, kind: true, status: true } })
+  const livePart = svc.filter(s => s.status !== 'CANCELLED')
+  const cancelledPart = svc.filter(s => s.status === 'CANCELLED')
   let verdict: AiVerdict
   try {
     const v = await classifyReply({
       bookingRef: r.bookingRef, provider: r.providerName, from: latest.fromName || latest.fromAddress,
-      parts: svc.map(s => ({ id: s.id, title: s.title, date: day(s.serviceDate), kind: s.kind })),
+      parts: livePart.map(s => ({ id: s.id, title: s.title, date: day(s.serviceDate), kind: s.kind })),
+      cancelledParts: cancelledPart.map(s => ({ title: s.title, date: day(s.serviceDate), kind: s.kind })),
       replyText: latest.bodyText,
     })
     verdict = { ...v, messageId: latest.id, from: latest.fromName || latest.fromAddress, at: latest.sentAt.toISOString(), applied: false }
@@ -624,7 +969,7 @@ export async function loadRequests(bookingRef: string): Promise<{ installed: boo
     throw err
   }
   const settings = await getVnSettings()
-  const open = rows.filter(r => r.mailThreadId && (r.status === 'SENT' || r.status === 'PARTLY_CONFIRMED')).slice(0, 4)
+  const open = rows.filter(r => r.mailThreadId && (r.status === 'SENT' || r.status === 'PARTLY_CONFIRMED' || r.status === 'CANCELLED')).slice(0, 4)
   for (const r of open) {
     try {
       const u = await checkReplies(r, settings)
@@ -641,18 +986,30 @@ export async function withThreads(rows: ReqRow[]): Promise<SupplierRequest[]> {
   const info = new Map<string, ThreadInfo>()
   if (threadIds.length) {
     try {
-      const replies = await prisma.mailThreadMessage.findMany({
-        where: { threadId: { in: threadIds }, direction: 'IN' },
-        select: { threadId: true, fromAddress: true, fromName: true, bodyText: true, sentAt: true },
+      const all = await prisma.mailThreadMessage.findMany({
+        where: { threadId: { in: threadIds } },
+        select: { threadId: true, direction: true, fromAddress: true, fromName: true, bodyText: true, sentAt: true },
         orderBy: { sentAt: 'desc' },
-        take: 500,
+        take: 600,
       })
       for (const id of threadIds) {
-        const mine = replies.filter(x => x.threadId === id)
-        const last = mine[0]
+        const mine = all.filter(x => x.threadId === id)
+        const replies = mine.filter(x => x.direction === 'IN')
+        const last = replies[0]
         info.set(id, {
-          replyCount: mine.length,
+          replyCount: replies.length,
           lastReply: last ? { at: last.sentAt.toISOString(), from: last.fromName || last.fromAddress, snippet: last.bodyText.replace(/\s+/g, ' ').trim().slice(0, 280) } : null,
+          emails: mine.slice(0, 30).reverse().map(m => {
+            const inbound = m.direction === 'IN'
+            const text = inbound ? stripQuoted(m.bodyText) : m.bodyText
+            return {
+              at: m.sentAt.toISOString(),
+              direction: inbound ? 'IN' as const : 'OUT' as const,
+              kind: inbound ? 'REPLY' as const : outKind(m.bodyText),
+              from: m.fromName || m.fromAddress,
+              snippet: text.replace(/\s+/g, ' ').trim().slice(0, inbound ? 220 : 120),
+            }
+          }),
         })
       }
     } catch (err) {
@@ -667,7 +1024,8 @@ export async function runReplySweep(limit = 20): Promise<{ ready: boolean; check
   let rows: ReqRow[]
   try {
     rows = await prisma.agendaServiceRequest.findMany({
-      where: { status: { in: ['SENT', 'PARTLY_CONFIRMED'] }, mailThreadId: { not: null }, sentAt: { gte: new Date(Date.now() - OPEN_WINDOW_MS) } },
+      // CANCELLED too: the supplier's "noted, cancelled" reply is read and shown.
+      where: { status: { in: ['SENT', 'PARTLY_CONFIRMED', 'CANCELLED'] }, mailThreadId: { not: null }, sentAt: { gte: new Date(Date.now() - OPEN_WINDOW_MS) } },
       orderBy: { sentAt: 'desc' }, take: limit,
     })
   } catch (err) {

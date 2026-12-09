@@ -22,6 +22,8 @@ export async function classifyReply(input: {
   bookingRef: string
   provider: string
   parts: { id: string; title: string; date: string; kind: string }[]
+  /** Parts we already cancelled with this supplier — their "noted" is not a rejection. */
+  cancelledParts?: { title: string; date: string; kind: string }[]
   replyText: string
   from: string
 }): Promise<Omit<AiVerdict, 'messageId' | 'from' | 'at' | 'applied'>> {
@@ -38,10 +40,11 @@ export async function classifyReply(input: {
         content: [
           'You read a supplier\'s email reply to a travel booking request in Vietnam (transport, restaurant, hotel, day cruise or tickets).',
           'The reply may be Vietnamese or English. Vietnamese approval words include: "xác nhận", "đã xác nhận", "OK", "nhận booking", "đồng ý", "đã book", "còn chỗ". Rejection words include: "hết chỗ", "không nhận", "không thể", "full", "huỷ", "từ chối", "sold out".',
-          'Decide: APPROVED (they accept the booking), REJECTED (they cannot do it), PARTIAL (some parts yes, some no), QUESTION (they ask for something before confirming — e.g. price, pickup time, guest phone), UNCLEAR.',
+          'Decide: CANCEL_ACK (they only acknowledge a cancellation we sent), APPROVED (they accept the booking), REJECTED (they cannot do it), PARTIAL (some parts yes, some no), QUESTION (they ask for something before confirming — e.g. price, pickup time, guest phone), UNCLEAR.',
           'If they give a booking / confirmation code, return it in confirmationRef.',
           'Return JSON: {"decision": "...", "confidence": 0..1, "confirmationRef": string|null, "reason": "one short English sentence", "parts": [{"id": "<part id>", "decision": "APPROVED"|"REJECTED"|"UNKNOWN", "ref": string|null}]}.',
           'Only use part ids from the list. When the reply clearly covers everything, give every part the same decision.',
+          'cancelledParts are services WE cancelled. A reply that only acknowledges that cancellation ("đã huỷ", "noted", "received the cancellation") is CANCEL_ACK — never REJECTED — and gives no decision for the parts list.',
         ].join('\n'),
       },
       {
@@ -50,6 +53,7 @@ export async function classifyReply(input: {
           tourCode: input.bookingRef,
           supplier: input.provider,
           parts: input.parts,
+          cancelledParts: input.cancelledParts ?? [],
           replyFrom: input.from,
           reply,
         }),
@@ -60,7 +64,7 @@ export async function classifyReply(input: {
 
   let parsed: Record<string, unknown> = {}
   try { parsed = JSON.parse(res.choices[0]?.message?.content ?? '{}') } catch { parsed = {} }
-  const decisions: AiDecision[] = ['APPROVED', 'REJECTED', 'PARTIAL', 'QUESTION', 'UNCLEAR']
+  const decisions: AiDecision[] = ['APPROVED', 'REJECTED', 'PARTIAL', 'QUESTION', 'UNCLEAR', 'CANCEL_ACK']
   const decision = decisions.includes(parsed.decision as AiDecision) ? parsed.decision as AiDecision : 'UNCLEAR'
   const ids = new Set(input.parts.map(p => p.id))
   const parts = (Array.isArray(parsed.parts) ? parsed.parts : [])

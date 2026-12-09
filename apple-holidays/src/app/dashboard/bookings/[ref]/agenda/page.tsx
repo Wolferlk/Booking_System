@@ -58,6 +58,7 @@ import MovementServices from '@/components/agenda/vn-services/movement-services'
 import ServicesBoard from '@/components/agenda/vn-services/services-board'
 import ServiceEditor, { type EditorTarget } from '@/components/agenda/vn-services/service-editor'
 import RequestPanel, { type PanelTarget, type SendTarget } from '@/components/agenda/vn-services/request-panel'
+import BulkServices, { type BulkTarget } from '@/components/agenda/vn-services/bulk-services'
 import type { BookingContext as VnBookingContext, VnService } from '@/lib/vn-services/shared'
 import CcEmailField, { type AgendaEmailDefaults } from '@/components/agenda/cc-email-field'
 
@@ -652,6 +653,8 @@ export default function AgendaPage() {
   const vnServices  = useVnServices(ref, isVnBooking, items.map(i => i.id))
   const [svcTarget, setSvcTarget] = useState<EditorTarget | null>(null)
   const [requestPanel, setRequestPanel] = useState<PanelTarget | null>(null)
+  /** "Several days" — one kind of service from one supplier on many movements, one email. */
+  const [bulkTarget, setBulkTarget] = useState<BulkTarget | null>(null)
   /** Board / editor → the right-side request panel, composing to that supplier. */
   const openSupplierRequest = (t: SendTarget) => {
     setSvcTarget(null)
@@ -2589,6 +2592,19 @@ export default function AgendaPage() {
             canEdit={canAssign}
             onOpen={openVnService}
             onSendEmail={openSupplierRequest}
+            onBulk={() => setBulkTarget({})}
+          />
+        )}
+        {isVnBooking && (
+          <BulkServices
+            target={bulkTarget}
+            onClose={() => setBulkTarget(null)}
+            movements={items}
+            booking={vnBookingCtx}
+            state={vnServices}
+            bookingRef={ref}
+            myEmail={session?.user?.email ?? null}
+            onEditEmail={(providerName, ids) => setRequestPanel({ providerName, preselect: ids })}
           />
         )}
         {isVnBooking && (
@@ -3280,6 +3296,7 @@ export default function AgendaPage() {
                         onRequest={item.id ? () => setRequestPanel({
                           movement: { id: item.id!, date: String(item.date).slice(0, 10), activity: item.toPoint || item.location || '' },
                         }) : undefined}
+                        onBulk={item.id ? () => setBulkTarget({ preselect: [item.id!] }) : undefined}
                       />
                     </div>
                   )}

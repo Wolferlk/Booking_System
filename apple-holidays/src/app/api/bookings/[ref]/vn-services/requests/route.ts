@@ -12,6 +12,13 @@
  *                                           staff record the supplier's answer (phone call etc.)
  *   POST { action: 'reassign', serviceId, providerName, contactName?, contactPhone?, contactEmail? }
  *                                           move a part to another supplier (back to Planned)
+ *   POST { action: 'cancel', serviceIds, reason?, notify? }
+ *                                           cancel parts; requested / confirmed ones are cancelled
+ *                                           with their supplier by email first (in their thread)
+ *
+ * Compose / send go into the supplier's existing thread on this booking when
+ * there is one (more services or a reminder, same confirm link); newThread: true
+ * starts a new one.
  *
  * See src/lib/vn-services/requests.ts.
  */
@@ -22,7 +29,7 @@ import { isAssignLocked, assignLockMessage } from '@/lib/booking-assign-lock'
 import { vnServicesGuard } from '@/lib/vn-services/guard'
 import { isMissingTable } from '@/lib/vn-services/server'
 import {
-  applyAnswers, composeRequest, loadRequests, reassignService, sendSupplierRequest, staffRequestAction, withThreads,
+  applyAnswers, cancelServices, composeRequest, loadRequests, reassignService, sendSupplierRequest, staffRequestAction, withThreads,
   type PartAnswerInput,
 } from '@/lib/vn-services/requests'
 
@@ -60,19 +67,42 @@ export async function POST(req: NextRequest, { params }: { params: { ref: string
       const serviceIds = Array.isArray(body.serviceIds) ? body.serviceIds.filter((x): x is string => typeof x === 'string').slice(0, 50) : []
       if (!serviceIds.length) return buildApiError('Pick at least one service')
       const note = String(body.note ?? '').trim().slice(0, 2000) || null
+      const newThread = body.newThread === true
 
       if (action !== 'send') {
-        return buildApiSuccess(await composeRequest({ bookingRef: ref, providerName, serviceIds, note, senderName: g.actor.name ?? null }))
+        return buildApiSuccess(await composeRequest({ bookingRef: ref, providerName, serviceIds, note, senderName: g.actor.name ?? null, newThread }))
       }
       if (isAssignLocked(g.booking.status)) return buildApiError(assignLockMessage(g.booking.status, ref), 409)
       const res = await sendSupplierRequest({
         bookingRef: ref, providerName, serviceIds, to: list(body.to), cc: list(body.cc), note,
         subject: typeof body.subject === 'string' ? body.subject : null,
         bodyHtml: typeof body.bodyHtml === 'string' ? body.bodyHtml : null,
+        newThread,
         actor: g.actor,
       })
       if (!res.ok) return buildApiError(res.error, 400)
-      return buildApiSuccess(res.request, `Email sent to ${providerName}`)
+      return buildApiSuccess(res.request, res.inThread
+        ? `${res.mode === 'ADD' ? 'More services' : 'Reminder'} sent to ${providerName} in the same email thread`
+        : `Email sent to ${providerName}`)
+    }
+
+    if (action === 'cancel') {
+      const serviceIds = Array.isArray(body.serviceIds) ? body.serviceIds.filter((x): x is string => typeof x === 'string').slice(0, 60) : []
+      if (!serviceIds.length) return buildApiError('Pick at least one service to cancel')
+      const res = await cancelServices({
+        bookingRef: ref, serviceIds, notify: body.notify !== false,
+        reason: String(body.reason ?? '').trim().slice(0, 1000) || null,
+        actor: g.actor,
+      })
+      if (!res.cancelled.length && res.held.length) {
+        return buildApiError(`Nothing cancelled — ${res.held.map(h => `${h.provider}: ${h.why}`).join('; ')}`, 400)
+      }
+      const told = res.emailed.map(e => `${e.provider}${e.inThread ? ' (same thread)' : ''}`).join(', ')
+      return buildApiSuccess(res, [
+        `${res.cancelled.length} cancelled`,
+        told ? `supplier emailed: ${told}` : null,
+        res.held.length ? `NOT cancelled: ${res.held.map(h => `${h.provider} — ${h.why}`).join('; ')}` : null,
+      ].filter(Boolean).join(' · '))
     }
 
     if (action === 'apply-ai' || action === 'recheck') {

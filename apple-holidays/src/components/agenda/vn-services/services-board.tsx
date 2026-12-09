@@ -13,7 +13,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import { toast } from 'sonner'
 import {
-  AlertTriangle, CalendarDays, CheckCircle2, ChevronDown, ChevronUp, ClipboardCopy, Eye, Layers, Loader2, Mail,
+  AlertTriangle, CalendarDays, CalendarRange, CheckCircle2, ChevronDown, ChevronUp, ClipboardCopy, Eye, Layers, Loader2, Mail,
   MessageCircle, RefreshCw, Reply, Send, Store, Trash2, XCircle,
 } from 'lucide-react'
 import { cn } from '@/lib/utils'
@@ -41,6 +41,8 @@ interface Props {
   onOpen: (s: VnService) => void
   /** Open the "email booking request" dialog for one supplier. */
   onSendEmail?: (t: SendTarget) => void
+  /** Same service on several days, one supplier, one email. */
+  onBulk?: () => void
 }
 
 type Tab = 'timeline' | 'supplier' | 'unplaced'
@@ -49,7 +51,7 @@ const OPEN_KEY = 'vn-services-board-open'
 const movementLabel = (m: BoardMovement | undefined) =>
   m ? `${longDate(m.date)} · ${(m.toPoint || m.location || 'Movement').slice(0, 70)}` : 'Not on the chart'
 
-export default function ServicesBoard({ state, booking, movements, canEdit, onOpen, onSendEmail }: Props) {
+export default function ServicesBoard({ state, booking, movements, canEdit, onOpen, onSendEmail, onBulk }: Props) {
   const [open, setOpen] = useState(true)
   const [tab, setTab] = useState<Tab>('timeline')
   const [kindFilter, setKindFilter] = useState<ServiceKind | null>(null)
@@ -126,6 +128,12 @@ export default function ServicesBoard({ state, booking, movements, canEdit, onOp
         )}
 
         <div className="ml-auto flex items-center gap-1.5">
+          {canEdit && onBulk && state.installed && (
+            <button onClick={onBulk} title="Same service on several days — one supplier, one email"
+              className="flex items-center gap-1.5 rounded-lg bg-white px-3 py-1.5 text-xs font-bold text-violet-700 shadow-sm hover:bg-violet-50">
+              <CalendarRange className="h-3.5 w-3.5" />Several days · 1 email
+            </button>
+          )}
           <button onClick={() => void state.reload()} title="Refresh"
             className="rounded-lg p-2 text-white/80 hover:bg-white/15 hover:text-white">
             {state.loading ? <Loader2 className="h-4 w-4 animate-spin" /> : <RefreshCw className="h-4 w-4" />}

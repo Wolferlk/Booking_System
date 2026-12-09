@@ -33,11 +33,18 @@ export interface VnServicesState {
   responses: Record<string, PartResponse & { requestId: string; providerName: string }>
   sendRequest: (input: SendRequestInput) => Promise<SupplierRequest | null>
   /** The email as it would go (editable) — nothing is sent. */
-  compose: (input: { providerName: string; serviceIds: string[]; note: string | null }) => Promise<ComposedRequest | null>
+  compose: (input: { providerName: string; serviceIds: string[]; note: string | null; newThread?: boolean }) => Promise<ComposedRequest | null>
   /** Accept the AI's reading of a supplier reply, or read the mailbox again. */
   requestAction: (requestId: string, action: 'apply-ai' | 'recheck') => Promise<SupplierRequest | null>
   /** Staff record the supplier's answer (e.g. given by phone). */
   answer: (requestId: string, answers: { serviceId: string; answer: 'CONFIRMED' | 'DECLINED'; ref?: string | null; note?: string | null }[]) => Promise<SupplierRequest | null>
+  /** The same kind of service on several movements at once. */
+  addBulk: (rows: { agendaItemId: string; service: ServiceInput }[]) => Promise<VnService[] | null>
+  /**
+   * Cancel parts. Requested / confirmed ones are cancelled with their supplier
+   * by email first (one email per supplier, in their thread). notify:false = no email.
+   */
+  cancel: (serviceIds: string[], opts?: { reason?: string | null; notify?: boolean }) => Promise<CancelOutcome | null>
   /** Move a part to another supplier — back to Planned under them. */
   reassign: (serviceId: string, to: { providerName: string; contactName?: string | null; contactPhone?: string | null; contactEmail?: string | null }) => Promise<VnService | null>
 }
@@ -50,6 +57,15 @@ export interface ComposedRequest {
   cc: string[]
   sender: string
   logoUrl: string | null
+  /** REQUEST = new email; ADD / REMINDER = a reply in the supplier's existing thread. */
+  mode: 'REQUEST' | 'ADD' | 'REMINDER'
+  thread: { requestId: string; subject: string; sentAt: string; status: SupplierRequest['status']; newParts: number } | null
+}
+
+export interface CancelOutcome {
+  cancelled: string[]
+  emailed: { provider: string; to: string[]; inThread: boolean; count: number }[]
+  held: { provider: string; count: number; why: string }[]
 }
 
 export interface SendRequestInput {
@@ -60,6 +76,7 @@ export interface SendRequestInput {
   note: string | null
   subject?: string | null
   bodyHtml?: string | null
+  newThread?: boolean
 }
 
 async function call<T>(url: string, init?: RequestInit): Promise<{ ok: true; data: T; message?: string } | { ok: false; error: string; status: number }> {
@@ -138,12 +155,12 @@ export function useVnServices(bookingRef: string, wanted: boolean, itemIds: (str
     const res = await call<SupplierRequest>(`${base}/requests`, { method: 'POST', body: JSON.stringify({ action: 'send', ...input }) })
     if (!res.ok) { toast.error(res.error); return null }
     toast.success(res.message ?? 'Email sent')
-    setRequests(rs => [res.data, ...rs])
+    setRequests(rs => [res.data, ...rs.filter(x => x.id !== res.data.id)])
     void reload()   // the parts it covered are Requested now
     return res.data
   }, [base, reload])
 
-  const compose = useCallback(async (input: { providerName: string; serviceIds: string[]; note: string | null }) => {
+  const compose = useCallback(async (input: { providerName: string; serviceIds: string[]; note: string | null; newThread?: boolean }) => {
     const res = await call<ComposedRequest>(`${base}/requests`, { method: 'POST', body: JSON.stringify({ action: 'compose', ...input }) })
     if (!res.ok) { toast.error(res.error); return null }
     return res.data
@@ -174,6 +191,26 @@ export function useVnServices(bookingRef: string, wanted: boolean, itemIds: (str
     if (!res.ok) { toast.error(res.error); return null }
     toast.success(res.message ?? 'Reassigned')
     void reload()
+    return res.data
+  }, [base, reload])
+
+  const addBulk = useCallback<VnServicesState['addBulk']>(async rows => {
+    const res = await call<VnService[]>(base, { method: 'POST', body: JSON.stringify({ bulk: rows }) })
+    if (!res.ok) { toast.error(res.error); if (res.status === 503) setInstalled(false); return null }
+    toast.success(res.message ?? 'Added')
+    await reload()
+    return res.data
+  }, [base, reload])
+
+  const cancelFn = useCallback<VnServicesState['cancel']>(async (serviceIds, opts) => {
+    const res = await call<CancelOutcome>(`${base}/requests`, {
+      method: 'POST',
+      body: JSON.stringify({ action: 'cancel', serviceIds, reason: opts?.reason ?? null, notify: opts?.notify !== false }),
+    })
+    if (!res.ok) { toast.error(res.error); return null }
+    if (res.data.held.length) toast.warning(res.message ?? 'Some parts were not cancelled', { duration: 9000 })
+    else toast.success(res.message ?? 'Cancelled')
+    await reload()
     return res.data
   }, [base, reload])
 
@@ -243,5 +280,6 @@ export function useVnServices(bookingRef: string, wanted: boolean, itemIds: (str
   return {
     enabled, loading, installed, byItem, unplaced, all, reload, add, update, setStatus, move, remove,
     requests, requestsInstalled, responses, sendRequest, compose, requestAction, answer, reassign: reassignFn,
+    addBulk, cancel: cancelFn,
   }
 }

@@ -7,7 +7,7 @@
  * own text suggests it needs.
  */
 import { useState } from 'react'
-import { ArrowRight, Clock, Loader2, Mail, Plus, Repeat2, Sparkles, Store } from 'lucide-react'
+import { ArrowRight, CalendarRange, Clock, Loader2, Mail, Plus, Repeat2, Sparkles, Store } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { to12h } from '@/lib/clock-time'
 import {
@@ -28,6 +28,8 @@ interface Props {
   compact?: boolean
   /** Opens the availability request panel on this movement. */
   onRequest?: () => void
+  /** Same service on several days (this movement ticked) — one supplier, one email. */
+  onBulk?: () => void
 }
 
 export function ServiceChip({ s, onOpen, onAdvance, busy, answer }: {
@@ -72,7 +74,7 @@ export function ServiceChip({ s, onOpen, onAdvance, busy, answer }: {
   )
 }
 
-export default function MovementServices({ movement, services, state, canEdit, onAdd, onOpen, compact, onRequest }: Props) {
+export default function MovementServices({ movement, services, state, canEdit, onAdd, onOpen, compact, onRequest, onBulk }: Props) {
   const [busyId, setBusyId] = useState<string | null>(null)
   if (!state.enabled) return null
 
@@ -120,6 +122,13 @@ export default function MovementServices({ movement, services, state, canEdit, o
                     declined ? 'bg-rose-600 hover:bg-rose-700' : 'bg-teal-600 hover:bg-teal-700')}>
                   {declined ? <Repeat2 className="h-3 w-3" /> : <Mail className="h-3 w-3" />}
                   {declined ? `Reassign ${declined}` : toAsk ? `Request ${toAsk}` : 'Requests'}
+                </button>
+              )}
+              {onBulk && (
+                <button type="button" disabled={!saved} onClick={onBulk}
+                  title="Add the same service on several days — one supplier, one email for all of them"
+                  className="flex items-center gap-1 rounded-full border border-violet-200 bg-violet-50 px-2.5 py-1 text-[11px] font-semibold text-violet-700 transition-all hover:shadow-sm hover:brightness-95 disabled:cursor-not-allowed disabled:opacity-40">
+                  <CalendarRange className="h-3 w-3" /><span className="hidden sm:inline">Several days</span>
                 </button>
               )}
               {SERVICE_KINDS.map(kind => {

@@ -756,7 +756,7 @@ export interface PartResponse {
   by: string | null
 }
 
-export const REQUEST_STATUSES = ['SENT', 'FAILED', 'PARTLY_CONFIRMED', 'CONFIRMED', 'DECLINED'] as const
+export const REQUEST_STATUSES = ['SENT', 'FAILED', 'PARTLY_CONFIRMED', 'CONFIRMED', 'DECLINED', 'CANCELLED'] as const
 export type RequestStatus = (typeof REQUEST_STATUSES)[number]
 
 export const REQUEST_STATUS_CONFIG: Record<RequestStatus, { label: string; chip: string }> = {
@@ -765,6 +765,7 @@ export const REQUEST_STATUS_CONFIG: Record<RequestStatus, { label: string; chip:
   PARTLY_CONFIRMED: { label: 'Partly confirmed',    chip: 'bg-teal-50 text-teal-700 border-teal-200' },
   CONFIRMED:        { label: 'Supplier confirmed',  chip: 'bg-emerald-50 text-emerald-700 border-emerald-200' },
   DECLINED:         { label: 'Supplier declined',   chip: 'bg-rose-50 text-rose-700 border-rose-200' },
+  CANCELLED:        { label: 'Cancelled',           chip: 'bg-slate-100 text-slate-500 border-slate-200' },
 }
 
 /** A request as the movement chart sees it. */
@@ -789,10 +790,24 @@ export interface SupplierRequest {
   /** OpenAI's reading of the latest email reply. */
   aiVerdict: AiVerdict | null
   notifiedAt: string | null
+  /** Every email in the supplier's thread, oldest first — what we sent and what they replied. */
+  emails: ThreadEmail[]
+}
+
+/** One email in a supplier thread. `kind` is read from our subject / first line. */
+export interface ThreadEmail {
+  at: string
+  direction: 'OUT' | 'IN'
+  kind: 'REQUEST' | 'ADD' | 'REMINDER' | 'CANCEL' | 'REPLY'
+  from: string
+  snippet: string
 }
 
 /** Status of a request from its answers: every part confirmed, some, a refusal, or none yet. */
-export function requestStatusFrom(serviceIds: string[], responses: Record<string, PartResponse>): RequestStatus {
+export function requestStatusFrom(allIds: string[], responses: Record<string, PartResponse>, cancelled?: Set<string>): RequestStatus {
+  // Cancelled parts no longer count; a request whose every part is cancelled is CANCELLED.
+  const serviceIds = cancelled ? allIds.filter(id => !cancelled.has(id)) : allIds
+  if (cancelled && allIds.length && !serviceIds.length) return 'CANCELLED'
   const answers = serviceIds.map(id => responses[id]?.answer).filter(Boolean)
   if (!answers.length) return 'SENT'
   if (answers.length === serviceIds.length && answers.every(a => a === 'CONFIRMED')) return 'CONFIRMED'
@@ -891,7 +906,7 @@ export function kindFromText(text: string | null | undefined): ServiceKind | nul
 
 // ── AI reading of supplier email replies ────────────────────────────────────
 
-export type AiDecision = 'APPROVED' | 'REJECTED' | 'PARTIAL' | 'QUESTION' | 'UNCLEAR'
+export type AiDecision = 'APPROVED' | 'REJECTED' | 'PARTIAL' | 'QUESTION' | 'UNCLEAR' | 'CANCEL_ACK'
 
 export interface AiVerdict {
   decision: AiDecision
@@ -914,4 +929,5 @@ export const AI_DECISION_LABEL: Record<AiDecision, { label: string; chip: string
   PARTIAL:  { label: 'AI: partly approved',   chip: 'bg-teal-50 text-teal-700 border-teal-200' },
   QUESTION: { label: 'AI: supplier asks something', chip: 'bg-sky-50 text-sky-700 border-sky-200' },
   UNCLEAR:  { label: 'AI: unclear',           chip: 'bg-slate-50 text-slate-600 border-slate-200' },
+  CANCEL_ACK: { label: 'AI: cancellation noted', chip: 'bg-slate-100 text-slate-600 border-slate-300' },
 }
