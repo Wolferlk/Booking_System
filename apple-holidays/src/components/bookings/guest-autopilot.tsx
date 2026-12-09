@@ -20,6 +20,7 @@ import VerificationModal, { type VerificationCredentials } from '@/components/se
 import type { GuestActivity } from '@/lib/guest-autopilot-activity'
 import SectionLogsButton from '@/components/logs/section-logs-button'
 import GuestReach360 from '@/components/bookings/guest-reach-360'
+import { AutopilotAboutButton } from '@/components/bookings/autopilot-guide'
 
 type Kind = 'messages' | 'calls' | 'emails'
 
@@ -138,6 +139,7 @@ export default function GuestAutopilot({ bookingRef, hasWhatsapp, canEdit, reloa
         <p className="flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-[0.14em] text-slate-500">
           <Zap className="w-3.5 h-3.5 text-amber-500" /> Guest Autopilot
         </p>
+        <AutopilotAboutButton bookingRef={bookingRef} />
         <SectionLogsButton bookingRef={bookingRef} section="messages" label="Daily messages & AI calls" />
         <button type="button" onClick={() => setExpanded(true)}
           title="Every number on this booking, automatic messages, AI calls, call permission and D-7 / D-3 / D-1 agenda sends"
