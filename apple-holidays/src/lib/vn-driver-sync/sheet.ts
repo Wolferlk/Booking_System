@@ -150,7 +150,7 @@ function encodeShareUrl(url: string): string {
  * remembered, so if the share link is later revoked or re-issued the file it
  * pointed at is still reached (the app login can read it without the link).
  */
-async function downloadWithGraph(url: string): Promise<{ buf: Buffer; title: string | null; cTag: string | null }> {
+async function resolveGraphItem(url: string): Promise<{ driveId: string; itemId: string; title: string | null; cTag: string | null }> {
   type Item = { id: string; name: string; cTag?: string; eTag?: string; file?: unknown; parentReference?: { driveId?: string } }
   const select = '$select=id,name,cTag,eTag,file,parentReference'
   let item: Item
@@ -178,15 +178,33 @@ async function downloadWithGraph(url: string): Promise<{ buf: Buffer; title: str
     create: { key: DRIVER_SYNC_SETTINGS.sheetRef, value: JSON.stringify({ driveId, itemId: item.id, forUrl: url }) },
     update: { value: JSON.stringify({ driveId, itemId: item.id, forUrl: url }) },
   }).catch(() => undefined)
-  return { buf: await downloadDriveItem(driveId, item.id), title: item.name, cTag: item.cTag ?? item.eTag ?? null }
+  return { driveId, itemId: item.id, title: item.name, cTag: item.cTag ?? item.eTag ?? null }
+}
+
+/**
+ * The last OneDrive read, keyed by the file's content tag (cTag). OneDrive
+ * changes the cTag only when the file's content changes, so while it is the
+ * same the workbook is neither downloaded nor parsed again — on 2026-12-09
+ * every 15-minute run re-read the same 20,448 rows ("unchanged") and the parse
+ * froze the whole site for over a minute each time.
+ */
+let graphReadCache: { key: string; read: SheetRead } | null = null
+
+function copyRead(read: SheetRead): SheetRead {
+  return { ...read, rows: read.rows.slice(), tabs: read.tabs.slice(), skippedTabs: read.skippedTabs.slice(), warnings: read.warnings.slice() }
 }
 
 /** Read the Movement Chart behind a link: OneDrive / SharePoint via Graph, else a Google Sheet. */
 export async function readMovementSheet(link: string): Promise<SheetRead> {
   if (isMicrosoftLink(link)) {
-    const d = await downloadWithGraph(link.trim())
-    const parsed = parseMovementWorkbook(d.buf)
-    return { ...parsed, source: 'MICROSOFT_GRAPH', title: d.title, hash: createHash('sha256').update(d.buf).digest('hex').slice(0, 32) }
+    const item = await resolveGraphItem(link.trim())
+    const key = item.cTag ? `${item.driveId}|${item.itemId}|${item.cTag}` : null
+    if (key && graphReadCache?.key === key) return copyRead(graphReadCache.read)
+    const buf = await downloadDriveItem(item.driveId, item.itemId)
+    const parsed = await parseMovementWorkbookOffThread(buf)
+    const read: SheetRead = { ...parsed, source: 'MICROSOFT_GRAPH', title: item.title, hash: createHash('sha256').update(buf).digest('hex').slice(0, 32) }
+    graphReadCache = key ? { key, read } : null
+    return copyRead(read)
   }
   const sheetId = sheetIdOf(link)
   if (!sheetId) throw new SheetAccessError('The workbook link is not a OneDrive / SharePoint or Google Sheets link', 'NOT_FOUND')
@@ -212,7 +230,7 @@ async function readGoogleSheet(sheetId: string): Promise<SheetRead> {
     buf = await downloadPublic(sheetId)
     source = 'PUBLIC_LINK'
   }
-  const parsed = parseMovementWorkbook(buf)
+  const parsed = await parseMovementWorkbookOffThread(buf)
   return { ...parsed, source, title, hash: createHash('sha256').update(buf).digest('hex').slice(0, 32) }
 }
 
@@ -308,8 +326,126 @@ export function sheetServiceCode(raw: string | null): string | null {
   return expanded ?? direct
 }
 
+// ── Workbook → grids (off the main thread) ──────────────────────────────────
+//
+// XLSX.read is fully synchronous. On the live server reading the Movement Chart
+// took over a minute, and Node answers no request at all while it runs — the
+// site froze for everyone. The read now happens in a worker thread; only the
+// light row-by-row pass below runs on the main thread.
+
+interface WorkbookGrids { names: string[]; grids: (Cell[][] | null)[] }
+
+/** Only the cached cell values are used (sheet_to_json raw:true), so skip formulas, HTML and formatted text. */
+const READ_OPTS = { type: 'buffer', cellDates: false, cellFormula: false, cellHTML: false, cellText: false, cellStyles: false } as const
+
+/**
+ * Read every tab into a grid (row arrays, blank rows kept so row numbers match
+ * the sheet). Each tab's range is first cut to its last non-empty row/column:
+ * a sheet "used range" that Excel stretched to row 1,048,576 by formatting
+ * would otherwise produce a million blank rows.
+ *
+ * SELF-CONTAINED on purpose — it is also sent as source text to the worker
+ * thread (fn.toString()), so it may use only its own parameters.
+ */
+function readWorkbookGrids(X: typeof XLSX, data: Uint8Array, opts: typeof READ_OPTS): WorkbookGrids {
+  const wb = X.read(data, opts)
+  const names: string[] = wb.SheetNames.slice()
+  const grids = names.map((name) => {
+    const ws = wb.Sheets[name]
+    if (!ws) return null
+    const ref = ws['!ref']
+    if (ref) {
+      const range = X.utils.decode_range(ref)
+      let maxR = -1
+      let maxC = -1
+      for (const k in ws) {
+        if (k.charCodeAt(0) === 33) continue // "!ref", "!merges", …
+        const cell = (ws as Record<string, { v?: unknown }>)[k]
+        if (!cell || cell.v == null || cell.v === '') continue
+        const at = X.utils.decode_cell(k)
+        if (at.r > maxR) maxR = at.r
+        if (at.c > maxC) maxC = at.c
+      }
+      if (maxR < range.s.r || maxC < range.s.c) {
+        ws['!ref'] = X.utils.encode_range(range.s, range.s)
+      } else {
+        range.e.r = Math.min(range.e.r, maxR)
+        range.e.c = Math.min(range.e.c, maxC)
+        ws['!ref'] = X.utils.encode_range(range)
+      }
+    }
+    return X.utils.sheet_to_json(ws, { header: 1, raw: true, defval: null, blankrows: true }) as unknown[][]
+  })
+  return { names, grids: grids as (Cell[][] | null)[] }
+}
+
+const WORKER_TIMEOUT_MS = 4 * 60_000
+let workerUnavailableLogged = false
+
+class GridWorkerUnavailable extends Error {}
+
+/** readWorkbookGrids in a worker thread. Throws GridWorkerUnavailable when a worker cannot be started at all. */
+async function readWorkbookGridsOffThread(buf: Buffer): Promise<WorkbookGrids> {
+  const { Worker } = await import('worker_threads')
+  const path = await import('path')
+  const src = `
+    const { parentPort, workerData } = require('worker_threads')
+    let X
+    try { X = require(workerData.xlsxPath) } catch (e) { parentPort.postMessage({ ok: false, load: true, error: String(e && e.message || e) }); return }
+    try {
+      const read = (${readWorkbookGrids.toString()})
+      const d = workerData.data
+      parentPort.postMessage({ ok: true, result: read(X, Buffer.from(d.buffer, d.byteOffset, d.byteLength), workerData.opts) })
+    } catch (e) {
+      parentPort.postMessage({ ok: false, error: String(e && e.message || e) })
+    }
+  `
+  let worker: InstanceType<typeof Worker>
+  try {
+    worker = new Worker(`(function(){${src}})()`, {
+      eval: true,
+      workerData: { xlsxPath: path.join(process.cwd(), 'node_modules', 'xlsx'), data: new Uint8Array(buf), opts: READ_OPTS },
+      resourceLimits: { maxOldGenerationSizeMb: 2048 },
+    })
+  } catch (err) {
+    throw new GridWorkerUnavailable(err instanceof Error ? err.message : String(err))
+  }
+  return await new Promise<WorkbookGrids>((resolve, reject) => {
+    let done = false
+    const finish = (fn: () => void) => { if (done) return; done = true; clearTimeout(timer); fn(); void worker.terminate().catch(() => undefined) }
+    const timer = setTimeout(() => finish(() => reject(new Error(`Reading the workbook took longer than ${WORKER_TIMEOUT_MS / 60_000} minutes`))), WORKER_TIMEOUT_MS)
+    worker.once('message', (m: { ok: boolean; load?: boolean; error?: string; result?: WorkbookGrids }) => finish(() => {
+      if (m.ok && m.result) resolve(m.result)
+      else if (m.load) reject(new GridWorkerUnavailable(m.error ?? 'xlsx could not be loaded in the worker'))
+      else reject(new Error(`Could not read the workbook: ${m.error ?? 'unknown error'}`))
+    }))
+    worker.once('error', (err) => finish(() => reject(err)))
+    worker.once('exit', (code) => finish(() => reject(new Error(`The workbook reader stopped (exit ${code})`))))
+  })
+}
+
+/** Parse the Movement Chart without blocking the server; falls back to the main thread only if no worker can start. */
+export async function parseMovementWorkbookOffThread(buf: Buffer): Promise<Omit<SheetRead, 'hash' | 'source' | 'title'>> {
+  let grids: WorkbookGrids
+  try {
+    grids = await readWorkbookGridsOffThread(buf)
+  } catch (err) {
+    if (!(err instanceof GridWorkerUnavailable)) throw err
+    if (!workerUnavailableLogged) {
+      workerUnavailableLogged = true
+      console.warn(`[VN Driver Sync] worker thread unavailable (${err.message}) — reading the workbook on the main thread`)
+    }
+    grids = readWorkbookGrids(XLSX, buf, READ_OPTS)
+  }
+  return parseMovementGrids(grids)
+}
+
+/** Synchronous version (main thread). Kept for scripts; the server uses parseMovementWorkbookOffThread. */
 export function parseMovementWorkbook(buf: Buffer): Omit<SheetRead, 'hash' | 'source' | 'title'> {
-  const wb = XLSX.read(buf, { type: 'buffer', cellDates: false })
+  return parseMovementGrids(readWorkbookGrids(XLSX, buf, READ_OPTS))
+}
+
+function parseMovementGrids(wb: WorkbookGrids): Omit<SheetRead, 'hash' | 'source' | 'title'> {
   const rows: SheetRow[] = []
   const tabs: string[] = []
   const skippedTabs: string[] = []
@@ -318,10 +454,10 @@ export function parseMovementWorkbook(buf: Buffer): Omit<SheetRead, 'hash' | 'so
   const seen = new Set<string>()
   let dupes = 0
 
-  for (const tab of wb.SheetNames) {
-    const ws = wb.Sheets[tab]
-    if (!ws) continue
-    const grid = XLSX.utils.sheet_to_json<Cell[]>(ws, { header: 1, raw: true, defval: null, blankrows: true })
+  for (let t = 0; t < wb.names.length; t++) {
+    const tab = wb.names[t]
+    const grid = wb.grids[t]
+    if (!grid) continue
     // The header is in the first 10 rows (a title row above it is common).
     let cols: Columns | null = null
     let headerAt = -1
@@ -373,6 +509,6 @@ export function parseMovementWorkbook(buf: Buffer): Omit<SheetRead, 'hash' | 'so
     }
   }
   if (dupes) warnings.push(`${dupes} exact duplicate row(s) counted once`)
-  if (!tabs.length) warnings.push(`No tab has a header row with Date, Code and Vendors (tabs: ${wb.SheetNames.join(', ')})`)
+  if (!tabs.length) warnings.push(`No tab has a header row with Date, Code and Vendors (tabs: ${wb.names.join(', ')})`)
   return { rows, tabs, skippedTabs, warnings }
 }

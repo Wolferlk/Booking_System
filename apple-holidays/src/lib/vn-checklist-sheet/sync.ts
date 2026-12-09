@@ -20,6 +20,7 @@ import { prisma } from '@/lib/prisma'
 import { downloadDriveItem, graphFetch } from '@/lib/graph-client'
 import { isMissingTable } from '@/lib/vn-includes/includes'
 import { parseChecklistWorkbook, type ParsedLine, type ParsedTour } from './parse'
+import { runsBackgroundJobs } from '@/lib/process-role'
 import {
   DEFAULT_CHECKLIST_SHEET_URL, DEFAULT_SYNC_INTERVAL_HOURS, RETIRED_CHECKLIST_SHEET_URLS, SHEET_SETTINGS, fmtVnd,
   type SheetSyncInfo,
@@ -535,6 +536,8 @@ export async function isSyncDue(config?: SheetConfig): Promise<boolean> {
  * (Amplify / Lambda): the first reader after the interval triggers the sync.
  */
 export async function refreshIfStale(): Promise<boolean> {
+  // A web-only process leaves the sync to the worker process (process-role.ts).
+  if (!runsBackgroundJobs()) return false
   try {
     if (isSyncInFlight() || !await isSyncDue()) return isSyncInFlight()
     void runSheetSync({ trigger: 'STALE' }).catch(() => { /* recorded on the run row */ })

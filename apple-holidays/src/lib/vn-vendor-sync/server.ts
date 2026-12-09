@@ -40,6 +40,7 @@ import {
   type VendorSyncRunInfo,
 } from './shared'
 import { loadVendorDirectory, resolveVendorName, type VendorDirectory } from './registry'
+import { runsBackgroundJobs } from '@/lib/process-role'
 
 export { isMissingTable }
 
@@ -706,6 +707,8 @@ export async function isVendorSyncDue(config?: VendorSyncConfig): Promise<boolea
  * reader after the interval starts the sweep. Fire-and-forget.
  */
 export async function kickIfDue(): Promise<boolean> {
+  // A web-only process leaves the sweep to the worker process (process-role.ts).
+  if (!runsBackgroundJobs()) return false
   try {
     if (isVendorSyncRunning('ALL')) return true
     if (!await isVendorSyncDue()) return false

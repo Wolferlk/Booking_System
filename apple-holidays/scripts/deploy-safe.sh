@@ -80,18 +80,22 @@ fi
 say "Build    : npm run build"
 run npm run build
 
-# 5. reload pm2 (the process whose working directory is this app)
+# 5. reload pm2 — EVERY process whose working directory is this app. With
+#    OPS_PROCESS_ROLE there are two (the web process and the background-job
+#    worker); reloading only one would leave the other on the old build.
 APP_NAME="${PM2_APP:-}"
 if [[ -z "$APP_NAME" ]] && command -v pm2 >/dev/null 2>&1; then
   APP_NAME="$(pm2 jlist 2>/dev/null | node -e '
     let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{
       try{const l=JSON.parse(s);const want=process.argv[1];
-        const p=l.find(x=>x.pm2_env&&x.pm2_env.pm_cwd&&require("path").resolve(x.pm2_env.pm_cwd)===want);
-        process.stdout.write(p?p.name:"")}catch{}})' "$APP_DIR" || true)"
+        const names=l.filter(x=>x.pm2_env&&x.pm2_env.pm_cwd&&require("path").resolve(x.pm2_env.pm_cwd)===want).map(x=>x.name);
+        process.stdout.write(Array.from(new Set(names)).join(" "))}catch{}})' "$APP_DIR" || true)"
 fi
 if [[ -n "$APP_NAME" ]]; then
-  say "Restart  : pm2 reload $APP_NAME"
-  run pm2 reload "$APP_NAME" --update-env
+  for NAME in $APP_NAME; do
+    say "Restart  : pm2 reload $NAME"
+    run pm2 reload "$NAME" --update-env
+  done
 else
   say "Restart  : could not find the pm2 process for $APP_DIR."
   say "           Run: PM2_APP=<name> bash scripts/deploy-safe.sh   (see: pm2 ls)"

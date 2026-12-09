@@ -8,6 +8,16 @@ export async function register() {
   }
   // Only run on the Node.js server side (not Edge or client)
   if (process.env.NEXT_RUNTIME === 'nodejs') {
+    // OPS_PROCESS_ROLE=web → this process only serves pages; the background
+    // jobs run in a separate OPS_PROCESS_ROLE=worker process (see process-role.ts).
+    // Unset → both, exactly as before.
+    const { processRole } = await import('@/lib/process-role')
+    if (processRole() === 'web') {
+      console.log('[Instrumentation] OPS_PROCESS_ROLE=web — background schedulers are NOT started in this process (the worker process runs them)')
+      return
+    }
+    console.log(`[Instrumentation] OPS_PROCESS_ROLE=${processRole()} — starting background schedulers`)
+
     const { autoSubscribe } = await import('@/lib/mail-processor')
     await autoSubscribe()
 

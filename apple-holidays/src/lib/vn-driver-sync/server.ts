@@ -33,6 +33,7 @@ import { serviceTypeShortLabel, isSicType, isPrivateTransferType } from '@/lib/s
 import { parse12h } from '@/lib/clock-time'
 import { extractPhones } from '@/lib/guest-driver'
 import { readMovementSheet, serviceAccount, SheetAccessError, sheetServiceCode, type SheetRow } from './sheet'
+import { runsBackgroundJobs } from '@/lib/process-role'
 import { matchBooking, pairScore, type AiCacheEntry, type Movement, type Pick as MatchPick } from './match'
 import {
   DEFAULT_DAYS_AHEAD, DEFAULT_INTERVAL_MIN, DEFAULT_SHEET_URL, DRIVER_SYNC_SETTINGS, isMicrosoftLink, sheetIdOf, sheetUrlOf,
@@ -1269,6 +1270,8 @@ export async function isDriverSyncDue(config?: DriverSyncConfig): Promise<boolea
 
 /** For hosting without a long-lived process (Amplify): the first reader after the interval starts the sweep. */
 export async function kickIfDue(): Promise<void> {
+  // A web-only process leaves the sweep to the worker process (process-role.ts).
+  if (!runsBackgroundJobs()) return
   try {
     if (isDriverSyncRunning('ALL') || !await isDriverSyncDue()) return
     void runDriverSync({ trigger: 'STALE' }).catch(() => undefined)
