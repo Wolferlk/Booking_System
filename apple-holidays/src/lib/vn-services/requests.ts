@@ -542,6 +542,7 @@ export async function checkReplies(r: ReqRow, settings: VnServicesSettings, forc
       await prisma.mailThread.update({ where: { id: thread.id }, data: { lastSyncedAt: new Date() } })
     } catch (err) {
       console.warn('[vn-services] reply sync skipped:', err instanceof Error ? err.message : err)
+      if (force) throw err      // "Check the mailbox now" — show staff why, don't pretend it worked
     }
   }
   if (!settings.aiReplyCheck) return r

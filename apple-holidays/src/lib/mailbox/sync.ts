@@ -77,13 +77,16 @@ export async function syncThreadReplies(threadId: string): Promise<SyncResult> {
   const url =
     `https://graph.microsoft.com/v1.0/users/${encodeURIComponent(mailboxUser)}/messages` +
     `?$filter=${encodeURIComponent(`conversationId eq '${literal}'`)}` +
-    `&$select=${SELECT}&$top=50&$orderby=receivedDateTime asc`
+    // No $orderby: Graph refuses a conversationId filter combined with a sort on
+    // another field (400 InefficientFilter) — we sort here instead.
+    `&$select=${SELECT}&$top=50`
 
   const res = await fetch(url, { headers: { Authorization: `Bearer ${token}` } })
   if (!res.ok) throw new Error(`Graph conversation fetch ${res.status}: ${(await res.text()).slice(0, 300)}`)
 
   const page = await res.json() as { value?: GraphThreadMessage[] }
-  const messages = (page.value ?? []).filter(m => !m.isDraft)
+  const when = (m: GraphThreadMessage) => new Date(m.receivedDateTime ?? m.sentDateTime ?? 0).getTime()
+  const messages = (page.value ?? []).filter(m => !m.isDraft).sort((x, y) => when(x) - when(y))
 
   const known = new Set(
     (await prisma.mailThreadMessage.findMany({
