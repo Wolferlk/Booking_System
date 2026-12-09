@@ -6,7 +6,7 @@ import { toast } from 'sonner'
 import {
   Plus, Loader2, Truck, Phone, Mail, MapPin, Edit2, Trash2, Car,
   ChevronDown, ChevronUp, Link2, CheckCircle2, Power, Globe, UserCheck, Clock,
-  Camera, Upload, User2, BarChart3,
+  Camera, Upload, User2, BarChart3, Search, X, SlidersHorizontal,
 } from 'lucide-react'
 import { useCountryFilter } from '@/hooks/use-country-filter'
 import Header from '@/components/layout/header'
@@ -91,6 +91,69 @@ function validateEmail(email: string): boolean {
   return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)
 }
 
+// ── list filters ─────────────────────────────────────────────────────────────
+
+type StatusFilter = 'all' | 'active' | 'pending' | 'inactive'
+type RegFilter = 'all' | 'registered' | 'not_registered'
+type FleetFilter = 'all' | 'has_vehicles' | 'no_vehicles' | 'has_drivers' | 'no_drivers' | 'unassigned'
+
+const STATUS_CHIPS: { key: StatusFilter; label: string }[] = [
+  { key: 'all', label: 'All' },
+  { key: 'active', label: 'Active' },
+  { key: 'pending', label: 'Pending approval' },
+  { key: 'inactive', label: 'Inactive' },
+]
+const REG_LABEL: Record<RegFilter, string> = { all: 'Any registration', registered: 'Registered', not_registered: 'Not registered' }
+const FLEET_LABEL: Record<FleetFilter, string> = {
+  all: 'Any fleet',
+  has_vehicles: 'Has vehicles',
+  no_vehicles: 'No vehicles',
+  has_drivers: 'Has drivers',
+  no_drivers: 'No drivers',
+  unassigned: 'Vehicle without driver',
+}
+
+const isPendingVendor = (v: Vendor) => v.isRegistered && !v.isActive
+const vendorStatus = (v: Vendor): Exclude<StatusFilter, 'all'> => (v.isActive ? 'active' : isPendingVendor(v) ? 'pending' : 'inactive')
+const norm = (s: string | null | undefined) => (s ?? '').toLowerCase()
+const digits = (s: string | null | undefined) => (s ?? '').replace(/\D/g, '')
+
+/**
+ * Why a vendor matches the search, or null. Searches the vendor's own details
+ * and its drivers and vehicles, so typing a plate or a driver's name finds the
+ * vendor they belong to. Phone numbers match on digits, ignoring +, spaces and -.
+ */
+function searchMatch(v: Vendor, q: string): string | null {
+  const t = q.trim().toLowerCase()
+  if (!t) return ''
+  const d = digits(t)
+  const phoneHit = (p: string | null | undefined) => d.length >= 3 && digits(p).includes(d)
+  if (norm(v.name).includes(t) || norm(v.email).includes(t) || norm(v.address).includes(t) || phoneHit(v.phone)) return ''
+  if (norm(COUNTRY_LABELS[v.country ?? ''] ?? v.country).includes(t)) return ''
+  for (const dr of v.drivers) {
+    if (norm(dr.name).includes(t) || norm(dr.licenseNo).includes(t) || norm(dr.email).includes(t) || phoneHit(dr.phone)) return `Driver: ${dr.name}`
+  }
+  const plainPlate = t.replace(/[^a-z0-9]/g, '')
+  for (const ve of v.vehicles) {
+    const plate = norm(ve.plateNo).replace(/[^a-z0-9]/g, '')
+    if ((plainPlate && plate.includes(plainPlate)) || norm([ve.brand, ve.model].filter(Boolean).join(' ')).includes(t)) {
+      return `Vehicle: ${ve.plateNo}`
+    }
+  }
+  return null
+}
+
+function fleetMatch(v: Vendor, f: FleetFilter): boolean {
+  switch (f) {
+    case 'has_vehicles': return v.vehicles.length > 0
+    case 'no_vehicles': return v.vehicles.length === 0
+    case 'has_drivers': return v.drivers.length > 0
+    case 'no_drivers': return v.drivers.length === 0
+    case 'unassigned': return v.vehicles.some(ve => !ve.driver)
+    default: return true
+  }
+}
+
 const emptyVendorForm = () => ({ name: '', phone: '', email: '', address: '', country: '' })
 const emptyVehicleForm = () => ({
   type: 'van',
@@ -139,6 +202,14 @@ export default function VendorsPage() {
   const [linkCopied, setLinkCopied] = useState(false)
   const [togglingId, setTogglingId] = useState<string | null>(null)
   const [uploading, setUploading] = useState<Record<string, boolean>>({})
+
+  // List filters (client-side — the API already returns the whole list).
+  const [search, setSearch] = useState('')
+  const [statusFilter, setStatusFilter] = useState<StatusFilter>('all')
+  const [regFilter, setRegFilter] = useState<RegFilter>('all')
+  const [countryPick, setCountryPick] = useState('all')
+  const [vehicleType, setVehicleType] = useState('all')
+  const [fleetFilter, setFleetFilter] = useState<FleetFilter>('all')
 
   const vehicleOutsideRef = useRef<HTMLInputElement>(null)
   const vehicleInsideRef = useRef<HTMLInputElement>(null)
@@ -423,9 +494,52 @@ export default function VendorsPage() {
     }
   }
 
-  const pendingCount = vendors.filter(v => v.isRegistered && !v.isActive).length
+  const pendingCount = vendors.filter(isPendingVendor).length
+
+  const statusCounts = useMemo(() => {
+    const c: Record<StatusFilter, number> = { all: vendors.length, active: 0, pending: 0, inactive: 0 }
+    for (const v of vendors) c[vendorStatus(v)] += 1
+    return c
+  }, [vendors])
+  const countryOptions = useMemo(
+    () => Array.from(new Set(vendors.map(v => v.country ?? ''))).sort((a, b) => (COUNTRY_LABELS[a] ?? a).localeCompare(COUNTRY_LABELS[b] ?? b)),
+    [vendors],
+  )
+  const vehicleTypeOptions = useMemo(
+    () => Array.from(new Set(vendors.flatMap(v => v.vehicles.map(ve => ve.type.toLowerCase())))).sort(),
+    [vendors],
+  )
+
   // Self-registered vendors waiting for approval come first; otherwise the server's order.
-  const orderedVendors = [...vendors].sort((a, b) => Number(b.isRegistered && !b.isActive) - Number(a.isRegistered && !a.isActive))
+  const { orderedVendors, matchNote } = useMemo(() => {
+    const note = new Map<string, string>()
+    const list = vendors.filter(v => {
+      if (statusFilter !== 'all' && vendorStatus(v) !== statusFilter) return false
+      if (regFilter === 'registered' && !v.isRegistered) return false
+      if (regFilter === 'not_registered' && v.isRegistered) return false
+      if (countryPick !== 'all' && (v.country ?? '') !== countryPick) return false
+      if (vehicleType !== 'all' && !v.vehicles.some(ve => ve.type.toLowerCase() === vehicleType)) return false
+      if (!fleetMatch(v, fleetFilter)) return false
+      const m = searchMatch(v, search)
+      if (m === null) return false
+      if (m) note.set(v.id, m)
+      return true
+    })
+    list.sort((a, b) => Number(isPendingVendor(b)) - Number(isPendingVendor(a)))
+    return { orderedVendors: list, matchNote: note }
+  }, [vendors, statusFilter, regFilter, countryPick, vehicleType, fleetFilter, search])
+
+  const activePills: { key: string; label: string; clear: () => void }[] = [
+    ...(search.trim() ? [{ key: 'q', label: `“${search.trim()}”`, clear: () => setSearch('') }] : []),
+    ...(statusFilter !== 'all' ? [{ key: 'st', label: STATUS_CHIPS.find(c => c.key === statusFilter)!.label, clear: () => setStatusFilter('all') }] : []),
+    ...(regFilter !== 'all' ? [{ key: 'reg', label: REG_LABEL[regFilter], clear: () => setRegFilter('all') }] : []),
+    ...(countryPick !== 'all' ? [{ key: 'c', label: countryPick ? (COUNTRY_LABELS[countryPick] ?? countryPick) : 'No country', clear: () => setCountryPick('all') }] : []),
+    ...(vehicleType !== 'all' ? [{ key: 'vt', label: `Vehicle: ${vehicleType}`, clear: () => setVehicleType('all') }] : []),
+    ...(fleetFilter !== 'all' ? [{ key: 'fl', label: FLEET_LABEL[fleetFilter], clear: () => setFleetFilter('all') }] : []),
+  ]
+  const clearFilters = () => {
+    setSearch(''); setStatusFilter('all'); setRegFilter('all'); setCountryPick('all'); setVehicleType('all'); setFleetFilter('all')
+  }
 
   const availableDriversForVehicle = vehicleModal && selectedVendorForVehicle
     ? selectedVendorForVehicle.drivers.filter(driver => !driver.vehicle || driver.vehicle.id === vehicleModal.vehicle?.id)
@@ -470,12 +584,106 @@ export default function VendorsPage() {
       )}
 
       <div className="p-8 space-y-4 max-w-5xl">
+        {!loading && vendors.length > 0 && (
+          <Card className="p-4 space-y-3">
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="relative flex-1 min-w-[240px]">
+                <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <input
+                  className="form-input pl-9 pr-8"
+                  placeholder="Search vendor, phone, email, address, driver or plate…"
+                  value={search}
+                  onChange={e => setSearch(e.target.value)}
+                  onKeyDown={e => { if (e.key === 'Escape') setSearch('') }}
+                />
+                {search && (
+                  <button
+                    type="button"
+                    onClick={() => setSearch('')}
+                    title="Clear search"
+                    className="absolute right-2 top-1/2 -translate-y-1/2 p-1 text-slate-400 hover:text-slate-600"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                )}
+              </div>
+              <SlidersHorizontal className="w-4 h-4 text-slate-400 hidden sm:block" />
+              <select className="form-select w-auto text-sm" value={regFilter} onChange={e => setRegFilter(e.target.value as RegFilter)}>
+                {(Object.keys(REG_LABEL) as RegFilter[]).map(k => <option key={k} value={k}>{REG_LABEL[k]}</option>)}
+              </select>
+              {countryOptions.length > 1 && (
+                <select className="form-select w-auto text-sm" value={countryPick} onChange={e => setCountryPick(e.target.value)}>
+                  <option value="all">All countries</option>
+                  {countryOptions.map(c => <option key={c || 'none'} value={c}>{c ? (COUNTRY_LABELS[c] ?? c) : 'No country set'}</option>)}
+                </select>
+              )}
+              {vehicleTypeOptions.length > 0 && (
+                <select className="form-select w-auto text-sm capitalize" value={vehicleType} onChange={e => setVehicleType(e.target.value)}>
+                  <option value="all">Any vehicle type</option>
+                  {vehicleTypeOptions.map(t => <option key={t} value={t}>{t}</option>)}
+                </select>
+              )}
+              <select className="form-select w-auto text-sm" value={fleetFilter} onChange={e => setFleetFilter(e.target.value as FleetFilter)}>
+                {(Object.keys(FLEET_LABEL) as FleetFilter[]).map(k => <option key={k} value={k}>{FLEET_LABEL[k]}</option>)}
+              </select>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-1.5">
+              {STATUS_CHIPS.map(c => {
+                const on = statusFilter === c.key
+                return (
+                  <button
+                    key={c.key}
+                    type="button"
+                    onClick={() => setStatusFilter(c.key)}
+                    className={`text-xs font-semibold px-3 py-1 rounded-full border transition-colors ${
+                      on
+                        ? c.key === 'pending' ? 'bg-amber-500 border-amber-500 text-white' : 'bg-brand-600 border-brand-600 text-white'
+                        : 'bg-white border-slate-200 text-slate-600 hover:border-slate-300'
+                    }`}
+                  >
+                    {c.label}
+                    <span className={`ml-1.5 ${on ? 'text-white/80' : 'text-slate-400'}`}>{statusCounts[c.key]}</span>
+                  </button>
+                )
+              })}
+              <span className="ml-auto text-xs text-slate-500">
+                Showing <b className="text-slate-700">{orderedVendors.length}</b> of {vendors.length} vendor{vendors.length !== 1 ? 's' : ''}
+              </span>
+            </div>
+
+            {activePills.length > 0 && (
+              <div className="flex flex-wrap items-center gap-1.5 border-t border-slate-100 pt-3">
+                {activePills.map(p => (
+                  <span key={p.key} className="inline-flex items-center gap-1 text-[11px] font-medium bg-slate-100 text-slate-700 rounded-full pl-2.5 pr-1 py-0.5">
+                    {p.label}
+                    <button type="button" onClick={p.clear} className="p-0.5 rounded-full hover:bg-slate-200" title="Remove filter">
+                      <X className="w-3 h-3" />
+                    </button>
+                  </span>
+                ))}
+                <button type="button" onClick={clearFilters} className="text-[11px] font-semibold text-brand-600 hover:underline ml-1">
+                  Clear all
+                </button>
+              </div>
+            )}
+          </Card>
+        )}
+
         {loading ? (
           <div className="flex justify-center py-16"><Loader2 className="w-8 h-8 text-brand-500 animate-spin" /></div>
         ) : vendors.length === 0 ? (
           <Card className="p-12 text-center">
             <Truck className="w-10 h-10 text-slate-300 mx-auto mb-3" />
             <p className="text-slate-400">No vendors yet</p>
+          </Card>
+        ) : orderedVendors.length === 0 ? (
+          <Card className="p-12 text-center">
+            <Search className="w-10 h-10 text-slate-300 mx-auto mb-3" />
+            <p className="text-slate-500 font-medium">No vendors match these filters</p>
+            <button type="button" onClick={clearFilters} className="mt-2 text-sm font-semibold text-brand-600 hover:underline">
+              Clear filters
+            </button>
           </Card>
         ) : (
           orderedVendors.map(vendor => {
@@ -509,6 +717,11 @@ export default function VendorsPage() {
                       </span>
                     </div>
 
+                    {matchNote.get(vendor.id) && (
+                      <p className="mt-0.5 text-[11px] font-medium text-brand-600 flex items-center gap-1">
+                        <Search className="w-3 h-3" /> {matchNote.get(vendor.id)}
+                      </p>
+                    )}
                     <div className="flex flex-wrap gap-4 mt-0.5">
                       {vendor.country && (
                         <span className="text-xs text-slate-500 flex items-center gap-1">
