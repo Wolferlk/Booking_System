@@ -7,6 +7,12 @@
  *  3. WhatsApp       inbound `whatsapp_messages`, read by gpt-4o-mini, which
  *                    keeps only real guest complaints. A guest who repeats the
  *                    same complaint within 12 h is folded into the open case.
+ *  4. AI-call re-check  calls the call bot saved WITHOUT its AI analysis
+ *                    (`raw.source = 'outcome'` — its OpenAI credits/quota ran
+ *                    out after the call), re-read here from the stored
+ *                    transcript. While AI is still unavailable the pass throws
+ *                    and retries every tick, so those complaints appear as soon
+ *                    as credits are topped up instead of being lost.
  *
  * Read-only against every source table; writes only `ops_complaints*` and its
  * own cursors in `system_settings`. INSERT IGNORE on sourceKey makes it safe to
@@ -21,7 +27,7 @@ import { testBookingGuestBlockRefs } from '@/lib/test-bookings'
 import { dateInTz, shiftDate, zonedDayStart, DEFAULT_REPORT_TZ } from '@/lib/reports/report-window'
 import { getComplaintSettings, routeTeam } from './settings'
 import {
-  bumpRepeat, findRecentOpenByPhone, insertComplaint, isMissingComplaintsTable, type NewComplaint,
+  bumpRepeat, findRecentOpenByPhone, insertComplaint, isMissingComplaintsTable, sourceKeysExisting, type NewComplaint,
 } from './store'
 import { normaliseCategory, type ComplaintSeverity, type ComplaintSettings } from './types'
 import { notifyPending } from './notify'
@@ -33,6 +39,9 @@ const LOCK_KEY = 'ops_complaints_sweep_lock'
 const NOTIFY_FRESH_MIN = 180
 const WA_BATCH = 120
 const WA_LOOKBACK_MIN = 60
+const RECHECK_KEY = 'ops_complaints_call_recheck_done'
+const RECHECK_DAYS = 14
+const RECHECK_BATCH = 20
 
 interface Cursor { callId: string | null; formAt: string | null; waAt: string | null }
 
@@ -260,9 +269,12 @@ async function sweepWhatsApp(s: ComplaintSettings, cur: Cursor, blocked: Set<str
     for (let i = 0; i < items.length; i += 25) {
       const chunk = items.slice(i, i + 25)
       const verdicts = await classify(chunk) // throws → cursor not advanced, retried next tick
+      // A run that failed on a later chunk is retried whole; what an earlier
+      // chunk already filed must not come back as a "repeat" of itself.
+      const filed = await sourceKeysExisting(chunk.map(c => `wa:${c.ids[0]}`))
       for (const v of verdicts) {
         const it = chunk[v.i]
-        if (!it || !v.complaint) continue
+        if (!it || !v.complaint || filed.has(`wa:${it.ids[0]}`)) continue
         const sev = (['high', 'medium', 'low'].includes(String(v.severity)) ? v.severity : 'medium') as ComplaintSeverity
         const category = normaliseCategory(v.category)
         const prior = await findRecentOpenByPhone(it.phone, category)
@@ -302,18 +314,135 @@ async function sweepWhatsApp(s: ComplaintSettings, cur: Cursor, blocked: Set<str
   return added
 }
 
+// ─── 4. AI calls the bot could not analyse ───────────────────────────────────
+
+type RecheckTable = 'feedback' | 'reconfirm' | 'post_tour'
+interface RecheckItem {
+  key: string; table: RecheckTable; id: bigint; scheduleId: bigint | null; ref: string | null
+  at: Date; text: string
+}
+
+/** The call bot stores turns as {role:'ai'|'user', text}; ElevenLabs' own shape uses `message`. */
+function transcriptText(raw: unknown): string {
+  if (!Array.isArray(raw)) return ''
+  return raw
+    .map((t: { role?: string; text?: string; message?: string }) => {
+      const said = String(t?.text ?? t?.message ?? '').trim()
+      if (!said) return ''
+      return `${t?.role === 'ai' || t?.role === 'agent' ? 'AGENT' : 'GUEST'}: ${said}`
+    })
+    .filter(Boolean)
+    .join('\n')
+}
+
+async function classifyCall(it: RecheckItem): Promise<AiVerdict | null> {
+  const kind = it.table === 'reconfirm' ? 'pre-trip reconfirmation' : it.table === 'post_tour' ? 'post-tour feedback' : 'daily check-in'
+  const res = await openai.chat.completions.create({
+    model: 'gpt-4o-mini',
+    messages: [
+      { role: 'system', content: 'Return only a valid JSON object. No explanations.' },
+      {
+        role: 'user',
+        content: `This is the transcript of an automated ${kind} phone call between a tour operator's AI agent and a guest.
+Decide if the GUEST raised a complaint, a problem, a change request or anything urgent the operations team must act on. Never invent — use only what the guest said.
+Return JSON {"complaint":true|false,"severity":"high|medium|low","category":"hotel|transport|driver|food|activity|schedule|payment|service|general","title":"<max 8 words, English>","summary":"<what is wrong and what the team should do, 1-2 sentences, English>","quote":"<the guest's own words, max 200 chars>"}
+Severity: high = safety, stranded, missed transfer/flight, very angry, refund demand, or a change to dates/flights before the trip; medium = clear service failure; low = mild dissatisfaction.
+
+Transcript:
+${it.text.slice(0, 10000)}`,
+      },
+    ],
+    response_format: { type: 'json_object' },
+    temperature: 0,
+  })
+  await logAiUsage({ callType: 'complaint_call_recheck', model: 'gpt-4o-mini', usage: res.usage, bookingRef: it.ref, source: 'complaints' })
+  const v = JSON.parse(res.choices[0]?.message?.content ?? '{}') as AiVerdict
+  return typeof v?.complaint === 'boolean' ? v : null
+}
+
+async function sweepUnanalysedCalls(s: ComplaintSettings, blocked: Set<string>): Promise<number> {
+  const since = new Date(Date.now() - RECHECK_DAYS * 86400_000)
+  const unanalysed = { raw: { path: '$.source', equals: 'outcome' } } as const
+  const pick = { id: true, schedule_id: true, booking_ref: true, transcript: true, created_at: true } as const
+  const [fb, rc, pt] = await Promise.all([
+    prisma.tbl_te_feedback.findMany({ where: { created_at: { gte: since }, ...unanalysed }, select: pick, orderBy: { id: 'asc' }, take: 200 }),
+    prisma.tbl_te_reconfirmation.findMany({ where: { created_at: { gte: since }, ...unanalysed }, select: pick, orderBy: { id: 'asc' }, take: 200 }),
+    prisma.tbl_te_post_tour.findMany({ where: { created_at: { gte: since }, ...unanalysed }, select: pick, orderBy: { id: 'asc' }, take: 200 }),
+  ])
+  const all: RecheckItem[] = [
+    ...fb.map(r => ({ r, table: 'feedback' as const })),
+    ...rc.map(r => ({ r, table: 'reconfirm' as const })),
+    ...pt.map(r => ({ r, table: 'post_tour' as const })),
+  ].map(({ r, table }) => ({
+    key: `callcheck:${table}:${r.id}`, table, id: r.id, scheduleId: r.schedule_id,
+    ref: cleanRef(r.booking_ref), at: r.created_at, text: transcriptText(r.transcript),
+  }))
+
+  const doneDoc = await readJson<{ done: string[] }>(RECHECK_KEY, { done: [] })
+  const done = new Set(doneDoc.done)
+  const filed = await sourceKeysExisting(all.map(i => i.key))
+  // Only calls with an actual conversation; the guest must have said something.
+  const todo = all
+    .filter(i => !done.has(i.key) && !filed.has(i.key) && (i.ref ? !blocked.has(i.ref) : true))
+    .filter(i => /GUEST: /.test(i.text))
+    .slice(0, RECHECK_BATCH)
+  if (!todo.length) return 0
+
+  // The bot's live capture may already have raised an alert for this call —
+  // that one arrives through sweepCalls, so don't file it twice.
+  const schedIds = todo.map(i => i.scheduleId).filter((x): x is bigint => x !== null)
+  const alerted = new Set(
+    schedIds.length
+      ? (await prisma.tbl_te_important_alerts.findMany({ where: { schedule_id: { in: schedIds } }, select: { schedule_id: true } }))
+          .map(a => String(a.schedule_id))
+      : [],
+  )
+
+  const info = await bookingInfo(todo.map(i => i.ref ?? ''))
+  let added = 0
+  const nowDone: string[] = []
+  try {
+    for (const it of todo) {
+      if (it.scheduleId !== null && alerted.has(String(it.scheduleId))) { nowDone.push(it.key); continue }
+      const v = await classifyCall(it) // throws while AI is unavailable → retried next tick
+      nowDone.push(it.key)
+      if (!v?.complaint) continue
+      const b = it.ref ? info.get(it.ref) : undefined
+      const sev = (['high', 'medium', 'low'].includes(String(v.severity)) ? v.severity : 'medium') as ComplaintSeverity
+      const id = await insertComplaint(decide(s, {
+        sourceKey: it.key,
+        source: 'AI_CALL',
+        bookingRef: it.ref,
+        guestName: b?.lead ?? null,
+        phone: b?.phone ?? null,
+        country: b?.country ?? (it.ref ? detectCountryFromRef(it.ref) : null),
+        category: normaliseCategory(v.category),
+        severity: sev,
+        title: (v.title || 'Complaint on AI call').slice(0, 200),
+        details: [v.summary, '(Found on re-check: the call bot could not analyse this call when it ended.)'].filter(Boolean).join('\n'),
+        quote: v.quote ? v.quote.slice(0, 1000) : null,
+        raisedAt: it.at,
+      }))
+      if (id) added++
+    }
+  } finally {
+    if (nowDone.length) await writeJson(RECHECK_KEY, { done: [...doneDoc.done, ...nowDone].slice(-1000) })
+  }
+  return added
+}
+
 // ─── Sweep ───────────────────────────────────────────────────────────────────
 
 export interface SweepResult {
   ready: boolean
-  added: { calls: number; forms: number; whatsapp: number }
+  added: { calls: number; forms: number; whatsapp: number; callRecheck: number }
   notified: number
   errors: string[]
   skipped?: string
 }
 
 export async function runComplaintSweep(opts: { force?: boolean } = {}): Promise<SweepResult> {
-  const out: SweepResult = { ready: true, added: { calls: 0, forms: 0, whatsapp: 0 }, notified: 0, errors: [] }
+  const out: SweepResult = { ready: true, added: { calls: 0, forms: 0, whatsapp: 0, callRecheck: 0 }, notified: 0, errors: [] }
   try {
     await prisma.$queryRaw`SELECT 1 FROM ops_complaints LIMIT 1`
   } catch (err) {
@@ -335,6 +464,7 @@ export async function runComplaintSweep(opts: { force?: boolean } = {}): Promise
     await step('calls', () => sweepCalls(s, cur, blocked))
     await step('forms', () => sweepForms(s, cur, blocked))
     await step('whatsapp', () => sweepWhatsApp(s, cur, blocked))
+    if (process.env.OPENAI_API_KEY) await step('callRecheck', () => sweepUnanalysedCalls(s, blocked))
     await writeJson(CURSOR_KEY, cur)
 
     try { out.notified = await notifyPending(s) } catch (err) {

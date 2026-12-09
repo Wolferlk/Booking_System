@@ -129,12 +129,12 @@ export default function ComplaintsBoard() {
       const res = await fetch('/api/complaints/scan', { method: 'POST' })
       const json = await res.json()
       if (!json.success) throw new Error(json.error)
-      const r = json.data as { ready: boolean; added: { calls: number; forms: number; whatsapp: number }; notified: number; errors: string[]; skipped?: string }
+      const r = json.data as { ready: boolean; added: { calls: number; forms: number; whatsapp: number; callRecheck?: number }; notified: number; errors: string[]; skipped?: string }
       if (!r.ready) toast.info('Tables are not created yet — see the setup note.')
       else if (r.skipped) toast.info(`Scan skipped: ${r.skipped}`)
       else {
-        const n = r.added.calls + r.added.forms + r.added.whatsapp
-        toast.success(n ? `Found ${n} new complaint${n > 1 ? 's' : ''} (${r.added.calls} call · ${r.added.forms} form · ${r.added.whatsapp} WhatsApp)` : 'All caught up — nothing new')
+        const n = r.added.calls + (r.added.callRecheck ?? 0) + r.added.forms + r.added.whatsapp
+        toast.success(n ? `Found ${n} new complaint${n > 1 ? 's' : ''} (${r.added.calls + (r.added.callRecheck ?? 0)} call · ${r.added.forms} form · ${r.added.whatsapp} WhatsApp)` : 'All caught up — nothing new')
         if (r.errors.length) toast.warning(r.errors.join(' · '))
       }
       await load(true)

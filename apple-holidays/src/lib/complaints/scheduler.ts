@@ -24,9 +24,9 @@ async function tick() {
       if (!warnedMissing) console.log('[Complaints] tables not created yet — sweep idle (bash prisma/sql/apply-ops-complaints.sh)')
       warnedMissing = true
     } else {
-      const n = r.added.calls + r.added.forms + r.added.whatsapp
+      const n = r.added.calls + r.added.forms + r.added.whatsapp + (r.added.callRecheck ?? 0)
       if (n || r.notified || r.errors.length) {
-        console.log(`[Complaints] +${r.added.calls} call, +${r.added.forms} form, +${r.added.whatsapp} WhatsApp; alerts sent ${r.notified}${r.errors.length ? `; errors: ${r.errors.join(' | ')}` : ''}`)
+        console.log(`[Complaints] +${r.added.calls} call, +${r.added.forms} form, +${r.added.whatsapp} WhatsApp, +${r.added.callRecheck ?? 0} call re-check; alerts sent ${r.notified}${r.errors.length ? `; errors: ${r.errors.join(' | ')}` : ''}`)
       }
     }
   } catch (err) {
