@@ -1,6 +1,6 @@
 'use client'
 
-import { useState, useEffect, useCallback, useRef } from 'react'
+import { useState, useEffect, useCallback, useRef, useMemo } from 'react'
 import {
   Phone, PhoneCall, PhoneMissed, PhoneIncoming,
   Calendar, RefreshCw, Plus, Play, Pause, SkipForward,
@@ -10,7 +10,7 @@ import {
   ChevronRight, Hash, BookOpen, Megaphone, Search, Send,
   Zap, BarChart2, Filter, Download, Eye, Sparkles,
   Plane, Home, ThumbsUp, CalendarClock, Heart, ClipboardCheck,
-  Users, Award, MapPin, Bell, BellRing, ShieldAlert, ListChecks, Quote,
+  Users, Award, MapPin, Bell, BellRing, ShieldAlert, ListChecks, Quote, X,
 } from 'lucide-react'
 import { toast } from 'sonner'
 import { useSession } from 'next-auth/react'
@@ -212,6 +212,48 @@ interface TEAlert {
   resolved_at?: string | null
   at?: string | null
   created_at?: string | null
+}
+
+/** Booking facts for the Alerts filters (/api/te/alert-bookings). */
+interface AlertBookingMeta {
+  country: string | null
+  agent: string | null
+  channel: 'B2B' | 'B2C'
+  arrival: string | null
+  departure: string | null
+}
+type AlertDatePreset = 'all' | 'today' | 'yesterday' | '7d' | 'month' | 'custom'
+type AlertCountry = '' | 'VN' | 'LK' | 'SG' | 'MY'
+
+const ALERT_COUNTRIES: { v: AlertCountry; label: string; flag: string }[] = [
+  { v: '',   label: 'All',       flag: '🌐' },
+  { v: 'VN', label: 'Vietnam',   flag: '🇻🇳' },
+  { v: 'LK', label: 'Sri Lanka', flag: '🇱🇰' },
+  { v: 'SG', label: 'Singapore', flag: '🇸🇬' },
+  { v: 'MY', label: 'Malaysia',  flag: '🇲🇾' },
+]
+
+/** VN / LK / SG / MY for an alert — booking's country first, ref prefix as fallback. */
+function alertCountryCode(ref: string | null | undefined, meta?: AlertBookingMeta): AlertCountry {
+  const r = String(ref ?? '').toUpperCase()
+  switch (meta?.country) {
+    case 'VIETNAM':   return 'VN'
+    case 'SRILANKA':  return 'LK'
+    case 'SINGAPORE': return 'SG'
+    case 'MALAYSIA':  return 'MY'
+    case 'SINGAPORE_MALAYSIA': return r.startsWith('MY') ? 'MY' : 'SG'
+  }
+  if (r.startsWith('VN')) return 'VN'
+  if (r.startsWith('IS')) return 'LK'
+  if (r.startsWith('SG')) return 'SG'
+  if (r.startsWith('MY')) return 'MY'
+  return ''
+}
+
+/** Local YYYY-MM-DD (browser time), n days from today. */
+function localDay(offset = 0, from = new Date()): string {
+  const d = new Date(from.getFullYear(), from.getMonth(), from.getDate() + offset)
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
 }
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
@@ -650,6 +692,11 @@ export default function AICallBotPage() {
   const [alerts, setAlerts]         = useState<TEAlert[]>([])
   const [alertsLoading, setAlertsLoading] = useState(false)
   const [alertFilter, setAlertFilter] = useState({ ref: '', status: '' as '' | AlertStatus })
+  // Client-side filters over the loaded feed: alert date, booking country, agent.
+  const [alertDate, setAlertDate]   = useState<{ preset: AlertDatePreset; from: string; to: string }>({ preset: 'all', from: '', to: '' })
+  const [alertCountry, setAlertCountry] = useState<AlertCountry>('')
+  const [alertAgent, setAlertAgent] = useState('')
+  const [alertMeta, setAlertMeta]   = useState<Record<string, AlertBookingMeta>>({})
   const [alertBusy, setAlertBusy]   = useState<number | null>(null)
   const [resolvingAlert, setResolvingAlert] = useState<number | null>(null)
   const [resolveNote, setResolveNote] = useState('')
@@ -798,6 +845,62 @@ export default function AICallBotPage() {
       setAlerts(rows)
     } catch { /* ignore */ } finally { if (!silent) setAlertsLoading(false) }
   }, [alertFilter])
+
+  // Country / agent of each alert's booking — the TE feed only carries the ref.
+  const alertMetaAsked = useRef<Set<string>>(new Set())
+  useEffect(() => {
+    const missing = Array.from(new Set(alerts.map(a => a.booking_ref?.trim()).filter((r): r is string => !!r)))
+      .filter(r => !alertMetaAsked.current.has(r))
+    if (!missing.length) return
+    missing.forEach(r => alertMetaAsked.current.add(r))
+    fetch(`/api/te/alert-bookings?refs=${encodeURIComponent(missing.join(','))}`)
+      .then(r => r.json())
+      .then(res => { if (res?.success && res.data) setAlertMeta(m => ({ ...m, ...res.data })) })
+      .catch(() => { missing.forEach(r => alertMetaAsked.current.delete(r)) })
+  }, [alerts])
+
+  const alertDateRange = useMemo((): { from: string; to: string } | null => {
+    switch (alertDate.preset) {
+      case 'today':     return { from: localDay(0), to: localDay(0) }
+      case 'yesterday': return { from: localDay(-1), to: localDay(-1) }
+      case '7d':        return { from: localDay(-6), to: localDay(0) }
+      case 'month': {
+        const now = new Date()
+        return { from: localDay(0, new Date(now.getFullYear(), now.getMonth(), 1)), to: localDay(0) }
+      }
+      case 'custom':
+        return alertDate.from || alertDate.to ? { from: alertDate.from || '0000-01-01', to: alertDate.to || '9999-12-31' } : null
+      default: return null
+    }
+  }, [alertDate])
+
+  /** Alerts after the date / country / agent filters (ref + status are applied by the feed). */
+  const shownAlerts = useMemo(() => alerts.filter(a => {
+    const meta = a.booking_ref ? alertMeta[a.booking_ref.trim()] : undefined
+    if (alertDateRange) {
+      const when = a.at ?? a.created_at
+      if (!when) return false
+      const day = localDay(0, new Date(when))
+      if (day < alertDateRange.from || day > alertDateRange.to) return false
+    }
+    if (alertCountry && alertCountryCode(a.booking_ref, meta) !== alertCountry) return false
+    if (alertAgent && (meta?.agent ?? '—') !== alertAgent) return false
+    return true
+  }), [alerts, alertMeta, alertDateRange, alertCountry, alertAgent])
+
+  /** Agent dropdown: agents of the alerts matching the other filters, with counts. */
+  const alertAgentOptions = useMemo(() => {
+    const counts = new Map<string, number>()
+    for (const a of alerts) {
+      const meta = a.booking_ref ? alertMeta[a.booking_ref.trim()] : undefined
+      if (alertCountry && alertCountryCode(a.booking_ref, meta) !== alertCountry) continue
+      const name = meta?.agent ?? '—'
+      counts.set(name, (counts.get(name) ?? 0) + 1)
+    }
+    return Array.from(counts.entries()).sort((x, y) => y[1] - x[1] || x[0].localeCompare(y[0]))
+  }, [alerts, alertMeta, alertCountry])
+
+  const alertExtraFilters = (alertDate.preset !== 'all' ? 1 : 0) + (alertCountry ? 1 : 0) + (alertAgent ? 1 : 0)
 
   // ── Minute scheduler: poll the alerts feed and pop a notification for any
   //    brand-new open alert. Primes silently on first run (no toast storm), then
@@ -1966,8 +2069,8 @@ export default function AICallBotPage() {
                 <p className="text-[11px] text-red-600/80">Complaints, change requests, safety flags &amp; low ratings raised on any call — checked automatically every minute.</p>
               </div>
               <div className="flex items-center gap-4 text-right">
-                <div><p className="text-lg font-black text-red-600">{alerts.filter(a => a.status === 'open').length}</p><p className="text-[9px] uppercase tracking-wide text-red-400 font-bold">Open</p></div>
-                <div><p className="text-lg font-black text-slate-600">{alerts.filter(a => a.severity === 'high').length}</p><p className="text-[9px] uppercase tracking-wide text-slate-400 font-bold">High</p></div>
+                <div><p className="text-lg font-black text-red-600">{shownAlerts.filter(a => a.status === 'open').length}</p><p className="text-[9px] uppercase tracking-wide text-red-400 font-bold">Open</p></div>
+                <div><p className="text-lg font-black text-slate-600">{shownAlerts.filter(a => a.severity === 'high').length}</p><p className="text-[9px] uppercase tracking-wide text-slate-400 font-bold">High</p></div>
               </div>
             </div>
 
@@ -1991,12 +2094,71 @@ export default function AICallBotPage() {
                   ))}
                 </div>
               </div>
+              <div>
+                <label className="form-label">Alert date</label>
+                <div className="flex border border-slate-200 rounded-lg overflow-hidden h-8 bg-white">
+                  {([['all', 'All'], ['today', 'Today'], ['yesterday', 'Yesterday'], ['7d', 'Last 7 days'], ['month', 'This month'], ['custom', 'Custom']] as const).map(([v, label]) => (
+                    <button key={v} onClick={() => setAlertDate(d => ({ ...d, preset: v }))}
+                      className={`px-3 text-xs font-semibold transition-colors ${alertDate.preset === v ? 'bg-red-600 text-white' : 'text-slate-500 hover:bg-slate-50'}`}>{label}</button>
+                  ))}
+                </div>
+              </div>
+              {alertDate.preset === 'custom' && (
+                <div className="flex items-end gap-1.5">
+                  <div>
+                    <label className="form-label">From</label>
+                    <input type="date" className="form-input h-8 text-xs" value={alertDate.from} max={alertDate.to || undefined}
+                      onChange={e => setAlertDate(d => ({ ...d, from: e.target.value }))} />
+                  </div>
+                  <div>
+                    <label className="form-label">To</label>
+                    <input type="date" className="form-input h-8 text-xs" value={alertDate.to} min={alertDate.from || undefined}
+                      onChange={e => setAlertDate(d => ({ ...d, to: e.target.value }))} />
+                  </div>
+                </div>
+              )}
+              <div>
+                <label className="form-label">Country</label>
+                <div className="flex border border-slate-200 rounded-lg overflow-hidden h-8 bg-white">
+                  {ALERT_COUNTRIES.map(c => (
+                    <button key={c.v || 'all'} onClick={() => { setAlertCountry(c.v); setAlertAgent('') }} title={c.label}
+                      className={`px-2.5 text-xs font-semibold transition-colors ${alertCountry === c.v ? 'bg-red-600 text-white' : 'text-slate-500 hover:bg-slate-50'}`}>
+                      {c.flag} {c.v || 'All'}
+                    </button>
+                  ))}
+                </div>
+              </div>
+              <div>
+                <label className="form-label">Agent</label>
+                <select className="form-select h-8 text-xs w-52" value={alertAgent} onChange={e => setAlertAgent(e.target.value)}>
+                  <option value="">All agents</option>
+                  {alertAgentOptions.map(([name, n]) => (
+                    <option key={name} value={name}>{name === '—' ? 'No agent on booking' : name} ({n})</option>
+                  ))}
+                </select>
+              </div>
+              {alertExtraFilters > 0 && (
+                <button onClick={() => { setAlertDate({ preset: 'all', from: '', to: '' }); setAlertCountry(''); setAlertAgent('') }}
+                  className="flex items-center gap-1 px-3 h-8 rounded-lg text-xs font-semibold text-red-600 hover:bg-red-50">
+                  <X className="w-3.5 h-3.5" /> Clear filters
+                </button>
+              )}
               <button onClick={() => loadAlerts()} disabled={alertsLoading} className="flex items-center gap-1.5 px-3 h-8 rounded-lg border border-slate-200 text-xs text-slate-600 hover:bg-slate-50 disabled:opacity-50 bg-white ml-auto">
                 {alertsLoading ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <RefreshCw className="w-3.5 h-3.5" />} Refresh
               </button>
             </div>
 
-            {alertsLoading && alerts.length === 0 ? (
+            {alerts.length > 0 && alertExtraFilters > 0 && (
+              <p className="text-[11px] text-slate-500">Showing <b className="text-slate-700">{shownAlerts.length}</b> of {alerts.length} alerts</p>
+            )}
+
+            {alerts.length > 0 && shownAlerts.length === 0 ? (
+              <div className="bg-white rounded-2xl border border-slate-200 p-12 text-center">
+                <Bell className="w-10 h-10 text-slate-200 mx-auto mb-3" />
+                <p className="text-slate-500 font-medium">No alerts match these filters</p>
+                <p className="text-slate-400 text-xs mt-1">{alerts.length} alert{alerts.length !== 1 ? 's' : ''} hidden by the date / country / agent filters</p>
+              </div>
+            ) : alertsLoading && alerts.length === 0 ? (
               <div className="flex justify-center py-16"><Loader2 className="w-6 h-6 text-red-400 animate-spin" /></div>
             ) : alerts.length === 0 ? (
               <div className="bg-white rounded-2xl border border-slate-200 p-12 text-center">
@@ -2006,7 +2168,8 @@ export default function AICallBotPage() {
               </div>
             ) : (
               <div className="space-y-2.5">
-                {alerts.map(a => {
+                {shownAlerts.map(a => {
+                  const meta = a.booking_ref ? alertMeta[a.booking_ref.trim()] : undefined
                   const sev = ALERT_SEVERITY_META[a.severity ?? 'medium'] ?? ALERT_SEVERITY_META.medium
                   const cat = a.category ? ALERT_CATEGORY_META[a.category] : undefined
                   const st  = ALERT_STATUS_META[a.status ?? 'open'] ?? ALERT_STATUS_META.open
@@ -2029,6 +2192,7 @@ export default function AICallBotPage() {
                           <div className="flex items-center gap-2 mt-0.5 text-xs text-slate-500">
                             {a.booking_ref && <span className="font-mono font-bold text-slate-700">{a.booking_ref}</span>}
                             {a.customer_name && <span>· {a.customer_name}</span>}
+                            {meta?.agent && <span className="text-slate-400">· {meta.agent}</span>}
                             {a.sentiment && <span title={a.sentiment}>{SENTIMENT_EMOJI[a.sentiment] ?? ''}</span>}
                           </div>
                         </div>
