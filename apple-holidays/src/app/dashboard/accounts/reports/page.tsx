@@ -612,6 +612,7 @@ export default function OperationsBoardPage() {
       'Booking Ref', 'Booking Type', 'Channel', 'Test File', 'Lead Passenger', 'Agent', 'File Handler', 'Country', 'Destination',
       'Status', 'Arrival', 'Departure', 'Day', 'Pax',
       'On Board Date', 'Client Confirmed', 'Pre-Tour Call', 'Call Outcome',
+      'Agenda Confirm', 'Agenda Confirmed By',
       'WhatsApp Call Request', 'Request Sent', 'Accepted On', 'Call Scheduled', 'Call Schedule Status',
       'Driver / Vendor Allocation', 'Tickets',
       'Tickets Sent', 'Driver Details', 'Driver Details At', 'CS Call D1', 'CS Call D2', 'CS Call D3',
@@ -632,6 +633,8 @@ export default function OperationsBoardPage() {
       r.hotelOnly ? (r.flightOnly ? 'N/A — Flight Only' : 'N/A — Hotel Only') : r.clientConfirmed ? 'Yes' : 'No',
       r.preTourCall ? `Yes (${r.preTourCall.at})` : 'No',
       r.preTourCall?.outcome ?? '',
+      r.agendaConfirm.state === 'DONE' ? 'Done' : r.agendaConfirm.state === 'NA' ? 'N/A' : 'Pending',
+      r.agendaConfirm.state === 'DONE' ? `${r.agendaConfirm.by ?? ''}${r.agendaConfirm.at ? ` (${r.agendaConfirm.at.slice(0, 10)})` : ''}` : '',
       APPROVAL_LABEL[r.call.approval],
       r.call.approvalRequestedAt?.slice(0, 10) ?? '',
       r.call.approvedAt?.slice(0, 10) ?? '',
@@ -1810,6 +1813,13 @@ export default function OperationsBoardPage() {
                             </td>
                             <td className="px-3 py-2.5">
                               <StatePill
+                                state={r.agendaConfirm.state}
+                                text={r.agendaConfirm.short}
+                                title={r.agendaConfirm.detail}
+                              />
+                            </td>
+                            <td className="px-3 py-2.5">
+                              <StatePill
                                 state={callState(r)}
                                 text={callText(r)}
                                 title={callDetail(r)}
@@ -1858,7 +1868,7 @@ export default function OperationsBoardPage() {
                           <AnimatePresence initial={false}>
                             {open && (
                               <tr key={`${r.bookingRef}-detail`}>
-                                <td colSpan={15} className="p-0">
+                                <td colSpan={16} className="p-0">
                                   <motion.div
                                     initial={reduce ? undefined : { height: 0, opacity: 0 }}
                                     animate={reduce ? undefined : { height: 'auto', opacity: 1 }}

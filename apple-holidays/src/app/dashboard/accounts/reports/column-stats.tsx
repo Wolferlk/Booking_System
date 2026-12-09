@@ -74,7 +74,7 @@ interface ColumnCard {
 /** The table's column titles that open a card. The trailing chevron column has none. */
 export const STAT_COLUMNS = [
   'Booking', 'Lead Pax', 'Day', 'Pax', 'Movement',
-  'Reconfirm', 'Call Request', 'Driver / Vendor', 'Tickets',
+  'Reconfirm', 'Agenda Confirm', 'Call Request', 'Driver / Vendor', 'Tickets',
   'Tickets Sent', 'Driver Details', 'CS Calls D1·D2·D3', 'QC1', 'QC2',
 ] as const
 export type StatColumn = typeof STAT_COLUMNS[number]
@@ -247,6 +247,22 @@ function buildCard(col: StatColumn, all: OpsDayRow[]): ColumnCard {
             { label: 'Pre-tour call logged', count: live.filter(r => r.preTourCall).length, tone: 'sky' },
             { label: 'D-10 deadline missed', count: live.filter(r => r.reconfirmBreached).length, tone: 'rose' },
           ] },
+        ],
+        note: cancelledNote,
+      }
+    }
+
+    case 'Agenda Confirm': {
+      const items = stateItems(live, r => r.agendaConfirm.state, { DONE: 'Confirmed', PENDING: 'Pending', NA: 'No agenda needed' })
+        .filter(i => i.label !== 'Partial')
+      const scope = live.filter(r => r.agendaConfirm.state !== 'NA').length
+      const done = live.filter(r => r.agendaConfirm.state === 'DONE').length
+      return {
+        icon: ClipboardList, title: 'Agenda confirmation (TE)',
+        hero: { value: `${pct(done, scope)}%`, label: `confirmed · ${done} of ${scope}` },
+        sections: [
+          { title: 'Status', donut: true, items },
+          { title: 'Confirmed by', items: ranked(by(live.filter(r => r.agendaConfirm.state === 'DONE'), r => r.agendaConfirm.by), 6) },
         ],
         note: cancelledNote,
       }

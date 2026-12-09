@@ -43,7 +43,8 @@
  */
 import { prisma } from '@/lib/prisma'
 import { countryLabel, countryScope, type OperationCountry } from '@/lib/country-detection'
-import { computeReadiness, type ReadinessCheck, type QcStage } from '@/lib/booking-readiness'
+import { computeReadiness, type ReadinessCheck, type ReadinessState, type QcStage } from '@/lib/booking-readiness'
+import { readAgendaSeals } from '@/lib/agenda-confirm'
 import { STATUS_LABELS } from '@/lib/state-machine'
 import { checkLivePermissions, getApprovalLedger, resolveApprovalState, type ApprovalEntry } from '@/lib/te/call-approvals'
 import { normalizePhone } from '@/lib/te/te-api'
@@ -214,6 +215,12 @@ export interface OpsDayRow {
   reconfirmDelay: ReconfirmDelay | null
   /** Convenience mirror of `reconfirmStanding.breached`, for the facet filters. */
   reconfirmBreached: boolean
+  /**
+   * TE "slide to confirm" seal on the Movement Chart (`src/lib/agenda-confirm.ts`).
+   * DONE = confirmed and locked; PENDING = not confirmed (or slid back); NA =
+   * Hotel/Flight Only or cancelled. Display only — not part of `ready`.
+   */
+  agendaConfirm: { state: ReadinessState; short: string; detail: string; by: string | null; at: string | null }
   /** True when driver, tickets, QC2 and both reconfirmation signals are clear. */
   ready: boolean
   outstanding: string[]
@@ -228,6 +235,31 @@ export interface OpsDayRow {
    * so the report can count "WhatsApp missing" without carrying the number.
    */
   contact: { whatsapp: boolean; phone: boolean; email: boolean }
+}
+
+/** Board cell for the TE agenda confirmation seal. */
+function agendaConfirmCell(
+  seal: { sealed: boolean; by: { name: string | null } | null; at: string | null; history: { action: string; by: { name: string | null }; at: string }[] } | undefined,
+  outOfScope: boolean,
+  hasAgenda: boolean,
+): OpsDayRow['agendaConfirm'] {
+  if (outOfScope) return { state: 'NA', short: '—', detail: 'Hotel Only, Flight Only or cancelled — no agenda to confirm.', by: null, at: null }
+  if (seal?.sealed) {
+    const who = seal.by?.name || 'Travel Experience'
+    return {
+      state: 'DONE', short: 'Done',
+      detail: `Agenda confirmed by ${who}${seal.at ? ` on ${seal.at.slice(0, 10)}` : ''} — locked against automatic changes.`,
+      by: who, at: seal.at,
+    }
+  }
+  const released = seal?.history.filter(h => h.action === 'released').slice(-1)[0]
+  return {
+    state: 'PENDING', short: 'Pending',
+    detail: released
+      ? `Was confirmed, then unlocked by ${released.by?.name || 'someone'} on ${released.at.slice(0, 10)} — needs confirming again.`
+      : hasAgenda ? 'Agenda not confirmed by TE yet.' : 'No agenda built yet — nothing to confirm.',
+    by: null, at: null,
+  }
 }
 
 export interface OpsCountRow {
@@ -743,6 +775,8 @@ export async function collectOpsDay(opts: OpsDayOptions = {}): Promise<OpsDayBoa
   // query; an environment without the table degrades to an empty map, which
   // reads as "nobody has explained these" — the honest answer either way.
   const delays = await loadReconfirmDelays(refs)
+  // TE agenda confirmation seals — one system_settings read; never throws.
+  const seals = await readAgendaSeals(refs)
 
   // Test bookings on the shared register (All Bookings / MC Report hide the same
   // ones). A file can be marked there without "test" in any note — VN43472 was —
@@ -878,6 +912,11 @@ export async function collectOpsDay(opts: OpsDayOptions = {}): Promise<OpsDayBoa
       // while the breach it explains is still live.
       reconfirmDelay: reconfirmStanding.breached ? delays.get(b.bookingRef) ?? null : null,
       reconfirmBreached: reconfirmStanding.breached,
+      agendaConfirm: agendaConfirmCell(
+        seals.get(b.bookingRef.trim().toUpperCase()),
+        b.hotelOnly || b.flightOnly || cancelled,
+        (b.tourAgenda?.items.length ?? 0) > 0,
+      ),
       ready: outstanding.length === 0,
       outstanding,
       ticketSends: ticketSends.get(b.bookingRef)

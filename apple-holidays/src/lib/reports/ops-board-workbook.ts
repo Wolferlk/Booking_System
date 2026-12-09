@@ -81,6 +81,8 @@ function fileCols(): Col<OpsDayRow>[] {
     { header: 'Client confirmed', width: 10, kind: 'yes', value: r => (r.hotelOnly || r.cancelled ? '' : yes(r.clientConfirmed)) },
     { header: 'Pre-tour call', width: 10, kind: 'yes', value: r => (r.hotelOnly || r.cancelled ? '' : yes(!!r.preTourCall)) },
     { header: 'Call outcome', width: 13, value: r => r.preTourCall?.outcome ?? '' },
+    { header: 'Agenda confirm', width: 12, kind: 'state', value: r => st(r, r.agendaConfirm?.state ?? 'PENDING') },
+    { header: 'Agenda confirmed by', width: 18, value: r => (r.agendaConfirm?.state === 'DONE' ? `${r.agendaConfirm.by ?? ''}${r.agendaConfirm.at ? ` · ${r.agendaConfirm.at.slice(0, 10)}` : ''}` : '') },
     { header: 'WhatsApp call request', width: 12, kind: 'flag', value: r => (r.hotelOnly || r.cancelled ? '' : APPROVAL_LABEL[r.call.approval]) },
     { header: 'Call request', width: 11, kind: 'state', value: r => st(r, callState(r)) },
     { header: 'Driver / Vendor', width: 12, kind: 'state', value: r => st(r, r.driver.state) },
