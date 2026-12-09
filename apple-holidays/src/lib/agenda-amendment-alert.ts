@@ -19,6 +19,8 @@
  *      the agenda closes them too.
  *
  * Only sealed bookings are touched; an open chart goes on exactly as before.
+ * (Separately, every amendment inside D-7 is filed for the header D-7 alarm —
+ * see d7-amendments.ts.)
  * Never throws: an alert must not fail the booking save / sync that caused it.
  *
  * Settings (system_settings, optional):
@@ -30,6 +32,7 @@ import { prisma } from '@/lib/prisma'
 import { logBookingEvent, type LogChange } from '@/lib/booking-logs'
 import { readAgendaSeal, saveAgendaSeal, type AgendaAmendment, type SealActor } from '@/lib/agenda-confirm'
 import { sendMailViaGraph } from '@/lib/send-mail'
+import { noteD7Amendment } from '@/lib/d7-amendments'
 
 export const SETTING_AMEND_EMAIL = 'agenda_amend_alert_email'
 export const SETTING_AMEND_CC = 'agenda_amend_alert_cc'
@@ -60,6 +63,10 @@ export const openAmendments = (list: AgendaAmendment[] | undefined | null): Agen
  */
 export async function noteAmendment(ref: string | null | undefined, input: AmendmentInput): Promise<AgendaAmendment | null> {
   if (!ref) return null
+  // Every amendment path funnels through here, so the D-7 amendment alarm
+  // (header popup, like last-minute bookings) is filed here too — for every
+  // booking inside D-7, sealed or not. Never throws.
+  await noteD7Amendment(ref, input)
   try {
     const seal = await readAgendaSeal(ref)
     if (!seal.sealed) return null

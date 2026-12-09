@@ -59,6 +59,7 @@ import ServicesBoard from '@/components/agenda/vn-services/services-board'
 import ServiceEditor, { type EditorTarget } from '@/components/agenda/vn-services/service-editor'
 import RequestPanel, { type PanelTarget, type SendTarget } from '@/components/agenda/vn-services/request-panel'
 import type { BookingContext as VnBookingContext, VnService } from '@/lib/vn-services/shared'
+import CcEmailField, { type AgendaEmailDefaults } from '@/components/agenda/cc-email-field'
 
 /** Stored codes ("B", "BL") read as their full name — see mealPlanFullName. */
 function normalizeMealPlan(raw: string | null | undefined): string {
@@ -592,6 +593,10 @@ export default function AgendaPage() {
   const [sendFormat,      setSendFormat]     = useState<'pdf' | 'word'>('pdf')
   const [sendDrivers,     setSendDrivers]    = useState(true)
   const [sendTo,          setSendTo]         = useState('')
+  // Email CC chips — Settings → Agenda Email defaults + the file handler, editable.
+  const [sendCc,          setSendCc]         = useState<string[]>([])
+  const [ccDefaults,      setCcDefaults]     = useState<AgendaEmailDefaults | null>(null)
+  const [ccLoading,       setCcLoading]      = useState(false)
   const [sendMessage,     setSendMessage]    = useState('')
   const [sendSubject,     setSendSubject]    = useState('')
   const [sending,         setSending]        = useState(false)
@@ -818,6 +823,19 @@ export default function AgendaPage() {
     return () => { live = false }
   }, [booking?.operationCountry])
 
+  async function loadCcDefaults() {
+    setCcLoading(true)
+    try {
+      const j = await fetch(`/api/bookings/${encodeURIComponent(ref)}/agenda/email-defaults`).then(r => r.json())
+      if (j?.success) {
+        const d = j.data as AgendaEmailDefaults
+        setCcDefaults(d)
+        setSendCc(d.cc)
+      }
+    } catch { /* CC defaults are a convenience — the desk can still type them */ }
+    finally { setCcLoading(false) }
+  }
+
   async function sendAgenda() {
     // WhatsApp numbers must be digits-only (no "+" / spaces); e-mail keeps its raw value.
     const recipient = sendMode === 'whatsapp' ? normalizeWhatsApp(sendTo) : sendTo.trim()
@@ -842,6 +860,7 @@ export default function AgendaPage() {
           format:      sendFormat,
           showDrivers: sendDrivers,
           to:          recipient,
+          ...(sendMode === 'email' ? { cc: sendCc } : {}),
           message:     sendMessage || undefined,
           subject,
         }),
@@ -2089,6 +2108,8 @@ export default function AgendaPage() {
                 setSendTo(booking?.contactEmail?.trim() ?? '')
                 setSendMessage('')
                 setSendSubject(`Tour Confirmation — ${ref}`)
+                setSendCc([])
+                void loadCcDefaults()
                 setSendModal(true)
               }}
               className="btn btn-sm bg-blue-600 text-white border border-blue-700 hover:bg-blue-700 flex items-center gap-1.5"
@@ -3799,7 +3820,7 @@ export default function AgendaPage() {
               <MessageCircle className="w-4 h-4 text-green-500" /> WhatsApp
             </button>
             <button
-              onClick={() => setSendMode('email')}
+              onClick={() => { setSendMode('email'); if (!ccDefaults) void loadCcDefaults() }}
               className={`flex-1 flex items-center justify-center gap-1.5 text-sm py-2 rounded-md font-medium transition-colors ${sendMode === 'email' ? 'bg-white shadow-sm text-slate-900' : 'text-slate-500 hover:text-slate-700'}`}
             >
               <Mail className="w-4 h-4 text-blue-500" /> Email
@@ -3867,6 +3888,11 @@ export default function AgendaPage() {
               onChange={e => setSendTo(sendMode === 'whatsapp' ? normalizeWhatsApp(e.target.value) : e.target.value)}
             />
           </div>
+
+          {/* CC (email only): default CCs + file handler, editable */}
+          {sendMode === 'email' && (
+            <CcEmailField value={sendCc} onChange={setSendCc} defaults={ccDefaults} loading={ccLoading} />
+          )}
 
           {/* Subject (email only) */}
           {sendMode === 'email' && (

@@ -110,6 +110,8 @@ export interface ManualAgendaSend {
   by: string
   channel: 'email' | 'whatsapp'
   to: string
+  /** Email copies (CC) on that send, if any. */
+  cc?: string[]
   /** The confirmed fingerprint at that moment, or null when the chart was not confirmed. */
   fingerprint: string | null
 }

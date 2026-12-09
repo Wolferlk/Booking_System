@@ -23,6 +23,7 @@ import GuestEmergencyContactsCard from '@/components/settings/guest-emergency-co
 import { GUEST_EMERGENCY_KEY, parseGuestEmergencyPolicy } from '@/lib/emergency-contacts'
 import MovementWhatsAppCard from '@/components/settings/movement-whatsapp-card'
 import CustomerDailyBriefingCard from '@/components/settings/customer-daily-briefing-card'
+import AgendaEmailSettings from '@/components/settings/agenda-email-settings'
 import CustomerBrandingCard from '@/components/settings/customer-branding-card'
 import { BRAND_CHANNELS, CUSTOMER_BRANDING_KEY, parseCustomerBranding } from '@/lib/customer-branding'
 import TicketPortalCard from '@/components/settings/ticket-portal-card'
@@ -341,6 +342,7 @@ const SECTIONS: SectionMeta[] = [
   { id: 'driver-advance', title: 'Driver Advance Sheet',         group: 'Operations',      icon: Truck,        keywords: 'sri lanka fuel tour percentage lunch entrance water accommodation whatsapp auto send 6pm' },
   { id: 'customer-branding', title: 'Customer Branding (White-label)', group: 'Operations', icon: EyeOff, keywords: 'apple holidays name brand logo hide remove white label whatsapp mail email pdf word docx document guest customer agent replace greetings from super partner' },
   { id: 'customer-daily', title: 'Customer Daily Trip Details', group: 'Operations',    icon: MessageCircle, keywords: 'guest customer whatsapp daily briefing plan auto send default time 18:00 6pm trip portal next day super partner agent mmt makemytrip branding white label appleholidays' },
+  { id: 'agenda-email', title: 'Agenda Email — CC & File Handlers', group: 'Operations', icon: Mail, keywords: 'agenda movement chart email mail send cc copy default file handler filehandler tour confirmation recipient address directory' },
   { id: 'ticket-issue-desk', title: 'Ticket Issue Desk', group: 'Operations', icon: Ticket, keywords: 'globaltix cebu portal issue hold purchase cancel otp code whatsapp approver template manual lowest price compare' },
   { id: 'movement-whatsapp', title: 'Movement WhatsApp Briefing', group: 'Operations',   icon: MessageCircle, keywords: 'agenda movement chart driver vendor guide tour vendor whatsapp template send single item is number phone duplicate meta approve' },
   { id: 'guest-emergency', title: 'Guest Emergency Contacts',     group: 'Operations',      icon: PhoneCall,    keywords: 'emergency contact phone call guest customer pdf tour confirmation full details vouchers t-3 t-7 whatsapp hotline 24/7 country' },
@@ -1195,6 +1197,11 @@ export default function ConfigPage() {
             <Section id="customer-daily" visible={show('customer-daily')} flashed={flashId === 'customer-daily'}>
               {/* Default send time + on/off for the guests' daily WhatsApp plan */}
               <CustomerDailyBriefingCard settings={settings as Record<string, string | undefined>} saving={saving} onSave={saveSetting} />
+            </Section>
+
+            <Section id="agenda-email" visible={show('agenda-email')} flashed={flashId === 'agenda-email'}>
+              {/* Default CC + file-handler emails for agenda "Send via Email" */}
+              <AgendaEmailSettings />
             </Section>
 
             <Section id="customer-branding" visible={show('customer-branding')} flashed={flashId === 'customer-branding'}>

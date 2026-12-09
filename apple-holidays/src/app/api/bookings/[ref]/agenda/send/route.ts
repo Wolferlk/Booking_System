@@ -8,7 +8,11 @@
  *   mode = 'email'    → sends via Microsoft Graph email
  *
  * Body:
- *   { mode, format, showDrivers, to, message, subject }
+ *   { mode, format, showDrivers, to, cc?, message, subject }
+ *
+ * `cc` (email only): the exact CC list the desk kept in the modal. Left out
+ * (e.g. the WhatsApp inbox's trip send), Settings → Agenda Email defaults
+ * apply: the default CCs + the booking's file handler (lib/agenda-email-config).
  *
  * `format` defaults to 'pdf'; 'word' attaches the .docx built by
  * `lib/generate-agenda-docx.ts` instead.
@@ -27,6 +31,7 @@ import { isWithin24hWindow, sendViaMetaApi } from '@/lib/whatsapp'
 import { putUpload } from '@/lib/storage'
 import { randomBytes } from 'crypto'
 import { recordManualAgendaSend } from '@/lib/agenda-release/store'
+import { agendaEmailDefaults, cleanEmails } from '@/lib/agenda-email-config'
 
 /**
  * The template's {{6}} line when a Word file rides along as a link: the desk's
@@ -76,6 +81,7 @@ async function handleSend(
     format?:     'pdf' | 'word'
     showDrivers?: boolean
     to?:         string
+    cc?:         string[]
     message?:    string
     subject?:    string
   }
@@ -246,6 +252,12 @@ async function handleSend(
   if (mode === 'email') {
     if (!to) return buildApiError('Email address required', 400)
 
+    // An explicit list (even empty) is the desk's choice; none → Settings defaults.
+    const ccList = (Array.isArray(body.cc)
+      ? cleanEmails(body.cc)
+      : (await agendaEmailDefaults({ contactEmail: to, fileHandler: booking.fileHandler ?? null }).catch(() => null))?.cc ?? []
+    ).filter(e => e.toLowerCase() !== to.trim().toLowerCase())
+
     const emailSubject = subject ?? `Tour Confirmation — ${params.ref}`
     // Standard customer tour-confirmation body; anything typed in the modal is
     // appended as a highlighted note rather than replacing the template.
@@ -254,6 +266,7 @@ async function handleSend(
     try {
       await sendMailViaGraph({
         to: to,
+        cc: ccList,
         audience: 'guest',
         subject: emailSubject,
         bodyHtml,
@@ -268,8 +281,10 @@ async function handleSend(
       return buildApiError(`Email send failed: ${msg}`, 500)
     }
 
-    await recordManualAgendaSend(params.ref, { by: senderName, channel: 'email', to: to.trim() })
-    return buildApiSuccess({ sent: true, via: 'email' })
+    await recordManualAgendaSend(params.ref, {
+      by: senderName, channel: 'email', to: to.trim(), ...(ccList.length ? { cc: ccList } : {}),
+    })
+    return buildApiSuccess({ sent: true, via: 'email', cc: ccList })
   }
 
   return buildApiError('Invalid mode', 400)

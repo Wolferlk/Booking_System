@@ -126,7 +126,7 @@ export async function recordManualAgendaSend(ref: string, m: Omit<ManualAgendaSe
     const seal = seals.get(ref.trim().toUpperCase())
     const rec = await readRecord(ref)
     rec.manual.unshift({ ...m, at: new Date().toISOString(), fingerprint: seal?.sealed ? seal.fingerprint : null })
-    addReleaseEvent(rec, 'note', `${m.by} sent the agenda by ${m.channel} to ${m.to}${seal?.sealed ? '' : ' (agenda was not confirmed)'}`)
+    addReleaseEvent(rec, 'note', `${m.by} sent the agenda by ${m.channel} to ${m.to}${m.cc?.length ? ` (cc ${m.cc.join(', ')})` : ''}${seal?.sealed ? '' : ' (agenda was not confirmed)'}`)
     await saveRecord(rec)
   } catch (err) {
     console.warn('[agenda-release] recording a manual send failed (non-fatal):', err instanceof Error ? err.message : err)
