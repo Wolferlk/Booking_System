@@ -60,6 +60,7 @@ import type { BookingStatus } from '@prisma/client'
 import { prisma } from '@/lib/prisma'
 import { searchBookings, type ASBookingListItem } from '@/lib/applesystem'
 import { normalizeIsNumber } from '@/lib/as-booking-map'
+import { isNumberVariants } from '@/lib/as-quote-lookup'
 import { CANCELLABLE_STATES } from '@/lib/state-machine'
 import { wasImportedFromAppleSystem } from '@/lib/as-reconcile'
 import { sendCancellationApprovalEmail } from '@/lib/send-cancellation-email'
@@ -212,6 +213,59 @@ function refOf(row: ASBookingListItem): string | null {
   return !raw || raw === 'NA' ? null : raw
 }
 
+/** The bare quotation digits: "485929", "485929CNTL", "CNTL 485929" → "485929". */
+function quotationDigits(value: string | null | undefined): string | null {
+  const s = String(value ?? '').toUpperCase().replace(/CNTL/g, '').replace(/\s+/g, '')
+  return /^\d{3,12}$/.test(s) ? s : null
+}
+
+type QuotationMatch = { kind: 'one'; ref: string } | { kind: 'many'; refs: string[] }
+
+/**
+ * The booking held here for each cancelled quotation that carries no IS number.
+ *
+ * Why this is needed: cancelling in AppleSystem saves a *new* quotation row at
+ * status 3, and AppleSystem writes an IS number only for confirmed rows — so the
+ * cancelled row lists with an empty `is_number`. AppleSystem only lets a
+ * *confirmed* file be cancelled, so such a row is always a file that was live.
+ * Every import stores the quotation number on `cntlNumber` ("499592CNTL"), which
+ * is how the row is matched back to its booking. One query for the whole sweep.
+ *
+ * A quotation held by more than one open booking is returned as `many` and left
+ * for a person: guessing which file AppleSystem meant is not this module's call.
+ */
+async function refsByQuotation(rows: ASBookingListItem[]): Promise<Map<string, QuotationMatch>> {
+  const out = new Map<string, QuotationMatch>()
+  const wanted = Array.from(new Set(
+    rows.map((r) => quotationDigits(String(r.quotation_no ?? ''))).filter((q): q is string => q !== null),
+  ))
+  if (wanted.length === 0) return out
+
+  const spellings = wanted.flatMap((q) => [q, `${q}CNTL`, `CNTL${q}`, `${q} CNTL`, `CNTL ${q}`])
+  const found = await prisma.booking.findMany({
+    where: { cntlNumber: { in: spellings } },
+    select: { bookingRef: true, cntlNumber: true, status: true },
+    take: 500,
+  })
+
+  const byQuotation = new Map<string, { ref: string; status: BookingStatus }[]>()
+  for (const b of found) {
+    const q = quotationDigits(b.cntlNumber)
+    if (!q) continue
+    const list = byQuotation.get(q) ?? []
+    list.push({ ref: b.bookingRef, status: b.status })
+    byQuotation.set(q, list)
+  }
+
+  for (const [q, list] of Array.from(byQuotation.entries())) {
+    // An old cancelled file next to a live re-booking: the live one is meant.
+    const open = list.filter((b) => b.status !== 'CANCELLED')
+    const refs = Array.from(new Set((open.length > 0 ? open : list).map((b) => b.ref)))
+    out.set(q, refs.length === 1 ? { kind: 'one', ref: refs[0] } : { kind: 'many', refs })
+  }
+  return out
+}
+
 /** `yyyy-mm-dd` the quotation was created upstream — the field is a string or `{ date }`. */
 function upstreamCreatedOn(row: ASBookingListItem): string | null {
   const raw = row.created_at
@@ -260,12 +314,27 @@ export type UpstreamVerdict =
 export async function verifyUpstreamCancelled(
   isNumberRaw: string,
   ref: string,
+  /** The cancelled quotation — also checked for having been confirmed again. */
+  quotationNo?: string,
 ): Promise<UpstreamVerdict> {
   try {
-    const { items } = await searchBookings({ isNumber: isNumberRaw || ref })
+    // AppleSystem's is_number filter matches only its own spelling ("IS 49641").
+    // The compact local ref ("IS49641") finds nothing, which would read as "no
+    // confirmed quotation" and let an amended, still-live file through.
+    const isQuery = isNumberVariants(isNumberRaw.trim() || ref)[0] ?? ref
+    const { items } = await searchBookings({ isNumber: isQuery })
     const same = items.filter((it) => refOf(it) === ref)
     const live = same.find((it) => String(it.status ?? '') === '2')
     if (live) return { kind: 'superseded', quotationNo: String(live.quotation_no ?? '').trim() || '—' }
+
+    // The quotation itself confirmed again since the sweep listed it.
+    const q = quotationNo?.trim()
+    if (q) {
+      const { items: byQuote } = await searchBookings({ quotationNo: q })
+      const reconfirmed = byQuote.find((it) =>
+        String(it.quotation_no ?? '').trim() === q && String(it.status ?? '') === '2')
+      if (reconfirmed) return { kind: 'superseded', quotationNo: q }
+    }
     return { kind: 'cancelled' }
   } catch (err) {
     return { kind: 'unknown', error: err instanceof Error ? err.message : String(err) }
@@ -496,7 +565,7 @@ export interface CancelSweepDetail {
   outcome:
     | 'requested' | 'already-requested' | 'awaiting' | 'on-ground' | 'superseded'
     | 'closed-here' | 'not-imported' | 'not-in-system' | 'no-is-number'
-    | 'decided' | 'unverified' | 'failed'
+    | 'decided' | 'unverified' | 'failed' | 'ambiguous'
   note: string | null
 }
 
@@ -569,12 +638,33 @@ export async function sweepCancellations(
   // one file). One decision per booking per sweep.
   const seen = new Set<string>()
 
+  // AppleSystem's cancelled row carries no IS number (see refsByQuotation), so
+  // those rows are matched to their booking by quotation number instead.
+  const byQuotation = await refsByQuotation(cancelledRows.filter((r) => !refOf(r)))
+    .catch((err) => {
+      console.error('[AsCancelWatch] quotation lookup failed:', err instanceof Error ? err.message : err)
+      return new Map<string, QuotationMatch>()
+    })
+
   for (const row of cancelledRows) {
-    const ref = refOf(row)
-    // No IS number upstream means nothing was ever imported under one, so there
-    // is no booking here to withdraw. This is the ordinary shape of a quotation
-    // cancelled before it was ever confirmed.
-    if (!ref) { report(row, null, 'no-is-number', 'Cancelled before it was ever given an IS number.'); continue }
+    let ref = refOf(row)
+    if (!ref) {
+      const q = quotationDigits(String(row.quotation_no ?? ''))
+      const hit = q ? byQuotation.get(q) : undefined
+      if (!hit) {
+        report(row, null, 'no-is-number',
+          'No IS number on the cancelled quotation, and no booking here holds this quotation number.')
+        continue
+      }
+      if (hit.kind === 'many') {
+        summary.skipped++
+        report(row, null, 'ambiguous',
+          `Quotation ${q} is held here by ${hit.refs.join(', ')} — not sure which file AppleSystem cancelled. ` +
+          'Nothing was changed; check it by hand.')
+        continue
+      }
+      ref = hit.ref
+    }
     if (seen.has(ref)) continue
     seen.add(ref)
 
@@ -665,7 +755,7 @@ export async function sweepCancellations(
       }
 
       // Second look: is the file *really* off, or was the quotation replaced?
-      const verdict = await verifyUpstreamCancelled(String(row.is_number ?? ''), ref)
+      const verdict = await verifyUpstreamCancelled(String(row.is_number ?? ''), ref, quotationNo)
       if (verdict.kind === 'superseded') {
         summary.superseded = (summary.superseded ?? 0) + 1
         summary.skipped++
@@ -825,7 +915,7 @@ export async function requestCancellationByHand(
   // timing, not on facts the system can check — and an amendment that replaced
   // the quotation is exactly the fact a person cannot see from this row.
   // A failed lookup does not block them: they asked, and accounts still decide.
-  const verdict = await verifyUpstreamCancelled(booking.isNumber ?? ref, ref)
+  const verdict = await verifyUpstreamCancelled(booking.isNumber ?? ref, ref, entry.quotationNo)
   if (verdict.kind === 'superseded') {
     return {
       ok: false,

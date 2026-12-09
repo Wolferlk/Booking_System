@@ -162,7 +162,7 @@ function waitLabel(days: number | null): string {
 }
 
 /** Row filters applied client-side, on top of what the server already scoped. */
-type CheckFilter = 'ALL' | 'reconfirm' | 'calls' | 'driver' | 'tickets' | 'qc'
+type CheckFilter = 'ALL' | 'reconfirm' | 'calls' | 'driver' | 'tickets' | 'qc' | 'agenda'
 
 const CHECK_FILTERS: { key: CheckFilter; label: string }[] = [
   { key: 'ALL',       label: 'Any check' },
@@ -171,6 +171,7 @@ const CHECK_FILTERS: { key: CheckFilter; label: string }[] = [
   { key: 'driver',    label: 'Driver / Vendor outstanding' },
   { key: 'tickets',   label: 'Tickets outstanding' },
   { key: 'qc',        label: 'QC outstanding' },
+  { key: 'agenda',    label: 'Agenda confirm pending' },
 ]
 
 // ─── Page ─────────────────────────────────────────────────────────────────────
@@ -386,6 +387,7 @@ export default function OperationsBoardPage() {
       case 'driver':    return r.driver.state !== 'DONE' && r.driver.state !== 'NA'
       case 'tickets':   return r.tickets.state !== 'DONE' && r.tickets.state !== 'NA'
       case 'qc':        return r.qc.state !== 'DONE' && r.qc.state !== 'NA'
+      case 'agenda':    return r.agendaConfirm.state === 'PENDING'
       default:          return true
     }
   }, [checkFilter])
@@ -547,6 +549,8 @@ export default function OperationsBoardPage() {
       // none QC2 read "0/41" on a single both-rounds gauge.
       ['qc1', (r: OpsDayRow) => stateForFocus('qc1', r)],
       ['qc2', (r: OpsDayRow) => stateForFocus('qc2', r)],
+      // TE "slide to confirm" on the Movement Chart.
+      ['agenda', (r: OpsDayRow) => r.agendaConfirm.state],
     ] as [FocusKey, (r: OpsDayRow) => ReadinessState][])
       .map(([key, pick]) => ({ key, ...FOCUS_META[key], ...tally(pick) }))
   }, [liveVisible])
@@ -561,6 +565,23 @@ export default function OperationsBoardPage() {
     const mid    = scoped.filter(r => r.qc.stage === 'QC1').length
     const both   = scoped.filter(r => r.qc.stage === 'QC2').length
     return { none, mid, both, total: scoped.length }
+  }, [liveVisible])
+
+  /**
+   * Agenda confirmation, broken down for its gauge: why the pending ones are
+   * pending, and how many TE confirmed today (browser-local date).
+   */
+  const agendaFlow = useMemo(() => {
+    const today = new Date().toLocaleDateString('en-CA')
+    const n = (reason: OpsDayRow['agendaConfirm']['reason']) => liveVisible.filter(r => r.agendaConfirm.reason === reason).length
+    return {
+      all: liveVisible.length,
+      waiting: n('waiting'),
+      released: n('released'),
+      noAgenda: n('no_agenda'),
+      confirmedToday: liveVisible.filter(r => r.agendaConfirm.state === 'DONE' && r.agendaConfirm.at
+        && new Date(r.agendaConfirm.at).toLocaleDateString('en-CA') === today).length,
+    }
   }, [liveVisible])
 
   const readyCount = liveVisible.filter(r => r.ready).length
@@ -1238,7 +1259,7 @@ export default function OperationsBoardPage() {
         </AnimatePresence>
 
         {/* ── Readiness gauges ────────────────────────────────────────────── */}
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6 gap-4">
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 2xl:grid-cols-7 gap-4">
           {gauges.map((g, i) => (
             <motion.button
               key={g.key}
@@ -1260,7 +1281,7 @@ export default function OperationsBoardPage() {
                 <div className="min-w-0 flex-1">
                   <div className="flex items-center gap-1.5">
                     <g.icon className={cn('w-3.5 h-3.5 flex-shrink-0',
-                      g.key === 'qc1' ? 'text-indigo-500' : g.key === 'qc2' ? 'text-violet-500' : 'text-slate-400')} />
+                      g.key === 'qc1' ? 'text-indigo-500' : g.key === 'qc2' ? 'text-violet-500' : g.key === 'agenda' ? 'text-teal-500' : 'text-slate-400')} />
                     <span className="text-sm font-bold text-slate-900 truncate">{g.label}</span>
                     {(g.key === 'qc1' || g.key === 'qc2') && (
                       // Two-step track: which round this card is, at a glance.
@@ -1304,6 +1325,27 @@ export default function OperationsBoardPage() {
                           ? <>⏳ {qcFlow.mid} cleared QC1 · waiting here</>
                           : <>{qcFlow.both} fully signed off</>}
                       </p>
+                    )}
+                    {/* Agenda: the whole day's count, then why the pending ones wait. */}
+                    {g.key === 'agenda' && agendaFlow.all > 0 && (
+                      <div className="space-y-0.5 text-[10px] font-medium">
+                        <p className="text-teal-700">
+                          📋 {agendaFlow.all} file{agendaFlow.all === 1 ? '' : 's'} in view
+                          {g.counts.NA > 0 && <span className="text-slate-400 font-normal"> · {g.scope} need an agenda</span>}
+                        </p>
+                        {g.counts.PENDING > 0 ? (
+                          <p className="text-rose-600">
+                            ⏳ {agendaFlow.waiting} waiting for TE
+                            {agendaFlow.released > 0 && <span className="text-amber-600"> · 🔓 {agendaFlow.released} unlocked</span>}
+                            {agendaFlow.noAgenda > 0 && <span className="text-slate-400 font-normal"> · {agendaFlow.noAgenda} no agenda yet</span>}
+                          </p>
+                        ) : g.scope > 0 ? (
+                          <p className="text-emerald-600">🔒 Every agenda confirmed &amp; locked</p>
+                        ) : null}
+                        {agendaFlow.confirmedToday > 0 && (
+                          <p className="text-teal-600/90">✓ {agendaFlow.confirmedToday} confirmed today</p>
+                        )}
+                      </div>
                     )}
                   </div>
                 </div>

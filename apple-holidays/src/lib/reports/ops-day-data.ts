@@ -220,7 +220,11 @@ export interface OpsDayRow {
    * DONE = confirmed and locked; PENDING = not confirmed (or slid back); NA =
    * Hotel/Flight Only or cancelled. Display only — not part of `ready`.
    */
-  agendaConfirm: { state: ReadinessState; short: string; detail: string; by: string | null; at: string | null }
+  agendaConfirm: {
+    state: ReadinessState; short: string; detail: string; by: string | null; at: string | null
+    /** confirmed · waiting (agenda built, not confirmed) · released (slid back) · no_agenda · na */
+    reason: 'confirmed' | 'waiting' | 'released' | 'no_agenda' | 'na'
+  }
   /** True when driver, tickets, QC2 and both reconfirmation signals are clear. */
   ready: boolean
   outstanding: string[]
@@ -243,13 +247,13 @@ function agendaConfirmCell(
   outOfScope: boolean,
   hasAgenda: boolean,
 ): OpsDayRow['agendaConfirm'] {
-  if (outOfScope) return { state: 'NA', short: '—', detail: 'Hotel Only, Flight Only or cancelled — no agenda to confirm.', by: null, at: null }
+  if (outOfScope) return { state: 'NA', short: '—', detail: 'Hotel Only, Flight Only or cancelled — no agenda to confirm.', by: null, at: null, reason: 'na' }
   if (seal?.sealed) {
     const who = seal.by?.name || 'Travel Experience'
     return {
       state: 'DONE', short: 'Done',
       detail: `Agenda confirmed by ${who}${seal.at ? ` on ${seal.at.slice(0, 10)}` : ''} — locked against automatic changes.`,
-      by: who, at: seal.at,
+      by: who, at: seal.at, reason: 'confirmed',
     }
   }
   const released = seal?.history.filter(h => h.action === 'released').slice(-1)[0]
@@ -259,6 +263,7 @@ function agendaConfirmCell(
       ? `Was confirmed, then unlocked by ${released.by?.name || 'someone'} on ${released.at.slice(0, 10)} — needs confirming again.`
       : hasAgenda ? 'Agenda not confirmed by TE yet.' : 'No agenda built yet — nothing to confirm.',
     by: null, at: null,
+    reason: released ? 'released' : hasAgenda ? 'waiting' : 'no_agenda',
   }
 }
 

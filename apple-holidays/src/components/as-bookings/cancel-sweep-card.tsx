@@ -28,7 +28,7 @@ interface DailyStatus { config: DailyConfig; lastRunDate: string | null; nextWin
 type Outcome =
   | 'requested' | 'already-requested' | 'awaiting' | 'on-ground' | 'superseded'
   | 'closed-here' | 'not-imported' | 'not-in-system' | 'no-is-number'
-  | 'decided' | 'unverified' | 'failed'
+  | 'decided' | 'unverified' | 'failed' | 'ambiguous'
 
 interface Detail {
   ref: string | null; quotationNo: string; createdOn: string | null; arrivalDate: string | null
@@ -54,6 +54,7 @@ const OUTCOME_META: Record<Outcome, { label: string; chip: string; rank: number 
   'awaiting':          { label: 'Found — not sent', chip: 'bg-amber-100 text-amber-800 border-amber-200', rank: 2 },
   'unverified':        { label: 'Could not verify', chip: 'bg-amber-100 text-amber-800 border-amber-200', rank: 3 },
   'failed':            { label: 'Failed', chip: 'bg-rose-100 text-rose-800 border-rose-200', rank: 4 },
+  'ambiguous':         { label: 'Several bookings — check by hand', chip: 'bg-amber-100 text-amber-800 border-amber-200', rank: 4 },
   'superseded':        { label: 'Amended — still confirmed', chip: 'bg-sky-100 text-sky-800 border-sky-200', rank: 5 },
   'already-requested': { label: 'Already requested', chip: 'bg-orange-50 text-orange-700 border-orange-200', rank: 6 },
   'decided':           { label: 'Accounts decided', chip: 'bg-slate-100 text-slate-700 border-slate-200', rank: 7 },

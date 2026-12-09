@@ -8,9 +8,12 @@
  *              request (opened, replies, what the AI read), accept the AI's
  *              reading, record an answer given by phone, and reassign a part a
  *              supplier declined.
- *   Compose    one supplier: tick the parts, To / CC (Settings → default CC
- *              pre-filled), subject, a note, and the email itself — editable in
- *              place — then Send. Nothing is emailed until Send is pressed.
+ *   Request availability (on a supplier card) emails the open parts straight
+ *              away to the supplier's saved email, CC = Settings default CC +
+ *              you. No saved email → it opens Compose instead.
+ *   Compose    ("Edit email first") one supplier: tick the parts, To / CC,
+ *              subject, a note, and the email itself — editable in place —
+ *              then Send.
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
@@ -186,7 +189,7 @@ export default function RequestPanel({ target, onClose, state, bookingRef, myEma
               {Array.from(groups.entries()).map(([provider, list]) => (
                 <SupplierCard key={provider} provider={provider} services={list}
                   allOfSupplier={live.filter(s => s.providerName === provider)}
-                  state={state} canEdit={canEdit} onOpenService={onOpenService}
+                  state={state} canEdit={canEdit} onOpenService={onOpenService} myEmail={myEmail}
                   onCompose={pre => setComposeFor({ provider, preselect: pre })} />
               ))}
             </div>
@@ -275,7 +278,7 @@ function AssignRow({ s, bookingRef, canEdit, state, verb, reason }: {
   )
 }
 
-function SupplierCard({ provider, services, allOfSupplier, state, canEdit, onCompose, onOpenService }: {
+function SupplierCard({ provider, services, allOfSupplier, state, canEdit, onCompose, onOpenService, myEmail }: {
   provider: string
   services: VnService[]
   allOfSupplier: VnService[]
@@ -283,14 +286,34 @@ function SupplierCard({ provider, services, allOfSupplier, state, canEdit, onCom
   canEdit: boolean
   onCompose: (preselect: string[]) => void
   onOpenService?: (s: VnService) => void
+  myEmail?: string | null
 }) {
   const [recording, setRecording] = useState(false)
+  const [sending, setSending] = useState(false)
   const ids = new Set(allOfSupplier.map(s => s.id))
   const reqs = state.requests.filter(r => r.providerName === provider && r.serviceIds.some(id => ids.has(id)))
   const latest = reqs.find(r => r.status !== 'FAILED') ?? reqs[0] ?? null
   const contact = services.find(s => s.contactEmail || s.contactPhone)
   const open = services.filter(s => s.status !== 'CONFIRMED' && state.responses[s.id]?.answer !== 'DECLINED')
   const allDone = services.every(s => s.status === 'CONFIRMED')
+
+  /** One click: build the email as Compose would and send it — no preview step. */
+  const requestNow = async () => {
+    if (sending || !open.length) return
+    const ids = open.map(s => s.id)
+    setSending(true)
+    try {
+      const d = await state.compose({ providerName: provider, serviceIds: ids, note: null })
+      if (!d) return
+      const to = d.to.filter(isEmail)
+      if (!to.length) { onCompose(ids); return }          // no email saved → let staff type it
+      const cc = Array.from(new Set([...d.cc, ...(myEmail ? [myEmail] : [])].filter(isEmail)))
+        .filter(a => !to.some(t => t.toLowerCase() === a.toLowerCase()))
+      await state.sendRequest({ providerName: provider, serviceIds: ids, to, cc, note: null, subject: d.subject, bodyHtml: null })
+    } finally {
+      setSending(false)
+    }
+  }
 
   return (
     <section className={cn('overflow-hidden rounded-2xl border bg-white shadow-sm', allDone ? 'border-emerald-200' : 'border-slate-200')}>
@@ -338,10 +361,17 @@ function SupplierCard({ provider, services, allOfSupplier, state, canEdit, onCom
       {canEdit && (
         <div className="mt-3 flex flex-wrap items-center gap-2 border-t border-slate-100 bg-slate-50/70 px-4 py-2.5">
           {open.length > 0 && (
-            <button onClick={() => onCompose(open.map(s => s.id))}
-              className="flex items-center gap-1.5 rounded-lg bg-teal-600 px-3 py-1.5 text-xs font-semibold text-white shadow-sm hover:bg-teal-700">
-              <Send className="h-3.5 w-3.5" />{latest ? 'Request again' : 'Request availability'}
-            </button>
+            <>
+              <button onClick={() => void requestNow()} disabled={sending || !state.requestsInstalled}
+                className="flex items-center gap-1.5 rounded-lg bg-teal-600 px-3 py-1.5 text-xs font-semibold text-white shadow-sm hover:bg-teal-700 disabled:opacity-50">
+                {sending ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Send className="h-3.5 w-3.5" />}
+                {sending ? 'Sending…' : latest ? 'Request again' : 'Request availability'}
+              </button>
+              <button onClick={() => onCompose(open.map(s => s.id))} disabled={sending}
+                className="flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-600 hover:bg-slate-100 disabled:opacity-50">
+                <Pencil className="h-3.5 w-3.5" />Edit email first
+              </button>
+            </>
           )}
           {latest && latest.status !== 'FAILED' && !recording && (
             <button onClick={() => setRecording(true)}

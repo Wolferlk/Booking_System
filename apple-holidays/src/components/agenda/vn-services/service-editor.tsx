@@ -10,8 +10,9 @@
  * the desk has used before or the partner directory.
  *
  * Right: the supplier request, live, in the desk's bilingual layout — copy it,
- * or open WhatsApp / email with it filled in. Nothing is ever sent from here;
- * a person presses send in their own app.
+ * or open WhatsApp / email with it filled in. "Save · Request & email" saves,
+ * marks Requested and emails the supplier from OPS (with the Confirm link) when
+ * an email is saved for them; it also copies the request text.
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
@@ -45,6 +46,8 @@ interface Props {
   canEdit: boolean
   /** Edit mode: email this service's supplier a booking request (with a confirm link). */
   onSendEmail?: (s: VnService) => void
+  /** Signed-in user — CC'd on requests sent from "Save · Request & email". */
+  myEmail?: string | null
 }
 
 /** Form state — numbers kept as text so a field can be empty while typing. */
@@ -336,7 +339,7 @@ export function ProviderInput({ bookingRef, kind, value, onChange, onPick, disab
 
 // ── Editor ───────────────────────────────────────────────────────────────────
 
-export default function ServiceEditor({ target, onClose, booking, state, canEdit, onSendEmail }: Props) {
+export default function ServiceEditor({ target, onClose, booking, state, canEdit, onSendEmail, myEmail }: Props) {
   const isCreate = target?.type === 'create'
   const [form, setForm] = useState<Form | null>(null)
   const [tickets, setTickets] = useState<TicketRow[]>([])
@@ -411,6 +414,7 @@ export default function ServiceEditor({ target, onClose, booking, state, canEdit
     if (!form || !target || saving) return
     const status: ServiceStatus = after === 'request' && form.status === 'PLANNED' ? 'REQUESTED' : form.status
     setSaving(true)
+    let savedIds: string[] = []
     try {
       if (target.type === 'create') {
         const inputs = multiTickets
@@ -422,17 +426,37 @@ export default function ServiceEditor({ target, onClose, booking, state, canEdit
         if (!inputs.length || inputs.some(i => !i.title)) { toast.error(`${k.titleLabel} is required`); return }
         const created = await state.add(target.movement.id, inputs)
         if (!created) return
+        savedIds = created.map(c => c.id)
       } else {
         const saved = await state.update(target.service.id, toInput({ ...form, status }))
         if (!saved) return
+        savedIds = [saved.id]
       }
       if (after === 'request') {
-        await navigator.clipboard.writeText(preview).then(() => toast.success('Request copied — paste it to the supplier')).catch(() => undefined)
+        await navigator.clipboard.writeText(preview).catch(() => undefined)
+        const emailed = await emailSupplier(savedIds)
+        if (!emailed) toast.success('Request copied — paste it to the supplier')
       }
       onClose()
     } finally {
       setSaving(false)
     }
+  }
+
+  /** Email the request from OPS (Confirm link, replies read by AI). False when it could not go. */
+  async function emailSupplier(ids: string[]): Promise<boolean> {
+    const provider = form?.providerName?.trim()
+    if (!provider || !ids.length || !state.requestsInstalled) return false
+    const isEmail = (v: string) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v)
+    const d = await state.compose({ providerName: provider, serviceIds: ids, note: null })
+    if (!d) return false
+    const to = Array.from(new Set([...d.to, form?.contactEmail?.trim() ?? ''].filter(isEmail)))
+    if (!to.length) { toast.info('No supplier email saved — request copied instead'); return false }
+    // CC everyone: Settings default CC + the person pressing the button.
+    const cc = Array.from(new Set([...d.cc, ...(myEmail ? [myEmail] : [])].map(a => a.trim()).filter(isEmail)))
+      .filter(a => !to.some(t => t.toLowerCase() === a.toLowerCase()))
+    const sent = await state.sendRequest({ providerName: provider, serviceIds: ids, to, cc, note: null, subject: d.subject, bodyHtml: null })
+    return !!sent
   }
 
   async function remove() {
@@ -716,7 +740,7 @@ export default function ServiceEditor({ target, onClose, booking, state, canEdit
               )}
             </div>
             <p className="mt-2 text-[10px] leading-snug text-slate-400">
-              WhatsApp opens on your device with this text ready. &quot;Send email&quot; sends from OPS only after you review it and press Send.
+              WhatsApp opens on your device with this text ready. &quot;Save · Request &amp; email&quot; emails the supplier from OPS straight away.
             </p>
           </aside>
         </div>
@@ -744,8 +768,8 @@ export default function ServiceEditor({ target, onClose, booking, state, canEdit
             {canEdit && form.status === 'PLANNED' && (
               <button onClick={() => save('request')} disabled={saving}
                 className="flex items-center gap-1.5 rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-sm font-semibold text-amber-800 hover:bg-amber-100"
-                title="Save, mark Requested and copy the supplier request">
-                <ClipboardCopy className="h-4 w-4" /> Save · Requested & copy
+                title="Save, mark Requested, email the supplier from OPS and copy the request">
+                {saving ? <Loader2 className="h-4 w-4 animate-spin" /> : <Send className="h-4 w-4" />} Save · Request & email
               </button>
             )}
             {canEdit && (

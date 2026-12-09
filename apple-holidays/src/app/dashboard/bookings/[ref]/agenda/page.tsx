@@ -2572,6 +2572,7 @@ export default function AgendaPage() {
         )}
         {isVnBooking && (
           <ServiceEditor
+            myEmail={session?.user?.email ?? null}
             target={svcTarget}
             onClose={() => setSvcTarget(null)}
             booking={vnBookingCtx}

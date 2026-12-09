@@ -9,7 +9,7 @@
  */
 import { useEffect, useRef, useState } from 'react'
 import { motion, useReducedMotion } from 'framer-motion'
-import { Check, Minus, AlertTriangle, Clock, Car, PhoneCall, Ticket, ShieldCheck, BadgeCheck, Users, PlaneLanding, PlaneTakeoff, MessageCircle } from 'lucide-react'
+import { Check, Minus, AlertTriangle, Clock, Car, PhoneCall, Ticket, ShieldCheck, BadgeCheck, Users, PlaneLanding, PlaneTakeoff, MessageCircle, ClipboardCheck } from 'lucide-react'
 import { cn, formatDate } from '@/lib/utils'
 import type { ReadinessState } from '@/lib/booking-readiness'
 import type { OpsDayRow } from '@/lib/reports/ops-day-data'
@@ -217,7 +217,7 @@ export function SegmentBar({
  * routing bug.
  */
 export type FocusKey =
-  | 'reconfirm' | 'calls' | 'driver' | 'tickets' | 'qc' | 'qc1' | 'qc2'
+  | 'reconfirm' | 'calls' | 'driver' | 'tickets' | 'qc' | 'qc1' | 'qc2' | 'agenda'
   | 'onground' | 'arrivals' | 'departures'
 
 export const FOCUS_META: Record<FocusKey, {
@@ -236,6 +236,7 @@ export const FOCUS_META: Record<FocusKey, {
   // "0/41 both rounds" hides how many files have already cleared the first.
   qc1:        { label: 'QC1',               hint: 'First quality round signed off',         icon: ShieldCheck,  kind: 'check' },
   qc2:        { label: 'QC2',               hint: 'Final quality round signed off',         icon: BadgeCheck,   kind: 'check' },
+  agenda:     { label: 'Agenda Confirm',    hint: 'TE slid "confirm" on the Movement Chart', icon: ClipboardCheck, kind: 'check' },
   onground:   { label: 'On Ground',         hint: 'Every tour running in the window',       icon: Users,        kind: 'movement' },
   arrivals:   { label: 'Arrivals',          hint: 'Tours starting in the window',          icon: PlaneLanding, kind: 'movement' },
   departures: { label: 'Departures',        hint: 'Guests leaving in the window',           icon: PlaneTakeoff, kind: 'movement' },
@@ -351,6 +352,7 @@ export function stateForFocus(focus: FocusKey, r: OpsDayRow): ReadinessState {
     case 'qc': return r.qc.state
     case 'qc1': return qcRoundState(r, 1)
     case 'qc2': return qcRoundState(r, 2)
+    case 'agenda': return r.agendaConfirm.state
     default: return r.ready ? 'DONE' : 'PENDING'
   }
 }
@@ -365,6 +367,9 @@ export function textForFocus(focus: FocusKey, r: OpsDayRow): string {
     case 'qc': return r.qc.short
     case 'qc1': return qcRoundText(r, 1)
     case 'qc2': return qcRoundText(r, 2)
+    case 'agenda': return r.agendaConfirm.state === 'DONE'
+      ? `Confirmed${r.agendaConfirm.by ? ` · ${r.agendaConfirm.by}` : ''}`
+      : r.agendaConfirm.state === 'NA' ? (r.cancelled ? 'Cancelled' : markLabel(r)) : 'Pending'
     default: return r.ready ? 'Ready' : 'Outstanding'
   }
 }
@@ -379,6 +384,7 @@ export function detailForFocus(focus: FocusKey, r: OpsDayRow): string {
     case 'qc': return r.qc.detail
     case 'qc1':
     case 'qc2': return qcRoundDetail(r, focus === 'qc1' ? 1 : 2)
+    case 'agenda': return r.agendaConfirm.detail
     default: return r.ready ? 'Nothing outstanding' : `Outstanding: ${r.outstanding.join(', ')}`
   }
 }
