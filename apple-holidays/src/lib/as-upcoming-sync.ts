@@ -50,6 +50,7 @@
  * `system_settings` (KV). **No schema change, no migration.**
  */
 
+import { noteAmendment } from '@/lib/agenda-amendment-alert'
 import { prisma } from '@/lib/prisma'
 import { bookingSourceWhere } from '@/lib/booking-source'
 import { listBookings, withAsRetryBudget, type ASBookingListItem } from '@/lib/applesystem'
@@ -667,6 +668,12 @@ async function checkOne(
       // The fingerprint is NOT advanced, so it is looked at again next run and
       // the marker stays truthful until a person applies or the upstream settles.
       await setPendingUpdate({ bookingRef: ref, at: new Date().toISOString(), reason: hold, notes, changed: names, fields })
+      // Confirmed agenda? Tell TE an amendment is waiting upstream (same one is not re-alerted).
+      await noteAmendment(ref, {
+        source: 'Apple System amendment found',
+        summary: `Apple System has a newer version, not applied yet: ${names.join(', ')}`,
+        changes: fields.map(f => ({ field: f.field, from: f.from ?? null, to: f.to ?? null })),
+      })
       if (hold === 'auto-apply-off') run.available++
       else run.held++
       detail({ bookingRef: ref, arrivalDate: c.local.arrival, status: hold === 'auto-apply-off' ? 'available' : 'held', changed: names, notes })

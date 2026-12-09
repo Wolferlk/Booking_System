@@ -73,6 +73,7 @@ import {
   type SyncConflict,
 } from '@/lib/booking-field-edits'
 import { recordAsUpdate, clearPendingUpdate } from '@/lib/as-update-log'
+import { noteAmendment } from '@/lib/agenda-amendment-alert'
 
 // ── Sync state (system_settings KV, one row per booking) ─────────────────────
 
@@ -905,6 +906,17 @@ export async function syncBookingFromAs(
     },
   })
   await clearPendingUpdate(booking.bookingRef)
+
+  // Agenda already confirmed by TE? The booking just moved under it — ask them
+  // to review (no-op on an open chart; never throws).
+  if (changed.length > 0) {
+    await noteAmendment(booking.bookingRef, {
+      source: 'Apple System update',
+      summary: `Applied from Apple System${mapped.source.revision ? ` (rev ${mapped.source.revision})` : ''}: ${changed.join(', ')} changed`,
+      changes: fields,
+      by: opts.actorId ? { id: opts.actorId, name: opts.actorName } : { name: opts.actorName },
+    })
+  }
 
   // Activity log, never a StatusEvent — the status timeline is the append-only
   // record of workflow transitions, and a content refresh is not one.

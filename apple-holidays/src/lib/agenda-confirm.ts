@@ -43,6 +43,26 @@ export interface HeldChange {
 
 export interface SealHistory { action: 'confirmed' | 'released'; by: SealActor; at: string; note?: string | null }
 
+/** A booking change made after the agenda was confirmed — see agenda-amendment-alert.ts. */
+export interface AgendaAmendment {
+  id: string
+  source: string
+  summary: string
+  changes?: { field: string; from: string | null; to: string | null }[]
+  /** Who changed the booking, when a person did. */
+  by: string | null
+  byId?: string | null
+  at: string
+  lastAt: string
+  times: number
+  emailedTo?: string[]
+  emailedAt?: string | null
+  emailError?: string | null
+  reviewedBy?: SealActor | null
+  reviewedAt?: string | null
+  reviewNote?: string | null
+}
+
 export interface AgendaSeal {
   sealed: boolean
   by: SealActor | null
@@ -53,6 +73,8 @@ export interface AgendaSeal {
   itemCount: number
   held: HeldChange[]
   history: SealHistory[]
+  /** Booking changes since it was confirmed (open = not reviewed yet). */
+  amendments?: AgendaAmendment[]
 }
 
 const EMPTY: AgendaSeal = { sealed: false, by: null, at: null, note: null, fingerprint: null, itemCount: 0, held: [], history: [] }
@@ -65,8 +87,14 @@ function parse(raw: string | null | undefined): AgendaSeal {
       ...EMPTY, ...v,
       held: Array.isArray(v.held) ? v.held : [],
       history: Array.isArray(v.history) ? v.history : [],
+      amendments: Array.isArray(v.amendments) ? v.amendments : [],
     }
   } catch { return { ...EMPTY } }
+}
+
+/** Write the whole seal row (used by the amendment alerts). */
+export async function saveAgendaSeal(ref: string, seal: AgendaSeal): Promise<void> {
+  return save(ref, seal)
 }
 
 async function save(ref: string, seal: AgendaSeal): Promise<void> {
@@ -241,6 +269,8 @@ export async function confirmAgenda(ref: string, actor: SealActor, note?: string
     fingerprint: fp.fingerprint, itemCount: fp.count,
     held: [],
     history: [{ action: 'confirmed' as const, by: actor, at, note: cleanNote }, ...prev.history].slice(0, 20),
+    // Confirming again is the review: any open "amended after confirmation" alert closes.
+    amendments: (prev.amendments ?? []).map(a => a.reviewedAt ? a : { ...a, reviewedBy: actor, reviewedAt: at, reviewNote: 'Agenda re-confirmed' }),
   }
   await save(ref, seal)
   await logBookingEvent({

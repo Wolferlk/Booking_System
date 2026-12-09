@@ -34,6 +34,7 @@ import OneDriveFiles from '@/components/bookings/onedrive-files'
 import DetailedPnlPanel from '@/components/bookings/detailed-pnl-panel'
 import InvoicePaymentPanel from '@/components/bookings/invoice-payment-panel'
 import TestBookingBanner from '@/components/bookings/test-booking-banner'
+import AgendaAmendmentAlert from '@/components/agenda/agenda-amendment-alert'
 import PrecheckPanel from '@/components/bookings/precheck-panel'
 import ReconfirmDelayPanel from '@/components/bookings/reconfirm-delay-panel'
 import OneDriveFolderPicker from '@/components/bookings/onedrive-folder-picker'
@@ -1662,6 +1663,7 @@ Wishing you a wonderful trip! ✈️
         {/* Shared Test Bookings register: banner when marked, a small
             "Mark as test" control for the roles that may use it. */}
         <TestBookingBanner bookingRef={ref} />
+        <AgendaAmendmentAlert key={String((booking as any)?.updatedAt ?? "")} bookingRef={ref} showChartLink />
 
         {/* Aahaas B2C: the store amended this booking (a new store order) and it
             was applied here — flagged until somebody has checked it. */}

@@ -102,6 +102,7 @@ import {
   REASON_LABEL,
 } from '@/lib/as-import-ledger'
 import { logActivity, ACTION } from '@/lib/activity'
+import { noteAmendment } from '@/lib/agenda-amendment-alert'
 
 // ── Settings / state keys (system_settings) ───────────────────────────────────
 
@@ -1170,6 +1171,12 @@ async function cancelWithdrawnBooking(
         note: reason,
       },
     })
+  })
+
+  await noteAmendment(booking.bookingRef, {
+    source: 'Booking cancelled',
+    summary: `Cancelled from Apple System (${upstreamStatus}) — the confirmed agenda may need to be stood down`,
+    changes: [{ field: 'Status', from: booking.status, to: 'CANCELLED' }],
   })
 
   await logActivity({

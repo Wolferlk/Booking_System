@@ -20,6 +20,7 @@ import { localDate, shiftDate, daysBetween, tzOffsetMin } from '@/lib/reconfirma
 import { buildViews, RELEASE_BOOKING_SELECT } from '@/lib/agenda-release/store'
 import { STATE_META } from '@/lib/agenda-release/shared'
 import { canSealAgenda } from '@/lib/agenda-confirm'
+import { openAmendmentCounts } from '@/lib/agenda-amendment-alert'
 import { bookingSourceOf } from '@/lib/booking-source'
 import { testBookingGuestBlockRefs } from '@/lib/test-bookings'
 import { classifyLastMinute, LAST_MINUTE_TZ } from '@/lib/last-minute'
@@ -100,7 +101,7 @@ export async function GET(req: NextRequest) {
   const refs = kept.map(b => b.bookingRef)
 
   const noChart = kept.filter(b => !b.tourAgenda?._count.items).map(b => AUTOGEN_KEY(b.bookingRef))
-  const [views, tests, msgGroups, callRows, autogen] = await Promise.all([
+  const [views, tests, msgGroups, callRows, autogen, amended] = await Promise.all([
     buildViews(kept),
     testBookingGuestBlockRefs().then(r => new Set(r.map(x => x.toUpperCase()))).catch(() => new Set<string>()),
     refs.length
@@ -120,6 +121,7 @@ export async function GET(req: NextRequest) {
     noChart.length
       ? prisma.systemSetting.findMany({ where: { key: { in: noChart } }, select: { key: true, value: true } }).catch(() => [])
       : Promise.resolve([] as { key: string; value: string }[]),
+    openAmendmentCounts(refs),
   ])
 
   const viewByRef = new Map(views.map(v => [v.ref.trim().toUpperCase(), v]))
@@ -181,6 +183,7 @@ export async function GET(req: NextRequest) {
       agendaUpdatedAt: b.tourAgenda?.updatedAt?.toISOString() ?? null,
       agendaGen: gen.get(REF) ?? null,
       sealed: v?.sealed ?? null,
+      amendedOpen: amended.get(REF) ?? 0,
       release: { state, short: meta.short, tone: meta.tone, headline: v?.headline ?? meta.label, dueDate: v?.dueDate ?? '' },
       messages: msgs.get(REF) ?? { out: 0, in: 0, lastAt: null },
       calls: calls.get(REF) ?? { placed: 0, answered: 0 },

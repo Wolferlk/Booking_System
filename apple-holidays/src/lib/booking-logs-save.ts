@@ -5,6 +5,7 @@
  */
 import { prisma } from '@/lib/prisma'
 import { diffFields, logBookingEvent, type LogChange, type LogSection } from '@/lib/booking-logs'
+import { noteAmendment } from '@/lib/agenda-amendment-alert'
 
 const fmtDate = (v: unknown) => {
   if (!v) return ''
@@ -36,6 +37,14 @@ const OVERVIEW_FIELDS: Record<string, string> = {
   packageIncludes: 'Package includes', packageExcludes: 'Package excludes', importantNotes: 'Important notes',
   tips: 'Tips', otherNote: 'Other note', clientRequest: 'Client request',
 }
+/** Overview fields that can make a confirmed agenda wrong (notes like tips/terms don't). */
+const AGENDA_RELEVANT_OVERVIEW = new Set([
+  'Arrival', 'Departure', 'Adults', 'Children', 'Infants', 'Country', 'Amendment note',
+  'Value-added services', 'Package includes', 'Package excludes', 'Client request',
+])
+/** Passenger edits that matter to the agenda: who travels, not passport details. */
+const AGENDA_RELEVANT_PAX = new Set(['Name', 'Type', 'Age'])
+
 const PAX_FIELDS: Record<string, string> = { name: 'Name', type: 'Type', age: 'Age', passport: 'Passport', nationality: 'Nationality', contact: 'Contact', isLead: 'Lead' }
 const FLIGHT_FIELDS: Record<string, string> = { flightNo: 'Flight no.', date: 'Date', fromApt: 'From', depTime: 'Departs', toApt: 'To', arrTime: 'Arrives', airline: 'Airline', notes: 'Notes' }
 const HOTEL_FIELDS: Record<string, string> = { hotel: 'Hotel', roomType: 'Room type', address: 'Address', contact: 'Contact', ownArrangement: 'Own arrangement' }
@@ -121,6 +130,29 @@ export async function logBookingSave(input: {
     }
 
     for (const e of events) await logBookingEvent({ bookingRef, ...e, actor, source: 'user' })
+
+    // Agenda already confirmed by TE? Raise "amended after confirmation" (no-op when open).
+    const relevant = events.flatMap(e => {
+      if (e.section === 'flights' || e.section === 'accommodation') return [e]
+      if (e.section === 'passengers') {
+        if (e.action !== 'updated' || /list replaced/.test(e.summary)) return [e]
+        const ch = (e.changes ?? []).filter(c => AGENDA_RELEVANT_PAX.has(c.field))
+        return ch.length ? [{ ...e, changes: ch }] : []
+      }
+      if (e.section === 'overview') {
+        const ch = (e.changes ?? []).filter(c => AGENDA_RELEVANT_OVERVIEW.has(c.field))
+        return ch.length ? [{ ...e, summary: `${ch.map(c => c.field).join(', ')} changed`, changes: ch }] : []
+      }
+      return []
+    })
+    if (relevant.length) {
+      await noteAmendment(bookingRef, {
+        source: 'Booking edit',
+        summary: relevant.map(e => e.summary).join(' · '),
+        changes: relevant.flatMap(e => e.changes ?? []),
+        by: actor,
+      })
+    }
   } catch (err) {
     console.warn('[booking-logs] save diff failed (non-fatal):', err instanceof Error ? err.message : err)
   }

@@ -16,6 +16,7 @@
  * change on the live ops database. Never deleted: acknowledging stamps it.
  */
 import { prisma } from './prisma'
+import { noteAmendment } from './agenda-amendment-alert'
 import { B2C_AMENDMENT_PREFIX, amendmentNoticeKey, type B2cAmendmentNotice } from './b2c-order-chain'
 
 function parse(value: string | null | undefined): B2cAmendmentNotice | null {
@@ -41,6 +42,11 @@ export async function recordAmendmentNotice(n: B2cAmendmentNotice): Promise<'cre
   }
   try {
     await prisma.systemSetting.create({ data: { key, value: JSON.stringify(n) } })
+    // Agenda already confirmed by TE? The store order moved under it.
+    await noteAmendment(n.bookingRef, {
+      source: 'Aahaas store amendment',
+      summary: `Store order ${n.orderId}${n.version ? ` v${n.version}` : ''} amended${n.reason ? ` — ${n.reason}` : ''}`,
+    })
     return 'created'
   } catch (err) {
     if ((err as { code?: string })?.code === 'P2002') return 'exists'   // raced with another run

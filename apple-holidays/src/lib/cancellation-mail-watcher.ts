@@ -17,6 +17,7 @@
  */
 import { prisma } from './prisma'
 import { sendCancellationEmail } from './send-cancellation-email'
+import { noteAmendment } from './agenda-amendment-alert'
 
 /** Most bookings handled per tick — keeps a backlog from blocking the loop. */
 const BATCH_SIZE = 25
@@ -64,6 +65,13 @@ export async function runCancellationMailWatch(): Promise<CancellationMailWatchR
       result.skipped++
       continue
     }
+
+    // Every confirmed cancellation passes here once — tell TE if they had locked the agenda.
+    await noteAmendment(b.bookingRef, {
+      source: 'Booking cancelled',
+      summary: `Booking cancelled${b.cancelledByName ? ` by ${b.cancelledByName}` : ''}${b.cancellationReason ? ` — ${b.cancellationReason}` : ''}`,
+      changes: [{ field: 'Status', from: b.cancelPrevStatus ?? null, to: 'CANCELLED' }],
+    })
 
     try {
       await sendCancellationEmail({

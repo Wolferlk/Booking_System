@@ -6,6 +6,7 @@ import {
   canSealAgenda, chartFingerprint, confirmAgenda, readAgendaSeal, releaseAgenda, type AgendaSeal,
 } from '@/lib/agenda-confirm'
 import { releaseAfterConfirm } from '@/lib/agenda-release/engine'
+import { reviewAmendments } from '@/lib/agenda-amendment-alert'
 
 export const dynamic = 'force-dynamic'
 
@@ -13,6 +14,7 @@ export const dynamic = 'force-dynamic'
  * Agenda Confirmed seal — see src/lib/agenda-confirm.ts.
  *   GET  → { seal, canSeal, drifted, currentCount }
  *   POST { action: 'confirm', note? } | { action: 'release', reason? }
+ *        | { action: 'review', note? }  — close "amended after confirmation" alerts
  */
 async function view(ref: string, role: string | null | undefined, seal?: AgendaSeal) {
   const s = seal ?? await readAgendaSeal(ref)
@@ -53,7 +55,11 @@ export async function POST(req: NextRequest, { params }: { params: { ref: string
       const seal = await releaseAgenda(params.ref, actor, body.reason)
       return buildApiSuccess(await view(params.ref, session.user.role, seal), 'Agenda unlocked for editing')
     }
-    return buildApiError('action must be confirm or release', 400)
+    if (body.action === 'review') {
+      const n = await reviewAmendments(params.ref, actor, body.note)
+      return buildApiSuccess(await view(params.ref, session.user.role), n ? `Marked ${n} amendment${n === 1 ? '' : 's'} reviewed` : 'Nothing to review')
+    }
+    return buildApiError('action must be confirm, release or review', 400)
   } catch (err) {
     return buildApiError(err instanceof Error ? err.message : 'Could not update the seal', 400)
   }

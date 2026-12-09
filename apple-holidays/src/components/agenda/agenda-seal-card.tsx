@@ -11,6 +11,7 @@ import {
   ChevronRight, ChevronLeft, Lock, LockOpen, ShieldCheck, ShieldAlert, History, ChevronDown, ChevronUp,
 } from 'lucide-react'
 import type { AgendaSeal } from '@/lib/agenda-confirm'
+import AgendaAmendmentAlert from '@/components/agenda/agenda-amendment-alert'
 
 interface SealView { seal: AgendaSeal; canSeal: boolean; drifted: boolean; currentCount: number }
 
@@ -323,6 +324,9 @@ export default function AgendaSealCard({
           )}
         </div>
       )}
+
+      {/* The booking changed after it was confirmed — ask for a review */}
+      <AgendaAmendmentAlert bookingRef={bookingRef} view={view} onView={setView} compact />
 
       {showHeld && seal.sealed && seal.held.length > 0 && (
         <ul className="divide-y divide-emerald-100 border-t border-emerald-100 bg-white/70 text-xs">

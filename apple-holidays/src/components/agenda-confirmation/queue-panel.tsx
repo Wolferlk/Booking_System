@@ -184,6 +184,12 @@ function RowCard({ row, selected, onSelect }: { row: QueueRow; selected: boolean
               </span>
             )}
             {row.isNew && <span className="rounded-full bg-violet-100 px-1.5 py-px text-[9px] font-bold uppercase text-violet-700">New</span>}
+            {(row.amendedOpen ?? 0) > 0 && (
+              <span title={`Booking changed after the agenda was confirmed${row.sealed?.by ? ` by ${row.sealed.by}` : ''} — review needed`}
+                className="animate-pulse rounded-full bg-amber-500 px-1.5 py-px text-[9px] font-bold uppercase tracking-wide text-white">
+                Amended{row.amendedOpen! > 1 ? ` ×${row.amendedOpen}` : ''}
+              </span>
+            )}
             {row.isTest && <FlaskConical className="h-3 w-3 text-slate-400" aria-label="Test booking" />}
             <span className={cn('ml-auto shrink-0 rounded-md px-1.5 py-0.5 text-[10px] font-bold ring-1', dTone(row))}>{dLabel(row.dMinus)}</span>
           </div>

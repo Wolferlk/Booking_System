@@ -46,6 +46,8 @@ export interface QueueRow {
   /** AI auto-generation state while the chart is still empty. */
   agendaGen: string | null
   sealed: { by: string | null; at: string | null } | null
+  /** Booking changes since the agenda was confirmed that nobody has reviewed yet. */
+  amendedOpen?: number
   release: { state: ReleaseState; short: string; tone: Tone; headline: string; dueDate: string }
   messages: { out: number; in: number; lastAt: string | null }
   calls: { placed: number; answered: number }
