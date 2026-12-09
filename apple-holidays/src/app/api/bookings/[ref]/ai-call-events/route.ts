@@ -25,7 +25,9 @@ export const dynamic = 'force-dynamic'
 
 const ALLOWED: UserRole[] = ['BT_USER', 'GT_USER', 'GT_VN_USER', 'TE_USER', 'GT_TE_USER', 'SUPER_ADMIN', 'ULTRA_SUPER_ADMIN']
 
-type Kind = 'on_tour' | 'reconfirm' | 'post_tour'
+// 'inbound' = the guest rang the AI line themselves (tbl_te_inbound_call, written
+// by the AI-call server). No schedule row; always shown as answered.
+type Kind = 'on_tour' | 'reconfirm' | 'post_tour' | 'inbound'
 // 'blocked' = never dialled: the guest hasn't allowed WhatsApp calls yet, or
 // there's no number. The voice service files those as missed/failed, but they
 // aren't missed calls and the chat shows them as a slim note, not a card.
@@ -53,6 +55,12 @@ export interface AiCallEvent {
   transcriptTurns: number
   /** Set when the call went to one of the guest's EXTRA WhatsApp numbers (digits). */
   extraNumber: string | null
+  /** Inbound only: the number the guest called from (digits). */
+  callerPhone?: string | null
+  /** Inbound only: what the guest asked to change (shown apart from `issues`). */
+  requestedChange?: string | null
+  /** Inbound only: the AI promised the guest a call back from the team. */
+  callbackNeeded?: boolean
 }
 
 const CONNECTED = new Set(['answered', 'done', 'completed'])
@@ -87,7 +95,7 @@ export async function GET(_req: NextRequest, { params }: { params: { ref: string
 
   // The main registration plus one per extra guest WhatsApp number (<REF>~<slot>).
   const refs = await teRefsOf(ref)
-  const [services, schedule, onTour, reconfirm, postTour] = await Promise.all([
+  const [services, schedule, onTour, reconfirm, postTour, inbound] = await Promise.all([
     prisma.tbl_te_service.findMany({ where: { booking_ref: { in: refs } }, select: { booking_ref: true, call_phone: true, customer_phone: true } }),
     prisma.tbl_te_call_schedule.findMany({
       where: { booking_ref: { in: refs } },
@@ -101,6 +109,17 @@ export async function GET(_req: NextRequest, { params }: { params: { ref: string
     prisma.tbl_te_feedback.findMany({ where: { booking_ref: { in: refs } }, orderBy: { created_at: 'asc' }, take: 120 * refs.length }),
     prisma.tbl_te_reconfirmation.findMany({ where: { booking_ref: { in: refs } }, orderBy: { created_at: 'asc' }, take: 40 * refs.length }),
     prisma.tbl_te_post_tour.findMany({ where: { booking_ref: { in: refs } }, orderBy: { created_at: 'asc' }, take: 40 * refs.length }),
+    // Guest-initiated calls. The AI-call server owns (and may recreate) this
+    // table — if it's missing, the chat just shows the outbound calls.
+    prisma.tbl_te_inbound_call.findMany({
+      where: { booking_ref: { in: refs } },
+      select: {
+        id: true, conversation_id: true, caller_phone: true, booking_ref: true, concern: true, requested_change: true,
+        outcome: true, callback_needed: true, sentiment: true, notes: true, summary: true, transcript: true, created_at: true,
+      },
+      orderBy: { created_at: 'asc' },
+      take: 60,
+    }).catch(() => []),
   ])
   const service = services.find(s => s.booking_ref === ref) ?? null
   const extraPhone = new Map(services.filter(s => isTeExtraRef(s.booking_ref)).map(s => [s.booking_ref, s.call_phone || s.customer_phone || null]))
@@ -110,7 +129,7 @@ export async function GET(_req: NextRequest, { params }: { params: { ref: string
   type Rec = Pick<AiCallEvent, 'kind' | 'sentiment' | 'outcome' | 'rating' | 'summary' | 'issues' | 'transcript' | 'transcriptTurns' | 'verdict' | 'verdictReason'> & {
     uid: string; scheduleId: string | null; conversationId: string | null; at: Date; dayNo: number | null; extraNumber: string | null
   }
-  const verdict = (kind: Kind, r: { sentiment: string | null; outcome: string | null; rating: number | null; raw: unknown; transcript: unknown }, detail: Record<string, unknown>) => {
+  const verdict = (kind: Exclude<Kind, 'inbound'>, r: { sentiment: string | null; outcome: string | null; rating: number | null; raw: unknown; transcript: unknown }, detail: Record<string, unknown>) => {
     try {
       const v = classifyFeedback({ kind, sentiment: r.sentiment, outcome: r.outcome, rating: r.rating, detail, raw: r.raw, transcriptTurns: turns(r.transcript), alerts: [] })
       return { verdict: v.cls, verdictReason: v.reason }
@@ -205,6 +224,36 @@ export async function GET(_req: NextRequest, { params }: { params: { ref: string
       uid: r.uid, kind: r.kind, dayNo: r.dayNo, state: 'answered', at: r.at.toISOString(),
       attempts: 1, nextAttemptAt: null, error: null, conversationId: r.conversationId, ...recFields(r),
       extraNumber: r.extraNumber,
+    })
+  }
+
+  // Guest rang the AI line. The server leaves summary/transcript empty and puts
+  // the guest's words in concern / requested_change; the transcript and the
+  // recording load from the voice service by conversation id.
+  const NEG = /unhappy|negative|angry|upset/i
+  for (const r of inbound) {
+    const outcome = (r.outcome ?? '').toLowerCase()
+    const callback = !!r.callback_needed || outcome === 'callback_needed'
+    const change = (r.requested_change ?? '').trim() || null
+    const concern = (r.concern ?? '').trim() || null
+    const v: FeedbackClass =
+      outcome === 'complaint' || NEG.test(r.sentiment ?? '') ? 'bad'
+        : change || callback || outcome === 'change_requested' ? 'warning'
+          : 'good'
+    events.push({
+      uid: `inbound-${r.id}`, kind: 'inbound', dayNo: null, state: 'answered', at: r.created_at.toISOString(),
+      attempts: 1, nextAttemptAt: null, error: null, conversationId: r.conversation_id,
+      sentiment: r.sentiment, outcome: r.outcome, rating: null,
+      summary: (r.summary ?? '').trim() || concern,
+      issues: (r.notes ?? '').trim() || null,
+      verdict: v,
+      verdictReason: v === 'bad' ? (outcome === 'complaint' ? 'Guest raised a complaint' : 'Guest sounded unhappy')
+        : v === 'warning' ? (change ? 'Guest asked for a change' : 'Guest is waiting for a call back') : 'Question answered by the AI',
+      transcript: r.transcript, transcriptTurns: turns(r.transcript),
+      extraNumber: null,
+      callerPhone: (r.caller_phone ?? '').replace(/\D/g, '') || null,
+      requestedChange: change,
+      callbackNeeded: callback,
     })
   }
 

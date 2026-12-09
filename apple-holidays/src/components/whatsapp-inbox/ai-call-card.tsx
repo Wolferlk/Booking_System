@@ -10,6 +10,8 @@
  *   missed   → how many tries, last try, why it failed
  *   retrying → next try time
  *   calling  → live "ringing" state
+ *   inbound  → the guest rang the AI line: concern, requested change, call-back flag,
+ *              recording + transcript (loaded by conversation id)
  *
  * Fed by GET /api/bookings/:ref/ai-call-events. Styles carry [html.bk-dark_&]
  * variants so the card follows the booking page's dark theme; it must sit
@@ -27,7 +29,7 @@ import { FEEDBACK_CLASS_META, type FeedbackClass } from '@/lib/te/feedback-class
 
 // ── types + feed ─────────────────────────────────────────────────────────────
 
-export type AiCallKind = 'on_tour' | 'reconfirm' | 'post_tour'
+export type AiCallKind = 'on_tour' | 'reconfirm' | 'post_tour' | 'inbound'
 export interface AiCallEvent {
   uid: string
   kind: AiCallKind
@@ -49,6 +51,12 @@ export interface AiCallEvent {
   transcriptTurns: number
   /** Digits of the guest's EXTRA WhatsApp number this call went to; null = the main call number. */
   extraNumber?: string | null
+  /** Inbound only: digits of the number the guest called from. */
+  callerPhone?: string | null
+  /** Inbound only: the change the guest asked for. */
+  requestedChange?: string | null
+  /** Inbound only: the AI promised a call back from the team. */
+  callbackNeeded?: boolean
 }
 export interface AiCallFeed {
   phone: string | null
@@ -83,7 +91,7 @@ export function useAiCallFeed(bookingRef: string | null | undefined, enabled: bo
         const json = await res.json()
         if (!json.success || stopped) return
         const data = json.data as AiCallFeed
-        const fp = data.events.map(e => `${e.uid}:${e.state}:${e.attempts}:${e.transcriptTurns}:${e.summary?.length ?? 0}`).join('|') + `|${data.next?.at ?? ''}`
+        const fp = data.events.map(e => `${e.uid}:${e.state}:${e.attempts}:${e.transcriptTurns}:${e.summary?.length ?? 0}:${e.requestedChange?.length ?? 0}`).join('|') + `|${data.next?.at ?? ''}`
         live = data.events.some(e => e.state === 'calling' || e.state === 'retrying')
         if (fp !== printRef.current) { printRef.current = fp; setFeed(data) }
       } catch { /* offline — keep what we have */ }
@@ -117,6 +125,7 @@ const KIND: Record<AiCallKind, { label: string; icon: typeof Phone }> = {
   on_tour:   { label: 'Daily check-in', icon: Phone },
   reconfirm: { label: 'Reconfirmation', icon: ClipboardCheck },
   post_tour: { label: 'Post-tour feedback', icon: Award },
+  inbound:   { label: 'Guest called the AI line', icon: PhoneIncoming },
 }
 
 const MOOD: Record<string, { emoji: string; label: string; tone: 'pos' | 'neu' | 'neg' }> = {
@@ -146,11 +155,14 @@ const mmss = (s: number) => (Number.isFinite(s) && s > 0 ? `${Math.floor(s / 60)
 function title(ev: AiCallEvent) {
   const k = KIND[ev.kind].label
   const t = ev.kind === 'on_tour' && ev.dayNo ? `Day ${ev.dayNo} ${k.toLowerCase()}` : k
+  if (ev.kind === 'inbound') return ev.callerPhone ? `${t} · +${ev.callerPhone}` : t
   return ev.extraNumber ? `${t} · +${ev.extraNumber}` : t
 }
 
-/** The number an AI call rang: its extra guest number, else the booking's call number. */
+/** The number an AI call was on: the guest's own number when they rang in, else
+ *  the extra guest number it rang, else the booking's call number. */
 export function callNumberOf(ev: AiCallEvent, feedPhone: string | null): string | null {
+  if (ev.kind === 'inbound') return ev.callerPhone || feedPhone || null
   return ev.extraNumber || feedPhone || null
 }
 
@@ -182,8 +194,13 @@ export function AiCallCard({ ev, className }: { ev: AiCallEvent; className?: str
     )
   }
 
+  const inbound = ev.kind === 'inbound'
   const head = {
-    answered: {
+    answered: inbound ? {
+      band: 'from-emerald-600 via-teal-600 to-sky-600', icon: PhoneIncoming,
+      label: 'Guest called the AI',
+      sub: ev.requestedChange ? 'Change requested' : ev.callbackNeeded ? 'Call back needed' : 'Incoming call',
+    } : {
       band: 'from-violet-600 via-indigo-600 to-sky-600', icon: PhoneIncoming,
       label: 'AI call answered',
       sub: ev.attempts > 1 ? `Picked up on the ${ordinal(ev.attempts)} try` : 'Picked up first time',
@@ -241,8 +258,13 @@ export function AiCallCard({ ev, className }: { ev: AiCallEvent; className?: str
           <div className="space-y-2.5 px-3 pb-3 pt-2.5">
             <div className="flex flex-wrap items-center gap-1">
               <span className={cn('inline-flex items-center gap-1 rounded-full bg-violet-50 px-2 py-0.5 text-[10px] font-bold text-violet-700', `[html.bk-dark_&]:bg-violet-500/15 [html.bk-dark_&]:text-violet-300`)}>
-                <Bot className="h-3 w-3" /> AI agent
+                {inbound ? <><User className="h-3 w-3" /> Guest → AI agent</> : <><Bot className="h-3 w-3" /> AI agent</>}
               </span>
+              {inbound && ev.callbackNeeded && (
+                <span className={cn('inline-flex items-center gap-1 rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-bold text-amber-800', `[html.bk-dark_&]:bg-amber-500/20 [html.bk-dark_&]:text-amber-200`)}>
+                  <PhoneCall className="h-3 w-3" /> Call the guest back
+                </span>
+              )}
               {mood && (
                 <span className={cn(
                   'rounded-full px-2 py-0.5 text-[10px] font-bold',
@@ -267,7 +289,7 @@ export function AiCallCard({ ev, className }: { ev: AiCallEvent; className?: str
             {ev.summary ? (
               <div className={cn('relative rounded-xl bg-gradient-to-br from-violet-50/80 to-sky-50/60 px-2.5 py-2', `[html.bk-dark_&]:from-violet-500/10 [html.bk-dark_&]:to-sky-500/5`)}>
                 <p className={cn('mb-0.5 flex items-center gap-1 text-[9.5px] font-bold uppercase tracking-wider text-violet-500', `[html.bk-dark_&]:text-violet-300`)}>
-                  <Sparkles className="h-3 w-3" /> Call summary
+                  <Sparkles className="h-3 w-3" /> {inbound ? 'What the guest said' : 'Call summary'}
                 </p>
                 <p className={cn('text-[11.5px] leading-relaxed text-slate-700', `[html.bk-dark_&]:text-slate-200`, !moreSummary && 'line-clamp-3')}>{ev.summary}</p>
                 {ev.summary.length > 160 && (
@@ -276,10 +298,19 @@ export function AiCallCard({ ev, className }: { ev: AiCallEvent; className?: str
                   </button>
                 )}
               </div>
-            ) : (
+            ) : inbound ? null : (
               <p className={cn('flex items-center gap-1.5 text-[11px] italic text-slate-400', `[html.bk-dark_&]:text-slate-500`)}>
                 <Loader2 className="h-3 w-3 animate-spin" /> Summary is being written up…
               </p>
+            )}
+
+            {ev.requestedChange && (
+              <div className={cn('rounded-xl border border-orange-300 bg-orange-50 px-2.5 py-1.5 text-orange-900', `[html.bk-dark_&]:border-orange-400/40 [html.bk-dark_&]:bg-orange-500/10 [html.bk-dark_&]:text-orange-100`)}>
+                <p className={cn('mb-0.5 flex items-center gap-1 text-[9.5px] font-bold uppercase tracking-wider text-orange-600', `[html.bk-dark_&]:text-orange-300`)}>
+                  <AlertCircle className="h-3 w-3" /> Requested change
+                </p>
+                <p className="whitespace-pre-line text-[11.5px] font-medium leading-relaxed">{ev.requestedChange}</p>
+              </div>
             )}
 
             {ev.issues && (

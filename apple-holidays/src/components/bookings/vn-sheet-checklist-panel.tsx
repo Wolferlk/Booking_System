@@ -271,6 +271,9 @@ export default function VnSheetChecklistPanel({ bookingRef }: { bookingRef: stri
 
   const profit = tour.pnlIncurredVnd
   const fromBooking = tour.moneySource === 'booking'
+  // Neither the sheet (col I / Z blank) nor the OPS booking (no quoted total)
+  // has a selling price, so revenue, Total VND, PNL and margin can't be worked out.
+  const noRevenue = tour.revenueUsd === null
   const mismatch = tour.totalEstimateVnd !== null && Math.abs(tour.linesTotalVnd - tour.totalEstimateVnd) > 1000
   const route = (tour.itinerary ?? '').split(/\s*[-–>]+\s*/).filter(Boolean)
   const paidPct = tour.lineCount ? tour.paidLineCount / tour.lineCount : 0
@@ -324,14 +327,15 @@ export default function VnSheetChecklistPanel({ bookingRef }: { bookingRef: stri
         <Kpi icon={Wallet} label="Revenue" tone="indigo" value={fmtUsd(tour.revenueUsd)}
           sub={fromBooking
             ? `OPS booking quote${tour.exchangeRate ? ` · @ ${tour.exchangeRate.toLocaleString()} ₫` : ''}`
+            : noRevenue ? 'No selling price'
             : tour.quotedUsd !== null && tour.quotedUsd !== tour.revenueUsd ? `Quoted ${fmtUsd(tour.quotedUsd)}` : tour.exchangeRate ? `@ ${tour.exchangeRate.toLocaleString()} ₫` : undefined} />
         <Kpi icon={Sparkles} label="Total VND" tone="slate" value={fmtVnd(tour.totalVnd, { compact: true })}
-          sub={fromBooking ? `${fmtVnd(tour.totalVnd)} · est.` : fmtVnd(tour.totalVnd)} />
+          sub={fromBooking ? `${fmtVnd(tour.totalVnd)} · est.` : noRevenue ? 'Needs revenue' : fmtVnd(tour.totalVnd)} />
         <Kpi icon={Receipt} label="Total estimate" tone="amber" value={fmtVnd(tour.totalEstimateVnd, { compact: true })}
           sub={`${tour.lineCount} payment line${tour.lineCount === 1 ? '' : 's'}`} />
         <Kpi icon={profit !== null && profit < 0 ? TrendingDown : TrendingUp} label="PNL incurred"
           tone={profit === null ? 'slate' : profit < 0 ? 'rose' : 'emerald'}
-          value={fmtVnd(profit, { compact: true })} sub={fromBooking ? `${fmtVnd(profit)} · est.` : fmtVnd(profit)} />
+          value={fmtVnd(profit, { compact: true })} sub={fromBooking ? `${fmtVnd(profit)} · est.` : noRevenue && profit === null ? 'Needs revenue' : fmtVnd(profit)} />
         <div className="col-span-2 flex items-center justify-center rounded-xl border border-slate-200/80 bg-gradient-to-br from-white to-slate-50 px-4 py-2 lg:col-span-1">
           <MarginRing value={tour.profitMargin} />
         </div>
@@ -341,6 +345,16 @@ export default function VnSheetChecklistPanel({ bookingRef }: { bookingRef: stri
           <AlertTriangle className="h-3 w-3 shrink-0 text-amber-400" />
           The sheet&apos;s REVENUE USD / Total VND / PNL cells are blank for this tour — figures shown are from the OPS booking&apos;s quoted total
           {tour.exchangeRate ? ` at the sheet's house rate ${tour.exchangeRate.toLocaleString()} ₫` : ''}, less the Total estimate.
+        </p>
+      )}
+      {noRevenue && (
+        <p className="-mt-2 flex items-start gap-1.5 rounded-lg bg-amber-50 px-3 py-2 text-[11px] text-amber-800 ring-1 ring-amber-200">
+          <AlertTriangle className="mt-0.5 h-3 w-3 shrink-0 text-amber-500" />
+          <span>
+            Revenue, Total VND, PNL and margin can&apos;t be worked out: the sheet&apos;s price cell (col I / REVENUE USD) is blank
+            {tour.sheetRow ? ` on row ${tour.sheetRow}` : ''}, and this OPS booking has no quoted total (Apple System sent none).
+            Add the quoted total (USD) under Booking details, or ask the VN desk to fill col I. The figures appear on the next refresh.
+          </span>
         </p>
       )}
 

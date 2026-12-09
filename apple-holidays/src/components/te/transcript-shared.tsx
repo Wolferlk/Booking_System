@@ -85,6 +85,8 @@ export const SENTIMENT_META: Record<string, { emoji: string; label: string; cls:
 export const OUTCOME_LABEL: Record<string, string> = {
   all_good: 'All good', confirmed: 'Confirmed', issue_raised: 'Issue raised', change_requested: 'Change requested',
   no_answer: 'No answer', voicemail: 'Voicemail', callback: 'Callback', declined: 'Declined',
+  // Guest-initiated (inbound) calls
+  callback_needed: 'Call back needed', complaint: 'Complaint', info_given: 'Info given',
 }
 
 export function fmtDate(s: string | null | undefined) {

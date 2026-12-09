@@ -213,7 +213,7 @@ export default function WhatsAppMiniChat({ bookingRef, booking }: Props) {
       })
     }
     const q = query.trim().toLowerCase()
-    if (q) calls = calls.filter(e => (e.summary ?? '').toLowerCase().includes(q) || (e.issues ?? '').toLowerCase().includes(q))
+    if (q) calls = calls.filter(e => (e.summary ?? '').toLowerCase().includes(q) || (e.issues ?? '').toLowerCase().includes(q) || (e.requestedChange ?? '').toLowerCase().includes(q))
     const msgRows: Row[] = shown.map(msg => ({ type: 'msg', msg, at: new Date(msg.createdAt).getTime() }))
     if (!calls.length) return msgRows
     // Messages are already in order (optimistic ones last); slot each call in
