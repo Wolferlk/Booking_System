@@ -1005,7 +1005,7 @@ function BookingsPageInner() {
               <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400" />
               <input
                 type="text"
-                placeholder="Search by ref, VN/IS/SG/MY number, Tour ref, agent, passenger name…"
+                placeholder="Search by ref, VN/IS/SG/MY number, Tour ref, agent, passenger name, guest mobile…"
                 value={displaySearch}
                 onChange={e => handleUnifiedSearch(e.target.value)}
                 className="form-input pl-9 pr-9"

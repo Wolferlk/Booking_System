@@ -14,6 +14,7 @@ import { fetchDetailedPnlAvailability, normaliseRef } from '@/lib/detailed-pnl'
 import { fetchInvoicePaymentSummaries, type InvoicePaymentSummary } from '@/lib/accounts-invoice-db'
 import { cohortBookingRefs } from '@/lib/reports/created-reconcile'
 import { testBookingWhere } from '@/lib/test-bookings'
+import { EXTRA_WA_PREFIX } from '@/lib/guest-extra-numbers'
 import { getVersionLinks, versionListContext } from '@/lib/b2c-version-links'
 import {
   dateInTz, shiftDay, refsUpdatedBetween, refsNeedingReview,
@@ -86,6 +87,45 @@ async function refsMatchingSpaceInsensitive(term: string): Promise<string[]> {
   `
   // Plus the agent's own ID (NL…), kept off the booking row — see booking-agent-ref-search.ts.
   return [...rows.map(r => r.bookingRef), ...(await refsByAgentRef(term))]
+}
+
+/**
+ * Guest mobile-number lookup. Numbers are stored in mixed formats
+ * ("+84 912 345 678", "0912345678", "84912345678"), so both sides are reduced
+ * to digits and matched on the last 9 — the national number without country
+ * code or trunk 0. Searches the guest's main WhatsApp/phone, each passenger's
+ * contact and the guest's extra WhatsApp numbers. Only runs when the term looks
+ * like a phone number (digits and + - ( ) . spaces, at least 7 digits).
+ */
+async function refsMatchingPhone(term: string): Promise<string[]> {
+  if (!/^[\d\s+\-().]+$/.test(term.trim())) return []
+  const digits = term.replace(/\D/g, '')
+  if (digits.length < 7) return []
+  const key = digits.length > 9 ? digits.slice(-9) : digits
+  const like = `%${key}%`
+  const strip = (col: string) =>
+    `REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(COALESCE(${col}, ''), ' ', ''), '-', ''), '+', ''), '(', ''), ')', ''), '.', '')`
+  const [onBooking, onPassenger, extras] = await Promise.all([
+    prisma.$queryRawUnsafe<{ bookingRef: string }[]>(
+      `SELECT bookingRef FROM bookings
+        WHERE ${strip('contactWhatsapp')} LIKE ? OR ${strip('contactPhone')} LIKE ?
+        LIMIT 200`, like, like),
+    prisma.$queryRawUnsafe<{ bookingRef: string }[]>(
+      `SELECT b.bookingRef FROM passengers p JOIN bookings b ON b.id = p.bookingId
+        WHERE ${strip('p.contact')} LIKE ?
+        LIMIT 200`, like),
+    // Extra numbers are stored as plain international digits inside a JSON value.
+    prisma.systemSetting.findMany({
+      where: { key: { startsWith: EXTRA_WA_PREFIX }, value: { contains: key } },
+      select: { key: true },
+      take: 200,
+    }).catch(() => []),
+  ])
+  return Array.from(new Set([
+    ...onBooking.map(r => r.bookingRef),
+    ...onPassenger.map(r => r.bookingRef),
+    ...extras.map(r => r.key.slice(EXTRA_WA_PREFIX.length)),
+  ]))
 }
 
 export async function GET(req: NextRequest) {
@@ -188,9 +228,13 @@ export async function GET(req: NextRequest) {
   }
 
   if (search) {
-    const refMatches = await refsMatchingSpaceInsensitive(search)
+    const [refMatches, phoneMatches] = await Promise.all([
+      refsMatchingSpaceInsensitive(search),
+      refsMatchingPhone(search).catch(() => [] as string[]),
+    ])
     andClauses.push({
       OR: [
+        ...(phoneMatches.length ? [{ bookingRef: { in: phoneMatches } }] : []),
         { bookingRef:     { contains: search } },
         { agent:          { contains: search } },
         { fileHandler:    { contains: search } },
