@@ -3,7 +3,7 @@ import { getServerSession } from 'next-auth'
 import { authOptions } from '@/lib/auth'
 import { prisma } from '@/lib/prisma'
 import { buildApiError, buildApiSuccess } from '@/lib/utils'
-import { SETTING_DAILY_BRIEFING_TIME, normaliseBriefingTime } from '@/lib/customer-whatsapp-automation'
+import { SETTING_DAILY_BRIEFING_TIME, SETTING_FEEDBACK_REQUEST_TIME, normaliseBriefingTime } from '@/lib/customer-whatsapp-automation'
 import { SETTING_SUPER_PARTNERS, parseSuperPartners } from '@/lib/super-partners'
 import { CUSTOMER_BRANDING_KEY, parseCustomerBranding, serialiseCustomerBranding } from '@/lib/customer-branding'
 import { invalidateCustomerBranding } from '@/lib/customer-branding-server'
@@ -55,7 +55,7 @@ export async function POST(req: NextRequest) {
   }
 
   // A malformed time would silently fall back to the env default, so refuse it here.
-  if (key === SETTING_DAILY_BRIEFING_TIME) {
+  if (key === SETTING_DAILY_BRIEFING_TIME || key === SETTING_FEEDBACK_REQUEST_TIME) {
     const time = normaliseBriefingTime(value)
     if (!time) return buildApiError('Time must be HH:MM (24-hour)')
     value = time

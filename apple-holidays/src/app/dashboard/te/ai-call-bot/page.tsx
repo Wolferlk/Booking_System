@@ -514,6 +514,7 @@ interface WaAutomationState {
   briefingEnabled: boolean
   feedbackEnabled: boolean
   sendTime: string   // "HH:MM", guest's local time
+  feedbackTime?: string   // "HH:MM", guest's local time on departure day
   feedbackCount: number
   recentSends: {
     id: string
@@ -865,6 +866,17 @@ export default function AICallBotPage() {
       body: JSON.stringify({ action: 'time', time }),
     }).then(r => r.json()).catch(() => null)
     if (res?.success) { toast.success(res.message); setWaState(s => s ? { ...s, sendTime: res.data.sendTime } : s) }
+    else { toast.error(res?.error ?? 'Failed to save time'); loadWaAutomation() }
+  }
+
+  async function saveWaFeedbackTime(time: string) {
+    if (!time || time === waState?.feedbackTime) return
+    const res = await fetch('/api/te/whatsapp-automation', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action: 'feedbackTime', time }),
+    }).then(r => r.json()).catch(() => null)
+    if (res?.success) { toast.success(res.message); setWaState(s => s ? { ...s, feedbackTime: res.data.feedbackTime } : s) }
     else { toast.error(res?.error ?? 'Failed to save time'); loadWaAutomation() }
   }
 
@@ -2742,8 +2754,8 @@ export default function AICallBotPage() {
                       <div className="flex-1 min-w-0">
                         <h3 className="text-sm font-bold text-slate-900">Post-Departure Feedback</h3>
                         <p className="text-[11px] text-slate-500 mt-0.5 leading-relaxed">
-                          On departure day at {waState?.sendTime ?? '18:00'}, guests get a link to the digital
-                          Guest Feedback Form. {waState ? `${waState.feedbackCount} response${waState.feedbackCount !== 1 ? 's' : ''} collected so far.` : ''}
+                          On departure day at {waState?.feedbackTime ?? '15:00'} (guest&apos;s local time), guests get a link
+                          to the digital Guest Feedback Form. {waState ? `${waState.feedbackCount} response${waState.feedbackCount !== 1 ? 's' : ''} collected so far.` : ''}
                         </p>
                       </div>
                       <ToggleSwitch
@@ -2751,13 +2763,26 @@ export default function AICallBotPage() {
                         onChange={v => toggleWaSetting('feedback', v)}
                       />
                     </div>
+                    <div className="px-5 pb-3 flex items-center gap-2">
+                      <label className="text-[11px] text-slate-500" htmlFor="wa-feedback-time">Send time</label>
+                      <input
+                        id="wa-feedback-time"
+                        type="time"
+                        key={waState?.feedbackTime}
+                        defaultValue={waState?.feedbackTime ?? '15:00'}
+                        onBlur={e => saveWaFeedbackTime(e.target.value)}
+                        onKeyDown={e => { if (e.key === 'Enter') (e.target as HTMLInputElement).blur() }}
+                        className="px-2 py-1 rounded-lg bg-white border border-amber-200 text-amber-700 text-xs"
+                      />
+                      <span className="text-[10px] text-slate-500">Departure day, guest&apos;s country time. Once per trip.</span>
+                    </div>
                     <div className="px-5 pb-4 flex items-center gap-2">
                       <button onClick={() => runWaJob('feedback')} disabled={waRunning !== null}
                         className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-amber-500 border border-amber-500 text-white text-[11px] font-semibold hover:bg-amber-600 disabled:opacity-50 transition-colors">
                         {waRunning === 'feedback' ? <Loader2 className="w-3 h-3 animate-spin" /> : <Play className="w-3 h-3" />}
                         Run now
                       </button>
-                      <span className="text-[10px] text-slate-500">GCP / Vercel cron: /api/cron/customer-feedback-request</span>
+                      <span className="text-[10px] text-slate-500">Run now sends to everyone departing today, ignoring the time</span>
                     </div>
                   </div>
                 </div>
@@ -2766,10 +2791,9 @@ export default function AICallBotPage() {
                 <div className="flex items-start gap-2.5 bg-white border border-slate-200 rounded-xl px-4 py-3">
                   <Info className="w-4 h-4 text-slate-400 flex-shrink-0 mt-0.5" />
                   <p className="text-[11px] text-slate-500 leading-relaxed">
-                    Send hour and timezone come from <span className="font-mono text-slate-700">CUSTOMER_MSG_SEND_HOUR</span> and{' '}
-                    <span className="font-mono text-slate-700">CUSTOMER_MSG_TZ_OFFSET_HOURS</span> env vars. Messages go to the
-                    booking&apos;s WhatsApp contact (falling back to phone). Each booking receives at most one message of each
-                    type per day — re-running is always safe.
+                    Send times are in the guest&apos;s country time (Vietnam, Sri Lanka, Singapore/Malaysia). Messages go to the
+                    booking&apos;s WhatsApp contact (falling back to phone). Each booking gets at most one trip plan per day and
+                    one feedback invite per trip, so running again is always safe.
                   </p>
                 </div>
 

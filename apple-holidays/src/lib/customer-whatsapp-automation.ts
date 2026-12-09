@@ -3,7 +3,8 @@
  *  1. Daily trip briefing to guests mid-trip, at a configurable time (default
  *     18:00 in the guest's country) with an optional per-booking override.
  *     A time before noon sends that day's plan; noon or later sends tomorrow's.
- *  2. Departure-day feedback-form invite (link to the public /feedback/[ref] page)
+ *  2. Departure-day feedback-form invite (link to the public /feedback/[ref] page),
+ *     at the feedback time (default 15:00) in the guest's country
  *
  * Both are triggered from cron routes (/api/cron/customer-daily-briefing,
  * /api/cron/customer-feedback-request) for GCP/Vercel schedulers, plus the
@@ -43,6 +44,9 @@ export const SETTING_FEEDBACK_REQUEST = 'auto_whatsapp_feedback_request_enabled'
 
 /** Global default send time for the daily briefing, "HH:MM" in the guest's country. */
 export const SETTING_DAILY_BRIEFING_TIME = 'auto_whatsapp_daily_briefing_time'
+/** Departure-day feedback invite send time, "HH:MM" in the guest's country (default 15:00). */
+export const SETTING_FEEDBACK_REQUEST_TIME = 'auto_whatsapp_feedback_request_time'
+export const DEFAULT_FEEDBACK_REQUEST_TIME = '15:00'
 /** Per-booking override: key = prefix + bookingRef, value = "HH:MM" or "OFF". */
 export const SETTING_BRIEFING_TIME_PREFIX = 'daily_briefing_time:'
 
@@ -138,6 +142,12 @@ export async function getDefaultBriefingTime(): Promise<string> {
   return normaliseBriefingTime(row?.value) ?? ENV_DEFAULT_TIME
 }
 
+/** Departure-day feedback invite time, guest's local time. Independent of the briefing time. */
+export async function getFeedbackRequestTime(): Promise<string> {
+  const row = await prisma.systemSetting.findUnique({ where: { key: SETTING_FEEDBACK_REQUEST_TIME } })
+  return normaliseBriefingTime(row?.value) ?? DEFAULT_FEEDBACK_REQUEST_TIME
+}
+
 /** The booking's own override: "HH:MM", "OFF" (no auto-send), or null (use the default). */
 export async function getBookingBriefingTime(bookingRef: string): Promise<string | null> {
   const row = await prisma.systemSetting.findUnique({ where: { key: SETTING_BRIEFING_TIME_PREFIX + bookingRef } })
@@ -210,20 +220,6 @@ async function alreadySentForDay(bookingRef: string, targetDateStr: string): Pro
   return sentViaTempWhatsApp(bookingRef, 'daily', targetDateStr)
 }
 
-/** True if a tagged outbound message was already sent to this booking today (dedupe). */
-async function alreadySentToday(bookingRef: string, tag: string): Promise<boolean> {
-  const { start, end } = dayBounds(localDateStr(0))
-  const existing = await prisma.whatsAppMessage.findFirst({
-    where: {
-      bookingRef,
-      direction: 'outbound',
-      senderName: { startsWith: tag },
-      createdAt: { gte: start, lte: end },
-    },
-    select: { id: true },
-  })
-  return Boolean(existing)
-}
 
 // The link tokens live in `feedback-link.ts` so the printed QR card can derive
 // the same URL without importing this module. Re-exported here because callers
@@ -806,8 +802,24 @@ export async function retryHeldBackDailyBriefings(): Promise<{ retried: number; 
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
-// 2. Feedback request — departure-day 6pm invite to the public feedback form
+// 2. Feedback request — departure-day invite to the public feedback form, sent
+//    at the feedback time (default 15:00) in the guest's own country time
 // ─────────────────────────────────────────────────────────────────────────────
+
+/** Refs (of those given) that already got a feedback invite in the last 3 days. */
+async function feedbackRequestedRecently(refs: string[]): Promise<Set<string>> {
+  if (!refs.length) return new Set()
+  const rows = await prisma.whatsAppMessage.findMany({
+    where: {
+      bookingRef: { in: refs },
+      direction:  'outbound',
+      senderName: { startsWith: TAG_FEEDBACK_REQUEST },
+      createdAt:  { gte: new Date(Date.now() - 3 * 86400000) },
+    },
+    select: { bookingRef: true },
+  })
+  return new Set(rows.map(r => r.bookingRef).filter((r): r is string => Boolean(r)))
+}
 
 /**
  * Send the post-departure feedback-form invite to one booking's guest.
@@ -833,8 +845,10 @@ async function sendFeedbackRequestForBookingInner(
     return { ok: false, reason: TEST_BOOKING_GUEST_SKIP }
   }
 
-  if (!opts.force && await alreadySentToday(bookingRef, TAG_FEEDBACK_REQUEST)) {
-    return { ok: false, reason: 'Already sent today' }
+  // One invite per trip: the sweep now ticks every 5 min from the send time on,
+  // so look back a few days rather than at "today" in a fixed timezone.
+  if (!opts.force && (await feedbackRequestedRecently([bookingRef])).has(bookingRef)) {
+    return { ok: false, reason: 'Already sent for this trip' }
   }
 
   const appUrl = (process.env.APP_URL ?? process.env.NEXTAUTH_URL ?? '').replace(/\/$/, '')
@@ -878,7 +892,15 @@ async function sendFeedbackRequestForBookingInner(
   return { ok: true, message: msg }
 }
 
-export async function runCustomerFeedbackRequest(): Promise<AutomationRunResult> {
+/**
+ * Departure-day feedback invite sweep. Safe to call every few minutes: a booking
+ * is due once it is its departure day AND the feedback time (default 15:00) has
+ * passed, both in the guest's own country time; each trip is invited once.
+ * opts.ignoreTime ("Run now") sends to everyone departing today straight away.
+ */
+export async function runCustomerFeedbackRequest(
+  opts: { ignoreTime?: boolean } = {},
+): Promise<AutomationRunResult> {
   const result: AutomationRunResult = { sent: 0, skipped: 0, errors: [] }
 
   if (!(await settingEnabled(SETTING_FEEDBACK_REQUEST))) {
@@ -886,22 +908,34 @@ export async function runCustomerFeedbackRequest(): Promise<AutomationRunResult>
     return result
   }
 
-  const todayStr = localDateStr(0)
-  const { start: dayStart, end: dayEnd } = dayBounds(todayStr)
+  const sendTime = await getFeedbackRequestTime()
+  const sendMinutes = timeToMinutes(sendTime)
 
-  console.log(`[FeedbackRequest] Running for departure day = ${todayStr}`)
-
-  const candidates = await prisma.booking.findMany({
+  // Wide enough to cover "today" in every guest timezone; narrowed per booking below.
+  const utcToday = new Date().toISOString().slice(0, 10)
+  const rows = await prisma.booking.findMany({
     where: {
       AND: [await liveBookingWhere()],
-      departureDate: { gte: dayStart, lte: dayEnd },
+      departureDate: { gte: dayBounds(addDays(utcToday, -1)).start, lte: dayBounds(addDays(utcToday, 1)).end },
       guestFeedback: null,
       OR: await contactCandidateOr(),
     },
-    select: { bookingRef: true },
+    select: { bookingRef: true, departureDate: true, operationCountry: true },
   })
 
-  console.log(`[FeedbackRequest] ${candidates.length} departing bookings without feedback`)
+  const due = rows.filter(b => {
+    if (!b.departureDate) return false
+    const now = nowInTz(briefingTimezone(b.operationCountry, b.bookingRef))
+    if (b.departureDate.toISOString().slice(0, 10) !== now.date) return false
+    return opts.ignoreTime || now.minutes >= sendMinutes
+  })
+  const done = await feedbackRequestedRecently(due.map(b => b.bookingRef))
+  const candidates = due.filter(b => !done.has(b.bookingRef))
+  result.skipped += due.length - candidates.length
+
+  if (candidates.length) {
+    console.log(`[FeedbackRequest] ${candidates.length} departing booking(s) due (send time ${sendTime} local)`)
+  }
 
   for (const { bookingRef } of candidates) {
     try {
@@ -915,15 +949,17 @@ export async function runCustomerFeedbackRequest(): Promise<AutomationRunResult>
     }
   }
 
-  console.log(`[FeedbackRequest] Done — sent: ${result.sent}, skipped: ${result.skipped}, errors: ${result.errors.length}`)
+  if (candidates.length) {
+    console.log(`[FeedbackRequest] Done — sent: ${result.sent}, skipped: ${result.skipped}, errors: ${result.errors.length}`)
+  }
   return result
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
 // The trigger lives in customer-whatsapp-scheduler.ts: a 5-minute node-cron tick
-// that calls runDueCustomerDailyBriefings() and, once a day at the default time,
-// runCustomerFeedbackRequest(). The HTTP cron routes remain as an external
-// fallback; /api/cron/customer-daily-briefing must then be called every 5–15 min.
+// that calls runDueCustomerDailyBriefings() and runCustomerFeedbackRequest(); both
+// decide due-ness per booking in the guest's timezone. The HTTP cron routes remain
+// as an external fallback and must then be called every 5–15 min.
 // ─────────────────────────────────────────────────────────────────────────────
 
 // ── Booking Logs: why a daily plan / feedback request did not go out ─────────

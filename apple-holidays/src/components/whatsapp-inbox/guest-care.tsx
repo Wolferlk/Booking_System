@@ -41,6 +41,7 @@ export interface CareExtras {
   approval: CallApprovalCell
   briefing: { time: string | null; custom: boolean; sameDay: boolean; timezone: string; enabled: boolean }
   feedbackAuto: boolean
+  feedbackTime?: string
 }
 
 export interface GuestCareData { auto: Snapshot | null; care: CareExtras | null }
@@ -290,7 +291,8 @@ function upcomingOf(d: GuestCareData, t: TripContext): NextEvent[] {
     }
   }
   if (c && c.feedbackAuto && msgsOn && !c.feedbackForm.sentAt && !c.feedbackForm.form && t.phase !== 'ended') {
-    out.push({ at: zonedInstant(t.departureDate, '12:00', tz), icon: ClipboardCheck, tone: 'rose', title: 'Feedback form', sub: `WhatsApp · departure day · ${weekDay(t.departureDate)}` })
+    const fbTime = c.feedbackTime ?? '15:00'
+    out.push({ at: zonedInstant(t.departureDate, fbTime, tz), icon: ClipboardCheck, tone: 'rose', title: 'Feedback form', sub: `WhatsApp · departure day · ${weekDay(t.departureDate)} · ${hm12(fbTime)}` })
   }
   return out.sort((x, y) => x.at - y.at).slice(0, 3)
 }
@@ -981,7 +983,7 @@ function PostTour({ d, t }: { d: GuestCareData; t: TripContext }) {
             <StatusLine
               tone="slate" icon={d.care?.feedbackAuto ? Clock : Lock}
               title={d.care?.feedbackAuto ? 'Goes out automatically' : 'Auto-send is off'}
-              sub={d.care?.feedbackAuto ? `On departure day · ${weekDay(t.departureDate)}` : 'Send it from the chat when the trip ends'}
+              sub={d.care?.feedbackAuto ? `On departure day · ${weekDay(t.departureDate)} · ${hm12(d.care.feedbackTime ?? '15:00')}` : 'Send it from the chat when the trip ends'}
             />
           )}
         </div>

@@ -18,6 +18,8 @@ import {
   SETTING_DAILY_BRIEFING_TIME,
   getDefaultBriefingTime,
   normaliseBriefingTime,
+  SETTING_FEEDBACK_REQUEST_TIME,
+  getFeedbackRequestTime,
 } from '@/lib/customer-whatsapp-automation'
 
 export const dynamic = 'force-dynamic'
@@ -28,7 +30,7 @@ export async function GET() {
   if (!session) return buildApiError('Unauthorized', 401)
   if (!ALLOWED_ROLES.includes(session.user.role)) return buildApiError('Forbidden', 403)
 
-  const [settings, recentSends, feedbackCount, sendTime] = await Promise.all([
+  const [settings, recentSends, feedbackCount, sendTime, feedbackTime] = await Promise.all([
     prisma.systemSetting.findMany({
       where: { key: { in: [SETTING_DAILY_BRIEFING, SETTING_FEEDBACK_REQUEST] } },
     }),
@@ -46,6 +48,7 @@ export async function GET() {
     }),
     prisma.guestFeedbackForm.count(),
     getDefaultBriefingTime(),
+    getFeedbackRequestTime(),
   ])
 
   const map: Record<string, string> = {}
@@ -55,6 +58,7 @@ export async function GET() {
     briefingEnabled:  map[SETTING_DAILY_BRIEFING]  !== 'false',
     feedbackEnabled:  map[SETTING_FEEDBACK_REQUEST] !== 'false',
     sendTime,         // "HH:MM", guest's local time; per-booking overrides win
+    feedbackTime,     // "HH:MM", guest's local time on departure day
     feedbackCount,
     recentSends: recentSends.map(m => ({
       id:         m.id,
@@ -78,8 +82,20 @@ export async function POST(req: NextRequest) {
     | { action: 'toggle'; key: 'briefing' | 'feedback'; enabled: boolean }
     | { action: 'run'; job: 'briefing' | 'feedback' }
     | { action: 'time'; time: string }
+    | { action: 'feedbackTime'; time: string }
     | null
   if (!body) return buildApiError('Invalid request body')
+
+  if (body.action === 'feedbackTime') {
+    const time = normaliseBriefingTime(body.time)
+    if (!time) return buildApiError('Time must be HH:MM (24-hour)')
+    await prisma.systemSetting.upsert({
+      where:  { key: SETTING_FEEDBACK_REQUEST_TIME },
+      create: { key: SETTING_FEEDBACK_REQUEST_TIME, value: time },
+      update: { value: time },
+    })
+    return buildApiSuccess({ feedbackTime: time }, `Feedback request time set to ${time}`)
+  }
 
   if (body.action === 'toggle') {
     const key = body.key === 'briefing' ? SETTING_DAILY_BRIEFING : SETTING_FEEDBACK_REQUEST
@@ -105,7 +121,7 @@ export async function POST(req: NextRequest) {
   if (body.action === 'run') {
     const result = body.job === 'briefing'
       ? await runCustomerDailyBriefing()
-      : await runCustomerFeedbackRequest()
+      : await runCustomerFeedbackRequest({ ignoreTime: true })
     return buildApiSuccess(result, `Run complete — sent ${result.sent}, skipped ${result.skipped}${result.errors.length ? `, ${result.errors.length} error(s)` : ''}`)
   }
 

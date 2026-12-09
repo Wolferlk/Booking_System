@@ -7,12 +7,12 @@
  *      time has passed in the guest's timezone. The time is a setting (WhatsApp
  *      Auto tab) with a per-booking override (Customer WhatsApp panel), so there
  *      is no single fire time to schedule — each tick evaluates due-ness itself.
- *   2. runCustomerFeedbackRequest() — once a day, after the default send time.
+ *   2. runCustomerFeedbackRequest() — on departure day, once the feedback time
+ *      (default 15:00, WhatsApp Auto tab) has passed in the guest's timezone.
  *
  * Catch-up is built in: the first tick after a restart sends anything already due.
- * Per-trip-day dedupe inside the briefing sweep and the shared
- * customer_whatsapp_last_run_date guard for feedback mean nothing double-sends,
- * including alongside the HTTP routes.
+ * Per-trip-day dedupe inside the briefing sweep and once-per-trip dedupe for the
+ * feedback invite mean nothing double-sends, including alongside the HTTP routes.
  */
 import * as cron from 'node-cron'
 import type { ScheduledTask } from 'node-cron'
@@ -20,11 +20,10 @@ import { prisma } from '@/lib/prisma'
 import {
   runDueCustomerDailyBriefings,
   runCustomerFeedbackRequest,
-  getDefaultBriefingTime,
 } from './customer-whatsapp-automation'
 import { runGroupAutomations } from './wa-groups/server'
 
-// Timezone the feedback-request time is read in (the briefing uses each guest's own).
+// Timezone the node-cron tick and the Schedules "last run" date use.
 const TZ = process.env.CUSTOMER_MSG_TZ || 'Asia/Ho_Chi_Minh'
 
 const SETTING_LAST_RUN_DATE = 'customer_whatsapp_last_run_date'
@@ -45,23 +44,21 @@ function nowInTz(): { date: string; minutes: number } {
   }
 }
 
-/** Departure-day feedback invite — once a day, after the default send time. */
+/**
+ * Departure-day feedback invite — every tick. Due-ness (departure day + feedback
+ * time, default 15:00, in the guest's own timezone) and once-per-trip dedupe are
+ * decided per booking inside runCustomerFeedbackRequest().
+ */
 async function maybeRunFeedback(): Promise<void> {
-  const [h, m] = (await getDefaultBriefingTime()).split(':').map(Number)
-  const now = nowInTz()
-  if (now.minutes < h * 60 + m) return
-
-  const lastRunRow = await prisma.systemSetting.findUnique({ where: { key: SETTING_LAST_RUN_DATE } })
-  if (lastRunRow?.value === now.date) return
-
-  // Mark as run before starting so a restart can't double-fire
+  const r = await runCustomerFeedbackRequest()
+  if (r.sent === 0) return
+  // Shown as "last run" on the Schedules page.
+  const today = nowInTz().date
   await prisma.systemSetting.upsert({
     where:  { key: SETTING_LAST_RUN_DATE },
-    update: { value: now.date },
-    create: { key: SETTING_LAST_RUN_DATE, value: now.date },
+    update: { value: today },
+    create: { key: SETTING_LAST_RUN_DATE, value: today },
   })
-  console.log(`[CustomerWhatsAppScheduler] feedback requests — firing for ${now.date} (tz ${TZ})`)
-  await runCustomerFeedbackRequest()
 }
 
 async function tick(): Promise<void> {

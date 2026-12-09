@@ -193,9 +193,9 @@ export async function GET() {
     {
       id: 'customer-whatsapp',
       label: 'Customer WhatsApp Messaging',
-      description: 'Sends the scheduled customer WhatsApp messages (arrival briefings etc.).',
+      description: 'Sends the scheduled customer WhatsApp messages (daily trip plans; departure-day feedback link at 15:00 guest time).',
       category: 'Customer',
-      cadence: 'Daily 18:00',
+      cadence: 'Every 5 min',
       timezone: TZ,
       enabled: true,
       controllable: false,

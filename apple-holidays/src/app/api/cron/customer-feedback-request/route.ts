@@ -1,10 +1,9 @@
 /**
  * Cron: Post-departure feedback-form invite
- * Fires daily at 11:00 UTC = 18:00 local (default UTC+7 offset,
- * configurable via CUSTOMER_MSG_TZ_OFFSET_HOURS).
- * Sends a WhatsApp message with a signed link to the public guest feedback
- * form to every booking departing today. Triggered by Vercel cron or GCP
- * Cloud Scheduler.
+ * External fallback for the in-process 5-minute scheduler. Sends a WhatsApp
+ * message with a signed link to the public guest feedback form to every booking
+ * whose departure day it is and whose feedback time (default 15:00, guest's
+ * local time) has passed; each trip is invited once. Safe to call every 5–15 min.
  */
 import { NextRequest, NextResponse } from 'next/server'
 import { runCustomerFeedbackRequest } from '@/lib/customer-whatsapp-automation'

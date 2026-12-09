@@ -28,7 +28,7 @@ import { emptyFeedbackForm } from '@/lib/daily-update-feedback'
 import { emptyCallApproval } from '@/lib/daily-update-approval'
 import {
   SETTING_DAILY_BRIEFING, SETTING_FEEDBACK_REQUEST, briefingTargetsSameDay, briefingTimezone,
-  getBookingBriefingTime, getDefaultBriefingTime,
+  getBookingBriefingTime, getDefaultBriefingTime, getFeedbackRequestTime, DEFAULT_FEEDBACK_REQUEST_TIME,
 } from '@/lib/customer-whatsapp-automation'
 import type { UserRole } from '@prisma/client'
 
@@ -54,7 +54,7 @@ export async function GET(_req: NextRequest, { params }: { params: { ref: string
   }
 
   const one = [{ id: booking.id, bookingRef: booking.bookingRef }]
-  const [calls, forms, approvals, override, defaultTime, settings] = await Promise.all([
+  const [calls, forms, approvals, override, defaultTime, settings, feedbackTime] = await Promise.all([
     fetchCallsForBookings(one).catch(() => null),
     fetchFeedbackFormsForBookings(one).catch(() => null),
     fetchCallApprovalsForBookings([{ ...one[0], guestWhatsapp: booking.contactWhatsapp, guestPhone: booking.contactPhone }]).catch(() => null),
@@ -64,6 +64,7 @@ export async function GET(_req: NextRequest, { params }: { params: { ref: string
       where: { key: { in: [SETTING_DAILY_BRIEFING, SETTING_FEEDBACK_REQUEST] } },
       select: { key: true, value: true },
     }).catch(() => []),
+    getFeedbackRequestTime().catch(() => DEFAULT_FEEDBACK_REQUEST_TIME),
   ])
 
   const on = (key: string) => settings.find(s => s.key === key)?.value !== 'false'
@@ -83,5 +84,7 @@ export async function GET(_req: NextRequest, { params }: { params: { ref: string
       enabled: on(SETTING_DAILY_BRIEFING),
     },
     feedbackAuto: on(SETTING_FEEDBACK_REQUEST),
+    /** "HH:MM" on departure day, local to the trip. */
+    feedbackTime,
   })
 }
