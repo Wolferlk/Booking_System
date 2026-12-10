@@ -98,14 +98,53 @@ async function refsMatchingSpaceInsensitive(term: string): Promise<string[]> {
  * contact and the guest's extra WhatsApp numbers. Only runs when the term looks
  * like a phone number (digits and + - ( ) . spaces, at least 7 digits).
  */
-async function refsMatchingPhone(term: string): Promise<string[]> {
-  if (!/^[\d\s+\-().]+$/.test(term.trim())) return []
-  const digits = term.replace(/\D/g, '')
-  if (digits.length < 7) return []
-  const key = digits.length > 9 ? digits.slice(-9) : digits
+function phoneSearchKey(term: string | null | undefined): string | null {
+  const t = String(term ?? '').trim()
+  if (!/^[\d\s+\-().]+$/.test(t)) return null
+  const digits = t.replace(/\D/g, '')
+  if (digits.length < 7) return null
+  return digits.length > 9 ? digits.slice(-9) : digits
+}
+
+const stripPhoneSql = (col: string) =>
+  `REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(COALESCE(${col}, ''), ' ', ''), '-', ''), '+', ''), '(', ''), ')', ''), '.', '')`
+
+/** Agent mobile-number lookup (Booking.agentPhone / agentWhatsapp), same matching as the guest one. */
+async function refsMatchingAgentPhone(term: string): Promise<string[]> {
+  const key = phoneSearchKey(term)
+  if (!key) return []
   const like = `%${key}%`
-  const strip = (col: string) =>
-    `REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(COALESCE(${col}, ''), ' ', ''), '-', ''), '+', ''), '(', ''), ')', ''), '.', '')`
+  const rows = await prisma.$queryRawUnsafe<{ bookingRef: string }[]>(
+    `SELECT bookingRef FROM bookings
+      WHERE ${stripPhoneSql('agentPhone')} LIKE ? OR ${stripPhoneSql('agentWhatsapp')} LIKE ?
+      LIMIT 500`, like, like)
+  return Array.from(new Set(rows.map(r => r.bookingRef)))
+}
+
+/** Which of a booking's numbers matched a deep-search phone term — the "Matched in" column. */
+type PhoneHit = { side: 'guest' | 'agent'; label: string; number: string }
+function phoneHitsFor(
+  b: { contactWhatsapp?: string | null; contactPhone?: string | null; agentPhone?: string | null; agentWhatsapp?: string | null
+       passengers?: { name?: string | null; contact?: string | null }[] },
+  key: string,
+  extras: string[],
+): PhoneHit[] {
+  const hit = (v: string | null | undefined) => !!v && v.replace(/\D/g, '').includes(key)
+  const out: PhoneHit[] = []
+  if (hit(b.contactWhatsapp)) out.push({ side: 'guest', label: 'Guest WhatsApp', number: b.contactWhatsapp! })
+  if (hit(b.contactPhone) && b.contactPhone !== b.contactWhatsapp) out.push({ side: 'guest', label: 'Guest phone', number: b.contactPhone! })
+  for (const p of b.passengers ?? []) if (hit(p.contact)) out.push({ side: 'guest', label: p.name ? `Pax ${p.name}` : 'Passenger', number: p.contact! })
+  for (const n of extras) if (hit(n)) out.push({ side: 'guest', label: 'Guest extra no.', number: n })
+  if (hit(b.agentWhatsapp)) out.push({ side: 'agent', label: 'Agent WhatsApp', number: b.agentWhatsapp! })
+  if (hit(b.agentPhone) && b.agentPhone !== b.agentWhatsapp) out.push({ side: 'agent', label: 'Agent phone', number: b.agentPhone! })
+  return out
+}
+
+async function refsMatchingPhone(term: string): Promise<string[]> {
+  const key = phoneSearchKey(term)
+  if (!key) return []
+  const like = `%${key}%`
+  const strip = stripPhoneSql
   const [onBooking, onPassenger, extras] = await Promise.all([
     prisma.$queryRawUnsafe<{ bookingRef: string }[]>(
       `SELECT bookingRef FROM bookings
@@ -249,10 +288,25 @@ export async function GET(req: NextRequest) {
   }
 
   // Deep content search — searches inside flights, hotels, itinerary, agenda items
-  if (contentSearch) {
-    const refMatches = await refsMatchingSpaceInsensitive(contentSearch)
+  // A phone-like term also finds guest and/or agent mobile numbers (phoneSide=guest|agent narrows it).
+  const deepPhoneKey = contentSearch ? phoneSearchKey(contentSearch) : null
+  const phoneSideRaw = searchParams.get('phoneSide')
+  const phoneSide: 'guest' | 'agent' | null = phoneSideRaw === 'guest' || phoneSideRaw === 'agent' ? phoneSideRaw : null
+  if (contentSearch && deepPhoneKey && phoneSide) {
+    // Side picked: only that side's numbers count — no text matching.
+    const refs = await (phoneSide === 'guest' ? refsMatchingPhone(contentSearch) : refsMatchingAgentPhone(contentSearch))
+      .catch(() => [] as string[])
+    andClauses.push({ bookingRef: { in: refs } })
+  } else if (contentSearch) {
+    const [refMatches, guestPhoneRefs, agentPhoneRefs] = await Promise.all([
+      refsMatchingSpaceInsensitive(contentSearch),
+      deepPhoneKey ? refsMatchingPhone(contentSearch).catch(() => [] as string[]) : Promise.resolve([] as string[]),
+      deepPhoneKey ? refsMatchingAgentPhone(contentSearch).catch(() => [] as string[]) : Promise.resolve([] as string[]),
+    ])
+    const phoneRefs = Array.from(new Set([...guestPhoneRefs, ...agentPhoneRefs]))
     andClauses.push({
       OR: [
+        ...(phoneRefs.length ? [{ bookingRef: { in: phoneRefs } }] : []),
         ...(refMatches.length ? [{ bookingRef: { in: refMatches } }] : []),
         { bookingRef:     { contains: contentSearch } },
         { agent:          { contains: contentSearch } },
@@ -510,7 +564,7 @@ export async function GET(req: NextRequest) {
   // When deep-searching, pull back extra context fields so the UI can show snippets
   const include = contentSearch ? {
     ...baseInclude,
-    passengers:      { select: { name: true, isLead: true } },
+    passengers:      { select: { name: true, isLead: true, contact: true } },
     flights:         { select: { flightNo: true, airline: true, fromApt: true, toApt: true } },
     accommodations:  { select: { hotel: true, city: true } },
     itineraryItems:  { select: { title: true, description: true } },
@@ -641,10 +695,29 @@ export async function GET(req: NextRequest) {
   const today = dateInTz()
   const yesterday = shiftDay(today, -1)
 
+  // Deep search by mobile number: which guest/agent number matched, per row.
+  const extraByRef = new Map<string, string[]>()
+  if (deepPhoneKey && pageRefs.length) {
+    const rows = await prisma.systemSetting.findMany({
+      where: { key: { in: pageRefs.map(r => EXTRA_WA_PREFIX + r.trim().toUpperCase()) }, value: { contains: deepPhoneKey } },
+      select: { key: true, value: true },
+    }).catch(() => [])
+    for (const r of rows) {
+      try {
+        const parsed = JSON.parse(r.value) as { numbers?: { phone?: string }[] }
+        extraByRef.set(r.key.slice(EXTRA_WA_PREFIX.length), (parsed.numbers ?? []).map(n => String(n.phone ?? '')).filter(Boolean))
+      } catch { /* unreadable row: no extra-number hit */ }
+    }
+  }
+
   const decorated = bookings.map(b => {
     const l = versionLinks.get(b.bookingRef)
     return {
     ...b,
+    ...(deepPhoneKey && {
+      phoneHits: phoneHitsFor(b as Parameters<typeof phoneHitsFor>[0], deepPhoneKey, extraByRef.get(b.bookingRef.trim().toUpperCase()) ?? [])
+        .filter(h => !phoneSide || h.side === phoneSide),
+    }),
     /** Aahaas B2C store version: replaced → points at the active booking. */
     versionLink: l
       ? {

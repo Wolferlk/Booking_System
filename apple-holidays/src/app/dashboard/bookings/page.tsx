@@ -163,18 +163,27 @@ interface Booking {
   flights?: { flightNo: string; airline: string | null; fromApt: string; toApt: string }[]
   accommodations?: { hotel: string; city: string }[]
   itineraryItems?: { title: string; description: string | null }[]
+  /** Deep search by mobile number: the guest/agent numbers that matched. */
+  phoneHits?: { side: 'guest' | 'agent'; label: string; number: string }[]
 }
 
 interface MatchSnippet {
-  type: 'passenger' | 'flight' | 'hotel' | 'itinerary' | 'agenda'
+  type: 'passenger' | 'flight' | 'hotel' | 'itinerary' | 'agenda' | 'guestPhone' | 'agentPhone'
   label: string
   text: string
 }
+
+/** Same rule as the API: digits and + - ( ) . spaces, at least 7 digits. */
+const isPhoneLike = (v: string) => /^[\d\s+\-().]+$/.test(v.trim()) && v.replace(/\D/g, '').length >= 7
 
 function getMatchSnippets(b: Booking, query: string): MatchSnippet[] {
   if (!query) return []
   const q = query.toLowerCase()
   const snippets: MatchSnippet[] = []
+
+  b.phoneHits?.forEach(h => {
+    snippets.push({ type: h.side === 'agent' ? 'agentPhone' : 'guestPhone', label: h.label, text: h.number })
+  })
 
   b.passengers?.forEach(p => {
     if (p.name.toLowerCase().includes(q))
@@ -242,6 +251,8 @@ const SNIPPET_STYLE: Record<MatchSnippet['type'], string> = {
   hotel:     'bg-amber-50  text-amber-700  border-amber-200',
   itinerary: 'bg-emerald-50 text-emerald-700 border-emerald-200',
   agenda:    'bg-blue-50   text-blue-700   border-blue-200',
+  guestPhone: 'bg-teal-50  text-teal-700   border-teal-200',
+  agentPhone: 'bg-rose-50  text-rose-700   border-rose-200',
 }
 
 const SNIPPET_ICON: Record<MatchSnippet['type'], string> = {
@@ -250,6 +261,8 @@ const SNIPPET_ICON: Record<MatchSnippet['type'], string> = {
   hotel:     '🏨',
   itinerary: '📋',
   agenda:    '📍',
+  guestPhone: '📱',
+  agentPhone: '🧑‍💼',
 }
 
 const COUNTRY_BADGE: Record<string, { label: string; color: string }> = {
@@ -424,6 +437,10 @@ function BookingsPageInner({ seed }: { seed: URLSearchParams }) {
   const [search, setSearch]             = useState(searchParams.get('search') ?? '')
   const [refSearch, setRefSearch]       = useState(searchParams.get('refSearch') ?? '')
   const [contentSearch, setContentSearch] = useState(searchParams.get('contentSearch') ?? '')
+  // Deep search by mobile number: '' = guest + agent numbers, or one side only.
+  const [phoneSide, setPhoneSide] = useState<'' | 'guest' | 'agent'>(
+    searchParams.get('phoneSide') === 'guest' || searchParams.get('phoneSide') === 'agent' ? searchParams.get('phoneSide') as 'guest' | 'agent' : '')
+  const deepIsPhone = isPhoneLike(contentSearch)
   const [showDownloadMenu, setShowDownloadMenu] = useState(false)
   const [downloadingExcel, setDownloadingExcel] = useState(false)
   const downloadMenuRef = useRef<HTMLDivElement>(null)
@@ -533,6 +550,7 @@ function BookingsPageInner({ seed }: { seed: URLSearchParams }) {
     if (search)                                         params.set('search',        search)
     if (refSearch)                                      params.set('refSearch',     refSearch)
     if (contentSearch)                                  params.set('contentSearch', contentSearch)
+    if (contentSearch && deepIsPhone && phoneSide) params.set('phoneSide', phoneSide)
     if (status)                                         params.set('status',        status)
     if (source)                                         params.set('source',        source)
     for (const a of agents)                             params.append('agent',      a)
@@ -581,7 +599,7 @@ function BookingsPageInner({ seed }: { seed: URLSearchParams }) {
     } finally {
       setLoading(false)
     }
-  }, [search, refSearch, contentSearch, status, source, agents, hotelOnlyFilter, flightOnlyFilter, activityOnlyFilter, detailedPnlFilter, testsOnly, asUpdated, agendaConfirm, dateFilter, dateBasis, dateFrom, dateTo, sortBy, sortDir, countryFilter, quick, cohort, page, limit])
+  }, [search, refSearch, contentSearch, phoneSide, status, source, agents, hotelOnlyFilter, flightOnlyFilter, activityOnlyFilter, detailedPnlFilter, testsOnly, asUpdated, agendaConfirm, dateFilter, dateBasis, dateFrom, dateTo, sortBy, sortDir, countryFilter, quick, cohort, page, limit])
 
   // Remember the filters for this tab, so leaving for a booking (or any other
   // page) and coming back to All Bookings lands on the same list. Country is
@@ -591,6 +609,7 @@ function BookingsPageInner({ seed }: { seed: URLSearchParams }) {
     if (search)            p.set('search',        search)
     if (refSearch)         p.set('refSearch',     refSearch)
     if (contentSearch)     p.set('contentSearch', contentSearch)
+    if (contentSearch && deepIsPhone && phoneSide) p.set('phoneSide', phoneSide)
     if (status)            p.set('status',        status)
     if (source)            p.set('source',        source)
     for (const a of agents) p.append('agent',     a)
@@ -611,7 +630,7 @@ function BookingsPageInner({ seed }: { seed: URLSearchParams }) {
     if (page > 1)          p.set('page',          String(page))
     if (limit !== 50)      p.set('limit',         String(limit))
     try { sessionStorage.setItem(FILTER_STORE_KEY, p.toString()) } catch { /* private mode / full — just not remembered */ }
-  }, [search, refSearch, contentSearch, status, source, agents, hotelOnlyFilter, flightOnlyFilter, activityOnlyFilter, detailedPnlFilter, testsOnly, asUpdated, agendaConfirm, quick, dateFilter, dateBasis, dateFrom, dateTo, sortBy, sortDir, page, limit])
+  }, [search, refSearch, contentSearch, phoneSide, status, source, agents, hotelOnlyFilter, flightOnlyFilter, activityOnlyFilter, detailedPnlFilter, testsOnly, asUpdated, agendaConfirm, quick, dateFilter, dateBasis, dateFrom, dateTo, sortBy, sortDir, page, limit])
 
   // Card counts follow the scope filters only (country + channel) — never the
   // search box — so the row of numbers stays a steady operational readout.
@@ -801,7 +820,7 @@ function BookingsPageInner({ seed }: { seed: URLSearchParams }) {
       ? [{ key: 'search', label: `Search: “${displaySearch.trim() || search || refSearch}”`,
           onClear: () => { setDisplaySearch(''); setSearch(''); setRefSearch(''); setPage(1) } }] : []),
     ...(contentSearch
-      ? [{ key: 'deep', label: `Deep search: “${contentSearch}”`, onClear: () => { setContentSearch(''); setPage(1) } }] : []),
+      ? [{ key: 'deep', label: `Deep search${deepIsPhone && phoneSide ? ` (${phoneSide} mobile)` : ''}: “${contentSearch}”`, onClear: () => { setContentSearch(''); setPage(1) } }] : []),
     ...(status
       ? [{ key: 'status', label: `Status: ${STATUSES.find(s => s.value === status)?.label ?? status}`, onClear: () => { setStatus(''); setPage(1) } }] : []),
     ...(source
@@ -896,6 +915,7 @@ function BookingsPageInner({ seed }: { seed: URLSearchParams }) {
     if (search)                                   params.set('search',        search)
     if (refSearch)                                params.set('refSearch',     refSearch)
     if (contentSearch)                            params.set('contentSearch', contentSearch)
+    if (contentSearch && deepIsPhone && phoneSide) params.set('phoneSide', phoneSide)
     if (status)                                   params.set('status',        status)
     if (source)                                   params.set('source',        source)
     for (const a of agents)                       params.append('agent',      a)
@@ -922,6 +942,7 @@ function BookingsPageInner({ seed }: { seed: URLSearchParams }) {
       if (search)                                   params.set('search',        search)
       if (refSearch)                                params.set('refSearch',     refSearch)
       if (contentSearch)                            params.set('contentSearch', contentSearch)
+      if (contentSearch && deepIsPhone && phoneSide) params.set('phoneSide', phoneSide)
       if (status)                                   params.set('status',        status)
       if (source)                                   params.set('source',        source)
       for (const a of agents)                       params.append('agent',      a)
@@ -1216,7 +1237,7 @@ function BookingsPageInner({ seed }: { seed: URLSearchParams }) {
               <FileText className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-violet-400" />
               <input
                 type="text"
-                placeholder="Deep search — hotels, flights, agenda items, itinerary text…"
+                placeholder="Deep search — hotels, flights, agenda, itinerary, guest / agent mobile no.…"
                 value={contentSearch}
                 onChange={e => { setContentSearch(e.target.value); setPage(1) }}
                 className="form-input pl-9 pr-9 border-violet-200 focus:border-violet-400 focus:ring-violet-200 placeholder:text-violet-300"
@@ -1230,6 +1251,25 @@ function BookingsPageInner({ seed }: { seed: URLSearchParams }) {
                   <X className="w-3.5 h-3.5" />
                 </button>
               )}
+            </div>
+
+            {/* Mobile number side — whose numbers a phone-like deep search looks at */}
+            <div
+              className={`flex items-center gap-0.5 rounded-lg border p-0.5 text-xs font-semibold transition ${deepIsPhone ? 'border-violet-200 bg-violet-50/60' : 'border-slate-200 bg-slate-50 opacity-60'}`}
+              title={deepIsPhone ? 'Search this mobile number on the guest, the agent, or both' : 'Type a mobile number (7+ digits) in deep search to match guest / agent numbers'}
+            >
+              <span className="px-1.5 text-[11px] text-violet-500">📱 Mobile</span>
+              {([['', 'Guest + Agent'], ['guest', 'Guest'], ['agent', 'Agent']] as const).map(([v, l]) => (
+                <button
+                  key={v || 'both'}
+                  type="button"
+                  disabled={!deepIsPhone}
+                  onClick={() => { setPhoneSide(v); setPage(1) }}
+                  className={`rounded-md px-2 py-1 transition disabled:cursor-not-allowed ${phoneSide === v ? 'bg-white text-violet-700 shadow-sm' : 'text-slate-500 hover:text-slate-800'}`}
+                >
+                  {l}
+                </button>
+              ))}
             </div>
 
             {/* Agent — searchable multi-select, scoped like the list */}
