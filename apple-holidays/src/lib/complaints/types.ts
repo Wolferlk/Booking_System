@@ -10,6 +10,20 @@ export type ComplaintAction = 'ack' | 'resolve' | 'reopen' | 'assign' | 'note' |
 
 export const COMPLAINT_SOURCES: ComplaintSource[] = ['AI_CALL', 'FORM', 'WHATSAPP']
 
+/** Board country filter. SG and MY share one team, so they are one choice (plus the legacy combined value). */
+export type ComplaintCountryPick = 'VIETNAM' | 'SRILANKA' | 'SGMY' | 'NONE'
+export const COMPLAINT_COUNTRY_PICKS: { id: ComplaintCountryPick; label: string; flag: string | null; stored: string[] }[] = [
+  { id: 'VIETNAM', label: 'Vietnam', flag: 'VIETNAM', stored: ['VIETNAM'] },
+  { id: 'SRILANKA', label: 'Sri Lanka', flag: 'SRILANKA', stored: ['SRILANKA'] },
+  { id: 'SGMY', label: 'SG / MY', flag: 'SINGAPORE_MALAYSIA', stored: ['SINGAPORE', 'MALAYSIA', 'SINGAPORE_MALAYSIA'] },
+  { id: 'NONE', label: 'No country', flag: null, stored: [] },
+]
+/** Which board choice a stored country belongs to. */
+export function countryPickOf(country: string | null): ComplaintCountryPick {
+  if (!country) return 'NONE'
+  return COMPLAINT_COUNTRY_PICKS.find(p => p.stored.includes(country))?.id ?? 'NONE'
+}
+
 export const SOURCE_META: Record<ComplaintSource, { label: string; short: string; tone: string }> = {
   AI_CALL:  { label: 'AI Calls',       short: 'AI call',  tone: 'violet' },
   FORM:     { label: 'Feedback Forms', short: 'Form',     tone: 'amber' },

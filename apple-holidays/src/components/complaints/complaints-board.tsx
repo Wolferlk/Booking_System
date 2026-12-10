@@ -14,8 +14,8 @@ import {
 import { cn } from '@/lib/utils'
 import { CountryFlag } from '@/components/ui/country-flag'
 import {
-  categoryLabel, SOURCE_META,
-  type Complaint, type ComplaintSource, type ComplaintStats, type ComplaintStatus,
+  categoryLabel, COMPLAINT_COUNTRY_PICKS, SOURCE_META,
+  type Complaint, type ComplaintCountryPick, type ComplaintSource, type ComplaintStats, type ComplaintStatus,
 } from '@/lib/complaints/types'
 import {
   ago, fmtMinutes, Pill, RateRing, SEV_STYLE, SlaRing, SOURCE_ICON, SOURCE_STYLE, STATUS_STYLE,
@@ -32,6 +32,7 @@ interface Payload {
   items: Complaint[]
   carried: Complaint[]
   stats: ComplaintStats | null
+  byCountry?: Record<ComplaintCountryPick, number>
   teams: Team[]
   canManage: boolean
   autoAlert?: boolean
@@ -56,6 +57,8 @@ export default function ComplaintsBoard() {
   const [status, setStatus] = useState<StatusFilter>('ALL')
   const [severity, setSeverity] = useState<'' | 'high' | 'medium' | 'low'>('')
   const [team, setTeam] = useState('')
+  const [country, setCountry] = useState<ComplaintCountryPick | ''>(
+    COMPLAINT_COUNTRY_PICKS.some(c => c.id === params.get('country')) ? (params.get('country') as ComplaintCountryPick) : '')
   const [q, setQ] = useState('')
   const [qDebounced, setQDebounced] = useState('')
   const [view, setView] = useState<'board' | 'list'>('board')
@@ -91,6 +94,7 @@ export default function ComplaintsBoard() {
     if (status !== 'ALL') sp.set('status', status)
     if (severity) sp.set('severity', severity)
     if (team) sp.set('team', team)
+    if (country) sp.set('country', country)
     if (qDebounced.trim()) sp.set('q', qDebounced.trim())
     try {
       const res = await fetch(`/api/complaints?${sp}`, { cache: 'no-store' })
@@ -115,7 +119,7 @@ export default function ComplaintsBoard() {
     } finally {
       setLoading(false)
     }
-  }, [range.from, range.to, source, status, severity, team, qDebounced])
+  }, [range.from, range.to, source, status, severity, team, country, qDebounced])
 
   useEffect(() => { known.current = null; void load() }, [load])
   useEffect(() => {
@@ -350,6 +354,26 @@ export default function ComplaintsBoard() {
           </label>
         </div>
 
+        <div className="flex items-center gap-1 rounded-xl bg-slate-100 p-1" title="Country">
+          <button type="button" onClick={() => setCountry('')}
+            className={cn('rounded-lg px-2.5 py-1 text-xs font-semibold transition', !country ? 'bg-white text-slate-900 shadow' : 'text-slate-500 hover:text-slate-800')}>
+            All countries
+          </button>
+          {COMPLAINT_COUNTRY_PICKS.filter(c => c.id !== 'NONE' || country === 'NONE' || (data?.byCountry?.NONE ?? 0) > 0).map(c => (
+            <button key={c.id} type="button" onClick={() => setCountry(country === c.id ? '' : c.id)} title={c.label}
+              className={cn('flex items-center gap-1.5 rounded-lg px-2 py-1 text-xs font-semibold transition',
+                country === c.id ? 'bg-white text-slate-900 shadow' : 'text-slate-500 hover:text-slate-800')}>
+              {c.flag ? <CountryFlag country={c.flag} className="h-3 w-4 rounded-sm" /> : <span className="text-[11px]">🌐</span>}
+              <span>{c.id === 'NONE' ? 'No country' : c.id === 'SGMY' ? 'SG/MY' : c.id === 'VIETNAM' ? 'VN' : 'SL'}</span>
+              {data?.byCountry && (
+                <span className={cn('rounded-full px-1.5 text-[10px] font-bold', country === c.id ? 'bg-slate-900 text-white' : 'bg-white/70 text-slate-600')}>
+                  {data.byCountry[c.id]}
+                </span>
+              )}
+            </button>
+          ))}
+        </div>
+
         <div className="relative min-w-[200px] flex-1">
           <Search className="absolute left-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
           <input value={q} onChange={e => setQ(e.target.value)} placeholder="Search booking, guest, phone, words…"
@@ -410,7 +434,7 @@ export default function ComplaintsBoard() {
       {loading && !data ? (
         <div className="grid gap-4 lg:grid-cols-3">{[0, 1, 2].map(i => <div key={i} className="h-72 animate-pulse rounded-2xl bg-slate-100" />)}</div>
       ) : !items.length ? (
-        <EmptyState filtered={source !== 'ALL' || status !== 'ALL' || !!severity || !!team || !!q} />
+        <EmptyState filtered={source !== 'ALL' || status !== 'ALL' || !!severity || !!team || !!country || !!q} />
       ) : view === 'board' ? (
         <div className="grid gap-4 lg:grid-cols-3">
           {columns.map(col => {
@@ -545,7 +569,7 @@ function EmptyState({ filtered }: { filtered: boolean }) {
       <div className="flex h-16 w-16 items-center justify-center rounded-full bg-gradient-to-br from-emerald-100 to-cyan-100 text-3xl">{filtered ? '🔎' : '🌤️'}</div>
       <div className="mt-3 text-base font-bold text-slate-800">{filtered ? 'Nothing matches these filters' : 'No complaints — happy guests!'}</div>
       <div className="mt-1 max-w-sm text-sm text-slate-500">
-        {filtered ? 'Try another channel, status or date.' : 'AI calls, feedback forms and WhatsApp chats are scanned every 2 minutes. New complaints land here on their own.'}
+        {filtered ? 'Try another channel, country, status or date.' : 'AI calls, feedback forms and WhatsApp chats are scanned every 2 minutes. New complaints land here on their own.'}
       </div>
     </div>
   )

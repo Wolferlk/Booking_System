@@ -1,5 +1,8 @@
 /**
- * GET /api/complaints?from=yyyy-mm-dd&to=yyyy-mm-dd&source=&status=&severity=&team=&q=
+ * GET /api/complaints?from=yyyy-mm-dd&to=yyyy-mm-dd&source=&status=&severity=&team=&country=&q=
+ *
+ * country (VIETNAM | SRILANKA | SGMY | NONE) narrows the whole page — list, stats and
+ * carried-over — inside the viewer's own country scope. byCountry counts ignore it.
  *
  * Complaints raised in the window (default: today, Asia/Colombo), the window's
  * stats, and what is still open from before it. `ready: false` until the
@@ -12,7 +15,7 @@ import { complaintError, complaintViewer } from '@/lib/complaints/session'
 import { computeStats, isMissingComplaintsTable, listCarriedOpen, listComplaints } from '@/lib/complaints/store'
 import { getComplaintSettings } from '@/lib/complaints/settings'
 import {
-  COMPLAINT_SOURCES, type ComplaintSeverity, type ComplaintSource, type ComplaintStatus,
+  COMPLAINT_COUNTRY_PICKS, COMPLAINT_SOURCES, countryPickOf, type ComplaintCountryPick, type ComplaintSeverity, type ComplaintSource, type ComplaintStatus,
 } from '@/lib/complaints/types'
 
 export const dynamic = 'force-dynamic'
@@ -34,6 +37,8 @@ export async function GET(req: NextRequest) {
   const statusRaw = sp.get('status')
   const status = ['OPEN', 'ACKNOWLEDGED', 'RESOLVED', 'ACTIVE'].includes(statusRaw ?? '') ? (statusRaw as ComplaintStatus | 'ACTIVE') : null
   const severity = ['high', 'medium', 'low'].includes(sp.get('severity') ?? '') ? (sp.get('severity') as ComplaintSeverity) : null
+  const pick = COMPLAINT_COUNTRY_PICKS.find(p => p.id === sp.get('country'))
+  const pickCountry = !pick ? null : pick.id === 'NONE' ? ('NONE' as const) : pick.stored
 
   const settings = await getComplaintSettings()
   const teams = settings.teams.map(t => ({ id: t.id, name: t.name, color: t.color }))
@@ -46,19 +51,24 @@ export async function GET(req: NextRequest) {
       team: sp.get('team') || null,
       q: sp.get('q')?.slice(0, 80) || null,
       countries: viewer.countries,
+      pickCountry,
     }
-    // Stats always describe the whole window for the viewer's scope, whatever chip is picked.
-    const [items, all, carried] = await Promise.all([
+    // Stats describe the whole window for the viewer's scope and picked country, whatever chip is picked.
+    const [items, everyCountry, carried] = await Promise.all([
       listComplaints(filters),
       listComplaints({ start: filters.start, end: filters.end, countries: viewer.countries }, 2000),
-      listCarriedOpen({ start: filters.start, end: filters.end, countries: viewer.countries }, 100),
+      listCarriedOpen({ start: filters.start, end: filters.end, countries: viewer.countries, pickCountry }, 100),
     ])
+    const byCountry: Record<ComplaintCountryPick, number> = { VIETNAM: 0, SRILANKA: 0, SGMY: 0, NONE: 0 }
+    for (const c of everyCountry) byCountry[countryPickOf(c.country)]++
+    const all = pick ? everyCountry.filter(c => countryPickOf(c.country) === pick.id) : everyCountry
     return buildApiSuccess({
       ready: true,
       from, to, today, timezone: tz,
       items,
       carried,
       stats: computeStats(all, carried.length, tz),
+      byCountry,
       teams,
       canManage: viewer.canManage,
       autoAlert: settings.autoAlert.enabled,

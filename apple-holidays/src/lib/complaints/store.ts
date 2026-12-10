@@ -162,6 +162,8 @@ export interface ListFilters {
   q?: string | null
   /** null = every country. */
   countries?: string[] | null
+  /** Country picked on the board (on top of the viewer's scope): stored values, or 'NONE' = no country. */
+  pickCountry?: string[] | 'NONE' | null
 }
 
 function whereSql(f: ListFilters, withWindow = true): Prisma.Sql {
@@ -178,6 +180,8 @@ function whereSql(f: ListFilters, withWindow = true): Prisma.Sql {
       ? Prisma.sql`(country IN (${Prisma.join(f.countries)}) OR country IS NULL)`
       : Prisma.sql`country IS NULL`)
   }
+  if (f.pickCountry === 'NONE') parts.push(Prisma.sql`country IS NULL`)
+  else if (f.pickCountry?.length) parts.push(Prisma.sql`country IN (${Prisma.join(f.pickCountry)})`)
   const q = f.q?.trim()
   if (q) {
     const like = `%${q.replace(/[%_]/g, m => `\\${m}`)}%`
