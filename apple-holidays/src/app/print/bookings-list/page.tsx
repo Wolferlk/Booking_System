@@ -52,7 +52,7 @@ function PrintContent() {
     const passthrough = ['search', 'refSearch', 'contentSearch', 'status', 'dateFilter', 'dateField',
       'dateFrom', 'dateTo', 'sortBy', 'sortDir', 'country', 'source', 'quick',
       // The two narrowing switches, so a printout matches the screen it came from.
-      'hotelOnly', 'flightOnly', 'detailedPnl']
+      'hotelOnly', 'flightOnly', 'activityOnly', 'detailedPnl']
     passthrough.forEach(k => { const v = sp.get(k); if (v) params.set(k, v) })
     sp.getAll('agent').forEach(a => params.append('agent', a))
     params.set('limit', '500')

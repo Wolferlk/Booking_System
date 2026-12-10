@@ -326,6 +326,11 @@ export async function GET(req: NextRequest) {
   if (flightOnlyParam === '1') andClauses.push({ flightOnly: true })
   else if (flightOnlyParam === '0') andClauses.push({ flightOnly: false })
 
+  // Activity Only — activities, no hotels or flights. See `src/lib/activity-only.ts`.
+  const activityOnlyParam = searchParams.get('activityOnly')
+  if (activityOnlyParam === '1') andClauses.push({ activityOnly: true })
+  else if (activityOnlyParam === '0') andClauses.push({ activityOnly: false })
+
   /**
    * Detailed P&L filter — "only bookings that have a costing sheet".
    *
@@ -549,13 +554,14 @@ export async function GET(req: NextRequest) {
         const baseAnd: Record<string, unknown>[] = [...scopeClauses]
         if (versionCtx.supersededRefs.length > 0) baseAnd.push({ bookingRef: { notIn: versionCtx.supersededRefs } })
         if (testMode === 'exclude' && tests.clause) baseAnd.push(tests.clause)
-        const [scopeTotal, byStatus, byCountry, b2c, hotelOnly, flightOnly] = await Promise.all([
+        const [scopeTotal, byStatus, byCountry, b2c, hotelOnly, flightOnly, activityOnly] = await Promise.all([
           prisma.booking.count({ where: baseAnd.length ? { AND: baseAnd } : {} }),
           prisma.booking.groupBy({ by: ['status'], where: where as never, _count: { _all: true } }),
           prisma.booking.groupBy({ by: ['operationCountry'], where: where as never, _count: { _all: true } }),
           prisma.booking.count({ where: { AND: [where, bookingSourceWhere('B2C')!] } }),
           prisma.booking.count({ where: { AND: [where, { hotelOnly: true }] } }),
           prisma.booking.count({ where: { AND: [where, { flightOnly: true }] } }),
+          prisma.booking.count({ where: { AND: [where, { activityOnly: true }] } }),
         ])
         return {
           scopeTotal,
@@ -565,6 +571,7 @@ export async function GET(req: NextRequest) {
           b2b: total - b2c,
           hotelOnly,
           flightOnly,
+          activityOnly,
         }
       })(), 4_000, 'Filter breakdown').catch(err => {
         console.error('[bookings] filter breakdown skipped (non-fatal):', err)

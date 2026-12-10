@@ -179,6 +179,14 @@ model Booking {
   flightOnlyAt           DateTime?
   flightOnlyBy           String?
   flightOnlyNote         String?                   @db.Text
+  // Activity Only — tours / activities / transfers and nothing else. Waives
+  // accommodation + hotel reconfirmation and flights only; agenda, drivers,
+  // tickets, client reconfirmation and QC still apply. See
+  // `src/lib/activity-only.ts`. Never on with hotelOnly or flightOnly.
+  activityOnly           Boolean                   @default(false)
+  activityOnlyAt         DateTime?
+  activityOnlyBy         String?
+  activityOnlyNote       String?                   @db.Text
   // No Tickets — an explicit operator decision that this booking sells no
   // tickets at all, so the ticket rung of the checklist is *done* rather than
   // merely empty. See `src/lib/no-tickets.ts`.
@@ -211,6 +219,7 @@ model Booking {
   @@index([arrivalDate])
   @@index([hotelOnly])
   @@index([flightOnly])
+  @@index([activityOnly])
   @@index([clientUserId], map: "bookings_clientUserId_fkey")
   @@index([createdById], map: "bookings_createdById_fkey")
   // Scheduler performance indexes — applied to live with

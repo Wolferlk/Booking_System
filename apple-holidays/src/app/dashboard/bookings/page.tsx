@@ -9,7 +9,7 @@ import {
   Hash, Trash2, AlertTriangle, ChevronLeft, ChevronRight, X,
   Download, ChevronDown, Table2,
   Cloud, FolderOpen, CheckCircle2, AlertCircle, Sparkles, RefreshCw,
-  Hotel, Plane, Receipt, Filter, ScrollText,
+  Hotel, Plane, FerrisWheel, Receipt, Filter, ScrollText,
   FlaskConical, PlaneLanding, FilePlus,
 } from 'lucide-react'
 import { toast } from 'sonner'
@@ -22,6 +22,7 @@ import { CountryFlag } from '@/components/ui/country-flag'
 import { isB2cBooking } from '@/lib/booking-source'
 import { HOTEL_ONLY_LABEL } from '@/lib/hotel-only'
 import { FLIGHT_ONLY_LABEL } from '@/lib/flight-only'
+import { ACTIVITY_ONLY_LABEL } from '@/lib/activity-only'
 import Modal from '@/components/ui/modal'
 import VerificationModal from '@/components/security/verification-modal'
 import { STATUS_LABELS } from '@/lib/state-machine'
@@ -110,6 +111,9 @@ interface Booking {
   /** Flight Only — air tickets and nothing else. See `src/lib/flight-only.ts`. */
   flightOnly?: boolean | null
   flightOnlyNote?: string | null
+  /** Activity Only — activities, no hotels or flights. See `src/lib/activity-only.ts`. */
+  activityOnly?: boolean | null
+  activityOnlyNote?: string | null
   /**
    * Does a Detailed P&L costing sheet exist for this booking in the Accounts
    * database? `null` means the Accounts DB could not be read — "unknown", which
@@ -430,6 +434,7 @@ function BookingsPageInner({ seed }: { seed: URLSearchParams }) {
   // they answer "show me only X", not "which kind of X".
   const [hotelOnlyFilter, setHotelOnlyFilter] = useState(searchParams.get('hotelOnly') === '1')
   const [flightOnlyFilter, setFlightOnlyFilter] = useState(searchParams.get('flightOnly') === '1')
+  const [activityOnlyFilter, setActivityOnlyFilter] = useState(searchParams.get('activityOnly') === '1')
   const [detailedPnlFilter, setDetailedPnlFilter] = useState(searchParams.get('detailedPnl') === '1')
   // Test bookings (shared Test Bookings register) are hidden by default; this
   // switch lists only them. `testHidden` is how many the filters left out.
@@ -533,6 +538,7 @@ function BookingsPageInner({ seed }: { seed: URLSearchParams }) {
     for (const a of agents)                             params.append('agent',      a)
     if (hotelOnlyFilter)                                params.set('hotelOnly',     '1')
     if (flightOnlyFilter)                               params.set('flightOnly',    '1')
+    if (activityOnlyFilter)                             params.set('activityOnly',  '1')
     if (detailedPnlFilter)                              params.set('detailedPnl',   '1')
     if (testsOnly)                                      params.set('tests',         'only')
     if (asUpdated)                                      params.set('asUpdated',     asUpdated)
@@ -575,7 +581,7 @@ function BookingsPageInner({ seed }: { seed: URLSearchParams }) {
     } finally {
       setLoading(false)
     }
-  }, [search, refSearch, contentSearch, status, source, agents, hotelOnlyFilter, flightOnlyFilter, detailedPnlFilter, testsOnly, asUpdated, agendaConfirm, dateFilter, dateBasis, dateFrom, dateTo, sortBy, sortDir, countryFilter, quick, cohort, page, limit])
+  }, [search, refSearch, contentSearch, status, source, agents, hotelOnlyFilter, flightOnlyFilter, activityOnlyFilter, detailedPnlFilter, testsOnly, asUpdated, agendaConfirm, dateFilter, dateBasis, dateFrom, dateTo, sortBy, sortDir, countryFilter, quick, cohort, page, limit])
 
   // Remember the filters for this tab, so leaving for a booking (or any other
   // page) and coming back to All Bookings lands on the same list. Country is
@@ -590,6 +596,7 @@ function BookingsPageInner({ seed }: { seed: URLSearchParams }) {
     for (const a of agents) p.append('agent',     a)
     if (hotelOnlyFilter)   p.set('hotelOnly',     '1')
     if (flightOnlyFilter)  p.set('flightOnly',    '1')
+    if (activityOnlyFilter) p.set('activityOnly',  '1')
     if (detailedPnlFilter) p.set('detailedPnl',   '1')
     if (testsOnly)         p.set('tests',         'only')
     if (asUpdated)         p.set('asUpdated',     asUpdated)
@@ -604,7 +611,7 @@ function BookingsPageInner({ seed }: { seed: URLSearchParams }) {
     if (page > 1)          p.set('page',          String(page))
     if (limit !== 50)      p.set('limit',         String(limit))
     try { sessionStorage.setItem(FILTER_STORE_KEY, p.toString()) } catch { /* private mode / full — just not remembered */ }
-  }, [search, refSearch, contentSearch, status, source, agents, hotelOnlyFilter, flightOnlyFilter, detailedPnlFilter, testsOnly, asUpdated, agendaConfirm, quick, dateFilter, dateBasis, dateFrom, dateTo, sortBy, sortDir, page, limit])
+  }, [search, refSearch, contentSearch, status, source, agents, hotelOnlyFilter, flightOnlyFilter, activityOnlyFilter, detailedPnlFilter, testsOnly, asUpdated, agendaConfirm, quick, dateFilter, dateBasis, dateFrom, dateTo, sortBy, sortDir, page, limit])
 
   // Card counts follow the scope filters only (country + channel) — never the
   // search box — so the row of numbers stays a steady operational readout.
@@ -804,6 +811,7 @@ function BookingsPageInner({ seed }: { seed: URLSearchParams }) {
       ? [{ key: 'as', label: AS_UPDATED_LABELS[asUpdated] ?? asUpdated, onClear: () => { setAsUpdated(''); setPage(1) } }] : []),
     ...(hotelOnlyFilter ? [{ key: 'hotel', label: HOTEL_ONLY_LABEL, onClear: () => { setHotelOnlyFilter(false); setPage(1) } }] : []),
     ...(flightOnlyFilter ? [{ key: 'flight', label: FLIGHT_ONLY_LABEL, onClear: () => { setFlightOnlyFilter(false); setPage(1) } }] : []),
+    ...(activityOnlyFilter ? [{ key: 'activity', label: ACTIVITY_ONLY_LABEL, onClear: () => { setActivityOnlyFilter(false); setPage(1) } }] : []),
     ...(detailedPnlFilter ? [{ key: 'pnl', label: 'Detailed P&L', onClear: () => { setDetailedPnlFilter(false); setPage(1) } }] : []),
     ...(testsOnly ? [{ key: 'tests', label: 'Test bookings only', onClear: () => { setTestsOnly(false); setPage(1) } }] : []),
     ...(agendaConfirm ? [{ key: 'agendaConfirm', label: AGENDA_CONFIRM_LABELS[agendaConfirm], onClear: () => { setAgendaConfirm(''); setPage(1) } }] : []),
@@ -821,7 +829,7 @@ function BookingsPageInner({ seed }: { seed: URLSearchParams }) {
   function clearAllFilters() {
     setDisplaySearch(''); setSearch(''); setRefSearch(''); setContentSearch('')
     setStatus(''); setSource(''); setAgents([]); setAsUpdated('')
-    setHotelOnlyFilter(false); setFlightOnlyFilter(false); setDetailedPnlFilter(false); setTestsOnly(false)
+    setHotelOnlyFilter(false); setFlightOnlyFilter(false); setActivityOnlyFilter(false); setDetailedPnlFilter(false); setTestsOnly(false)
     setAgendaConfirm('')
     setCohort(null); setQuick(null); setDateFilter(''); setDateFrom(''); setDateTo('')
     setPage(1)
@@ -893,6 +901,7 @@ function BookingsPageInner({ seed }: { seed: URLSearchParams }) {
     for (const a of agents)                       params.append('agent',      a)
     if (hotelOnlyFilter)                          params.set('hotelOnly',     '1')
     if (flightOnlyFilter)                         params.set('flightOnly',    '1')
+    if (activityOnlyFilter)                       params.set('activityOnly',  '1')
     if (detailedPnlFilter)                        params.set('detailedPnl',   '1')
     if (dateFilter)                               params.set('dateFilter',    dateFilter)
     if (dateFilter || dateFrom || dateTo)         params.set('dateField',     dateBasis)
@@ -918,6 +927,7 @@ function BookingsPageInner({ seed }: { seed: URLSearchParams }) {
       for (const a of agents)                       params.append('agent',      a)
       if (hotelOnlyFilter)                          params.set('hotelOnly',     '1')
       if (flightOnlyFilter)                         params.set('flightOnly',    '1')
+      if (activityOnlyFilter)                       params.set('activityOnly',  '1')
       if (detailedPnlFilter)                        params.set('detailedPnl',   '1')
       if (dateFilter)                               params.set('dateFilter',    dateFilter)
       if (dateFilter || dateFrom || dateTo)         params.set('dateField',     dateBasis)
@@ -1173,6 +1183,14 @@ function BookingsPageInner({ seed }: { seed: URLSearchParams }) {
               title="Show only air-tickets-only bookings — no hotels, agenda, drivers, tickets, client reconfirmation or QC"
             />
             <FilterSwitch
+              on={activityOnlyFilter}
+              onChange={v => { setActivityOnlyFilter(v); setPage(1) }}
+              icon={<FerrisWheel className="w-3.5 h-3.5" />}
+              label={ACTIVITY_ONLY_LABEL}
+              tone="violet"
+              title="Show only activity-only bookings — no hotels or flights"
+            />
+            <FilterSwitch
               on={detailedPnlFilter}
               onChange={v => { setDetailedPnlFilter(v); setPage(1) }}
               icon={<Receipt className="w-3.5 h-3.5" />}
@@ -1288,7 +1306,7 @@ function BookingsPageInner({ seed }: { seed: URLSearchParams }) {
                 preset={quick === 'created_today' ? 'today' : quick === 'created_yesterday' ? 'yesterday' : null}
                 from={!quick && dateBasis === 'createdAt' ? (dateFrom || null) : null}
                 to={!quick && dateBasis === 'createdAt' ? (dateTo || dateFrom || null) : null}
-                narrowed={!!(search || refSearch || contentSearch || status || source || agents.length || hotelOnlyFilter || flightOnlyFilter || detailedPnlFilter || asUpdated || (countryFilter && countryFilter !== 'ALL'))}
+                narrowed={!!(search || refSearch || contentSearch || status || source || agents.length || hotelOnlyFilter || flightOnlyFilter || activityOnlyFilter || detailedPnlFilter || asUpdated || (countryFilter && countryFilter !== 'ALL'))}
                 cohortActive={!!cohort}
                 onViewCohort={(from, to) => {
                   setCohort(prev => (prev && prev.from === from && prev.to === to ? null : { from, to }))
@@ -1749,6 +1767,8 @@ function BookingsPageInner({ seed }: { seed: URLSearchParams }) {
                                 ? 'border-l-4 border-l-amber-400 bg-amber-50/30 hover:bg-amber-50/60'
                                 : b.flightOnly
                                 ? 'border-l-4 border-l-sky-400 bg-sky-50/30 hover:bg-sky-50/60'
+                                : b.activityOnly
+                                ? 'border-l-4 border-l-violet-400 bg-violet-50/30 hover:bg-violet-50/60'
                                 : 'hover:bg-slate-50'
                         }`}
                         onClick={() => window.open(`/dashboard/bookings/${b.bookingRef}`, '_blank', 'noopener')}
@@ -1844,6 +1864,16 @@ function BookingsPageInner({ seed }: { seed: URLSearchParams }) {
                                   : `${FLIGHT_ONLY_LABEL} booking — air tickets only; no hotels, agenda, drivers, tickets, client reconfirmation or QC`}
                               >
                                 <Plane className="w-2.5 h-2.5" /> {FLIGHT_ONLY_LABEL}
+                              </span>
+                            )}
+                            {b.activityOnly && (
+                              <span
+                                className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-bold uppercase tracking-wide bg-violet-100 text-violet-800 border border-violet-300"
+                                title={b.activityOnlyNote
+                                  ? `${ACTIVITY_ONLY_LABEL} booking — activities only; no hotels or flights. ${b.activityOnlyNote}`
+                                  : `${ACTIVITY_ONLY_LABEL} booking — activities only; no hotels or flights`}
+                              >
+                                <FerrisWheel className="w-2.5 h-2.5" /> {ACTIVITY_ONLY_LABEL}
                               </span>
                             )}
                             {/* Only the positive case is marked. An absent icon

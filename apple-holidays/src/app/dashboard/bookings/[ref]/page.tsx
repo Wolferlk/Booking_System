@@ -78,6 +78,11 @@ import { isFlightOnlyBooking, opsWaives, FLIGHT_ONLY_WAIVED, type OpsModule } fr
 import {
   FlightOnlyBanner, FlightOnlyButton, FlightOnlyChip,
 } from '@/components/bookings/flight-only-control'
+// Activity Only — activities, no hotels or flights (only those two are waived).
+import { isActivityOnlyBooking, activityOnlyWaives } from '@/lib/activity-only'
+import {
+  ActivityOnlyBanner, ActivityOnlyButton, ActivityOnlyChip,
+} from '@/components/bookings/activity-only-control'
 import LastMinuteBadge from '@/components/bookings/last-minute-badge'
 import BookingOriginChip from '@/components/bookings/booking-origin-chip'
 import TripJourneyPanel from '@/components/journey/trip-journey-panel'
@@ -765,8 +770,12 @@ export default function BookingDetailPage() {
   // Flight Only waives the same way (plus hotels, minus flights) — `opsWaives`
   // answers for whichever mark is set, so every section below covers both.
   const flightOnly = isFlightOnlyBooking(booking as { flightOnly?: boolean | null })
+  // Activity Only waives hotels and flights only, so it joins `hoWaives` for
+  // those two cards and changes nothing else.
+  const activityOnly = isActivityOnlyBooking(booking as { activityOnly?: boolean | null })
   const hoWaives = (m: OpsModule) =>
     opsWaives(booking as { hotelOnly?: boolean | null; flightOnly?: boolean | null }, m)
+    || activityOnlyWaives(booking as { activityOnly?: boolean | null }, m)
   const opsOnlyLabel = flightOnly ? 'Flight Only' : 'Hotel Only'
   const canSetHotelOnly = ['BT_USER', 'GT_USER', 'GT_TE_USER', 'TE_USER', 'SUPER_ADMIN', 'ULTRA_SUPER_ADMIN'].includes(role)
     && status !== 'CANCELLED'
@@ -1765,6 +1774,7 @@ Wishing you a wonderful trip! ✈️
             itinerary, agenda and QC panels are missing further down. */}
         <HotelOnlyBanner state={booking as { hotelOnly?: boolean | null; hotelOnlyAt?: string | null; hotelOnlyBy?: string | null; hotelOnlyNote?: string | null }} />
         <FlightOnlyBanner state={booking as { flightOnly?: boolean | null; flightOnlyAt?: string | null; flightOnlyBy?: string | null; flightOnlyNote?: string | null }} />
+        <ActivityOnlyBanner state={booking as { activityOnly?: boolean | null; activityOnlyAt?: string | null; activityOnlyBy?: string | null; activityOnlyNote?: string | null }} />
 
         {/* Lifecycle + status */}
         <section data-nav="Overview & Status" data-nav-icon="overview">
@@ -1845,6 +1855,7 @@ Wishing you a wonderful trip! ✈️
                 />
                 {hotelOnly && <HotelOnlyChip />}
                 {flightOnly && <FlightOnlyChip />}
+                {activityOnly && <ActivityOnlyChip />}
                 {/* Agent-portal flight order (lib/b2b-flight-only.ts): no auto WhatsApp / AI calls. */}
                 {(booking as any).b2bFlightOnly && (
                   <span
@@ -2083,7 +2094,7 @@ Wishing you a wonderful trip! ✈️
                 bookingRef={ref}
                 state={booking as { hotelOnly?: boolean | null; hotelOnlyAt?: string | null; hotelOnlyBy?: string | null; hotelOnlyNote?: string | null }}
                 disabled={!canSetHotelOnly}
-                flightOnly={flightOnly}
+                flightOnly={flightOnly || activityOnly}
                 onChanged={load}
               />
 
@@ -2092,7 +2103,16 @@ Wishing you a wonderful trip! ✈️
                 bookingRef={ref}
                 state={booking as { flightOnly?: boolean | null; flightOnlyAt?: string | null; flightOnlyBy?: string | null; flightOnlyNote?: string | null }}
                 disabled={!canSetHotelOnly}
-                hotelOnly={hotelOnly}
+                hotelOnly={hotelOnly || activityOnly}
+                onChanged={load}
+              />
+
+              {/* Activity Only — activities, no hotels or flights */}
+              <ActivityOnlyButton
+                bookingRef={ref}
+                state={booking as { activityOnly?: boolean | null; activityOnlyAt?: string | null; activityOnlyBy?: string | null; activityOnlyNote?: string | null }}
+                disabled={!canSetHotelOnly}
+                otherMark={hotelOnly || flightOnly}
                 onChanged={load}
               />
 
@@ -3012,10 +3032,17 @@ Wishing you a wonderful trip! ✈️
                 </h3>
               </CardHeader>
               <CardBody>
-                <div className="rounded-xl border border-dashed border-amber-200 bg-amber-50/50 px-3 py-3">
-                  <p className="text-xs font-semibold text-amber-800">Not required — Hotel Only</p>
-                  <p className="text-[11px] text-amber-700/80 mt-0.5">The guest arranges their own travel.</p>
-                </div>
+                {activityOnly ? (
+                  <div className="rounded-xl border border-dashed border-violet-200 bg-violet-50/50 px-3 py-3">
+                    <p className="text-xs font-semibold text-violet-800">Not required — Activity Only</p>
+                    <p className="text-[11px] text-violet-700/80 mt-0.5">The guest arranges their own travel.</p>
+                  </div>
+                ) : (
+                  <div className="rounded-xl border border-dashed border-amber-200 bg-amber-50/50 px-3 py-3">
+                    <p className="text-xs font-semibold text-amber-800">Not required — Hotel Only</p>
+                    <p className="text-[11px] text-amber-700/80 mt-0.5">The guest arranges their own travel.</p>
+                  </div>
+                )}
                 {flights.length > 0 && (
                   <details className="mt-3">
                     <summary className="text-[11px] text-slate-400 cursor-pointer hover:text-slate-600">
@@ -3100,10 +3127,17 @@ Wishing you a wonderful trip! ✈️
                 </h3>
               </CardHeader>
               <CardBody>
-                <div className="rounded-xl border border-dashed border-sky-200 bg-sky-50/50 px-3 py-3">
-                  <p className="text-xs font-semibold text-sky-800">Not required — Flight Only</p>
-                  <p className="text-[11px] text-sky-700/80 mt-0.5">The guest arranges their own accommodation.</p>
-                </div>
+                {activityOnly ? (
+                  <div className="rounded-xl border border-dashed border-violet-200 bg-violet-50/50 px-3 py-3">
+                    <p className="text-xs font-semibold text-violet-800">Not required — Activity Only</p>
+                    <p className="text-[11px] text-violet-700/80 mt-0.5">The guest arranges their own accommodation.</p>
+                  </div>
+                ) : (
+                  <div className="rounded-xl border border-dashed border-sky-200 bg-sky-50/50 px-3 py-3">
+                    <p className="text-xs font-semibold text-sky-800">Not required — Flight Only</p>
+                    <p className="text-[11px] text-sky-700/80 mt-0.5">The guest arranges their own accommodation.</p>
+                  </div>
+                )}
                 {accommodations.length > 0 && (
                   <details className="mt-3">
                     <summary className="text-[11px] text-slate-400 cursor-pointer hover:text-slate-600">
@@ -3200,7 +3234,7 @@ Wishing you a wonderful trip! ✈️
             its access request asks for it to wait until the hotel pre-checking
             development is finished. Remove `!isVnGroundLimited` to hand it over.
             A Flight Only file has no stays and no drivers, so the panel goes. */}
-        {!isVnGroundLimited && !hoWaives('accommodation') && (
+        {!isVnGroundLimited && !opsWaives(booking as { hotelOnly?: boolean | null; flightOnly?: boolean | null }, 'accommodation') && (
           <FoldPanel
             id="precheck"
             userId={userId}

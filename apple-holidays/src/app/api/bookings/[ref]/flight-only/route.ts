@@ -49,7 +49,7 @@ export async function PATCH(
 
   const booking = await prisma.booking.findUnique({
     where: { bookingRef: params.ref },
-    select: { id: true, status: true, operationCountry: true, flightOnly: true, hotelOnly: true },
+    select: { id: true, status: true, operationCountry: true, flightOnly: true, hotelOnly: true, activityOnly: true },
   })
   if (!booking) return buildApiError('Booking not found', 404)
 
@@ -73,6 +73,10 @@ export async function PATCH(
 
   if (on && booking.hotelOnly) {
     return buildApiError('This booking is marked Hotel Only — remove that mark first', 409)
+  }
+
+  if (on && booking.activityOnly) {
+    return buildApiError('This booking is marked Activity Only — remove that mark first', 409)
   }
 
   const actor = session.user.name || session.user.email || 'Unknown'

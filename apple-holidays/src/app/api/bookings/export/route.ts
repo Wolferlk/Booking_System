@@ -174,6 +174,11 @@ export async function GET(req: NextRequest) {
   if (flightOnlyParam === '1') andClauses.push({ flightOnly: true })
   else if (flightOnlyParam === '0') andClauses.push({ flightOnly: false })
 
+  // Activity Only — activities, no hotels or flights. See `src/lib/activity-only.ts`.
+  const activityOnlyParam = searchParams.get('activityOnly')
+  if (activityOnlyParam === '1') andClauses.push({ activityOnly: true })
+  else if (activityOnlyParam === '0') andClauses.push({ activityOnly: false })
+
   // Test bookings (shared Test Bookings register) never reach the export.
   const tests = await testBookingWhere(req.nextUrl.searchParams.get('tests') === 'only' ? 'only' : 'exclude')
   if (tests.clause) andClauses.push(tests.clause)
