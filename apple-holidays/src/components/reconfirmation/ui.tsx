@@ -74,15 +74,16 @@ export function DPill({ d, open }: { d: number; open: boolean }) {
 
 /** Three little beads — one per AI try. Hollow = not tried yet. */
 export function AttemptDots({ attempts, max, size = 'md' }: { attempts: CaseAttempt[]; max: number; size?: 'sm' | 'md' }) {
-  const slots = Math.max(max, attempts.length)
+  // A waived try (guest allowed calls after it) doesn't use up one of the `max` beads.
+  const slots = Math.max(max + attempts.filter(a => a.waived).length, attempts.length)
   const dim = size === 'sm' ? 'h-2 w-2' : 'h-2.5 w-2.5'
   return (
     <span className="inline-flex items-center gap-1">
       {Array.from({ length: slots }).map((_, i) => {
         const a = attempts[i]
         return a ? (
-          <span key={i} title={`Try ${a.n}: ${ATTEMPT_META[a.result].label}${a.detail ? ` — ${a.detail}` : ''} · ${fmtDateTime(a.at)}`}
-            className={cn('rounded-full ring-2 ring-white', dim, ATTEMPT_META[a.result].dot)} />
+          <span key={i} title={`Try ${a.n}: ${ATTEMPT_META[a.result].label}${a.detail ? ` — ${a.detail}` : ''}${a.waived ? ' — not counted: the guest allowed calls afterwards' : ''} · ${fmtDateTime(a.at)}`}
+            className={cn('rounded-full ring-2 ring-white', dim, ATTEMPT_META[a.result].dot, a.waived && 'opacity-40')} />
         ) : (
           <span key={i} title={`Try ${i + 1}: not yet`} className={cn('rounded-full border border-slate-300 bg-white', dim)} />
         )

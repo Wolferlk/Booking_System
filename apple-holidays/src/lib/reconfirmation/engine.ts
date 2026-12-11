@@ -46,10 +46,11 @@ import {
   buildFallbackPdf, loadFallbackBooking, reasonText, resolveFallbackRecipients, sendFallbackEmail, sendFallbackWhatsapp,
 } from './fallback'
 import { confirmMailDue, sendCallConfirmMail } from './call-confirm'
+import { approvedSince } from './approval-ring'
 import {
   ATTENTION_META, BLOCKER_META, METHOD_META,
   type AttemptResult, type AttentionCode, type CaseStage, type ContactBook, type DoneMethod, type FallbackReason,
-  type FallbackWaResult, type ReconfirmCase, type ReconfirmSettings,
+  type FallbackWaResult, type ReconfirmCase, type ReconfirmSettings, countedTries,
 } from './types'
 
 const ACTIVE: CaseStage[] = ['QUEUED', 'CALLING']
@@ -683,7 +684,23 @@ export async function runReconfirmEngine(opts: { by?: string; force?: boolean } 
           if (b && ACTIVE.includes(c.stage)) {
             const ringing = c.attempts.some(a => a.result === 'ringing')
             const lastCallEnd = localInstant(shiftDate(c.arrival, -1), settings.windowEnd, off)
-            if (!ringing && c.attempts.length >= settings.maxAttempts) {
+            // Guest tapped Allow after a try that waited for it → ring now: the
+            // waiting tries don't count and the gap is cleared (QA #22/#38).
+            const lastTry = c.attempts[c.attempts.length - 1]
+            if (!ringing && lastTry?.result === 'not_approved' && !lastTry.waived) {
+              const allowedAt = await approvedSince(c.ref, new Date(lastTry.at), [await callDigitsFor(c.ref, b).catch(() => null)])
+              if (allowedAt) {
+                const waiting = c.attempts.filter(a => a.result === 'not_approved' && !a.waived)
+                for (const a of waiting) a.waived = true
+                c.nextAttemptAt = null
+                addEvent(c, 'call approval', 'note',
+                  `Guest allowed WhatsApp calls (${allowedAt.toISOString().slice(11, 16)} UTC) — ` +
+                  `${settings.enabled ? 'the reconfirmation call goes now (inside the call window)' : 'Automatic is off, press Call now'}; ` +
+                  `the ${waiting.length === 1 ? 'try' : `${waiting.length} tries`} that waited for the Allow ${waiting.length === 1 ? 'does' : 'do'} not count`)
+                changed = true
+              }
+            }
+            if (!ringing && countedTries(c.attempts) >= settings.maxAttempts) {
               toFallback(c, reasonFromAttempts(c), by); changed = true
             } else if (!ringing && now >= lastCallEnd) {
               toFallback(c, c.attempts.length ? reasonFromAttempts(c) : 'OUT_OF_TIME', by); changed = true

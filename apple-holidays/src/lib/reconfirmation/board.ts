@@ -20,7 +20,7 @@ import {
   CASE_PREFIX, daysBetween, getEngineState, getSettings, listCases, localDate, localHour, localInstant, shiftDate, tzOffsetMin,
 } from './store'
 import {
-  ATTENTION_META, BLOCKER_META,
+  ATTENTION_META, BLOCKER_META, countedTries,
   type BoardPayload, type BoardRow, type BoardStage, type BoardStats, type Blocker, type CaseEvent, type DayDone, type DoneMethod,
   type ReconfirmCase, type ReconfirmSettings, type ScheduledCall,
 } from './types'
@@ -183,7 +183,7 @@ export async function buildBoard(opts: { countries: string[] | null; canManage: 
 
     // ── tomorrow's planned AI calls ──
     const ringing = !!c?.attempts.some(a => a.result === 'ringing')
-    const tries = c?.attempts.length ?? 0
+    const tries = c ? countedTries(c.attempts) : 0
     if ((stage === 'NOT_DUE' || stage === 'QUEUED' || stage === 'CALLING' || (stage === 'FAILED' && !c)) && !ringing && tries < settings.maxAttempts && !scope) {
       const tomorrowLocal = shiftDate(localDate(off), 1)
       const opensMs = localInstant(shiftDate(arrival, -settings.leadDays), 0, off).getTime()

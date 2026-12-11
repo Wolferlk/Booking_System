@@ -366,6 +366,7 @@ async function syncInboundLocked(
       ...incoming.filter(r => r.body === CALL_REQUEST_ANSWERED).map(r => ({ phone: r.phone, at: r.createdAt })),
       ...pending.map(p => ({ phone: p.phone, at: p.createdAt })),
     ])
+    const allowedNow: string[] = []
     if (answers.size) {
       for (const r of incoming) {
         if (r.body !== CALL_REQUEST_ANSWERED) continue
@@ -375,12 +376,21 @@ async function syncInboundLocked(
       for (const p of pending) {
         const label = answerLabel(answers.get(normalizePhone(p.phone)), p.createdAt)
         if (label) {
-          await prisma.whatsAppMessage.updateMany({
+          const res = await prisma.whatsAppMessage.updateMany({
             where: { id: p.id, body: CALL_REQUEST_ANSWERED },
             data:  { body: label },
-          }).catch(() => {})
+          }).catch(() => ({ count: 0 }))
+          if (label === CALL_REQUEST_APPROVED && res.count > 0) allowedNow.push(p.phone)
         }
       }
+    }
+    allowedNow.push(...incoming.filter(r => r.body === CALL_REQUEST_APPROVED).map(r => r.phone))
+    // Guest just tapped Allow → the reconfirmation call that waited for it goes
+    // now (QA #22/#38). Dynamic import: approval-ring must not load this module.
+    if (allowedNow.length) {
+      void import('@/lib/reconfirmation/approval-ring')
+        .then(m => m.ringReconfirmAfterApproval(allowedNow))
+        .catch(err => console.error('[inbox-sync] ring after approval:', err))
     }
 
     if (incoming.length === 0) return 0

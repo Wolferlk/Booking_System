@@ -70,7 +70,16 @@ export interface CaseAttempt {
   scheduleId: string
   result: AttemptResult
   detail?: string | null
+  /**
+   * A "not approved" try the guest answered later by tapping Allow: it only
+   * waited for the permission, so it does not count against `maxAttempts`
+   * (approval-ring.ts, QA #22/#38).
+   */
+  waived?: boolean
 }
+
+/** Tries that count against `maxAttempts` — waived approval waits do not. */
+export const countedTries = (attempts: CaseAttempt[]): number => attempts.filter(a => !a.waived).length
 
 export interface CaseEvent {
   at: string

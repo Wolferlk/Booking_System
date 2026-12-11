@@ -17,7 +17,7 @@ import {
 import { cn } from '@/lib/utils'
 import { CountryFlag } from '@/components/ui/country-flag'
 import {
-  ATTEMPT_META, MANUAL_METHODS, METHOD_META, REASON_META,
+  ATTEMPT_META, MANUAL_METHODS, METHOD_META, REASON_META, countedTries,
   type BoardRow, type CaseEvent, type DoneMethod, type ReconfirmCase,
 } from '@/lib/reconfirmation/types'
 import { AttemptDots, DPill, MethodPill, Pill, StagePill, ago, api, fmtDateTime, fmtDay } from './ui'
@@ -182,7 +182,7 @@ export default function CaseDrawer({ row, canManage, onClose, onChanged, walk }:
         {/* ── action bar ── */}
         <div className="flex flex-wrap items-center gap-2 border-b border-slate-200 bg-white px-5 py-3">
           <button disabled={!!busy || ringing || stage === 'DONE' || stage === 'EXCLUDED'}
-            onClick={() => act('call', {}, `Ring ${row.guest} now with the AI reconfirmation call?\n\nThis is try ${attempts.length + 1}${attempts.length >= row.maxAttempts ? ` (over the ${row.maxAttempts}-try limit)` : ` of ${row.maxAttempts}`}.`)}
+            onClick={() => act('call', {}, `Ring ${row.guest} now with the AI reconfirmation call?\n\nThis is try ${countedTries(attempts) + 1}${countedTries(attempts) >= row.maxAttempts ? ` (over the ${row.maxAttempts}-try limit)` : ` of ${row.maxAttempts}`}.`)}
             className="inline-flex items-center gap-1.5 rounded-lg bg-violet-600 px-3 py-1.5 text-sm font-semibold text-white shadow-sm hover:bg-violet-700 disabled:opacity-40">
             {busy === 'call' ? <Loader2 className="h-4 w-4 animate-spin" /> : <PhoneCall className="h-4 w-4" />} AI call now
           </button>
