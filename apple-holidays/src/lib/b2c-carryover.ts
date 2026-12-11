@@ -41,6 +41,7 @@ import { tePatch, tePost } from './te/te-api'
 import { appendVersionAndSnapshot, snapshotInitialVersion } from './booking-versions'
 import { logActivity } from './activity'
 import { getVersionLinks, refreshVersionLinks, type B2cVersionLink } from './b2c-version-links'
+import { DEFAULT_AI_CALL_TIME } from '@/lib/te/call-defaults'
 
 export const B2C_CARRYOVER_PREFIX = 'b2c_carryover:'
 
@@ -506,7 +507,7 @@ export async function applyCarryOver(params: {
   const schedule = svc
     ? {
         mode: svc.schedule_mode || 'agenda',
-        call_time: svc.call_time || '18:00',
+        call_time: svc.call_time || DEFAULT_AI_CALL_TIME,
         retry_gap_min: svc.retry_gap_min ?? 15,
         ...(svc.schedule_mode === 'interval' && { interval_count: svc.interval_count ?? 10, interval_unit: svc.interval_unit ?? 'minute', start_at: 'now' }),
         reconfirm: svc.reconfirm_enabled

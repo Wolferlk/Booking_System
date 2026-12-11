@@ -22,6 +22,7 @@ import { useBookingTheme, ThemeSwitch } from '@/components/bookings/booking-them
 // Same light/dark palette swap as the booking page; only active while `html.bk-dark` is set.
 import '@/app/dashboard/bookings/[ref]/booking-dark.generated.css'
 import '@/app/dashboard/bookings/[ref]/booking-theme.css'
+import { DEFAULT_AI_CALL_TIME } from '@/lib/te/call-defaults'
 
 // ─── Base URL ─────────────────────────────────────────────────────────────────
 const TE_BASE = 'https://travel-parser-live.aahaas.com/v1/traveller-experience'
@@ -600,7 +601,7 @@ export default function AICallBotPage() {
   const [svcExpanded, setSvcExpanded] = useState<number | null>(null)
 
   // ── Intake form ───────────────────────────────────────────────────────────
-  const [intakeForm, setIntakeForm] = useState({ phone: '', mode: 'agenda' as 'agenda'|'interval', call_time: '18:00', interval_count: '10', interval_unit: 'minute' as 'minute'|'hour'|'day', retry_gap_min: '15' })
+  const [intakeForm, setIntakeForm] = useState({ phone: '', mode: 'agenda' as 'agenda'|'interval', call_time: DEFAULT_AI_CALL_TIME, interval_count: '10', interval_unit: 'minute' as 'minute'|'hour'|'day', retry_gap_min: '15' })
   const [intakeLoading, setIntakeLoading] = useState(false)
 
   // ── Reconfirmation + Post-tour opt-in (at intake) ─────────────────────────

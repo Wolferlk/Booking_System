@@ -28,6 +28,7 @@ import { guestEmailFeatureOn } from '@/lib/guest-email-automation'
 import { isTestBookingForGuestMessages } from '@/lib/test-bookings'
 import { getFlightOnlyMark } from '@/lib/b2b-flight-only'
 import { teGet } from '@/lib/te/te-api'
+import { DEFAULT_AI_CALL_TIME } from '@/lib/te/call-defaults'
 
 export type GuideChannel = 'whatsapp' | 'call' | 'email' | 'system'
 export type GuidePhase = 'setup' | 'before' | 'during' | 'after'
@@ -91,7 +92,7 @@ interface AiPlan {
 /** The booking's own plan on the AI-call server; the registration defaults when it has none (yet). */
 async function aiPlanFor(ref: string): Promise<{ plan: AiPlan; source: 'call-server' | 'default' }> {
   const fallback: AiPlan = {
-    mode: 'agenda', callTime: '18:00',
+    mode: 'agenda', callTime: DEFAULT_AI_CALL_TIME,
     reconfirm: { enabled: true, daysBefore: 5, callTime: null },
     postTour: { enabled: true, daysAfter: 3, callTime: null },
     status: null,
@@ -109,7 +110,7 @@ async function aiPlanFor(ref: string): Promise<{ plan: AiPlan; source: 'call-ser
       source: 'call-server',
       plan: {
         mode: String(s.schedule_mode ?? s.mode ?? 'agenda'),
-        callTime: str(s.call_time) ?? '18:00',
+        callTime: str(s.call_time) ?? DEFAULT_AI_CALL_TIME,
         reconfirm: { enabled: s.reconfirm_enabled !== false && s.reconfirm_enabled !== 0, daysBefore: num(s.reconfirm_days_before, 5), callTime: str(s.reconfirm_call_time) },
         postTour: { enabled: s.post_tour_enabled !== false && s.post_tour_enabled !== 0, daysAfter: num(s.post_tour_days_after, 3), callTime: str(s.post_tour_call_time) },
         status: typeof s.status === 'string' ? s.status : null,

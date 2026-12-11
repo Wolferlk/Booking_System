@@ -14,6 +14,7 @@ import { toast } from 'sonner'
 import { Card, CardHeader, CardBody } from '@/components/ui/card'
 import { CallRecordingPlayer } from '@/components/te/transcript-shared'
 import { OnDemandStrip, IntakeWhen, isOnDemand, PLAN_SLOT, type WhenDraft, type SpecialKind } from '@/components/bookings/special-call-planner'
+import { DEFAULT_AI_CALL_TIME, callTimeLabel } from '@/lib/te/call-defaults'
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -664,7 +665,7 @@ export default function TravellerExperiencePanel({ bookingRef, booking }: Props)
   const defaultPhone = phoneOptions[0]?.value ?? ''
 
   // ── Intake form ───────────────────────────────────────────────────────────
-  const [intakeForm, setIntakeForm] = useState({ phone: defaultPhone, mode: 'agenda' as 'agenda' | 'interval', call_time: '18:00', interval_count: '10', interval_unit: 'minute' as 'minute' | 'hour' | 'day', retry_gap_min: '15' })
+  const [intakeForm, setIntakeForm] = useState({ phone: defaultPhone, mode: 'agenda' as 'agenda' | 'interval', call_time: DEFAULT_AI_CALL_TIME, interval_count: '10', interval_unit: 'minute' as 'minute' | 'hour' | 'day', retry_gap_min: '15' })
   const [intakeLoading, setIntakeLoading] = useState(false)
 
   // ── Reconfirmation + Post-tour opt-in ─────────────────────────────────────
@@ -682,7 +683,7 @@ export default function TravellerExperiencePanel({ bookingRef, booking }: Props)
 
   // ── Edit service form ─────────────────────────────────────────────────────
   const [editOpen, setEditOpen]       = useState(false)
-  const [editForm, setEditForm]       = useState({ phone: defaultPhone, call_time: '18:00', mode: 'agenda' as 'agenda' | 'interval', interval_count: '10', interval_unit: 'minute' as 'minute' | 'hour' | 'day', retry_gap_min: '15' })
+  const [editForm, setEditForm]       = useState({ phone: defaultPhone, call_time: DEFAULT_AI_CALL_TIME, mode: 'agenda' as 'agenda' | 'interval', interval_count: '10', interval_unit: 'minute' as 'minute' | 'hour' | 'day', retry_gap_min: '15' })
   const [editLoading, setEditLoading] = useState(false)
 
   // ── Schedule ──────────────────────────────────────────────────────────────
@@ -901,7 +902,7 @@ export default function TravellerExperiencePanel({ bookingRef, booking }: Props)
   // ── Edit service ──────────────────────────────────────────────────────────
   function openEdit() {
     if (!service) return
-    setEditForm({ phone: service.call_phone ?? '', call_time: service.call_time ?? '18:00', mode: service.schedule_mode ?? 'agenda', interval_count: String(service.interval_count ?? 10), interval_unit: (service.interval_unit ?? 'minute') as 'minute' | 'hour' | 'day', retry_gap_min: String(service.retry_gap_min ?? 15) })
+    setEditForm({ phone: service.call_phone ?? '', call_time: service.call_time ?? DEFAULT_AI_CALL_TIME, mode: service.schedule_mode ?? 'agenda', interval_count: String(service.interval_count ?? 10), interval_unit: (service.interval_unit ?? 'minute') as 'minute' | 'hour' | 'day', retry_gap_min: String(service.retry_gap_min ?? 15) })
     setEditOpen(true)
   }
 
@@ -1414,7 +1415,7 @@ export default function TravellerExperiencePanel({ bookingRef, booking }: Props)
 
                   {intakeForm.mode === 'agenda' ? (
                     <div className="grid grid-cols-2 gap-3">
-                      <div><label className="form-label">Daily Call Time (local)</label><input type="time" className="form-input" value={intakeForm.call_time} onChange={e => setIntakeForm(f => ({ ...f, call_time: e.target.value }))} /><p className="text-[10px] text-slate-400 mt-1">Default 18:00 = 6 PM</p></div>
+                      <div><label className="form-label">Daily Call Time (local)</label><input type="time" className="form-input" value={intakeForm.call_time} onChange={e => setIntakeForm(f => ({ ...f, call_time: e.target.value }))} /><p className="text-[10px] text-slate-400 mt-1">Default {DEFAULT_AI_CALL_TIME} = {callTimeLabel()}</p></div>
                       <div><label className="form-label">Retry gap if unanswered (min)</label><input type="number" className="form-input" min="5" max="120" value={intakeForm.retry_gap_min} onChange={e => setIntakeForm(f => ({ ...f, retry_gap_min: e.target.value }))} /></div>
                     </div>
                   ) : (
@@ -1548,7 +1549,7 @@ export default function TravellerExperiencePanel({ bookingRef, booking }: Props)
                   <div><p className="text-[10px] uppercase tracking-wider text-slate-400 font-semibold mb-0.5">Mode</p><p className="text-sm font-semibold text-slate-800 capitalize">{service!.schedule_mode}</p></div>
                   {service!.schedule_mode === 'agenda' ? (
                     <>
-                      <div><p className="text-[10px] uppercase tracking-wider text-slate-400 font-semibold mb-0.5">Call Time</p><p className="text-sm font-bold text-slate-800">{service!.call_time || '18:00'}</p></div>
+                      <div><p className="text-[10px] uppercase tracking-wider text-slate-400 font-semibold mb-0.5">Call Time</p><p className="text-sm font-bold text-slate-800">{service!.call_time || DEFAULT_AI_CALL_TIME}</p></div>
                       <div><p className="text-[10px] uppercase tracking-wider text-slate-400 font-semibold mb-0.5">Retry Gap</p><p className="text-sm font-bold text-slate-800">{service!.retry_gap_min ?? '—'} min</p></div>
                     </>
                   ) : (

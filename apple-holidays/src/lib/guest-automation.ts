@@ -36,6 +36,7 @@ import {
   writeEngageJourney, openEngageJourneys,
   type GuestAutoKind, type GuestAutoSwitches, type GuestEngageJourney, type ApprovalStage,
 } from '@/lib/guest-auto-switches'
+import { DEFAULT_AI_CALL_TIME } from '@/lib/te/call-defaults'
 
 const DAY_MS = 24 * 60 * 60 * 1000
 export const MAX_REMINDERS = 2
@@ -46,7 +47,7 @@ const LIVE_CHECK_EVERY_MS = 30 * 60 * 1000
 /** Same plan the booking page's Register button sends by default. */
 const DEFAULT_SCHEDULE = {
   mode: 'agenda',
-  call_time: '18:00',
+  call_time: DEFAULT_AI_CALL_TIME,
   retry_gap_min: 15,
   reconfirm: { enabled: true, days_before: 5 },
   post_tour: { enabled: true, days_after: 3 },

@@ -29,6 +29,7 @@ import { isGuestAutoOff, trackApprovalRequest } from './guest-auto-switches'
 import { isTestBookingForGuestMessages } from './test-bookings'
 import { FLIGHT_ONLY_SKIP, isB2bFlightOnly } from './b2b-flight-only'
 import { callsGoToAgent } from './guest-route'
+import { DEFAULT_AI_CALL_TIME } from '@/lib/te/call-defaults'
 
 export const ENGAGE_ENABLED = 'auto_b2c_guest_engage_enabled'
 /** One row per booking, written once the booking has been handled. */
@@ -38,7 +39,7 @@ export const MAX_PER_RUN = 10
 /** Same plan the booking page's Register button sends by default. */
 const DEFAULT_SCHEDULE = {
   mode: 'agenda',
-  call_time: '18:00',
+  call_time: DEFAULT_AI_CALL_TIME,
   retry_gap_min: 15,
   reconfirm: { enabled: true, days_before: 5 },
   post_tour: { enabled: true, days_after: 3 },

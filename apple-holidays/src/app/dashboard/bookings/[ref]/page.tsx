@@ -62,6 +62,8 @@ import B2cAmendmentAttention from '@/components/bookings/b2c-amendment-attention
 import B2cVersionPanel, { type VersionViewState } from '@/components/bookings/b2c-version-panel'
 import B2cOrderPanel from '@/components/bookings/b2c-order-panel'
 import B2cFlowPanel from '@/components/bookings/b2c-flow-panel'
+import B2cAccountsPnlPanel from '@/components/bookings/b2c-accounts-pnl-panel'
+import { hasPermission } from '@/lib/rbac'
 import { buildEmergencyContactsBlock } from '@/lib/emergency-contacts'
 import LogoSpinner from '@/components/shared/logo-spinner'
 // Shared with the pre-checking engine, so the badge here and the queue's
@@ -3728,8 +3730,17 @@ Wishing you a wonderful trip! ✈️
           <B2cFlowPanel bookingRef={ref} />
         )}
 
+        {/* Aahaas B2C: the Accounts B2C P&L (charged sale, transport, header
+            discount, service charges at cost) — OPS's own import-time P&L
+            leaves transport and the order discount out, so it is not shown. */}
+        {(booking as any).isB2c && !isVnGroundLimited && hasPermission(role, 'pnl:read') && (
+          <section data-nav="P&L Summary" data-nav-icon="pnl">
+          <B2cAccountsPnlPanel bookingRef={ref} variant="summary" />
+          </section>
+        )}
+
         {/* P&L Summary (if available + permitted) */}
-        {pnl && !isVnGroundLimited && (
+        {pnl && !isVnGroundLimited && !(booking as any).isB2c && (
           <section data-nav="P&L Summary" data-nav-icon="pnl">
           <Card>
             <CardHeader
@@ -3784,7 +3795,11 @@ Wishing you a wonderful trip! ✈️
             the dedicated P&L page, which owns the ticket list it refreshes. */}
         {['AC_USER', 'BT_USER', 'GT_VN_USER', 'SUPER_ADMIN', 'ULTRA_SUPER_ADMIN'].includes(role) && (
           <section data-nav="Detailed P&L" data-nav-icon="accounts">
-          <DetailedPnlPanel bookingRef={ref} role={role} inline />
+          {/* A store order has no IS-number costing sheet; its P&L is the
+              Accounts B2C P&L — the same figures as the Accounts B2C PNL modal. */}
+          {(booking as any).isB2c
+            ? <B2cAccountsPnlPanel bookingRef={ref} variant="full" />
+            : <DetailedPnlPanel bookingRef={ref} role={role} inline />}
           </section>
         )}
 

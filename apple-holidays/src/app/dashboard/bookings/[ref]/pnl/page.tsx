@@ -25,6 +25,7 @@ import { Card } from '@/components/ui/card'
 import { isCreditAgent } from '@/lib/utils'
 import DetailedPnlPanel from '@/components/bookings/detailed-pnl-panel'
 import ManualPnlUpload from '@/components/bookings/manual-pnl-upload'
+import B2cAccountsPnlPanel, { useB2cAccountsPnl } from '@/components/bookings/b2c-accounts-pnl-panel'
 import type { UserRole } from '@prisma/client'
 import LogoSpinner from '@/components/shared/logo-spinner'
 
@@ -49,6 +50,10 @@ export default function PNLPage() {
 
   const isCreditBk  = isCreditAgent(bookingAgent)
   const canSeeSheet = COSTING_ROLES.includes(role)
+  // Aahaas B2C bookings have no IS-number costing sheet: their P&L is the
+  // Accounts B2C P&L. Answers { b2c: false } for every other booking.
+  const b2cPnl = useB2cAccountsPnl(ref, canSeeSheet)
+  const isB2c  = b2cPnl.data ? b2cPnl.data.b2c : (b2cPnl.error ? false : null)
 
   // Read-only: the page only needs the booking's identifiers for the header and
   // the credit-agent notice.
@@ -187,7 +192,13 @@ export default function PNLPage() {
         {/* The Accounts system's costing sheet for this booking, matched on the
             IS number. This is what tickets are costed from — and they are
             created from it automatically as soon as the sheet loads. */}
-        {canSeeSheet ? (
+        {canSeeSheet && isB2c === null ? (
+          <div className="flex justify-center py-10">
+            <Loader2 className="w-5 h-5 animate-spin text-slate-400" />
+          </div>
+        ) : canSeeSheet && isB2c ? (
+          <B2cAccountsPnlPanel bookingRef={ref} variant="full" />
+        ) : canSeeSheet ? (
           <>
             <DetailedPnlPanel
               bookingRef={ref}
