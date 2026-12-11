@@ -27,6 +27,7 @@ import { SoundSettingsButton } from '@/components/whatsapp-inbox/sound-settings'
 import { GroupWorkspace, GroupsRail, useGroupDetail } from '@/components/whatsapp-inbox/groups'
 import { TripPanel } from '@/components/whatsapp-inbox/trip-panel'
 import { RelatedThreadsStrip } from '@/components/whatsapp-inbox/related-threads-strip'
+import { WaFormattedText } from '@/components/whatsapp-inbox/wa-formatted-text'
 import { AiCallCard, NextAiCallChip, useAiCallFeed, phoneKey, callNumberOf, type AiCallEvent } from '@/components/whatsapp-inbox/ai-call-card'
 import {
   BUSINESS_NUMBERS, DEFAULT_BUSINESS_NUMBER, businessNumber, type BusinessNumberKey,
@@ -2245,20 +2246,6 @@ function StatusTicks({ status, className = '' }: { status: string; className?: s
   return <span title={label} aria-label={label} className={className}>{icon}</span>
 }
 
-function Highlight({ text, query }: { text: string; query: string }) {
-  if (!query) return <>{text}</>
-  const parts = text.split(new RegExp(`(${query.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')})`, 'gi'))
-  return (
-    <>
-      {parts.map((p, i) =>
-        p.toLowerCase() === query.toLowerCase()
-          ? <mark key={i} className="rounded bg-amber-200 px-0.5 text-slate-900">{p}</mark>
-          : <span key={i}>{p}</span>,
-      )}
-    </>
-  )
-}
-
 function MessageBubble({ m, first, last, query, isActiveMatch, onImage, onMediaLoaded, onCopy, onQuote }: {
   m: WaMessage
   first: boolean
@@ -2325,7 +2312,8 @@ function MessageBubble({ m, first, last, query, isActiveMatch, onImage, onMediaL
         )}
         {m.body && (
           <p className="whitespace-pre-wrap break-words text-[13.5px] leading-relaxed text-slate-800">
-            <Highlight text={m.body} query={query} />
+            {/* *bold* / _italic_ / links as the guest's phone shows them (QA #16) */}
+            <WaFormattedText text={m.body} query={query} />
           </p>
         )}
         <p className="mt-0.5 flex items-center justify-end gap-1 text-[10px] text-slate-400" title={new Date(m.createdAt).toLocaleString()}>

@@ -11,6 +11,7 @@ import { cn } from '@/lib/utils'
 import { playMessageAlert } from '@/components/whatsapp-inbox/sound'
 import { SoundSettingsButton } from '@/components/whatsapp-inbox/sound-settings'
 import { AiCallCard, NextAiCallChip, useAiCallFeed, phoneKey, callNumberOf, type AiCallEvent } from '@/components/whatsapp-inbox/ai-call-card'
+import { WaFormattedText } from '@/components/whatsapp-inbox/wa-formatted-text'
 
 interface WaMessage {
   id: string
@@ -76,20 +77,6 @@ function relTime(ms: number): string {
 function initials(name: string): string {
   const parts = name.trim().split(/\s+/).filter(Boolean)
   return ((parts[0]?.[0] ?? '') + (parts[1]?.[0] ?? '')).toUpperCase() || 'WA'
-}
-
-function Highlight({ text, q }: { text: string; q: string }) {
-  if (!q) return <>{text}</>
-  const parts = text.split(new RegExp(`(${q.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')})`, 'ig'))
-  return (
-    <>
-      {parts.map((p, i) =>
-        p.toLowerCase() === q.toLowerCase()
-          ? <mark key={i} className="bg-yellow-200 text-slate-900 rounded px-0.5">{p}</mark>
-          : <span key={i}>{p}</span>,
-      )}
-    </>
-  )
 }
 
 function StatusTick({ status }: { status: string }) {
@@ -832,7 +819,8 @@ export default function WhatsAppMiniChat({ bookingRef, booking }: Props) {
                         )}
                         {msg.body && (
                           <p className={cn('text-xs text-slate-800 [html.bk-dark_&]:text-slate-100 whitespace-pre-wrap break-words leading-relaxed', muted && 'line-through')}>
-                            <Highlight text={msg.body} q={query.trim()} />
+                            {/* *bold* / _italic_ / links as the guest's phone shows them (QA #16) */}
+                            <WaFormattedText text={msg.body} query={query} markClassName="bg-yellow-200 text-slate-900 rounded px-0.5" />
                           </p>
                         )}
                         <div className="flex items-center justify-end gap-1 mt-0.5 text-[10px] text-slate-500 [html.bk-dark_&]:text-slate-400">
