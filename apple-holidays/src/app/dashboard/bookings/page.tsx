@@ -1114,27 +1114,27 @@ function BookingsPageInner({ seed }: { seed: URLSearchParams }) {
         {/* ── Filters ──────────────────────────────────────────────────── */}
         <Card className="p-4 space-y-3">
 
-          {/* Row 1 — Unified search + Status */}
-          <div className="flex flex-col sm:flex-row gap-3">
-            <div className="relative flex-1">
-              <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400" />
-              <input
-                type="text"
-                placeholder="Search by ref, VN/IS/SG/MY number, Tour ref, agent, passenger name, guest mobile…"
-                value={displaySearch}
-                onChange={e => handleUnifiedSearch(e.target.value)}
-                className="form-input pl-9 pr-9"
-              />
-              {displaySearch && (
-                <button
-                  type="button"
-                  onClick={() => { setDisplaySearch(''); setSearch(''); setRefSearch(''); setPage(1) }}
-                  className="absolute right-2 top-1/2 -translate-y-1/2 p-0.5 rounded text-slate-400 hover:text-slate-600"
-                >
-                  <X className="w-3.5 h-3.5" />
-                </button>
-              )}
-            </div>
+          <div className="relative">
+            <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400" />
+            <input
+              type="text"
+              placeholder="Search by ref, VN/IS/SG/MY number, Tour ref, agent, passenger name, guest mobile…"
+              value={displaySearch}
+              onChange={e => handleUnifiedSearch(e.target.value)}
+              className="form-input pl-9 pr-9"
+            />
+            {displaySearch && (
+              <button
+                type="button"
+                onClick={() => { setDisplaySearch(''); setSearch(''); setRefSearch(''); setPage(1) }}
+                className="absolute right-2 top-1/2 -translate-y-1/2 p-0.5 rounded text-slate-400 hover:text-slate-600"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            )}
+          </div>
+
+          <div className="flex flex-wrap gap-3">
             <select
               value={status}
               onChange={e => { setStatus(e.target.value); setPage(1) }}
@@ -1182,7 +1182,9 @@ function BookingsPageInner({ seed }: { seed: URLSearchParams }) {
               <option value="pending">Agenda not confirmed</option>
               <option value="none">No agenda yet</option>
             </select>
+          </div>
 
+          <div className="flex flex-wrap gap-3">
             {/* Two narrowing switches. Deliberately toggles, not dropdown
                 entries: each answers "show me only these", and as options in the
                 status list they would have read as mutually exclusive with a
