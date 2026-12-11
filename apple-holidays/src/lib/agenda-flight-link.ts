@@ -15,7 +15,7 @@
  */
 
 import { parse12h, to12h } from './clock-time'
-import { airport } from './ops-geo'
+import { airport, airportByName } from './ops-geo'
 import {
   DEFAULT_FLIGHT_PICKUP_RULES, durationLabel, durationWords, findAirportOverride, shiftClock,
   type FlightPickupRules,
@@ -119,7 +119,42 @@ function mentionsAirport(text: string | null | undefined, apt: string | null | u
   // Full-name match: "Tan Son Nhat" inside "Tan Son Nhat International Airport".
   const words = needle.replace(/\b(international|airport|apt|terminal)\b/gi, '').trim()
   if (words.length >= 4 && haystack.toLowerCase().includes(words.toLowerCase())) return true
+  // The row names the airport the way people type it — "Da Nang Airport",
+  // "Noi Bai" — while the flight holds the code "DAD" / "HAN". On a day with
+  // two flights (DAD → SGN → BLR) nothing else could tell them apart, and the
+  // row showed no flight at all (QA #6, VN40692).
+  if (needleCodes.length > 0) {
+    const named = airportByName(haystack)?.iata
+    if (named && needleCodes.includes(named)) return true
+  }
   return false
+}
+
+/** "PQC Airport", "Noi Bai", "Da Nang International Airport", "HAN". */
+function isAirportPoint(text: string | null | undefined): boolean {
+  const t = String(text ?? '')
+  return AIRPORTISH.test(t) || airportByName(t) !== null
+}
+
+/** "2026-12-01" → "2026-12-02". */
+function nextDayKey(day: string): string {
+  const d = new Date(`${day}T00:00:00Z`)
+  d.setUTCDate(d.getUTCDate() + 1)
+  return d.toISOString().slice(0, 10)
+}
+
+/**
+ * The day the flight lands. Flight rows carry the DEPARTURE date, so an
+ * overnight sector (BLR 23:35 → HAN 05:50, dated 01 Dec) lands the next day —
+ * the day the airport pickup is on. Local clocks at each end, so "arrives
+ * earlier than it left" means it crossed midnight.
+ */
+function arrivalDayKey(flight: LinkableFlight): string {
+  const dep = dayKey(flight.date)
+  const d = flightClock(flight.depTime)
+  const a = flightClock(flight.arrTime)
+  if (!dep || !d || !a || !/^\d{2}:\d{2}$/.test(d) || !/^\d{2}:\d{2}$/.test(a)) return dep
+  return a < d ? nextDayKey(dep) : dep
 }
 
 /**
@@ -140,7 +175,7 @@ const AIRPORTISH = /\b(airport|airfield|aerodrome|terminal|apt)\b/i
 /** Does this row touch an airport at all? Cheap gate before any matching. */
 export function isAirportMovement(item: LinkableAgendaItem): boolean {
   if (item.serviceType === 'FLIGHT') return true
-  return AIRPORTISH.test(`${item.fromPoint ?? ''} ${item.toPoint ?? ''}`)
+  return isAirportPoint(item.fromPoint) || isAirportPoint(item.toPoint)
 }
 
 function isInternational(flight: LinkableFlight): boolean {
@@ -174,7 +209,12 @@ export function linkFlight(
 
   const day = dayKey(item.date)
   if (!day) return null
-  const sameDay = flights.filter(f => dayKey(f.date) === day)
+  // Flights leaving on the row's date, and flights LANDING on it — an
+  // overnight arrival is dated the day before its pickup (QA #6, VN40692:
+  // VN982 BLR 23:35 → HAN 05:50 dated 01 Dec, pickup row 02 Dec).
+  const departing = flights.filter(f => dayKey(f.date) === day)
+  const landing = flights.filter(f => arrivalDayKey(f) === day)
+  const sameDay = Array.from(new Set([...departing, ...landing]))
   if (sameDay.length === 0) return null
 
   const from = item.fromPoint ?? ''
@@ -230,20 +270,22 @@ export function linkFlight(
   const sector = sameDay.find(f => mentionsAirport(from, f.fromApt) && mentionsAirport(to, f.toApt))
   if (sector) return build(sector, 'sector')
 
-  // 3. Drop-off at the departure airport.
-  const departure = sameDay.find(f => mentionsAirport(to, f.fromApt))
+  // 3. Drop-off at the departure airport — a flight leaving that day.
+  const departure = departing.find(f => mentionsAirport(to, f.fromApt))
   if (departure) return build(departure, 'departure')
 
-  // 4. Pickup from the arrival airport.
-  const arrival = sameDay.find(f => mentionsAirport(from, f.toApt))
+  // 4. Pickup from the arrival airport — a flight landing that day first, then
+  //    one dated that day (rows typed with the arrival date as the flight date).
+  const arrival = landing.find(f => mentionsAirport(from, f.toApt))
+    ?? departing.find(f => mentionsAirport(from, f.toApt))
   if (arrival) return build(arrival, 'arrival')
 
   // 5. One flight, one airport row, no ambiguity left to resolve.
   if (sameDay.length === 1) {
     const only = sameDay[0]
     if (item.serviceType === 'FLIGHT') return build(only, 'sector')
-    if (AIRPORTISH.test(to)) return build(only, 'departure')
-    if (AIRPORTISH.test(from)) return build(only, 'arrival')
+    if (isAirportPoint(to) && departing.includes(only)) return build(only, 'departure')
+    if (isAirportPoint(from)) return build(only, 'arrival')
   }
 
   return null
