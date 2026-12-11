@@ -17,6 +17,7 @@ import {
   ShieldCheck, RefreshCw, PanelRightClose, PanelRightOpen, FastForward, AlertTriangle, Zap, CalendarCheck2,
 } from 'lucide-react'
 import { cn } from '@/lib/utils'
+import { useFollowSidebarCountry, isSgMyCountry } from '@/hooks/use-country-filter'
 import QueuePanel, {
   DEFAULT_FILTERS, applyQueueFilters,
   type QueueFilters, type WindowPreset,
@@ -80,6 +81,12 @@ export default function AgendaConfirmationPage() {
     if (ref) setSelected(ref.trim().toUpperCase())
     setPrefsReady(true)
   }, [])
+  // Start from the sidebar country and follow it (runs after the saved prefs
+  // above, so it wins over a saved country); the queue chips still narrow this page.
+  useFollowSidebarCountry(c => setFilters(f => ({
+    ...f,
+    countries: c === 'ALL' ? [] : isSgMyCountry(c) ? ['SINGAPORE', 'MALAYSIA', 'SINGAPORE_MALAYSIA'] : [c],
+  })))
   useEffect(() => {
     if (!prefsReady) return
     try { localStorage.setItem(PREFS_KEY, JSON.stringify({ filters, preset, autoAdvance, rightOpen } satisfies Prefs)) } catch { /* ignore */ }

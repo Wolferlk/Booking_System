@@ -1,8 +1,9 @@
 /**
- * GET /api/logs?q=&section=&ref=&actor=&from=YYYY-MM-DD&to=YYYY-MM-DD&failed=1&before=ISO&limit=
+ * GET /api/logs?q=&section=&ref=&actor=&from=YYYY-MM-DD&to=YYYY-MM-DD&failed=1&before=ISO&limit=&country=
  *
  * Every booking's history in one searchable list (Logs page). Read-only.
  * Country-scoped staff only see bookings of their country (by booking ref).
+ * `country` (the sidebar country) narrows further; it never widens anyone's scope.
  */
 import { NextRequest } from 'next/server'
 import { getServerSession } from 'next-auth'
@@ -33,6 +34,7 @@ export async function GET(req: NextRequest) {
   const sp = req.nextUrl.searchParams
   const section = sp.get('section')
   const before = sp.get('before')
+  const picked = sp.get('country') && sp.get('country') !== 'ALL' ? sp.get('country') : null
   // Default window: the last 7 days, so an empty search stays light on the live DB.
   const from = day(sp.get('from')) ?? (sp.get('ref') || sp.get('q') ? null : new Date(Date.now() - 7 * 86_400_000))
   // A thrown error here used to reach the browser as an empty 500, which the
@@ -48,9 +50,11 @@ export async function GET(req: NextRequest) {
     to: day(sp.get('to'), true),
     before: before && !Number.isNaN(Date.parse(before)) ? new Date(before) : null,
     limit: Number(sp.get('limit')) || 80,
-    countryRefFilter: allCountries ? undefined : (ref) => {
+    countryRefFilter: allCountries && !picked ? undefined : (ref) => {
       const c = detectCountryFromRef(ref)
-      return !!c && isInCountryScope(c, userCountry)
+      if (!c) return false
+      if (!allCountries && !isInCountryScope(c, userCountry)) return false
+      return !picked || isInCountryScope(c, picked)
     },
   })
   return buildApiSuccess(data)

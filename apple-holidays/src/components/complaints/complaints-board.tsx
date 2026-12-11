@@ -13,6 +13,7 @@ import {
 } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { CountryFlag } from '@/components/ui/country-flag'
+import { useFollowSidebarCountry, isSgMyCountry } from '@/hooks/use-country-filter'
 import {
   categoryLabel, COMPLAINT_COUNTRY_PICKS, SOURCE_META,
   type Complaint, type ComplaintCountryPick, type ComplaintSource, type ComplaintStats, type ComplaintStatus,
@@ -57,8 +58,12 @@ export default function ComplaintsBoard() {
   const [status, setStatus] = useState<StatusFilter>('ALL')
   const [severity, setSeverity] = useState<'' | 'high' | 'medium' | 'low'>('')
   const [team, setTeam] = useState('')
+  const linkedCountry = COMPLAINT_COUNTRY_PICKS.some(c => c.id === params.get('country'))
   const [country, setCountry] = useState<ComplaintCountryPick | ''>(
-    COMPLAINT_COUNTRY_PICKS.some(c => c.id === params.get('country')) ? (params.get('country') as ComplaintCountryPick) : '')
+    linkedCountry ? (params.get('country') as ComplaintCountryPick) : '')
+  // Start from the sidebar country and follow it (a ?country= link wins on open).
+  useFollowSidebarCountry(c => setCountry(c === 'ALL' ? '' : isSgMyCountry(c) ? 'SGMY' : c as ComplaintCountryPick),
+    { keepInitial: linkedCountry })
   const [q, setQ] = useState('')
   const [qDebounced, setQDebounced] = useState('')
   const [view, setView] = useState<'board' | 'list'>('board')

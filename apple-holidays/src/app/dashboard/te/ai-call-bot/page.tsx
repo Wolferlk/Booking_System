@@ -18,6 +18,7 @@ import Header from '@/components/layout/header'
 import TranscriptsExplorer from '@/components/te/transcripts-explorer'
 import FeedbackBoard from '@/components/te/feedback-board'
 import CallsOverview from '@/components/te/calls-overview'
+import { useFollowSidebarCountry } from '@/hooks/use-country-filter'
 import { useBookingTheme, ThemeSwitch } from '@/components/bookings/booking-theme'
 // Same light/dark palette swap as the booking page; only active while `html.bk-dark` is set.
 import '@/app/dashboard/bookings/[ref]/booking-dark.generated.css'
@@ -224,7 +225,7 @@ interface AlertBookingMeta {
   departure: string | null
 }
 type AlertDatePreset = 'all' | 'today' | 'yesterday' | '7d' | 'month' | 'custom'
-type AlertCountry = '' | 'VN' | 'LK' | 'SG' | 'MY'
+type AlertCountry = '' | 'VN' | 'LK' | 'SG' | 'MY' | 'SGMY'
 
 const ALERT_COUNTRIES: { v: AlertCountry; label: string; flag: string }[] = [
   { v: '',   label: 'All',       flag: '🌐' },
@@ -232,7 +233,17 @@ const ALERT_COUNTRIES: { v: AlertCountry; label: string; flag: string }[] = [
   { v: 'LK', label: 'Sri Lanka', flag: '🇱🇰' },
   { v: 'SG', label: 'Singapore', flag: '🇸🇬' },
   { v: 'MY', label: 'Malaysia',  flag: '🇲🇾' },
+  { v: 'SGMY', label: 'Singapore & Malaysia', flag: '🇸🇬' },
 ]
+
+/** Does an alert's VN / LK / SG / MY code pass the picked country? SGMY takes both. */
+const alertCountryPasses = (code: AlertCountry, pick: AlertCountry) =>
+  !pick || (pick === 'SGMY' ? code === 'SG' || code === 'MY' : code === pick)
+
+/** Sidebar country → the alerts Country buttons. */
+const SIDEBAR_TO_ALERT: Record<string, AlertCountry> = {
+  ALL: '', VIETNAM: 'VN', SRILANKA: 'LK', SINGAPORE: 'SG', MALAYSIA: 'MY', SINGAPORE_MALAYSIA: 'SGMY',
+}
 
 /** VN / LK / SG / MY for an alert — booking's country first, ref prefix as fallback. */
 function alertCountryCode(ref: string | null | undefined, meta?: AlertBookingMeta): AlertCountry {
@@ -696,6 +707,8 @@ export default function AICallBotPage() {
   // Client-side filters over the loaded feed: alert date, booking country, agent.
   const [alertDate, setAlertDate]   = useState<{ preset: AlertDatePreset; from: string; to: string }>({ preset: 'all', from: '', to: '' })
   const [alertCountry, setAlertCountry] = useState<AlertCountry>('')
+  // Start from the sidebar country and follow it; the Country buttons still narrow this page.
+  useFollowSidebarCountry(c => { setAlertCountry(SIDEBAR_TO_ALERT[c] ?? ''); setAlertAgent('') })
   const [alertAgent, setAlertAgent] = useState('')
   const [alertMeta, setAlertMeta]   = useState<Record<string, AlertBookingMeta>>({})
   const [alertBusy, setAlertBusy]   = useState<number | null>(null)
@@ -884,7 +897,7 @@ export default function AICallBotPage() {
       const day = localDay(0, new Date(when))
       if (day < alertDateRange.from || day > alertDateRange.to) return false
     }
-    if (alertCountry && alertCountryCode(a.booking_ref, meta) !== alertCountry) return false
+    if (!alertCountryPasses(alertCountryCode(a.booking_ref, meta), alertCountry)) return false
     if (alertAgent && (meta?.agent ?? '—') !== alertAgent) return false
     return true
   }), [alerts, alertMeta, alertDateRange, alertCountry, alertAgent])
@@ -894,7 +907,7 @@ export default function AICallBotPage() {
     const counts = new Map<string, number>()
     for (const a of alerts) {
       const meta = a.booking_ref ? alertMeta[a.booking_ref.trim()] : undefined
-      if (alertCountry && alertCountryCode(a.booking_ref, meta) !== alertCountry) continue
+      if (!alertCountryPasses(alertCountryCode(a.booking_ref, meta), alertCountry)) continue
       const name = meta?.agent ?? '—'
       counts.set(name, (counts.get(name) ?? 0) + 1)
     }
@@ -2124,7 +2137,7 @@ export default function AICallBotPage() {
                   {ALERT_COUNTRIES.map(c => (
                     <button key={c.v || 'all'} onClick={() => { setAlertCountry(c.v); setAlertAgent('') }} title={c.label}
                       className={`px-2.5 text-xs font-semibold transition-colors ${alertCountry === c.v ? 'bg-red-600 text-white' : 'text-slate-500 hover:bg-slate-50'}`}>
-                      {c.flag} {c.v || 'All'}
+                      {c.flag} {c.v === 'SGMY' ? 'SG/MY' : c.v || 'All'}
                     </button>
                   ))}
                 </div>

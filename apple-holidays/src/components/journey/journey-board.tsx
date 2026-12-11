@@ -15,6 +15,7 @@ import {
   STAGE_META, type JourneySettings, type StageKey, type TripJourney,
 } from '@/lib/trip-journey'
 import { GateStrip, StageChip, fmtDay, fmtWhen } from './journey-ui'
+import { useFollowSidebarCountry, isSgMyCountry } from '@/hooks/use-country-filter'
 
 interface Row {
   ref: string
@@ -61,6 +62,8 @@ export default function JourneyBoard() {
   const [preset, setPreset] = useState('next14')
   const [range, setRange] = useState<[string, string]>(PRESETS[1].range())
   const [country, setCountry] = useState('ALL')
+  // Start from the sidebar country and follow it; the chips still narrow this page.
+  useFollowSidebarCountry(c => setCountry(isSgMyCountry(c) ? 'SINGAPORE_MALAYSIA' : c))
   const [board, setBoard] = useState<Board | null>(null)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)

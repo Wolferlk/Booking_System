@@ -23,6 +23,7 @@ import {
 } from 'lucide-react'
 import Button from '@/components/ui/button'
 import { cn } from '@/lib/utils'
+import { useFollowSidebarCountry } from '@/hooks/use-country-filter'
 import StayCard from '@/components/precheck/stay-card'
 import HotelResolverModal from '@/components/precheck/hotel-resolver-modal'
 import { STATUS_META, STATUS_ORDER, URGENCY_META, fmtDay } from '@/components/precheck/precheck-ui'
@@ -60,6 +61,8 @@ function PrecheckQueue() {
   // Filters
   const [search, setSearch] = useState(searchParams.get('q') ?? '')
   const [country, setCountry] = useState('')
+  // Start from the sidebar country and follow it; the Country box still narrows this page.
+  useFollowSidebarCountry(c => setCountry(c === 'ALL' ? '' : c))
   const [horizon, setHorizon] = useState(60)
   const [statusFilter, setStatusFilter] = useState<string[]>([])
   const [urgencyFilter, setUrgencyFilter] = useState<Urgency[]>([])

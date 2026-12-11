@@ -26,6 +26,8 @@ import {
   type Audience, type CategoryKey, type MessageDetail, type MessagesBoard, type MessagesWindow, type MsgStatus, type SentMessage,
 } from '@/lib/ai-messages/shared'
 import { isB2cBooking, type BookingSource } from '@/lib/booking-source'
+import { isInCountryScope } from '@/lib/country-detection'
+import { useFollowSidebarCountry } from '@/hooks/use-country-filter'
 import { ChannelSwitch, type ChannelFilter } from '@/components/channel-switch'
 import AgendaReleasePanel from './agenda-release-panel'
 
@@ -182,6 +184,8 @@ export default function MessagesOverview() {
   const [customOpen, setCustomOpen] = useState(false)
   const [customForm, setCustomForm] = useState({ from: '', to: '' })
   const [filters, setFilters] = useState<Filters>(EMPTY_FILTERS)
+  // Start from the sidebar country and follow it; the Country box still narrows this page.
+  useFollowSidebarCountry(c => setFilters(f => ({ ...f, country: c === 'ALL' ? '' : c })))
   const [advOpen, setAdvOpen] = useState(false)
   const [view, setView] = useState<View>('cards')
   const [openId, setOpenId] = useState<string | null>(null)
@@ -274,7 +278,7 @@ export default function MessagesOverview() {
     for (const m of scope) c[m.audience]++
     return c
   }, [scope])
-  const countries = useMemo(() => Array.from(new Set(scope.map(m => m.country).filter((x): x is string => !!x))).sort(), [scope])
+  const countries = useMemo(() => Array.from(new Set([...scope.map(m => m.country), filters.country].filter((x): x is string => !!x))).sort(), [scope, filters.country])
   const staffList = useMemo(() => {
     const c = new Map<string, number>()
     for (const m of scope) if (m.staff) c.set(m.staff, (c.get(m.staff) ?? 0) + 1)
@@ -314,7 +318,8 @@ export default function MessagesOverview() {
       if (filters.statuses.length && !filters.statuses.includes(m.status)) return false
       if (filters.categories.length && !filters.categories.includes(m.category)) return false
       if (filters.audiences.length && !filters.audiences.includes(m.audience)) return false
-      if (filters.country && m.country !== filters.country) return false
+      // SG / MY count as one group, as everywhere else in OPS.
+      if (filters.country && !isInCountryScope(m.country, filters.country)) return false
       if (filters.template && templateKey(m) !== filters.template) return false
       if (filters.origin === 'auto' && !CATEGORY_META[m.category].auto) return false
       if (filters.origin === 'desk' && CATEGORY_META[m.category].auto) return false

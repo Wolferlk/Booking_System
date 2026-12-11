@@ -13,6 +13,7 @@ import {
   LayoutGrid, Phone, Users, Plane, BedDouble, Route, MessageCircle, FileText,
 } from 'lucide-react'
 import Header from '@/components/layout/header'
+import { useCountryFilter } from '@/hooks/use-country-filter'
 import { LogTimeline } from '@/components/logs/log-timeline'
 import type { LogEntry, LogSection } from '@/lib/booking-logs'
 
@@ -40,6 +41,13 @@ export default function LogsPage() {
 function LogsView() {
   const sp = useSearchParams()
   const router = useRouter()
+  // Sidebar country — sent with every fetch (kept out of the shareable URL).
+  const { countryFilter } = useCountryFilter()
+  const withCountry = useCallback((base: URLSearchParams) => {
+    const p = new URLSearchParams(base)
+    if (countryFilter !== 'ALL') p.set('country', countryFilter)
+    return p
+  }, [countryFilter])
   const [q, setQ] = useState(sp.get('q') ?? '')
   const [ref, setRef] = useState(sp.get('ref') ?? '')
   const [actor, setActor] = useState(sp.get('actor') ?? '')
@@ -69,14 +77,14 @@ function LogsView() {
   const load = useCallback(async () => {
     setLoading(true); setError(null)
     try {
-      const res = await fetch(`/api/logs?${params}`)
+      const res = await fetch(`/api/logs?${withCountry(params)}`)
       const text = await res.text()
       let j: { success?: boolean; error?: string; data?: { entries: LogEntry[]; nextBefore: string | null } }
       try { j = text ? JSON.parse(text) : {} } catch { j = {} }
       if (!j.success || !j.data) throw new Error(j.error ?? `Could not load logs (server returned ${res.status}${text ? '' : ', empty response'})`)
       setEntries(j.data.entries); setNext(j.data.nextBefore)
     } catch (e) { setError(e instanceof Error ? e.message : 'Could not load logs') } finally { setLoading(false) }
-  }, [params])
+  }, [params, withCountry])
 
   // Debounced reload + keep the URL shareable.
   useEffect(() => {
@@ -91,7 +99,7 @@ function LogsView() {
     if (!next) return
     setMore(true)
     try {
-      const p = new URLSearchParams(params); p.set('before', next)
+      const p = withCountry(params); p.set('before', next)
       const j = await (await fetch(`/api/logs?${p}`)).json()
       if (j.success) { setEntries(cur => [...cur, ...j.data.entries]); setNext(j.data.nextBefore) }
     } finally { setMore(false) }

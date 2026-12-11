@@ -20,6 +20,8 @@ import {
 } from 'lucide-react'
 import Header from '@/components/layout/header'
 import { CountryFlag } from '@/components/ui/country-flag'
+import { useCountryFilter } from '@/hooks/use-country-filter'
+import { isInCountryScope } from '@/lib/country-detection'
 import B2cAmendmentsPanel from '@/components/bookings/b2c-amendments-panel'
 import StoreOrderMixCard from '@/components/b2c/store-order-mix-card'
 
@@ -172,6 +174,13 @@ function timeAgo(iso: string) {
 export default function B2cControlCentre() {
   const [overview, setOverview] = useState<Overview | null>(null)
   const [preview, setPreview] = useState<Preview | null>(null)
+  // The order list follows the sidebar country. Display only: Import still
+  // brings in every order, whatever the sidebar shows.
+  const { countryFilter } = useCountryFilter()
+  const shownPreview = useMemo(() => (
+    !preview || countryFilter === 'ALL' ? preview
+      : { ...preview, orders: preview.orders.filter(o => isInCountryScope(o.operationCountry, countryFilter)) }
+  ), [preview, countryFilter])
   const [loadingOverview, setLoadingOverview] = useState(true)
   const [loadingPreview, setLoadingPreview] = useState(false)
   const [importing, setImporting] = useState(false)
@@ -526,9 +535,15 @@ export default function B2cControlCentre() {
             </div>
           </div>
 
+          {tab === 'preview' && preview && shownPreview && shownPreview.orders.length !== preview.orders.length && (
+            <p className="border-b border-amber-100 bg-amber-50 px-4 py-2 text-xs text-amber-800">
+              Showing {shownPreview.orders.length} of {preview.orders.length} orders: sidebar country is {countryFilter}.
+              Import still brings in all {preview.orders.length}.
+            </p>
+          )}
           {tab === 'preview' ? (
             <PreviewTable
-              preview={preview}
+              preview={shownPreview}
               loading={loadingPreview}
               expanded={expanded}
               setExpanded={setExpanded}

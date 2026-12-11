@@ -1,6 +1,6 @@
 'use client'
 
-import { createContext, useContext, useEffect, useState } from 'react'
+import { createContext, useContext, useEffect, useRef, useState } from 'react'
 import { useSession } from 'next-auth/react'
 import type { OperationCountry } from '@/lib/country-detection'
 import type { UserRole } from '@prisma/client'
@@ -26,6 +26,11 @@ interface CountryFilterContextValue {
    * 'ALL') anywhere a value is wanted.
    */
   countryParam: string
+  /**
+   * true once the session and the saved sidebar choice have loaded. Before
+   * that `countryFilter` is a placeholder 'ALL' and pages should not copy it.
+   */
+  ready: boolean
 }
 
 const CountryFilterContext = createContext<CountryFilterContextValue>({
@@ -34,6 +39,7 @@ const CountryFilterContext = createContext<CountryFilterContextValue>({
   canFilter: false,
   allowedCountries: [],
   countryParam: '',
+  ready: false,
 })
 
 const STORAGE_KEY = 'ah_country_filter'
@@ -55,7 +61,7 @@ const ALL_COUNTRY_FILTERS: CountryFilter[] = [
 const COUNTRY_SWITCH_ROLES: UserRole[] = ['ULTRA_SUPER_ADMIN', 'RS_USER']
 
 export function CountryFilterProvider({ children }: { children: React.ReactNode }) {
-  const { data: session } = useSession()
+  const { data: session, status } = useSession()
   const role = session?.user?.role as UserRole | undefined
   const sessionCountry = session?.user?.country as OperationCountry | undefined
   const sessionCountries = session?.user?.countries as OperationCountry[] | null | undefined
@@ -81,15 +87,21 @@ export function CountryFilterProvider({ children }: { children: React.ReactNode 
   const canFilter = allowedCountries.length > 1
 
   const [storedFilter, setStoredFilter] = useState<CountryFilter>('ALL')
+  const [loaded, setLoaded] = useState(false)
 
-  // Load persisted selection from localStorage (Ultra admin only)
+  // Load persisted selection from localStorage (switch roles only). `loaded`
+  // flips in the same render as the stored value, so pages never take the
+  // placeholder 'ALL' for the user's choice.
   useEffect(() => {
-    if (!canFilter) return
-    try {
-      const stored = localStorage.getItem(STORAGE_KEY) as CountryFilter | null
-      if (stored) setStoredFilter(stored)
-    } catch {}
-  }, [canFilter])
+    if (status === 'loading') return
+    if (canFilter) {
+      try {
+        const stored = localStorage.getItem(STORAGE_KEY) as CountryFilter | null
+        if (stored) setStoredFilter(stored)
+      } catch {}
+    }
+    setLoaded(true)
+  }, [canFilter, status])
 
   const setCountryFilter = (c: CountryFilter) => {
     setStoredFilter(c)
@@ -113,6 +125,7 @@ export function CountryFilterProvider({ children }: { children: React.ReactNode 
       canFilter,
       allowedCountries,
       countryParam,
+      ready: loaded,
     }}>
       {children}
     </CountryFilterContext.Provider>
@@ -122,3 +135,30 @@ export function CountryFilterProvider({ children }: { children: React.ReactNode 
 export function useCountryFilter() {
   return useContext(CountryFilterContext)
 }
+
+/**
+ * Runs `apply` with the sidebar country once it has loaded, and again every
+ * time the sidebar country changes. For pages that keep their own country
+ * buttons: the page starts from the sidebar and follows it, while the page's
+ * buttons still narrow just that page until the sidebar is changed again.
+ *
+ * `keepInitial`: the page opened with an explicit choice (a ?country= link),
+ * so skip the first apply and only follow later sidebar changes.
+ */
+export function useFollowSidebarCountry(apply: (c: CountryFilter) => void, opts?: { keepInitial?: boolean }) {
+  const { countryFilter, ready } = useCountryFilter()
+  const seen = useRef<CountryFilter | null>(null)
+  const applyRef = useRef(apply)
+  applyRef.current = apply
+  const keepInitial = !!opts?.keepInitial
+  useEffect(() => {
+    if (!ready || seen.current === countryFilter) return
+    const first = seen.current === null
+    seen.current = countryFilter
+    if (first && keepInitial) return
+    applyRef.current(countryFilter)
+  }, [ready, countryFilter, keepInitial])
+}
+
+/** The Singapore / Malaysia sidebar values, which most pages show as one "SG & MY" button. */
+export const isSgMyCountry = (c: CountryFilter) => c === 'SINGAPORE' || c === 'MALAYSIA' || c === 'SINGAPORE_MALAYSIA'

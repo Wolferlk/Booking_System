@@ -31,6 +31,8 @@ import { FEEDBACK_CLASS_META, type FeedbackClass } from '@/lib/te/feedback-class
 import { CallRecordingPlayer, TranscriptChat, KIND_META, SENTIMENT_META, OUTCOME_LABEL, type Kind, type TranscriptRecord } from '@/components/te/transcript-shared'
 import type { BoardCall, BoardState } from '@/app/api/te/call-board/route'
 import { ChannelSwitch, type ChannelFilter } from '@/components/channel-switch'
+import { isInCountryScope } from '@/lib/country-detection'
+import { useFollowSidebarCountry } from '@/hooks/use-country-filter'
 
 // ─── Meta ─────────────────────────────────────────────────────────────────────
 const STATE_META: Record<BoardState, { label: string; hint: string; icon: ElementType; chip: string; rail: string; solid: string; text: string }> = {
@@ -198,6 +200,8 @@ export default function CallsOverview() {
   const [customOpen, setCustomOpen] = useState(false)
   const [customForm, setCustomForm] = useState({ from: '', to: '' })
   const [filters, setFilters] = useState<Filters>(EMPTY_FILTERS)
+  // Start from the sidebar country and follow it; the Country box still narrows this page.
+  useFollowSidebarCountry(c => setFilters(f => ({ ...f, country: c === 'ALL' ? '' : c })))
   const [advOpen, setAdvOpen] = useState(false)
   const [openUid, setOpenUid] = useState<string | null>(null)
   const [updatedAt, setUpdatedAt] = useState<Date | null>(null)
@@ -299,7 +303,7 @@ export default function CallsOverview() {
     for (const c of calls) { const f = followState(c); if (f) m[f]++ }
     return m
   }, [calls])
-  const countries = useMemo(() => Array.from(new Set(calls.map(c => c.country).filter((x): x is string => !!x))).sort(), [calls])
+  const countries = useMemo(() => Array.from(new Set([...calls.map(c => c.country), filters.country].filter((x): x is string => !!x))).sort(), [calls, filters.country])
 
   // ── Filtering ───────────────────────────────────────────────────────────
   const filtered = useMemo(() => {
@@ -311,7 +315,8 @@ export default function CallsOverview() {
       if (filters.kinds.length && !filters.kinds.includes(c.kind)) return false
       if (filters.verdicts.length) { const v = verdictOf(c); if (!v || !filters.verdicts.includes(v)) return false }
       if (filters.sentiment && sentimentGroup(c.result?.sentiment) !== filters.sentiment) return false
-      if (filters.country && c.country !== filters.country) return false
+      // SG / MY count as one group, as everywhere else in OPS.
+      if (filters.country && !isInCountryScope(c.country, filters.country)) return false
       if (filters.withSummary && !c.result?.summary) return false
       if (filters.withAlert && !c.alerts.length) return false
       if (filters.followUp && followState(c) !== filters.followUp) return false

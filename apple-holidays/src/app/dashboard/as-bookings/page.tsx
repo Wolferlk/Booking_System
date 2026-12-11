@@ -7,6 +7,7 @@ import {
   Calendar, Users, ArrowRight, MapPin, Hash, X, AlertCircle, LayoutGrid, List,
 } from 'lucide-react'
 import Header from '@/components/layout/header'
+import { useFollowSidebarCountry } from '@/hooks/use-country-filter'
 import { Card } from '@/components/ui/card'
 
 type StatusFilter = '2' | '1' | 'all'
@@ -50,6 +51,13 @@ const COUNTRY_STYLE: Record<string, string> = {
   Singapore:  'bg-blue-500/10 text-blue-600 border-blue-500/20',
   Malaysia:   'bg-emerald-500/10 text-emerald-600 border-emerald-500/20',
 }
+
+/** Sidebar country → the Apple System country name(s) used by the pills. 'SG & MY' takes both. */
+const SIDEBAR_TO_AS: Record<string, string> = {
+  ALL: 'ALL', VIETNAM: 'Vietnam', SRILANKA: 'Sri Lanka', SINGAPORE: 'Singapore', MALAYSIA: 'Malaysia', SINGAPORE_MALAYSIA: 'SG & MY',
+}
+const asCountryMatches = (name: string | null, pick: string) =>
+  pick === 'ALL' || (pick === 'SG & MY' ? name === 'Singapore' || name === 'Malaysia' : name === pick)
 
 function countryStyle(name: string | null): string {
   return (name && COUNTRY_STYLE[name]) || 'bg-slate-500/10 text-slate-500 border-slate-500/20'
@@ -114,6 +122,8 @@ function ASBookingsInner() {
   const [search, setSearch] = useState('')
   const [debouncedSearch, setDebouncedSearch] = useState('')
   const [country, setCountry] = useState<string>('ALL')
+  // Start from the sidebar country and follow it; the pills still narrow this page.
+  useFollowSidebarCountry(c => setCountry(SIDEBAR_TO_AS[c] ?? 'ALL'))
   const [view, setView] = useState<ViewMode>('grid')
 
   const [dateFilter, setDateFilter] = useState<DateFilter>('today')
@@ -171,11 +181,12 @@ function ASBookingsInner() {
   const countries = useMemo(() => {
     const set = new Set<string>()
     bookings.forEach((b) => { if (b.country_name) set.add(b.country_name) })
+    if (country !== 'ALL') set.add(country)
     return Array.from(set).sort()
-  }, [bookings])
+  }, [bookings, country])
 
   const visible = useMemo(
-    () => (country === 'ALL' ? bookings : bookings.filter((b) => b.country_name === country)),
+    () => (country === 'ALL' ? bookings : bookings.filter((b) => asCountryMatches(b.country_name, country))),
     [bookings, country],
   )
 

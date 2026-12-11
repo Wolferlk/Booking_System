@@ -1,10 +1,12 @@
 'use client'
 
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import Link from 'next/link'
 import { Loader2, CheckCircle2, AlertTriangle, ExternalLink } from 'lucide-react'
 import { toast } from 'sonner'
 import Header from '@/components/layout/header'
+import { useCountryFilter } from '@/hooks/use-country-filter'
+import { isInCountryScope } from '@/lib/country-detection'
 import { Card } from '@/components/ui/card'
 import { formatDate, formatDateTime, formatCurrency, cn } from '@/lib/utils'
 import { STATUS_LABELS } from '@/lib/state-machine'
@@ -45,8 +47,12 @@ function daysToArrival(arrival: string): number {
 
 export default function AccountsCancellationsPage() {
   const [view, setView] = useState<'pending' | 'decided'>('pending')
-  const [rows, setRows] = useState<Row[]>([])
+  const [allRows, setRows] = useState<Row[]>([])
   const [loading, setLoading] = useState(true)
+  // Follow the sidebar country (the API already limits country-scoped staff).
+  const { countryFilter } = useCountryFilter()
+  const rows = useMemo(() => countryFilter === 'ALL' ? allRows
+    : allRows.filter(r => isInCountryScope(r.operationCountry, countryFilter)), [allRows, countryFilter])
 
   const load = useCallback(async (v: 'pending' | 'decided') => {
     setLoading(true)

@@ -28,6 +28,7 @@ import {
 } from 'lucide-react'
 import { toast } from 'sonner'
 import Header from '@/components/layout/header'
+import { useFollowSidebarCountry, isSgMyCountry } from '@/hooks/use-country-filter'
 import DossierView, {
   BAND_STYLE, BandPill, Card, DossierHeader, Empty, Pill, ScoreRing, StackBar,
   fmtDate, fmtDateTime,
@@ -467,6 +468,9 @@ function ExplorerTab() {
   useEffect(() => {
     if (filtersReady) localStorage.setItem(FILTERS_KEY, JSON.stringify(filters))
   }, [filters, filtersReady])
+  // Start from the sidebar country and follow it (after the saved filters above,
+  // so it wins over a saved country); the Country box still narrows this page.
+  useFollowSidebarCountry(c => setFilters(f => ({ ...f, country: c === 'ALL' ? '' : isSgMyCountry(c) ? 'SINGAPORE_MALAYSIA' : c })))
 
   const patchFilters = useCallback((patch: Partial<ExplorerFilters>) => {
     setFilters(f => ({ ...f, ...patch }))

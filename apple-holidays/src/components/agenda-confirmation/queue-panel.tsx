@@ -286,7 +286,7 @@ const QueuePanel = forwardRef<HTMLInputElement, QueuePanelProps>(function QueueP
   const [agentQ, setAgentQ] = useState('')
   const toggleAgent = (a: string) =>
     set({ agents: f.agents.includes(a) ? f.agents.filter(x => x !== a) : [...f.agents, a] })
-  const countries = useMemo(() => Array.from(new Set(p.rows.map(r => r.country).filter((c): c is string => !!c))).sort(), [p.rows])
+  const countries = useMemo(() => Array.from(new Set([...p.rows.map(r => r.country), ...f.countries].filter((c): c is string => !!c))).sort(), [p.rows, f.countries])
 
   const groups = useMemo(() => {
     if (f.sort !== 'arrival') return [{ key: 'all', rows: p.visible }]
@@ -364,7 +364,7 @@ const QueuePanel = forwardRef<HTMLInputElement, QueuePanelProps>(function QueueP
 
         {/* Countries + advanced */}
         <div className="flex flex-wrap items-center gap-1">
-          {countries.length > 1 && countries.map(c => (
+          {(countries.length > 1 || f.countries.length > 0) && countries.map(c => (
             <Toggle key={c} on={f.countries.includes(c)}
               onClick={() => set({ countries: f.countries.includes(c) ? f.countries.filter(x => x !== c) : [...f.countries, c] })}>
               {COUNTRY_SHORT[c] ?? c}

@@ -25,6 +25,7 @@ import {
 } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { CountryFlag } from '@/components/ui/country-flag'
+import { useFollowSidebarCountry, isSgMyCountry } from '@/hooks/use-country-filter'
 import {
   ATTENTION_META, BLOCKER_META, METHOD_META, STAGE_META,
   type BoardPayload, type BoardRow, type BoardStage, type Blocker, type DoneMethod,
@@ -55,6 +56,8 @@ export default function ReconfirmationBoard() {
   const [view, setView] = useState<'lanes' | 'table'>('lanes')
   const [q, setQ] = useState('')
   const [country, setCountry] = useState('ALL')
+  // Start from the sidebar country and follow it; the chips still narrow this page.
+  useFollowSidebarCountry(c => setCountry(isSgMyCountry(c) ? 'SGMY' : c))
   const [channel, setChannel] = useState<'ALL' | 'B2B' | 'B2C'>('ALL')
   const [stageF, setStageF] = useState<BoardStage | null>(null)
   const [methodF, setMethodF] = useState<DoneMethod | null>(null)
