@@ -19,6 +19,7 @@ import { loadChildGuard, resyncFlights } from '@/lib/data-protection-server'
 import fs from 'fs'
 import path from 'path'
 import { autoLeisureFlag, leisureAutoEnabled } from '@/lib/leisure-auto'
+import { fixSameDayTimes } from '@/lib/agenda-same-day-times'
 
 // ── Terminal logging helpers ──────────────────────────────────────────────────
 
@@ -198,6 +199,8 @@ SERVICE TYPE — MANDATORY (use exactly one of these values):
 - Private guided day tour (not SIC) → serviceType="PVT_TRANSFER"
 - "Own Arrangement" / leisure day / free time / at leisure — PRESERVE EXACTLY, never convert to PVT_TRANSFER (even if fromPoint/toPoint are filled) → serviceType="OWN_ARRANGEMENT", meetingTime=null
 - Ticket-only / self-guided / entrance only (no vehicle transfer) → serviceType="INTERNAL_TOUR", meetingTime=activity start time or 08:00
+- Evening / night activity (night safari, night market, dinner cruise, dinner show, water puppet show, sunset tour) → the time in the confirmation, else 18:30 — never 08:00; its return leg to the hotel → meetingTime=null
+- Two movements on the same day never share a meetingTime: if a later one's time is not in the confirmation, meetingTime=null rather than a copy
 
 MEAL PLAN — Always use full English names (NEVER abbreviations like B, L, D):
 - "Breakfast" (not B)
@@ -630,6 +633,16 @@ export async function upsertAgenda(
     agendaItems = filled.items
     if (filled.replaced) {
       console.log(`[Automation] ${filled.replaced} agenda description(s) set from the confirmation for ${bookingRef} (${filled.source})`)
+    }
+
+    // A morning tour and an evening tour on one day must not both start at
+    // 08:00 (QA #3). Same pass as AI Generate — lib/agenda-same-day-times.ts.
+    {
+      const timed = fixSameDayTimes(agendaItems, { sameDayRule: detectCountryFromRef(bookingRef) !== 'SRILANKA' })
+      agendaItems = timed.items
+      if (timed.changes.length) {
+        console.log(`[Automation] same-day times fixed on ${timed.changes.length} agenda row(s) for ${bookingRef}`)
+      }
     }
 
     let agenda = await prisma.tourAgenda.findUnique({ where: { bookingId } })

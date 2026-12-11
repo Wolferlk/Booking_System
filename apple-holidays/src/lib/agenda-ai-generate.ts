@@ -32,6 +32,7 @@ import { isB2cBooking } from '@/lib/booking-source'
 import { cityForDate, isTripCity, loadDestinationPlan } from '@/lib/b2c-destination-ai'
 import { EMPTY_PRODUCT_DESCRIPTIONS, productDescriptionFor, withProductDescriptions } from '@/lib/b2c-product-description'
 import { loadB2cProductDescriptions } from '@/lib/b2c-product-description-server'
+import { fixSameDayTimes } from '@/lib/agenda-same-day-times'
 
 export const dynamic = 'force-dynamic'
 const CONDITIONS_PATH = path.join(process.cwd(), 'public', 'Generating_Agenda_conditions.md')
@@ -376,6 +377,11 @@ MEETING TIME DEFAULTS:
   - Private half-day PM tour: meetingTime=13:00
   - INTERNAL_TOUR (ticket only, entrance): set meetingTime to the activity start time if known, else 08:00
   - OWN_ARRANGEMENT: meetingTime=null, timeFrom=null, timeTo=null
+  - The 07:30 / 08:00 defaults are for MORNING and DAY tours only. An evening or night activity
+    (night safari, night market, dinner cruise, dinner show, water puppet show, sunset tour) uses the
+    time written in the confirmation, else 18:30 — never 08:00. Its return leg back to the hotel: null.
+  - Two movements on the same day never share a meetingTime. When a later movement's time is not in the
+    confirmation, set meetingTime=null rather than copying the earlier one's.
 
 SERVICE TYPE DEFAULTS when not clearly mentioned:
   - If ACTIVITY TITLE explicitly contains "SIC", "Shared", "Sharing" or "Seat-in-coach" → SIC_TRANSFER
@@ -850,13 +856,23 @@ ${tqDocumentText
     console.log(`[agenda/generate] ${ref}: ${filled.replaced} description(s) set from the confirmation (${filled.source})`)
   }
 
+  // ── Same-day times ────────────────────────────────────────────────────────
+  // A morning tour and an evening tour on one day both came out at 08:00 (QA
+  // #3). Evening activities take their stated time or the 18:30 default; a
+  // second movement copying the day's default morning time is left blank.
+  // Runs after the confirmation wording so the times it states are used.
+  const timed = fixSameDayTimes(filled.items, { sameDayRule: booking.operationCountry !== 'SRILANKA' })
+  if (timed.changes.length) {
+    console.log(`[agenda/generate] ${ref}: same-day times fixed on ${timed.changes.length} row(s): ${timed.changes.map(c => `${c.date} ${c.label} ${c.from}→${c.to ?? 'blank'}`).join('; ')}`)
+  }
+
   // ── B2C one-way transfer chains ───────────────────────────────────────────
   // Each day's legs in travel order with the ticket / restaurant after the leg
   // that reaches it, and remarks naming the transfers booked to and from each
   // product. Runs last so the confirmation wording above cannot overwrite them.
   const chained = isB2c
-    ? arrangeTransferChains(filled.items, structuredData.itineraryItems, pointFor)
-    : { items: filled.items, legs: 0, legRows: 0, productsNoted: 0 }
+    ? arrangeTransferChains(timed.items, structuredData.itineraryItems, pointFor)
+    : { items: timed.items, legs: 0, legRows: 0, productsNoted: 0 }
   if (chained.legs) {
     console.log(`[agenda/generate] ${ref}: ${chained.legRows}/${chained.legs} transfer leg(s) on the chart, remark on ${chained.productsNoted} product(s)`)
   }
