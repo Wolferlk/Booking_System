@@ -428,7 +428,7 @@ export default function MessagesOverview() {
 
   const funnel = [
     { label: 'Sent', n: attempted, cls: 'bg-slate-500', icon: Send },
-    { label: 'Delivered', n: reached, cls: 'bg-emerald-500', icon: CheckCheck },
+    { label: 'Delivered (incl. seen)', n: reached, cls: 'bg-emerald-500', icon: CheckCheck },
     { label: 'Seen', n: statusCount.read, cls: 'bg-sky-500', icon: CheckCheck },
     { label: 'Replied', n: replied, cls: 'bg-violet-500', icon: Reply },
   ]
@@ -523,9 +523,12 @@ export default function MessagesOverview() {
           return (
             <button key={s} onClick={() => toggle('statuses', s)} title={`${m.hint} — click to filter`}
               className={`text-left rounded-2xl p-4 border transition-all ${on ? 'bg-white border-emerald-400 ring-2 ring-emerald-400/60' : 'bg-white border-slate-200 hover:border-slate-300'}`}>
-              <p className="text-[10px] uppercase tracking-wide font-bold text-slate-400 flex items-center gap-1"><Icon className={`w-3 h-3 ${m.text}`} /> {m.label}</p>
+              {/* QA #35: this tile counts delivered-but-not-opened only; the journey bar's
+                  "Delivered" counts every message that reached the phone (seen included). */}
+              <p className="text-[10px] uppercase tracking-wide font-bold text-slate-400 flex items-center gap-1"><Icon className={`w-3 h-3 ${m.text}`} /> {s === 'delivered' ? 'Delivered · not seen yet' : m.label}</p>
               <p className={`text-3xl font-black mt-1 leading-none ${statusCount[s] ? m.text : 'text-slate-300'}`}>{statusCount[s]}</p>
               <div className="mt-2 h-1.5 rounded-full bg-slate-100 overflow-hidden"><div className={`h-full ${m.solid}`} style={{ width: `${total ? (statusCount[s] / total) * 100 : 0}%` }} /></div>
+              {s === 'delivered' && <p className="text-[10px] text-slate-400 mt-1.5">{reached} delivered in total ({statusCount.read} seen)</p>}
             </button>
           )
         })}
@@ -592,7 +595,7 @@ export default function MessagesOverview() {
           </div>
           <div className="flex flex-wrap gap-3 mt-2 text-[10px] text-slate-500">
             <span className="flex items-center gap-1"><span className="w-2 h-2 rounded-sm bg-sky-500" /> Seen</span>
-            <span className="flex items-center gap-1"><span className="w-2 h-2 rounded-sm bg-emerald-500" /> Delivered</span>
+            <span className="flex items-center gap-1"><span className="w-2 h-2 rounded-sm bg-emerald-500" /> Delivered · not seen</span>
             <span className="flex items-center gap-1"><span className="w-2 h-2 rounded-sm bg-slate-300" /> Sent / scheduled</span>
             <span className="flex items-center gap-1"><span className="w-2 h-2 rounded-sm bg-red-500" /> Failed</span>
           </div>

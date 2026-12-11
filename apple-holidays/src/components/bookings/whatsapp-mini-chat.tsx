@@ -33,6 +33,10 @@ interface WaMessage {
   phone?: string | null
   mediaUrl?: string | null
   mediaType?: string | null
+  /** Where the row is filed. It can differ from this booking: the panel also
+   *  shows the guest numbers' messages that landed under another booking or
+   *  under UNKNOWN:<phone> (QA #39). */
+  bookingRef?: string | null
 }
 
 interface Props {
@@ -54,7 +58,8 @@ const digits = (s: string | null | undefined) => (s ?? '').replace(/\D/g, '')
 // Cheap fingerprint of a thread. A poll that returns the same rows must not
 // touch state at all — a fresh array re-renders every bubble and used to yank
 // the list back to the bottom every 3 s while someone was reading up.
-const fingerprint = (rows: WaMessage[]) => rows.map(m => `${m.id}:${m.status}`).join('|')
+// mediaUrl counts too: a PDF imported before its file was saved gets its link later (QA #39).
+const fingerprint = (rows: WaMessage[]) => rows.map(m => `${m.id}:${m.status}:${m.mediaUrl ? 1 : 0}`).join('|')
 
 function dayLabel(d: Date): string {
   const today = new Date(); today.setHours(0, 0, 0, 0)
@@ -826,6 +831,14 @@ export default function WhatsAppMiniChat({ bookingRef, booking }: Props) {
                         <div className="flex items-center justify-end gap-1 mt-0.5 text-[10px] text-slate-500 [html.bk-dark_&]:text-slate-400">
                           {threadPhones.length > 1 && msg.phone && (
                             <span className="font-mono opacity-70">+{digits(msg.phone)}</span>
+                          )}
+                          {msg.bookingRef && msg.bookingRef !== bookingRef && (
+                            <span className="rounded bg-amber-100 px-1 text-amber-800 [html.bk-dark_&]:bg-amber-400/20 [html.bk-dark_&]:text-amber-200"
+                              title={msg.bookingRef.startsWith('UNKNOWN:')
+                                ? 'This number was not matched to a booking when the message came in. Shown here because it is this guest\'s number.'
+                                : `Filed under ${msg.bookingRef}, the newest booking with this number. Shown here because it is this guest's number.`}>
+                              {msg.bookingRef.startsWith('UNKNOWN:') ? 'unmatched' : `filed under ${msg.bookingRef}`}
+                            </span>
                           )}
                           <span>{time}</span>
                           {isOut && <StatusTick status={msg.status} />}
