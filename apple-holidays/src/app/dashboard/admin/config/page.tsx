@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { toast } from 'sonner'
-import { Settings, FlaskConical, Users, Loader2, Mail, MessageCircle, ShieldAlert, HardDrive, Zap, Power, Lock, Unlock, Eye, EyeOff, BrainCircuit, FileSearch, Tags, FolderSync, TrendingUp, Bot, BarChart3, Database, RefreshCw, CheckCircle2, Pencil, Truck, Ticket, Fuel, Send, MonitorPlay, Copy, Link2, ExternalLink, Sparkles, Store, Search, X, BellRing, SearchX, Map as MapIcon, RotateCcw, FileSpreadsheet, PlaneTakeoff, PhoneCall, Palmtree, Bus, BusFront } from 'lucide-react'
+import { Settings, FlaskConical, Users, Loader2, Mail, MessageCircle, ShieldAlert, HardDrive, Zap, Power, Lock, Unlock, Eye, EyeOff, BrainCircuit, FileSearch, Tags, FolderSync, TrendingUp, Bot, BarChart3, Database, RefreshCw, CheckCircle2, Pencil, Truck, Ticket, Fuel, Send, MonitorPlay, Copy, Link2, ExternalLink, Sparkles, Store, Search, X, BellRing, SearchX, Map as MapIcon, RotateCcw, FileSpreadsheet, PlaneTakeoff, PhoneCall, Palmtree, Bus, BusFront, CalendarClock } from 'lucide-react'
 import type { LucideIcon } from 'lucide-react'
 import Header from '@/components/layout/header'
 import { Card, CardHeader, CardBody } from '@/components/ui/card'
@@ -24,6 +24,7 @@ import { GUEST_EMERGENCY_KEY, parseGuestEmergencyPolicy } from '@/lib/emergency-
 import MovementWhatsAppCard from '@/components/settings/movement-whatsapp-card'
 import CustomerDailyBriefingCard from '@/components/settings/customer-daily-briefing-card'
 import AgendaEmailSettings from '@/components/settings/agenda-email-settings'
+import ArrivalChangeReportSettings from '@/components/settings/arrival-change-report-settings'
 import CustomerBrandingCard from '@/components/settings/customer-branding-card'
 import { BRAND_CHANNELS, CUSTOMER_BRANDING_KEY, parseCustomerBranding } from '@/lib/customer-branding'
 import TicketPortalCard from '@/components/settings/ticket-portal-card'
@@ -346,6 +347,7 @@ const SECTIONS: SectionMeta[] = [
   { id: 'driver-advance', title: 'Driver Advance Sheet',         group: 'Operations',      icon: Truck,        keywords: 'sri lanka fuel tour percentage lunch entrance water accommodation whatsapp auto send 6pm' },
   { id: 'customer-branding', title: 'Customer Branding (White-label)', group: 'Operations', icon: EyeOff, keywords: 'apple holidays name brand logo hide remove white label whatsapp mail email pdf word docx document guest customer agent replace greetings from super partner' },
   { id: 'customer-daily', title: 'Customer Daily Trip Details', group: 'Operations',    icon: MessageCircle, keywords: 'guest customer whatsapp daily briefing plan auto send default time 18:00 6pm trip portal next day super partner agent mmt makemytrip branding white label appleholidays' },
+  { id: 'arrival-report', title: 'File Arrival Change Report', group: 'Operations', icon: CalendarClock, keywords: 'daily morning 6am email report arrival arriving 7 days changes amendment apple system update file handler arusha sikkandar boss who changed what csv digest' },
   { id: 'agenda-email', title: 'Agenda Email — CC & File Handlers', group: 'Operations', icon: Mail, keywords: 'agenda movement chart email mail send cc copy default file handler filehandler tour confirmation recipient address directory' },
   { id: 'ticket-issue-desk', title: 'Ticket Issue Desk', group: 'Operations', icon: Ticket, keywords: 'globaltix cebu portal issue hold purchase cancel otp code whatsapp approver template manual lowest price compare' },
   { id: 'movement-whatsapp', title: 'Movement WhatsApp Briefing', group: 'Operations',   icon: MessageCircle, keywords: 'agenda movement chart driver vendor guide tour vendor whatsapp template send single item is number phone duplicate meta approve' },
@@ -1207,6 +1209,11 @@ export default function ConfigPage() {
             <Section id="customer-daily" visible={show('customer-daily')} flashed={flashId === 'customer-daily'}>
               {/* Default send time + on/off for the guests' daily WhatsApp plan */}
               <CustomerDailyBriefingCard settings={settings as Record<string, string | undefined>} saving={saving} onSave={saveSetting} />
+            </Section>
+
+            <Section id="arrival-report" visible={show('arrival-report')} flashed={flashId === 'arrival-report'}>
+              {/* QA #41 — daily 06:00 email of changes to files arriving in the next 7 days */}
+              <ArrivalChangeReportSettings />
             </Section>
 
             <Section id="agenda-email" visible={show('agenda-email')} flashed={flashId === 'agenda-email'}>

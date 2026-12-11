@@ -56,6 +56,17 @@ async function tick(reason: string): Promise<void> {
       console.log(`[ReportScheduler] ${reason} — MC automation "${r.name}": ${r.status}${r.reason ? ` (${r.reason})` : ''}`)
     }
 
+    // File Arrival Change Report (QA #41, default 06:00) — off until enabled in Settings.
+    const arrival = await import('@/lib/arrival-change-report/runner')
+      .then(m => m.runDueArrivalReport())
+      .catch(err => {
+        console.error('[ReportScheduler] arrival change report error:', err instanceof Error ? err.message : err)
+        return null
+      })
+    if (arrival) {
+      console.log(`[ReportScheduler] ${reason} — arrival change report: ${arrival.status}${arrival.reason ? ` (${arrival.reason})` : ''}`)
+    }
+
     const result = await runDueSchedules()
     if (result.fired.length) {
       for (const r of result.fired) {

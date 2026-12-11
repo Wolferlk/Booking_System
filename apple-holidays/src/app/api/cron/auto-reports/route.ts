@@ -55,11 +55,19 @@ export async function GET(req: NextRequest) {
       return null
     })
 
+  // File Arrival Change Report (QA #41) — same tick, own once-a-day claim.
+  const arrivalReport = await import('@/lib/arrival-change-report/runner')
+    .then(m => m.runDueArrivalReport())
+    .catch(err => {
+      console.error('[AutoReportCron] arrival change report failed:', err instanceof Error ? err.message : err)
+      return null
+    })
+
   try {
     const result = await runDueSchedules()
 
     if (result.masterSwitchOff) {
-      return NextResponse.json({ ok: true, skipped: true, reason: 'auto reports paused', callReport, complaintsDigest, mcAutomations })
+      return NextResponse.json({ ok: true, skipped: true, reason: 'auto reports paused', callReport, complaintsDigest, mcAutomations, arrivalReport })
     }
 
     if (result.fired.length) {
@@ -73,6 +81,7 @@ export async function GET(req: NextRequest) {
       outcomes: result.fired,
       callReport,
       mcAutomations,
+      arrivalReport,
     })
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err)
