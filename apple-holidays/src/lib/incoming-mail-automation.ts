@@ -12,7 +12,7 @@ import { loadFlightPickupRules } from '@/lib/flight-pickup-rules-server'
 import { dedupeAgendaItems } from '@/lib/agenda-dedupe'
 import { fillConfirmationDescriptions } from '@/lib/agenda-confirmation-fill'
 import { SERVICE_TYPE_VALUES } from '@/lib/service-types'
-import { hasVehicleMovement, isLeisureTitle, isSharedTitle, hasSharedSignal, SHARED_SERVICE_RE, PRIVATE_SERVICE_RE } from '@/lib/agenda-service-type'
+import { hasVehicleMovement, isLeisureTitle, isSharedTitle, hasSharedSignal, SHARED_SERVICE_RE, PRIVATE_SERVICE_RE, applyOwnArrangementDays, ownHotelDays } from '@/lib/agenda-service-type'
 import { recordAmendmentVersion, bumpVersionAndSnapshot, snapshotInitialVersion } from '@/lib/booking-versions'
 import { statusAfterAmendment } from '@/lib/state-machine'
 import { loadChildGuard, resyncFlights } from '@/lib/data-protection-server'
@@ -602,6 +602,21 @@ export async function upsertAgenda(
     agendaItems = dedupeAgendaItems(agendaItems)
     if (agendaItems.length < beforeDedupe) {
       console.log(`[Automation] Removed ${beforeDedupe - agendaItems.length} duplicate agenda item(s) for ${bookingRef}`)
+    }
+
+    // A day whose confirmed lines are all own arrangement / leisure sells no
+    // transfer — movements the model made up there are the guest's own (QA #12).
+    // Same rule as AI Generate (lib/agenda-service-type.ts).
+    {
+      const ownDays = applyOwnArrangementDays(
+        agendaItems,
+        (extracted.itineraryItems ?? []) as { date: unknown; title?: unknown; description?: unknown }[],
+        ownHotelDays((extracted.accommodations ?? []) as { checkIn: unknown; checkOut: unknown; ownArrangement?: boolean | null }[]),
+      )
+      agendaItems = ownDays.items
+      if (ownDays.changed.length) {
+        console.log(`[Automation] ${ownDays.changed.length} agenda row(s) set to Own Arrangement (no service sold that day) for ${bookingRef}`)
+      }
     }
 
     if (detectCountryFromRef(bookingRef) === 'SRILANKA') {

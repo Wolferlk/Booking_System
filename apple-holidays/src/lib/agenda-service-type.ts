@@ -34,7 +34,17 @@ export const LEISURE_TITLE_RE = /\b(leisure|free day|free time|at leisure|own ar
 const NEGATED_SERVICE_RES: RegExp[] = [
   /\b(?:no|without)\s+(?:transport(?:ation)?|transfers?|vehicles?|drivers?|guides?|cars?|coach(?:es)?|bus(?:es)?|pick[\s-]?ups?)\b[^.;]*/gi,
   /\b(?:transport(?:ation)?|transfers?)\s+(?:is\s+|are\s+)?not\s+(?:included|arranged|provided)\b/gi,
+  // "Own arrangement for the transfer", "transfer on own arrangement", "own
+  // transport", "self transfer" — the guest moves themselves (QA #12, VN42330).
+  /\bown\s+(?:arrangements?|basis)\s+(?:for|of)\s+(?:the\s+)?(?:transfers?|transport(?:ation)?|vehicles?|pick[\s-]?ups?)\b/gi,
+  /\b(?:transfers?|transport(?:ation)?)\s+(?:is\s+|are\s+|will\s+be\s+)?(?:on|by|under|as)\s+(?:the\s+)?(?:(?:guest|client|customer)'?s?\s+)?own\s+(?:arrangements?|basis)\b/gi,
+  /\bown\s+transport(?:ation)?\b/gi,
+  /\bself[\s-]?transfers?\b/gi,
 ]
+
+/** Wording that says the guest arranges it themselves — not a service we run. */
+export const OWN_ARRANGEMENT_RE =
+  /\b(own[\s-]?arrangements?|own basis|own transport(?:ation)?|self[\s-]?transfers?|arranged by (?:the )?(?:guests?|clients?|customers?))\b/i
 
 export function stripNegatedServices(text: unknown): string {
   let s = String(text ?? '')
@@ -83,5 +93,118 @@ export function hasVehicleMovement(item: ServiceTypeCandidate): boolean {
   const to   = stripNegatedServices(item.toPoint)
   const det  = stripNegatedServices(item.details)
   if (TRANSFER_WORDING_RE.test(to) || TRANSFER_WORDING_RE.test(from) || TRANSFER_WORDING_RE.test(det)) return true
+  // A pickup and a drop-off on a row that itself says "own arrangement" is the
+  // guest's own move, not ours (QA #12, VN42330). A sold transfer on such a row
+  // still names itself ("Private Transfer") and was caught just above.
+  if (saysOwnArrangement(item)) return false
   return !!from.trim() && !!to.trim() && !isLeisureTitle(item)
+}
+
+/** The row's own wording says the guest arranges it themselves. */
+export function saysOwnArrangement(item: ServiceTypeCandidate): boolean {
+  return [item.fromPoint, item.toPoint, item.location, item.details]
+    .some(v => OWN_ARRANGEMENT_RE.test(String(v ?? '')))
+}
+
+/** Wording that names a service we sell and run — a tour, a ticket, a cruise. */
+const BOOKED_SERVICE_RE =
+  /\b(tours?|cruises?|excursions?|tickets?|entrance|sightseeing|guided?|safari|shows?|class(?:es)?|activit(?:y|ies)|visits?)\b/i
+const LEISURE_DAY_RE = /\b(day\s+at\s+(?:your\s+)?leisure|free\s+day|day\s+free|leisure\s+day|at\s+leisure)\b/i
+
+export interface ItinerarySource {
+  date: unknown
+  title?: unknown
+  description?: unknown
+}
+
+/**
+ * Dates on which every confirmed itinerary line is own arrangement or leisure
+ * and none names a service we run. Nothing is driven by us on those days, so a
+ * movement the model invents there ("Hotel → Phu Quoc Airport") is the guest's
+ * own (QA #12: VN42330 has one sold transfer, every other day "Own Arrangement",
+ * and the chart showed transfers on those days).
+ *
+ * Two strengths:
+ *   'own'     — a line on the day SAYS own arrangement. Every movement that day
+ *               is the guest's own, airport runs included.
+ *   'leisure' — the lines only say leisure / free day. A TC can sell the
+ *               arrival transfer outside the day line ("Day 1: Arrive Hanoi,
+ *               rest of the day at leisure"), so airport rows are kept; only
+ *               the in-town drives the model invents are dropped.
+ *
+ * Conservative on purpose: one line on the day that names a transfer, a tour, a
+ * ticket or a visit — or no itinerary line at all — and the day is left alone.
+ */
+export function ownArrangementDates(
+  items: ItinerarySource[],
+  /** Days inside an own-arrangement hotel stay (see `ownHotelDays`): a leisure
+   *  day there is the guest's own end to end — they booked the bed themselves
+   *  and we sold nothing that day. */
+  ownStayDays: Set<string> = new Set(),
+): Map<string, 'own' | 'leisure'> {
+  const byDay = new Map<string, { ok: boolean; own: boolean }>()
+  for (const it of items) {
+    const day = String(it.date ?? '').slice(0, 10)
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(day)) continue
+    const text = `${String(it.title ?? '')} ${String(it.description ?? '')}`
+    const own = OWN_ARRANGEMENT_RE.test(text)
+    const leisure = LEISURE_TITLE_RE.test(text) || LEISURE_DAY_RE.test(text)
+    const stripped = stripNegatedServices(text)
+    const booked = TRANSFER_WORDING_RE.test(stripped) || BOOKED_SERVICE_RE.test(stripped)
+    const prev = byDay.get(day) ?? { ok: true, own: false }
+    byDay.set(day, { ok: prev.ok && (own || leisure) && !booked, own: prev.own || own })
+  }
+  const out = new Map<string, 'own' | 'leisure'>()
+  byDay.forEach((v, day) => { if (v.ok) out.set(day, v.own || ownStayDays.has(day) ? 'own' : 'leisure') })
+  return out
+}
+
+/**
+ * Every date touched by an own-arrangement hotel stay, check-out day included
+ * (the guest leaves their own hotel that morning).
+ */
+export function ownHotelDays(stays: { checkIn: unknown; checkOut: unknown; ownArrangement?: boolean | null }[]): Set<string> {
+  const out = new Set<string>()
+  for (const s of stays) {
+    if (!s.ownArrangement) continue
+    const from = new Date(String(s.checkIn instanceof Date ? s.checkIn.toISOString() : s.checkIn))
+    const to = new Date(String(s.checkOut instanceof Date ? s.checkOut.toISOString() : s.checkOut))
+    if (Number.isNaN(from.getTime()) || Number.isNaN(to.getTime())) continue
+    const d = new Date(Date.UTC(from.getUTCFullYear(), from.getUTCMonth(), from.getUTCDate()))
+    const end = Date.UTC(to.getUTCFullYear(), to.getUTCMonth(), to.getUTCDate())
+    for (let i = 0; i < 60 && d.getTime() <= end; i++) {
+      out.add(d.toISOString().slice(0, 10))
+      d.setUTCDate(d.getUTCDate() + 1)
+    }
+  }
+  return out
+}
+
+/** Service types that mean "we drive / run this". */
+const RUN_BY_US = new Set(['PVT_TRANSFER', 'SIC_TRANSFER', 'INTERNAL_TOUR'])
+const AIRPORT_ROW_RE = /\b(airport|airfield|aerodrome|terminal)\b/i
+
+/**
+ * Turn the movements on own-arrangement days (see `ownArrangementDates`) into
+ * OWN_ARRANGEMENT rows: no driver, no meeting time. Route and details are kept,
+ * so the guest's own move still reads on the chart. Flight, hotel and leisure
+ * rows are untouched.
+ */
+export function applyOwnArrangementDays<T extends {
+  date?: unknown; serviceType?: string | null
+  fromPoint?: string | null; toPoint?: string | null
+  meetingTime?: string | null; timeFrom?: string | null; timeTo?: string | null
+}>(rows: T[], sources: ItinerarySource[], ownStayDays?: Set<string>): { items: T[]; changed: string[] } {
+  const days = ownArrangementDates(sources, ownStayDays)
+  if (days.size === 0) return { items: rows, changed: [] }
+  const changed: string[] = []
+  const items = rows.map(row => {
+    const day = String(row.date ?? '').slice(0, 10)
+    const kind = days.get(day)
+    if (!kind || !RUN_BY_US.has(String(row.serviceType ?? ''))) return row
+    if (kind === 'leisure' && AIRPORT_ROW_RE.test(`${row.fromPoint ?? ''} ${row.toPoint ?? ''}`)) return row
+    changed.push(`${day} ${row.fromPoint ?? ''} → ${row.toPoint ?? ''}`.trim())
+    return { ...row, serviceType: 'OWN_ARRANGEMENT', meetingTime: null, timeFrom: null, timeTo: null } as T
+  })
+  return { items, changed }
 }

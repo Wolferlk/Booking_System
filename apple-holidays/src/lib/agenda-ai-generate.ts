@@ -21,7 +21,7 @@ import { applySriLankaMovementDefaults } from '@/lib/agenda-sri-lanka-rules'
 import { dedupeAgendaItems } from '@/lib/agenda-dedupe'
 import { detectLeisureDay } from '@/lib/leisure-day'
 import { leisureAutoEnabled } from '@/lib/leisure-auto'
-import { hasVehicleMovement, isLeisureTitle, isSharedTitle, hasSharedSignal, SHARED_SERVICE_RE, PRIVATE_SERVICE_RE } from '@/lib/agenda-service-type'
+import { hasVehicleMovement, isLeisureTitle, isSharedTitle, hasSharedSignal, SHARED_SERVICE_RE, PRIVATE_SERVICE_RE, applyOwnArrangementDays, ownHotelDays } from '@/lib/agenda-service-type'
 import { isUntimedAirportTransfer, linkFlight, type LinkableAgendaItem, type LinkableFlight } from '@/lib/agenda-flight-link'
 import { airportExceptionText, durationWords } from '@/lib/flight-pickup-rules'
 import { loadFlightPickupRules } from '@/lib/flight-pickup-rules-server'
@@ -162,6 +162,8 @@ export async function generateAgendaForBooking(
       checkIn:  new Date(a.checkIn).toISOString().slice(0, 10),
       checkOut: new Date(a.checkOut).toISOString().slice(0, 10),
       nights: a.nights, roomType: a.roomType, mealType: a.mealType,
+      // The guest booked this hotel themselves — no transfer is implied by it.
+      ownArrangement: a.ownArrangement,
     })),
     flights: booking.flights.map(f => ({
       date:      new Date(f.date).toISOString().slice(0, 10),
@@ -317,6 +319,8 @@ FLIGHT DETAILS — MANDATORY FOR AIRPORT DAYS:
 SERVICE TYPE RULES (use EXACTLY one of these values):
   - The word "SIC", "Shared", "Sharing" or "Seat-in-coach" appears EXPLICITLY in the ACTIVITY TITLE → SIC_TRANSFER; set timeFrom/timeTo
   - "OWN" / leisure / free day / at own pace → OWN_ARRANGEMENT; meetingTime = null (NEVER PVT_TRANSFER, even if fromPoint/toPoint are filled)
+  - accommodations[].ownArrangement=true means the guest booked that hotel themselves. Create a transfer to / from
+    it ONLY when an itinerary line for that date sells one; otherwise the move is OWN_ARRANGEMENT.
   - Entry tickets / sightseeing activities without vehicle / tickets only → INTERNAL_TOUR; meetingTime = null
   - ALL other transfers (airport, inter-city, road, private, cruise, waterfall, nature tour, hotel pickup) → PVT_TRANSFER
   - Airport road transfer (arrival or departure) → PVT_TRANSFER, unless the title explicitly says "SIC" or "Shared"
@@ -769,6 +773,16 @@ ${tqDocumentText
     }),
   ].sort((a, b) => String(a.date ?? '').localeCompare(String(b.date ?? '')))
 
+  // ── Own-arrangement days ──────────────────────────────────────────────────
+  // A day whose confirmed lines are all own arrangement / leisure sells no
+  // transfer, so a movement the model made up there is the guest's own (QA #12,
+  // VN42330: one sold transfer, own-arrangement hotels, transfers on every day).
+  const ownDays = applyOwnArrangementDays(items, structuredData.itineraryItems, ownHotelDays(booking.accommodations))
+  if (ownDays.changed.length) {
+    console.log(`[agenda/generate] ${ref}: ${ownDays.changed.length} row(s) set to Own Arrangement (no service sold that day): ${ownDays.changed.join('; ')}`)
+  }
+  items.splice(0, items.length, ...ownDays.items)
+
   // ── Enforce first & last airport transfers are PVT_TRANSFER ───────────────
   // Only the arrival / departure AIRPORT transfer is forced private, and only
   // when the confirmation does not title it shared. Rows are sorted by date
@@ -828,7 +842,10 @@ ${tqDocumentText
     const link = linkFlight(row, flightRows, pickupRules)
     // An airport transfer with no flight to time it from stays blank — never
     // the model's guess (a no-flight B2C arrival came out as 00:30) or 09:00.
-    const meetingTime = link?.suggestedPickup && link.role !== 'sector'
+    // Own arrangement keeps no time: there is no driver to meet.
+    const meetingTime = item.serviceType === 'OWN_ARRANGEMENT'
+      ? null
+      : link?.suggestedPickup && link.role !== 'sector'
       ? link.suggestedPickup
       : isUntimedAirportTransfer(row, flightRows, pickupRules) ? null : item.meetingTime
     return {
