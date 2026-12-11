@@ -53,7 +53,7 @@ export interface AccountsApplyResult {
 
 export type AccountsCall<T> =
   | { status: 'ok'; message: string | null; data: T }
-  | { status: 'failed' | 'skipped'; message: string; data: null }
+  | { status: 'failed' | 'skipped'; message: string; data: null; code?: string | null }
 
 function config() {
   const url = (process.env.ACCOUNTS_APP_URL ?? 'https://invoice-processor.aahaas.com').replace(/\/+$/, '')
@@ -61,21 +61,30 @@ function config() {
   return { url, secret }
 }
 
-async function call<T>(body: Record<string, unknown>): Promise<AccountsCall<T>> {
+/** The Accounts app's base URL, for "open in Accounts" links. */
+export function accountsAppUrl(): string {
+  return config().url
+}
+
+async function call<T>(
+  body: Record<string, unknown>,
+  path = '/api/integrations/b2c-order-update',
+  timeoutMs = 55_000,
+): Promise<AccountsCall<T>> {
   const { url, secret } = config()
   if (!secret) {
     return { status: 'skipped', message: 'Accounts integration is not configured (ACCOUNTS_INTEGRATION_SECRET).', data: null }
   }
   try {
-    const res = await fetch(`${url}/api/integrations/b2c-order-update`, {
+    const res = await fetch(`${url}${path}`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Accept: 'application/json', Authorization: `Bearer ${secret}` },
       body: JSON.stringify(body),
       cache: 'no-store',
-      signal: AbortSignal.timeout(55_000),
+      signal: AbortSignal.timeout(timeoutMs),
     })
-    const json = (await res.json().catch(() => ({}))) as { success?: boolean; error?: string; message?: string; data?: T }
-    if (res.status === 404) return { status: 'skipped', message: json.error || 'Accounts has no record of this order.', data: null }
+    const json = (await res.json().catch(() => ({}))) as { success?: boolean; error?: string; message?: string; code?: string; data?: T }
+    if (res.status === 404) return { status: 'skipped', message: json.error || 'Accounts has no record of this order.', data: null, code: json.code ?? null }
     if (!res.ok || !json.success) {
       return { status: 'failed', message: json.error || json.message || `Accounts answered HTTP ${res.status}`, data: null }
     }
@@ -83,6 +92,15 @@ async function call<T>(body: Record<string, unknown>): Promise<AccountsCall<T>> 
   } catch (err) {
     return { status: 'failed', message: `Accounts unreachable: ${err instanceof Error ? err.message : String(err)}`, data: null }
   }
+}
+
+/**
+ * The stored B2C P&L as the Accounts B2C PNL modal shows it
+ * (`POST /api/integrations/b2c-pnl`, read-only on both sides). Short timeout:
+ * a booking page is waiting, and src/lib/b2c-accounts-pnl.ts has a fallback.
+ */
+export function fetchAccountsB2cPnl<T>(orderId: number) {
+  return call<T>({ order_id: orderId }, '/api/integrations/b2c-pnl', 12_000)
 }
 
 export function previewAccountsB2c(orderId: number) {

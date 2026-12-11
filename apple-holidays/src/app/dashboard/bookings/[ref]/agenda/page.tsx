@@ -41,6 +41,7 @@ import { range12h, to12h } from '@/lib/clock-time'
 import { flightLine, linkFlight, removeTransferDescription, transferDescription, type LinkableFlight } from '@/lib/agenda-flight-link'
 import { DEFAULT_FLIGHT_PICKUP_RULES, type FlightPickupRules } from '@/lib/flight-pickup-rules'
 import { DEFAULT_SIC_TIMING_SETTINGS, applySicTimings, type SicTimingSettings } from '@/lib/sic-timing-rules'
+import { DEFAULT_NO_SIC_HOTELS, SIC_PICKUP_TYPES, isSicPickupType, noSicHotelFor, type NoSicHotelSettings } from '@/lib/no-sic-hotels'
 import IncludePicker, { IncludeChips, UnplacedIncludesNotice } from '@/components/agenda/include-picker'
 import MovementWhatsAppModal, { MovementWhatsAppButton, type MovementSendSummary } from '@/components/agenda/movement-whatsapp-modal'
 import { type VendorSyncUpdate } from '@/components/agenda/vn-vendor-sync-panel'
@@ -622,6 +623,8 @@ export default function AgendaPage() {
   const [pickupRules,       setPickupRules]       = useState<FlightPickupRules>(DEFAULT_FLIGHT_PICKUP_RULES)
   // VN SIC tour pickup windows from Settings — the "Apply SIC times" button.
   const [sicTimings,        setSicTimings]        = useState<SicTimingSettings>(DEFAULT_SIC_TIMING_SETTINGS)
+  // Settings → Hotels with no SIC: SIC Tour / SIC Transfer not offered at them (QA #24).
+  const [noSicHotels,       setNoSicHotels]       = useState<NoSicHotelSettings>(DEFAULT_NO_SIC_HOTELS)
   // Rows whose meeting time the late-flight auto-fill wrote (rowKey → time), for the row badge.
   const [autoFlightRows,    setAutoFlightRows]    = useState<Map<string, string>>(() => new Map())
 
@@ -714,6 +717,10 @@ export default function AgendaPage() {
       .then(r => r.json())
       .then(json => { if (json.success && json.data) setSicTimings(json.data) })
       .catch(() => {})
+    fetch('/api/settings/no-sic-hotels')
+      .then(r => r.json())
+      .then(json => { if (json.success && json.data) setNoSicHotels(json.data) })
+      .catch(() => {})
   }, [])
 
   /**
@@ -786,6 +793,8 @@ export default function AgendaPage() {
     ...savedCustomServiceTypes,
     ...items.map(x => (x.serviceType ?? '').trim()).filter(v => v && !isBuiltInServiceType(v)),
   ]))
+  /** Labels left out of the dropdown on a movement at a hotel with no SIC pickup. */
+  const sicPickupLabels = new Set<string>(SIC_PICKUP_TYPES.map(t => SERVICE_TYPE_LABELS[t]))
 
   /**
    * Meal Plan dropdown, same idea: the built-in list, then meal plans typed on
@@ -2638,6 +2647,8 @@ export default function AgendaPage() {
               ? { value: item.serviceType, label: item.serviceType, color: 'gray' as const, icon: MapPin }
               : undefined)
           const isAssigning = assigningIdx === i
+          // Hotel with no SIC pickup (Settings) → SIC Tour / SIC Transfer not offered.
+          const noSic = booking ? noSicHotelFor(item, booking.accommodations, noSicHotels) : null
           const detailsOpen = expandedDetails.has(i)
 
           return (
@@ -2718,7 +2729,9 @@ export default function AgendaPage() {
                             placeholder="Type or pick a service type"
                             value={SERVICE_TYPE_LABELS[item.serviceType] ?? item.serviceType}
                             // This row's own half-typed text is not a suggestion.
-                            options={serviceTypeOptions.filter(o => o !== item.serviceType.trim() || savedCustomServiceTypes.includes(o))}
+                            options={serviceTypeOptions.filter(o =>
+                              (o !== item.serviceType.trim() || savedCustomServiceTypes.includes(o)) &&
+                              !(noSic && sicPickupLabels.has(o)))}
                             onChange={text => {
                               // A built-in label (any case) becomes its code; anything
                               // else is kept exactly as typed — the server tidies it.
@@ -2729,6 +2742,11 @@ export default function AgendaPage() {
                           />
                           {item.serviceType.trim() && !isBuiltInServiceType(item.serviceType) && (
                             <p className="mt-0.5 text-[10px] text-amber-600">Custom type — saved as typed and added to the list</p>
+                          )}
+                          {noSic && (
+                            isSicPickupType(item.serviceType)
+                              ? <p className="mt-0.5 text-[10px] font-semibold text-rose-600" title={noSic.note || undefined}>No SIC pickup at {noSic.hotel} — change to Private Transfer + SIC Tour or Private Transfer</p>
+                              : <p className="mt-0.5 text-[10px] text-slate-500" title={noSic.note || undefined}>SIC not offered — no SIC pickup at {noSic.hotel}</p>
                           )}
                         </div>
                         {isSicType(item.serviceType) && (
