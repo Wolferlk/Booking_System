@@ -17,10 +17,10 @@ import { sealedRefSet } from '@/lib/agenda-confirm'
 import { approvalLookup, loadScopeFacts, outOfScope } from './engine'
 import { assessReach, blockersOf, loadDirectory, loadExtras, loadRoutes } from './reach'
 import {
-  CASE_PREFIX, daysBetween, getEngineState, getSettings, listCases, localDate, localHour, localInstant, shiftDate, tzOffsetMin,
+  CASE_PREFIX, daysBetween, getEngineState, getSettings, listCases, localDate, localInstant, shiftDate, tzOffsetMin,
 } from './store'
 import {
-  ATTENTION_META, BLOCKER_META, countedTries,
+  ATTENTION_META, BLOCKER_META, countedTries, callSlotsBetween,
   type BoardPayload, type BoardRow, type BoardStage, type BoardStats, type Blocker, type CaseEvent, type DayDone, type DoneMethod,
   type ReconfirmCase, type ReconfirmSettings, type ScheduledCall,
 } from './types'
@@ -32,22 +32,13 @@ function paxText(a: number, c: number, i: number): string {
 }
 
 /**
- * The try instants the engine would place from `startMs` on: inside the
- * guest-local call window, `gapMinutes` apart, never after `untilMs` (the
- * evening before arrival — after that the case goes to the final agenda).
+ * The try instants the engine would place from `startMs` on: the guest-local
+ * call times (default 09:00 / 13:00 / 18:00), one try each, never after
+ * `untilMs` (the evening before arrival — after that the final agenda goes).
  */
 function planTries(startMs: number, remaining: number, off: number, s: ReconfirmSettings, untilMs: number): number[] {
-  const out: number[] = []
-  let t = startMs
-  for (let guard = 0; out.length < remaining && t < untilMs && guard < 60; guard++) {
-    const at = new Date(t)
-    const h = localHour(off, at)
-    if (h < s.windowStart) { t = localInstant(localDate(off, at), s.windowStart, off).getTime(); continue }
-    if (h >= s.windowEnd - 0.25) { t = localInstant(shiftDate(localDate(off, at), 1), s.windowStart, off).getTime(); continue }
-    out.push(t)
-    t += s.gapMinutes * 60_000
-  }
-  return out
+  if (remaining <= 0) return []
+  return callSlotsBetween(startMs, Math.min(untilMs, startMs + 30 * 86_400_000), off, s.callTimes).slice(0, remaining)
 }
 
 /** Cases reconfirmed on the given Colombo dates (only rows touched since then are read). */

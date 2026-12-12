@@ -5,7 +5,7 @@
  * Before: a reconfirmation try that hit a number without call permission sent
  * the Allow request and ended "awaiting call approval". When the guest then
  * tapped Allow nothing reacted to it — the call waited for the next planned
- * try (the desk's gap, 120 min; the call server's own retry gap, 40 min, or
+ * try (the desk's next call time; the call server's own retry gap, 40 min, or
  * the next day once its per-row cap was used up), and the waiting try still
  * counted as one of the tries, so a guest who allowed on the last try got the
  * final agenda instead of a call.

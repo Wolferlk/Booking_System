@@ -3,9 +3,11 @@
 /** Reconfirmation desk → Settings: the automation, timing, channels, template. */
 import { useEffect, useState } from 'react'
 import { toast } from 'sonner'
-import { Bot, Clock, Loader2, Mail, MailCheck, MessageCircle, Power, Send, Settings2, X, Sparkles, ShieldCheck } from 'lucide-react'
+import { Bot, Clock, Loader2, Mail, MailCheck, MessageCircle, Plus, Power, RotateCcw, Send, Settings2, X, Sparkles, ShieldCheck } from 'lucide-react'
 import { cn } from '@/lib/utils'
-import { FINAL_AGENDA_NOTICE, type ReconfirmSettings } from '@/lib/reconfirmation/types'
+import {
+  DEFAULT_CALL_TIMES, FINAL_AGENDA_NOTICE, MAX_CALL_TIMES, callTimeText, normaliseCallTimes, type ReconfirmSettings,
+} from '@/lib/reconfirmation/types'
 import { api } from './ui'
 
 const COUNTRIES = [
@@ -22,7 +24,10 @@ export default function SettingsModal({ initial, canManage, onClose, onSaved }: 
   onClose: () => void
   onSaved: (s: ReconfirmSettings) => void
 }) {
-  const [s, setS] = useState<ReconfirmSettings>(initial)
+  const [s, setS] = useState<ReconfirmSettings>(() => {
+    const callTimes = normaliseCallTimes(initial.callTimes)
+    return { ...initial, callTimes, maxAttempts: callTimes.length }
+  })
   const [cc, setCc] = useState('')
   const [saving, setSaving] = useState(false)
   const [tpl, setTpl] = useState<Tpl | null>(null)
@@ -35,7 +40,7 @@ export default function SettingsModal({ initial, canManage, onClose, onSaved }: 
   const save = async () => {
     if (s.enabled && !initial.enabled && !window.confirm(
       'Turn AUTOMATIC reconfirmation ON?\n\nFrom the next tick (≤ 2 min) the system will:\n' +
-      `• open every tour arriving within ${s.leadDays} days\n• ring guests with AI calls (up to ${s.maxAttempts} tries, ${s.windowStart}:00–${s.windowEnd}:00 guest time)\n` +
+      `• open every tour arriving within ${s.leadDays} days\n• ring guests with AI calls (up to ${s.callTimes.length} tries at ${s.callTimes.map(callTimeText).join(', ')} guest time)\n` +
       `${s.autoFallback ? '• email + WhatsApp the final agenda to guests/agents ONLY when the calls fail\n' : ''}` +
       `${s.callConfirmEmail ? '• email a "tour reconfirmed" note + call transcript after an answered call (only when there is an email)\n' : ''}` +
       `${s.autoBuildAgenda ? '• build missing movement charts with AI (uses AI tokens)\n' : ''}\nThese reach real customers.`,
@@ -95,18 +100,15 @@ export default function SettingsModal({ initial, canManage, onClose, onSaved }: 
           {/* the flow, as configured */}
           <div className="flex flex-wrap items-center gap-2 rounded-xl bg-slate-900 p-3 text-xs font-semibold text-white">
             <span className="rounded-full bg-white/10 px-2.5 py-1">D-{s.leadDays} opens</span>→
-            <span className="rounded-full bg-violet-500/30 px-2.5 py-1"><Bot className="mr-1 inline h-3 w-3" />{s.maxAttempts} AI tries · every {s.gapMinutes >= 60 ? `${+(s.gapMinutes / 60).toFixed(1)}h` : `${s.gapMinutes}m`}</span>→
+            <span className="rounded-full bg-violet-500/30 px-2.5 py-1"><Bot className="mr-1 inline h-3 w-3" />{s.callTimes.length} AI {s.callTimes.length === 1 ? 'try' : 'tries'} · {s.callTimes.map(callTimeText).join(' → ')}</span>→
             <span className="rounded-full bg-emerald-500/30 px-2.5 py-1">Answered → Reconfirmed{s.callConfirmEmail ? ' + transcript email (if email)' : ''}</span>
             <span className="text-white/40">·</span>
             <span className="rounded-full bg-amber-500/30 px-2.5 py-1">Not answered → {s.autoFallback ? 'auto' : 'manual'} final agenda {[s.fallbackEmail && 'email', s.fallbackWhatsapp && 'WhatsApp'].filter(Boolean).join(' + ')}</span>
           </div>
 
-          <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
             <Num label="Open at D-" value={s.leadDays} min={1} max={30} ro={ro} onChange={v => set('leadDays', v)} hint="days before arrival" />
-            <Num label="AI tries" value={s.maxAttempts} min={1} max={6} ro={ro} onChange={v => set('maxAttempts', v)} hint="then the final agenda" />
-            <Num label="Gap (minutes)" value={s.gapMinutes} min={15} max={1440} ro={ro} onChange={v => set('gapMinutes', v)} hint="between tries" />
-            <Num label="Call from (h)" value={s.windowStart} min={0} max={23} ro={ro} onChange={v => set('windowStart', v)} hint="guest local time" icon={Clock} />
-            <Num label="Call until (h)" value={s.windowEnd} min={1} max={24} ro={ro} onChange={v => set('windowEnd', v)} hint="guest local time" icon={Clock} />
+            <CallTimes times={s.callTimes} ro={ro} onChange={v => setS(p => ({ ...p, callTimes: v, maxAttempts: v.length }))} />
           </div>
 
           <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
@@ -210,6 +212,61 @@ function Num({ label, value, min, max, onChange, hint, ro, icon: Icon }: {
         className="mt-1 w-full bg-transparent text-2xl font-extrabold text-slate-900 outline-none" />
       <span className="text-[11px] text-slate-400">{hint}</span>
     </label>
+  )
+}
+
+const ORDINAL = ['1st', '2nd', '3rd', '4th', '5th', '6th']
+
+/**
+ * Reconfirmation call times (guest local): one AI try at each, in order.
+ * Times are sorted when a field loses focus, so "1st / 2nd / 3rd" stay true.
+ */
+function CallTimes({ times, onChange, ro }: { times: string[]; onChange: (v: string[]) => void; ro: boolean }) {
+  const tidy = () => onChange(normaliseCallTimes(times))
+  const isDefault = times.join() === DEFAULT_CALL_TIMES.join()
+  return (
+    <div className="rounded-xl border border-slate-200 p-3 sm:col-span-2">
+      <div className="flex items-center justify-between gap-2">
+        <span className="flex items-center gap-1 text-[11px] font-bold uppercase tracking-wide text-slate-400">
+          <Clock className="h-3 w-3" /> AI call times · guest local time
+        </span>
+        {!ro && !isDefault && (
+          <button type="button" onClick={() => onChange([...DEFAULT_CALL_TIMES])}
+            className="inline-flex items-center gap-1 text-[11px] font-semibold text-violet-700 hover:underline">
+            <RotateCcw className="h-3 w-3" /> 9 AM · 1 PM · 6 PM
+          </button>
+        )}
+      </div>
+      <div className="mt-2 flex flex-wrap items-end gap-2">
+        {times.map((t, i) => (
+          <label key={i} className="flex flex-col">
+            <span className="text-[10px] font-semibold text-slate-500">{ORDINAL[i]} call</span>
+            <span className="flex items-center gap-1 rounded-lg border border-slate-200 bg-slate-50 px-2 py-1">
+              <input type="time" value={t} disabled={ro} onBlur={tidy}
+                onChange={e => onChange(times.map((x, j) => (j === i ? e.target.value : x)))}
+                className="bg-transparent text-base font-bold text-slate-900 outline-none" />
+              {!ro && times.length > 1 && (
+                <button type="button" title="Remove this call" onClick={() => onChange(times.filter((_, j) => j !== i))}
+                  className="text-slate-400 hover:text-rose-600"><X className="h-3.5 w-3.5" /></button>
+              )}
+            </span>
+          </label>
+        ))}
+        {!ro && times.length < MAX_CALL_TIMES && (
+          <button type="button" onClick={() => {
+            const last = times[times.length - 1] ?? '09:00'
+            const h = Math.min(23, Number(last.slice(0, 2)) + 2)
+            onChange(normaliseCallTimes([...times, `${String(h).padStart(2, '0')}:${last.slice(3, 5) || '00'}`]))
+          }} className="inline-flex items-center gap-1 rounded-lg border border-dashed border-violet-300 px-2.5 py-1.5 text-xs font-semibold text-violet-700 hover:bg-violet-50">
+            <Plus className="h-3.5 w-3.5" /> Add call
+          </button>
+        )}
+      </div>
+      <p className="mt-1.5 text-[11px] text-slate-400">
+        Not answered → the next call at the next time. All {times.length} unanswered → final agenda.
+        A booking that reaches the desk late starts at the next time. Reconfirmation calls only.
+      </p>
+    </div>
   )
 }
 

@@ -5,9 +5,9 @@
  * guest arrives:
  *
  *   1. AI call      The Traveller-Experience bot rings the guest with its
- *                   reconfirmation playbook. Up to `maxAttempts` (3) tries,
- *                   `gapMinutes` apart, only inside the guest's local call
- *                   window. A try that hits "the guest has not allowed WhatsApp
+ *                   reconfirmation playbook. One try at each of `callTimes`
+ *                   (default 09:00 → 13:00 → 18:00 guest local time, set in
+ *                   Settings; 2026-12-12). A try that hits "the guest has not allowed WhatsApp
  *                   calls" counts as a try — the bot re-sends the Allow request
  *                   each time.
  *   2. Fallback     Third try missed / call request never approved / the guest
@@ -194,10 +194,22 @@ export interface ReconfirmSettings {
   enabled: boolean
   /** Days before arrival the desk opens a booking and the AI calls start. */
   leadDays: number
+  /** Always callTimes.length: one try per call time. */
   maxAttempts: number
-  /** Minutes between AI-call tries. */
+  /**
+   * Guest-local "HH:MM" times the AI reconfirmation call rings at, in order
+   * (default 09:00 → 13:00 → 18:00). Try 1 goes at the first time due after
+   * the booking reaches the desk, the next try at the following time, and so
+   * on into the next day. Reconfirmation calls only — the daily AI check-in
+   * call keeps its own time (lib/te/call-defaults.ts).
+   */
+  callTimes: string[]
+  /** Legacy (the old "every N minutes" gap); no longer used for timing. */
   gapMinutes: number
-  /** Guest-local hours the bot may ring in. */
+  /**
+   * Guest-local hours the bot may ring in. Derived from callTimes (first time
+   * → one hour after the last): a guest who taps Allow is rung only inside it.
+   */
   windowStart: number
   windowEnd: number
   /** Send the final agenda by itself once the calls are exhausted. */
@@ -227,10 +239,73 @@ export interface ReconfirmSettings {
   updatedBy?: string | null
 }
 
+/** Reconfirmation call times, guest-local: 1st 9 AM, 2nd 1 PM, 3rd 6 PM. */
+export const DEFAULT_CALL_TIMES = ['09:00', '13:00', '18:00']
+export const MAX_CALL_TIMES = 6
+
+/** "9:00" / "09:00" / "9" → "09:00"; anything else → null. */
+export function normaliseCallTime(v: unknown): string | null {
+  const m = /^\s*(\d{1,2})(?::(\d{2}))?\s*$/.exec(String(v ?? ''))
+  if (!m) return null
+  const h = Number(m[1]); const min = Number(m[2] ?? 0)
+  if (h > 23 || min > 59) return null
+  return `${String(h).padStart(2, '0')}:${String(min).padStart(2, '0')}`
+}
+
+/** Valid, de-duplicated, sorted; the defaults when nothing valid is left. */
+export function normaliseCallTimes(v: unknown): string[] {
+  const list = Array.isArray(v) ? v.map(normaliseCallTime).filter((t): t is string => !!t) : []
+  const out = Array.from(new Set(list)).sort().slice(0, MAX_CALL_TIMES)
+  return out.length ? out : [...DEFAULT_CALL_TIMES]
+}
+
+const callHour = (t: string): number => Number(t.slice(0, 2)) + Number(t.slice(3, 5)) / 60
+
+/** "13:00" → "1 PM", "09:30" → "9:30 AM". */
+export function callTimeText(t: string): string {
+  const h = Number(t.slice(0, 2)); const m = t.slice(3, 5)
+  return `${h % 12 || 12}${m === '00' ? '' : `:${m}`} ${h < 12 ? 'AM' : 'PM'}`
+}
+
+/** The call window the times imply: first time's hour → one hour after the last. */
+export function windowOfCallTimes(times: string[]): { windowStart: number; windowEnd: number } {
+  const hours = times.map(callHour)
+  const windowStart = Math.floor(Math.min(...hours))
+  const windowEnd = Math.min(24, Math.ceil(Math.max(...hours)) + 1)
+  return { windowStart, windowEnd: Math.max(windowEnd, windowStart + 1) }
+}
+
+/**
+ * Every call-time instant (UTC ms, ascending) from `fromMs` to `toMs`
+ * inclusive, in a guest at UTC+`offsetMin`.
+ */
+export function callSlotsBetween(fromMs: number, toMs: number, offsetMin: number, times: string[]): number[] {
+  const out: number[] = []
+  if (!(toMs >= fromMs)) return out
+  const dayMs = 86_400_000
+  const offMs = offsetMin * 60_000
+  // guest-local midnight of the day before `fromMs` … the day of `toMs`
+  let day = Math.floor((fromMs + offMs) / dayMs) * dayMs - dayMs
+  const lastDay = Math.floor((toMs + offMs) / dayMs) * dayMs
+  for (let guard = 0; day <= lastDay && guard < 400; guard++, day += dayMs) {
+    for (const t of times) {
+      const ms = day + callHour(t) * 3_600_000 - offMs
+      if (ms >= fromMs && ms <= toMs) out.push(ms)
+    }
+  }
+  return out.sort((a, b) => a - b)
+}
+
+/** The first call-time instant strictly after `afterMs`. */
+export function nextCallSlot(afterMs: number, offsetMin: number, times: string[]): number {
+  return callSlotsBetween(afterMs + 1, afterMs + 2 * 86_400_000, offsetMin, times)[0] ?? afterMs + 86_400_000
+}
+
 export const DEFAULT_SETTINGS: ReconfirmSettings = {
   enabled: false,
   leadDays: 7,
-  maxAttempts: 3,
+  maxAttempts: DEFAULT_CALL_TIMES.length,
+  callTimes: [...DEFAULT_CALL_TIMES],
   gapMinutes: 120,
   windowStart: 9,
   windowEnd: 19,

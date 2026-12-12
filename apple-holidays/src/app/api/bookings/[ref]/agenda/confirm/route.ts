@@ -6,6 +6,7 @@ import {
   canSealAgenda, chartFingerprint, confirmAgenda, readAgendaSeal, releaseAgenda, type AgendaSeal,
 } from '@/lib/agenda-confirm'
 import { releaseAfterConfirm } from '@/lib/agenda-release/engine'
+import { resumeCallsAfterConfirm } from '@/lib/agenda-gate'
 import { reviewAmendments } from '@/lib/agenda-amendment-alert'
 
 export const dynamic = 'force-dynamic'
@@ -49,6 +50,8 @@ export async function POST(req: NextRequest, { params }: { params: { ref: string
       // Confirmation is what releases the agenda to the guest. Already inside
       // the D-3 window (or re-confirmed with changes after a send)? It goes now.
       releaseAfterConfirm(params.ref)
+      // AI calls the agenda gate paused for this trip come back now.
+      resumeCallsAfterConfirm(params.ref)
       return buildApiSuccess(await view(params.ref, session.user.role, seal), 'Agenda confirmed and locked')
     }
     if (body.action === 'release') {

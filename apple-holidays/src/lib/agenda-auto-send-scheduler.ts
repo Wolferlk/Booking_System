@@ -13,6 +13,7 @@
 import * as cron from 'node-cron'
 import type { ScheduledTask } from 'node-cron'
 import { runAgendaRelease } from '@/lib/agenda-release/engine'
+import { runAgendaCallGate } from '@/lib/agenda-gate'
 
 const TZ = process.env.AGENDA_AUTO_EMAIL_TZ || 'Asia/Colombo'
 
@@ -21,12 +22,22 @@ let task: ScheduledTask | null = null
 async function tick(reason: string): Promise<void> {
   try {
     const r = await runAgendaRelease({ by: 'auto' })
-    if (r.skipped) return
-    if (r.sent || r.failed) {
+    if (!r.skipped && (r.sent || r.failed)) {
       console.log(`[AgendaRelease] ${reason} — checked ${r.checked}, sent ${r.sent}, held ${r.held}, failed ${r.failed}`)
     }
   } catch (err) {
     console.error('[AgendaRelease] tick error:', err instanceof Error ? err.message : err)
+  }
+  // Settings → "Guest contact only after agenda confirmed" → AI calls: pause the
+  // call server for unconfirmed trips, resume once confirmed. Off = hands back
+  // anything it paused, otherwise a no-op.
+  try {
+    const g = await runAgendaCallGate()
+    if (g.paused || g.resumed || g.failed) {
+      console.log(`[AgendaGate] ${reason} — paused ${g.paused}, resumed ${g.resumed}, failed ${g.failed}${g.errors.length ? ` (${g.errors.slice(0, 3).join('; ')})` : ''}`)
+    }
+  } catch (err) {
+    console.error('[AgendaGate] tick error:', err instanceof Error ? err.message : err)
   }
 }
 

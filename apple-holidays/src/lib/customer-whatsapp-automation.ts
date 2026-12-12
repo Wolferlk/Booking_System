@@ -36,6 +36,7 @@ import { sentViaTempWhatsApp } from '@/lib/temp-wa/dedupe'
 import { contactCandidateOr, messageTargetsFor } from '@/lib/guest-route'
 import { emailGuestCopy, guestEmailDue, emailMutedFilter, emailCandidateOr } from '@/lib/guest-email-automation'
 import { isGuestFreeDay } from '@/lib/leisure-day'
+import { dailyPlanHeld, GATE_HELD_REASON } from '@/lib/agenda-gate'
 
 // Same fixed-offset convention as /api/cron/driver-notify (UTC+7 Vietnam default)
 const TZ_OFFSET_HOURS = Number(process.env.CUSTOMER_MSG_TZ_OFFSET_HOURS ?? '7')
@@ -343,14 +344,23 @@ async function sendDailyBriefingForBookingInner(
 
   // Auto emails (Settings master, OFF by default): an automatic send also emails
   // the plan to the guest. Null when not due — then everything below is as before.
+  const automaticSend = !opts.force && !opts.dryRun && !opts.test && !opts.to
+  // Settings → "Guest contact only after agenda confirmed": an automatic plan
+  // waits for TE's seal. Manual / test / preview sends are the desk's own call.
+  const held = automaticSend ? await dailyPlanHeld(bookingRef, b.arrivalDate) : { whatsapp: false, email: false }
+
   const emailKey = `daily:${targetDateStr}`
-  const emailTo = (!opts.force && !opts.dryRun && !opts.test && !opts.to)
+  const emailTo = (automaticSend && !held.email)
     ? await guestEmailDue(bookingRef, emailKey).catch(() => null)
     : null
 
   // Automatic sends respect the booking's "auto messages OFF"; a manual
   // (forced) send from the panel is still the desk's own decision.
-  const waOff = !opts.force && !opts.dryRun && await isGuestAutoOff(bookingRef, 'messages')
+  // A held WhatsApp counts as "off" below, so only the email copy (if due) goes.
+  const waOff = held.whatsapp || (!opts.force && !opts.dryRun && await isGuestAutoOff(bookingRef, 'messages'))
+  if (held.whatsapp && !emailTo) {
+    return { ok: false, reason: GATE_HELD_REASON }
+  }
   if (waOff && !emailTo) {
     return { ok: false, reason: 'Automatic messages are turned off for this booking' }
   }
@@ -625,6 +635,8 @@ export async function runCustomerDailyBriefing(): Promise<AutomationRunResult> {
 // (empty day, no number, send failure). Lets the 5-minute sweep skip them for
 // the rest of this process instead of reloading the whole booking every tick.
 const settledThisProcess = new Set<string>()
+/** `${ref}|${day}` held by the agenda gate → when to look again. */
+const gateHeldRetryAt = new Map<string, number>()
 
 /**
  * The scheduled sweep — call every few minutes. Each booking is briefed once its
@@ -692,8 +704,14 @@ export async function runDueCustomerDailyBriefings(): Promise<AutomationRunResul
       settledThisProcess.add(memoKey)
       continue
     }
+    const heldUntil = gateHeldRetryAt.get(memoKey)
+    if (heldUntil && heldUntil > Date.now()) continue
     try {
       const r = await sendDailyBriefingForBooking(bookingRef, target)
+      // Held for an unconfirmed agenda: look again in 30 min, so the plan still
+      // goes the same day once TE confirms.
+      if (!r.ok && r.reason === GATE_HELD_REASON) { gateHeldRetryAt.set(memoKey, Date.now() + 30 * 60_000); result.skipped++; continue }
+      gateHeldRetryAt.delete(memoKey)
       settledThisProcess.add(memoKey)
       if (r.ok) { result.sent++; console.log(`[CustomerBriefing] ✅ ${bookingRef} → ${target}`) }
       else result.skipped++

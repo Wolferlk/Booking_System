@@ -8,7 +8,7 @@
  */
 import { prisma } from '@/lib/prisma'
 import {
-  DEFAULT_SETTINGS,
+  DEFAULT_SETTINGS, normaliseCallTimes, windowOfCallTimes,
   type CaseEvent, type ReconfirmCase, type ReconfirmSettings,
 } from './types'
 
@@ -34,13 +34,15 @@ const isEmail = (v: string) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v)
 
 export function normaliseSettings(raw: Partial<ReconfirmSettings> | null | undefined): ReconfirmSettings {
   const r = raw ?? {}
-  const windowStart = clampInt(r.windowStart, 0, 23, DEFAULT_SETTINGS.windowStart)
-  let windowEnd = clampInt(r.windowEnd, 1, 24, DEFAULT_SETTINGS.windowEnd)
-  if (windowEnd <= windowStart) windowEnd = Math.min(24, windowStart + 1)
+  // One try per call time; the call window follows the times. Settings saved
+  // before call times existed get the defaults (09:00 / 13:00 / 18:00).
+  const callTimes = normaliseCallTimes(r.callTimes)
+  const { windowStart, windowEnd } = windowOfCallTimes(callTimes)
   return {
     enabled: r.enabled === true,
     leadDays: clampInt(r.leadDays, 1, 30, DEFAULT_SETTINGS.leadDays),
-    maxAttempts: clampInt(r.maxAttempts, 1, 6, DEFAULT_SETTINGS.maxAttempts),
+    maxAttempts: callTimes.length,
+    callTimes,
     gapMinutes: clampInt(r.gapMinutes, 15, 24 * 60, DEFAULT_SETTINGS.gapMinutes),
     windowStart,
     windowEnd,

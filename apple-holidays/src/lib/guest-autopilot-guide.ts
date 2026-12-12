@@ -215,11 +215,11 @@ export async function buildAutopilotGuide(bookingRef: string): Promise<Autopilot
       id: 'reconfirm', phase: 'before', channel: ['call'],
       title: 'AI reconfirmation calls',
       when: rcOn
-        ? `D-${reconfirm.leadDays} · ${hh(reconfirm.windowStart)}–${hh(reconfirm.windowEnd)} guest time`
+        ? `D-${reconfirm.leadDays} · ${reconfirm.callTimes.join(' → ')} guest time`
         : `D-${ai.plan.reconfirm.daysBefore}${ai.plan.reconfirm.callTime ? ` · ${ai.plan.reconfirm.callTime}` : ''}`,
       date: shift(arr, -(rcOn ? reconfirm.leadDays : ai.plan.reconfirm.daysBefore)),
       detail: rcOn
-        ? `The AI rings the guest to reconfirm the tour: up to ${reconfirm.maxAttempts} tries, ${reconfirm.gapMinutes} min apart, inside call hours. Answered → "tour reconfirmed" email with the call summary${reconfirm.callConfirmEmail ? '' : ' (off)'}. Never answered → the final agenda goes by ${[reconfirm.fallbackEmail && 'email', reconfirm.fallbackWhatsapp && 'WhatsApp'].filter(Boolean).join(' + ') || '—'} instead.`
+        ? `The AI rings the guest to reconfirm the tour: up to ${reconfirm.callTimes.length} tries, at ${reconfirm.callTimes.join(', ')} guest time (not answered → the next time). Answered → "tour reconfirmed" email with the call summary${reconfirm.callConfirmEmail ? '' : ' (off)'}. Never answered → the final agenda goes by ${[reconfirm.fallbackEmail && 'email', reconfirm.fallbackWhatsapp && 'WhatsApp'].filter(Boolean).join(' + ') || '—'} instead.`
         : 'The AI-call server rings the guest once to reconfirm the tour (the Reconfirmation desk is switched off, so the server\'s own plan is used).',
       ...(!calls ? { state: 'off' as const, note: offCall }
         : rcOn && reconfirm.requireConfirmedAgenda && !sealed ? { state: 'waits' as const, note: 'Waits for TE to confirm the agenda' }

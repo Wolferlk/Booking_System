@@ -9,10 +9,11 @@
  *             An answered call / a capture closes the case as "AI call". A try
  *             that ended unanswered is SKIPPED on the call server at once, so
  *             the server's own retry loop cannot ring a 4th time: OPS paces the
- *             tries (`gapMinutes`) and decides when to stop.
+ *             tries (`callTimes`, default 09:00 / 13:00 / 18:00 guest time)
+ *             and decides when to stop.
  *   open      (auto on) Bookings arriving within `leadDays` get a case.
- *   call      (auto on) Next try, when the gap has passed and the guest's local
- *             clock is inside the call window. The first try replaces the call
+ *   call      (auto on) Next try, at the next call time (callSlotDue) and
+ *             inside the call window the times imply. The first try replaces the call
  *             server's automatic reconfirmation plan so the guest is never rung
  *             twice for the same thing.
  *   fallback  (auto on + autoFallback) Tries exhausted, call request never
@@ -51,7 +52,31 @@ import {
   ATTENTION_META, BLOCKER_META, METHOD_META,
   type AttemptResult, type AttentionCode, type CaseStage, type ContactBook, type DoneMethod, type FallbackReason,
   type FallbackWaResult, type ReconfirmCase, type ReconfirmSettings, countedTries,
+  callSlotsBetween, nextCallSlot,
 } from './types'
+
+/**
+ * A call time is still rung this long after it passed (busy ticks, 5 calls
+ * per tick, a short server restart); later than that it waits for the next one.
+ */
+const CALL_SLOT_GRACE_MS = 2 * 3_600_000
+
+/**
+ * Is a reconfirmation try due now? Each try goes at a call time (default
+ * 09:00 / 13:00 / 18:00 guest time): the latest call time that has passed
+ * (within the grace) must come after the last try — or, for the first try,
+ * after the booking reached the desk, so a booking opened at 14:00 waits for
+ * 18:00 rather than ringing straight away. A guest who tapped Allow after a
+ * try that waited for it is rung at once (QA #22/#38).
+ */
+function callSlotDue(c: ReconfirmCase, settings: ReconfirmSettings, off: number, nowMs: number): boolean {
+  const last = c.attempts[c.attempts.length - 1]
+  if (last?.waived) return true
+  const anchor = Date.parse(last?.at ?? c.openedAt) || 0
+  const slots = callSlotsBetween(nowMs - CALL_SLOT_GRACE_MS, nowMs, off, settings.callTimes)
+  const latest = slots[slots.length - 1]
+  return latest !== undefined && latest > anchor
+}
 
 const ACTIVE: CaseStage[] = ['QUEUED', 'CALLING']
 const STALE_CALLING_MS = 10 * 60_000
@@ -707,7 +732,10 @@ export async function runReconfirmEngine(opts: { by?: string; force?: boolean } 
             } else if (settings.enabled && !ringing && out.called < MAX_CALLS_PER_TICK) {
               const h = localHour(off, now)
               const inWindow = h >= settings.windowStart && h < settings.windowEnd - 0.25
-              const gapOk = !c.nextAttemptAt || Date.parse(c.nextAttemptAt) <= now.getTime()
+              // nextAttemptAt only holds back a retry after a failed placement
+              // (30 min); the try times themselves come from the call times.
+              const gapOk = (!c.nextAttemptAt || Date.parse(c.nextAttemptAt) <= now.getTime()) &&
+                callSlotDue(c, settings, off, now.getTime())
               const due = daysBetween(todayLocal, c.arrival) <= settings.leadDays
               if (inWindow && gapOk && due && confirmedOf(c.ref) === false) {
                 // Held: no call about an agenda TE has not confirmed. Logged once.
@@ -720,7 +748,9 @@ export async function runReconfirmEngine(opts: { by?: string; force?: boolean } 
                 else if (r.reason) toFallback(c, r.reason, by)
                 else {
                   if (r.ok) out.called++
-                  c.nextAttemptAt = new Date(now.getTime() + (r.ok ? settings.gapMinutes : 30) * 60_000).toISOString()
+                  c.nextAttemptAt = new Date(r.ok
+                    ? nextCallSlot(now.getTime(), off, settings.callTimes)
+                    : now.getTime() + 30 * 60_000).toISOString()
                   await observe(c, by) // pick up an instant "not approved"
                 }
               }
@@ -813,7 +843,8 @@ export async function actOnCase(ref: string, act: CaseAction, by: string): Promi
       const r = await placeAttempt(cc, b, by)
       if (r.reason) { toFallback(cc, r.reason, by); throw new CaseActionError(r.message) }
       if (!r.ok) throw new CaseActionError(r.message)
-      cc.nextAttemptAt = new Date(Date.now() + settings.gapMinutes * 60_000).toISOString()
+      // A desk "Call now" is a try; the next automatic one goes at the next call time.
+      cc.nextAttemptAt = new Date(nextCallSlot(Date.now(), tzOffsetMin(b.operationCountry, ref), settings.callTimes)).toISOString()
       await observe(cc, by)
       message = `AI call placed — ${r.message}`
       break
