@@ -56,6 +56,17 @@ async function tick(reason: string): Promise<void> {
       console.log(`[ReportScheduler] ${reason} — MC automation "${r.name}": ${r.status}${r.reason ? ` (${r.reason})` : ''}`)
     }
 
+    // Team Performance automations (Booking Logs → Team performance → Automate) — none fire until one is switched on.
+    const teamPerf = await import('@/lib/team-performance/runner')
+      .then(m => m.runDueTeamPerfAutomations())
+      .catch(err => {
+        console.error('[ReportScheduler] team performance automations error:', err instanceof Error ? err.message : err)
+        return []
+      })
+    for (const r of teamPerf) {
+      console.log(`[ReportScheduler] ${reason} — team performance "${r.name}": ${r.status}${r.reason ? ` (${r.reason})` : ''}`)
+    }
+
     // File Arrival Change Report (QA #41, default 06:00) — off until enabled in Settings.
     const arrival = await import('@/lib/arrival-change-report/runner')
       .then(m => m.runDueArrivalReport())

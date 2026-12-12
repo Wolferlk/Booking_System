@@ -2,6 +2,8 @@
 
 /**
  * Booking Logs — every change on every booking, searchable.
+ * Second tab (`?tab=team`, admins): Team performance — per-person scores,
+ * ratings, working time, reports and scheduled emails.
  * Section by section: guest contact, passengers, flights, accommodation,
  * overview & status, movement chart (drivers, vendors, guides) and daily
  * messages (with why a send failed). Data: GET /api/logs (read-only).
@@ -10,9 +12,11 @@ import { Suspense, useCallback, useEffect, useMemo, useState } from 'react'
 import { useRouter, useSearchParams } from 'next/navigation'
 import {
   History, Search, X, AlertTriangle, Loader2, RefreshCw, Calendar, User, Hash, Inbox,
-  LayoutGrid, Phone, Users, Plane, BedDouble, Route, MessageCircle, FileText,
+  LayoutGrid, Phone, Users, Plane, BedDouble, Route, MessageCircle, FileText, Trophy,
 } from 'lucide-react'
+import { useSession } from 'next-auth/react'
 import Header from '@/components/layout/header'
+import TeamPerformanceView from '@/components/team-performance/team-performance-view'
 import { useCountryFilter } from '@/hooks/use-country-filter'
 import { LogTimeline } from '@/components/logs/log-timeline'
 import type { LogEntry, LogSection } from '@/lib/booking-logs'
@@ -33,12 +37,54 @@ const isoDay = (d: Date) => d.toISOString().slice(0, 10)
 export default function LogsPage() {
   return (
     <Suspense fallback={null}>
-      <LogsView />
+      <LogsRoot />
     </Suspense>
   )
 }
 
-function LogsView() {
+/** Two tabs: the change log (default) and Team performance (`?tab=team`, admins). */
+function LogsRoot() {
+  const sp = useSearchParams()
+  const { data: session } = useSession()
+  const role = session?.user?.role as string | undefined
+  const isAdmin = role === 'SUPER_ADMIN' || role === 'ULTRA_SUPER_ADMIN'
+  const tab = sp.get('tab') === 'team' ? 'team' : 'activity'
+  const tabs = isAdmin ? <TabBar tab={tab} /> : null
+  if (tab === 'team') {
+    return (
+      <div className="min-h-screen bg-slate-50/60">
+        <Header title="Booking Logs" subtitle="Team performance — who did what, how well, and when" />
+        <div className="mx-auto max-w-7xl space-y-5 px-4 py-6 sm:px-8">
+          {tabs}
+          <TeamPerformanceView initialFrom={sp.get('from')} initialTo={sp.get('to')} />
+        </div>
+      </div>
+    )
+  }
+  return <LogsView tabs={tabs} />
+}
+
+function TabBar({ tab }: { tab: 'activity' | 'team' }) {
+  const router = useRouter()
+  const items = [
+    { id: 'activity', label: 'Activity log', Icon: History, href: '/dashboard/logs' },
+    { id: 'team', label: 'Team performance', Icon: Trophy, href: '/dashboard/logs?tab=team' },
+  ] as const
+  return (
+    <div className="flex gap-1 rounded-2xl border border-slate-200 bg-white p-1 shadow-sm">
+      {items.map(t => (
+        <button key={t.id} type="button" onClick={() => router.push(t.href)}
+          className={`inline-flex flex-1 items-center justify-center gap-2 rounded-xl px-4 py-2 text-[13px] font-semibold transition sm:flex-none ${
+            tab === t.id ? 'bg-gradient-to-r from-indigo-600 to-violet-600 text-white shadow' : 'text-slate-500 hover:bg-slate-50 hover:text-slate-700'}`}>
+          <t.Icon className="h-4 w-4" /> {t.label}
+          {t.id === 'team' && tab !== 'team' && <span className="rounded-full bg-amber-100 px-1.5 py-0.5 text-[9.5px] font-bold uppercase text-amber-700">new</span>}
+        </button>
+      ))}
+    </div>
+  )
+}
+
+function LogsView({ tabs }: { tabs: React.ReactNode }) {
   const sp = useSearchParams()
   const router = useRouter()
   // Sidebar country — sent with every fetch (kept out of the shareable URL).
@@ -120,6 +166,7 @@ function LogsView() {
       <Header title="Booking Logs" subtitle="Who changed what, when — and why a message did not go out" />
 
       <div className="mx-auto max-w-6xl space-y-5 px-4 py-6 sm:px-8">
+        {tabs}
         {/* Search hero */}
         <div className="relative overflow-hidden rounded-2xl border border-indigo-100 bg-gradient-to-br from-indigo-600 via-indigo-500 to-violet-500 p-5 text-white shadow-lg shadow-indigo-500/20">
           <History aria-hidden className="pointer-events-none absolute -right-6 -top-6 h-40 w-40 text-white/10" />

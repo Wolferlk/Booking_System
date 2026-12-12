@@ -55,6 +55,14 @@ export async function GET(req: NextRequest) {
       return null
     })
 
+  // Team Performance automations — same tick, each claims its own slot.
+  const teamPerformance = await import('@/lib/team-performance/runner')
+    .then(m => m.runDueTeamPerfAutomations())
+    .catch(err => {
+      console.error('[AutoReportCron] team performance automations failed:', err instanceof Error ? err.message : err)
+      return null
+    })
+
   // File Arrival Change Report (QA #41) — same tick, own once-a-day claim.
   const arrivalReport = await import('@/lib/arrival-change-report/runner')
     .then(m => m.runDueArrivalReport())
@@ -67,7 +75,7 @@ export async function GET(req: NextRequest) {
     const result = await runDueSchedules()
 
     if (result.masterSwitchOff) {
-      return NextResponse.json({ ok: true, skipped: true, reason: 'auto reports paused', callReport, complaintsDigest, mcAutomations, arrivalReport })
+      return NextResponse.json({ ok: true, skipped: true, reason: 'auto reports paused', callReport, complaintsDigest, mcAutomations, teamPerformance, arrivalReport })
     }
 
     if (result.fired.length) {
@@ -81,6 +89,7 @@ export async function GET(req: NextRequest) {
       outcomes: result.fired,
       callReport,
       mcAutomations,
+      teamPerformance,
       arrivalReport,
     })
   } catch (err) {

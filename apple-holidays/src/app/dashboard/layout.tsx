@@ -4,6 +4,7 @@ import WelcomeSplash from '@/components/layout/welcome-splash'
 import AsImportAlert from '@/components/layout/as-import-alert'
 import OpsAI from '@/components/ops-ai/ops-ai'
 import OpsAiTour from '@/components/ops-ai/ops-ai-tour'
+import PresenceBeacon from '@/components/team-performance/presence-beacon'
 import { CountryFilterProvider } from '@/hooks/use-country-filter'
 import { SidebarProvider } from '@/hooks/use-sidebar'
 
@@ -26,6 +27,8 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
         {/* Launch guide for OPS_AI — greets staff once a day for the first two
             weeks, then stays replayable from inside the panel. */}
         <OpsAiTour />
+        {/* Team Performance online time — one tiny ping per 5 min while OPS is in use. */}
+        <PresenceBeacon />
       </CountryFilterProvider>
     </SidebarProvider>
   )
