@@ -500,8 +500,12 @@ function FixItCentre({ stats, active, lead, onPick, onWalk }: {
   return (
     <section className="relative overflow-hidden rounded-2xl border border-slate-200 bg-white p-4">
       <div className="pointer-events-none absolute -right-16 -top-20 h-56 w-56 rounded-full bg-gradient-to-br from-rose-200/40 to-violet-200/40 blur-3xl" />
-      <div className="relative flex flex-col gap-4 lg:flex-row lg:items-center">
-        <div className="flex items-center gap-4">
+      {/* Two rows: headline + walk button on top, the four tiles full-width below.
+          (In one row the long headline never shrank and crushed the tiles to a
+          letter per line.) */}
+      <div className="relative flex flex-col gap-4">
+       <div className="flex flex-col gap-4 lg:flex-row lg:items-center">
+        <div className="flex min-w-0 flex-1 items-center gap-4">
           <svg width="84" height="84" viewBox="0 0 84 84" className="shrink-0">
             <circle cx="42" cy="42" r={r} fill="none" stroke="#f1f5f9" strokeWidth="9" />
             <circle cx="42" cy="42" r={r} fill="none" stroke="url(#fixRing)" strokeWidth="9" strokeLinecap="round"
@@ -510,13 +514,23 @@ function FixItCentre({ stats, active, lead, onPick, onWalk }: {
             <text x="50%" y="48%" textAnchor="middle" dominantBaseline="middle" fontSize="18" fontWeight="800" fill="#0f172a">{pct}%</text>
             <text x="50%" y="68%" textAnchor="middle" fontSize="8" fill="#64748b">ready</text>
           </svg>
-          <div>
+          <div className="min-w-0">
             <h3 className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-slate-400"><Wrench className="h-4 w-4" /> Fix-it centre</h3>
             <p className="mt-0.5 text-lg font-black text-slate-900">{stats.readyCount} of {stats.openCount} upcoming tours can be reconfirmed on their own</p>
             <p className="text-xs text-slate-500">Arrivals in the next {lead + 7} days. A booking with no email / WhatsApp or no agenda stays in <b className="text-rose-600">Needs attention</b> — a copy to our own inbox does not count.</p>
           </div>
         </div>
-        <div className="grid flex-1 grid-cols-1 gap-2 sm:grid-cols-2 xl:grid-cols-4 lg:max-w-3xl">
+        <button onClick={() => onWalk()} disabled={!todo}
+          className="relative inline-flex shrink-0 items-center justify-center gap-2 overflow-hidden rounded-2xl bg-gradient-to-br from-violet-600 via-fuchsia-600 to-rose-500 px-5 py-4 text-left font-bold text-white shadow-lg shadow-violet-500/30 transition hover:-translate-y-0.5 hover:shadow-xl disabled:from-emerald-500 disabled:via-emerald-500 disabled:to-teal-500 disabled:shadow-emerald-500/20">
+          {todo ? <Sparkles className="h-5 w-5" /> : <CheckCircle2 className="h-5 w-5" />}
+          <span>
+            <span className="block text-sm">{todo ? 'Start fix-it walk' : 'All fixable'}</span>
+            <span className="block text-[11px] font-medium text-white/80">{todo ? `${todo} booking${todo === 1 ? '' : 's'}, most urgent first` : 'nothing blocked'}</span>
+          </span>
+          {todo > 0 && <ArrowRight className="h-4 w-4" />}
+        </button>
+       </div>
+        <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 xl:grid-cols-4">
           {FIX_TILES.map(t => {
             const n = stats.blockers[t.b] ?? 0
             return (
@@ -536,15 +550,6 @@ function FixItCentre({ stats, active, lead, onPick, onWalk }: {
             )
           })}
         </div>
-        <button onClick={() => onWalk()} disabled={!todo}
-          className="relative inline-flex shrink-0 items-center justify-center gap-2 overflow-hidden rounded-2xl bg-gradient-to-br from-violet-600 via-fuchsia-600 to-rose-500 px-5 py-4 text-left font-bold text-white shadow-lg shadow-violet-500/30 transition hover:-translate-y-0.5 hover:shadow-xl disabled:from-emerald-500 disabled:via-emerald-500 disabled:to-teal-500 disabled:shadow-emerald-500/20">
-          {todo ? <Sparkles className="h-5 w-5" /> : <CheckCircle2 className="h-5 w-5" />}
-          <span>
-            <span className="block text-sm">{todo ? 'Start fix-it walk' : 'All fixable'}</span>
-            <span className="block text-[11px] font-medium text-white/80">{todo ? `${todo} booking${todo === 1 ? '' : 's'}, most urgent first` : 'nothing blocked'}</span>
-          </span>
-          {todo > 0 && <ArrowRight className="h-4 w-4" />}
-        </button>
       </div>
     </section>
   )

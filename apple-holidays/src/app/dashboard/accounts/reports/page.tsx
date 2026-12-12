@@ -1271,7 +1271,9 @@ export default function OperationsBoardPage() {
               className="group relative text-left bg-white rounded-2xl border border-slate-200 shadow-card p-4 hover:shadow-card-hover hover:border-slate-300 transition-all"
             >
               <Maximize2 className="absolute right-3 top-3 w-3.5 h-3.5 text-slate-300 group-hover:text-slate-500 transition-colors" />
-              <div className="flex items-center gap-4">
+              {/* 7 across (2xl) leaves ~170px a card: ring on top, text full width
+                  below, so the hint/counts don't collapse to a letter per line. */}
+              <div className="flex items-center gap-4 2xl:flex-col 2xl:items-stretch 2xl:gap-3">
                 <ProgressRing pct={g.pct} color={STATE_STYLE[g.state].ring}>
                   <span className="text-sm font-extrabold text-slate-900 leading-none">
                     <CountUp value={g.covered} />
