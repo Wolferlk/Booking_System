@@ -113,11 +113,12 @@ html.ops-xmas[data-xmas-scene='aurora'] .ops-xmas-aurora--a {
   transform: rotate(-18deg); filter: blur(26px);
   animation: ops-xmas-aurora 12s ease-in-out infinite alternate;
 }
+/* The moon rises over the forest, clear of the logo and the links' text. */
 .ops-xmas-moon {
-  position: absolute; top: 18px; right: 18px; width: 26px; height: 26px; border-radius: 50%;
+  position: absolute; bottom: 150px; right: 24px; width: 26px; height: 26px; border-radius: 50%;
   background: radial-gradient(circle at 35% 35%, #fffdf4, #f1e7c6 60%, #d9c98f);
-  box-shadow: 0 0 22px 6px rgba(255, 244, 200, .25);
-  opacity: .5;
+  box-shadow: 0 0 26px 8px rgba(255, 244, 200, .22);
+  opacity: .55;
 }
 aside[data-festive-rail].lg\:w-16 .ops-xmas-moon { display: none; }
 .ops-xmas-star {
