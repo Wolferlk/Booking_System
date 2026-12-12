@@ -1,0 +1,276 @@
+/* ===== OPS Festive Theme ====================================================
+   Every rule is scoped under `html.ops-xmas` (set by festive-provider.tsx only
+   while Settings → Festive Theme is on) or under `.ops-xmas-*` pieces that only
+   render while it is on. Class gone → nothing here matches.
+
+   Three scenes via `html[data-xmas-scene]`: aurora · pine · candy.
+   Nothing here sits on top of data or takes a click.                       */
+
+html.ops-xmas {
+  /* defaults = pine */
+  --fx-rail: linear-gradient(175deg, #10503b 0%, #0c3a2b 45%, #06231a 100%);
+  --fx-rail-line: rgba(212, 166, 74, .22);
+  --fx-glow-a: rgba(200, 16, 46, .34);
+  --fx-glow-b: rgba(212, 166, 74, .26);
+  --fx-glow-c: rgba(63, 174, 125, .22);
+  --fx-forest-back: #0d3a2c;
+  --fx-forest-front: #062019;
+  --fx-hill: rgba(255, 255, 255, .08);
+  --fx-b0: #ef4444; --fx-b1: #fbbf24; --fx-b2: #22c55e; --fx-b3: #f8fafc;
+  --fx-wire: #14533e;
+  --fx-accent: #c8102e;
+  --fx-accent-2: #d4a64a;
+  --fx-page:
+    radial-gradient(1100px 520px at 85% -12%, rgba(200, 16, 46, .10), transparent 60%),
+    radial-gradient(900px 480px at 8% -18%, rgba(212, 166, 74, .14), transparent 62%),
+    linear-gradient(rgba(255, 255, 255, .55), rgba(255, 255, 255, .55)),
+    url('/seasonal/xmas/page-bg.webp') center / cover no-repeat,
+    #fbf6f4;
+}
+
+html.ops-xmas[data-xmas-scene='aurora'] {
+  --fx-rail: linear-gradient(178deg, #101b44 0%, #0b1433 48%, #050a1f 100%);
+  --fx-rail-line: rgba(125, 211, 252, .2);
+  --fx-glow-a: rgba(45, 212, 191, .32);
+  --fx-glow-b: rgba(167, 139, 250, .32);
+  --fx-glow-c: rgba(56, 189, 248, .24);
+  --fx-forest-back: #14204a;
+  --fx-forest-front: #070d26;
+  --fx-hill: rgba(186, 230, 253, .08);
+  --fx-b0: #67e8f9; --fx-b1: #c4b5fd; --fx-b2: #fde68a; --fx-b3: #f0f9ff;
+  --fx-wire: #1e2a5a;
+  --fx-accent: #0ea5e9;
+  --fx-accent-2: #8b5cf6;
+  --fx-page:
+    radial-gradient(1200px 520px at 78% -14%, rgba(45, 212, 191, .16), transparent 60%),
+    radial-gradient(1000px 520px at 12% -20%, rgba(167, 139, 250, .18), transparent 62%),
+    radial-gradient(900px 600px at 50% 120%, rgba(186, 230, 253, .45), transparent 60%),
+    linear-gradient(180deg, #edf3fb 0%, #f4f7fc 45%, #f7f9fd 100%);
+}
+
+html.ops-xmas[data-xmas-scene='candy'] {
+  --fx-rail: linear-gradient(176deg, #5c0b1f 0%, #3f0716 50%, #24040c 100%);
+  --fx-rail-line: rgba(253, 230, 138, .22);
+  --fx-glow-a: rgba(244, 63, 94, .34);
+  --fx-glow-b: rgba(253, 230, 138, .24);
+  --fx-glow-c: rgba(255, 255, 255, .12);
+  --fx-forest-back: #4a0a1a;
+  --fx-forest-front: #22040b;
+  --fx-hill: rgba(255, 255, 255, .07);
+  --fx-b0: #f43f5e; --fx-b1: #fef3c7; --fx-b2: #fbbf24; --fx-b3: #fb7185;
+  --fx-wire: #6b1023;
+  --fx-accent: #e11d48;
+  --fx-accent-2: #f59e0b;
+  --fx-page:
+    radial-gradient(1100px 520px at 82% -14%, rgba(244, 63, 94, .13), transparent 60%),
+    radial-gradient(900px 500px at 8% -16%, rgba(251, 191, 36, .14), transparent 62%),
+    repeating-linear-gradient(135deg, rgba(225, 29, 72, .028) 0 22px, transparent 22px 44px),
+    linear-gradient(180deg, #fff8f1 0%, #fffaf5 50%, #fffbf7 100%);
+}
+
+/* ── the page ───────────────────────────────────────────────────────────── */
+/* Body carries the scene; the shell (and pages that paint their own slate-50
+   full-height wrapper) go transparent so it shows in the gaps between cards. */
+html.ops-xmas body { background: var(--fx-page); background-attachment: fixed; }
+html.ops-xmas [data-ops-shell],
+html.ops-xmas [data-ops-shell] main > .min-h-screen.bg-slate-50 { background: transparent; }
+
+/* The booking page's own dark mode keeps its dark paper, with a winter glow. */
+html.ops-xmas.bk-dark body {
+  background:
+    radial-gradient(1100px 520px at 80% -14%, var(--fx-glow-a), transparent 60%),
+    radial-gradient(900px 480px at 10% -18%, var(--fx-glow-b), transparent 62%),
+    #0b1220;
+  background-attachment: fixed;
+}
+
+/* Page snow: fixed, BEHIND all content (z -1 in the root stacking context). */
+.ops-xmas-pagesnow { position: fixed; inset: 0; z-index: -1; pointer-events: none; overflow: hidden; }
+.ops-xmas-pageglow {
+  position: absolute; left: 0; right: 0; bottom: 0; height: 160px;
+  background: linear-gradient(to top, rgba(255, 255, 255, .85), rgba(255, 255, 255, 0));
+}
+html.ops-xmas.bk-dark .ops-xmas-pageglow { display: none; }
+
+/* ── the sidebar ────────────────────────────────────────────────────────── */
+html.ops-xmas aside[data-festive-rail] {
+  background: var(--fx-rail);
+  border-right-color: var(--fx-rail-line);
+}
+/* The rail's hairlines take the scene's tint. */
+html.ops-xmas aside[data-festive-rail] .border-slate-800 { border-color: rgba(255, 255, 255, .07); }
+
+.ops-xmas-rail { position: absolute; inset: 0; z-index: -1; overflow: hidden; pointer-events: none; }
+.ops-xmas-aurora {
+  position: absolute; border-radius: 9999px; filter: blur(38px); opacity: .9;
+  animation: ops-xmas-drift 18s ease-in-out infinite alternate;
+}
+.ops-xmas-aurora--a { width: 260px; height: 180px; top: -60px; right: -90px; background: var(--fx-glow-a); }
+.ops-xmas-aurora--b { width: 220px; height: 220px; top: 34%; left: -120px; background: var(--fx-glow-b); animation-duration: 23s; animation-delay: -6s; }
+.ops-xmas-aurora--c { width: 300px; height: 140px; bottom: 90px; right: -140px; background: var(--fx-glow-c); animation-duration: 27s; animation-delay: -11s; }
+html.ops-xmas[data-xmas-scene='aurora'] .ops-xmas-aurora--a {
+  width: 420px; height: 90px; top: 70px; right: -120px; border-radius: 50%;
+  transform: rotate(-18deg); filter: blur(26px);
+  animation: ops-xmas-aurora 12s ease-in-out infinite alternate;
+}
+.ops-xmas-moon {
+  position: absolute; top: 18px; right: 18px; width: 26px; height: 26px; border-radius: 50%;
+  background: radial-gradient(circle at 35% 35%, #fffdf4, #f1e7c6 60%, #d9c98f);
+  box-shadow: 0 0 22px 6px rgba(255, 244, 200, .25);
+  opacity: .5;
+}
+aside[data-festive-rail].lg\:w-16 .ops-xmas-moon { display: none; }
+.ops-xmas-star {
+  position: absolute; border-radius: 50%; background: #fff;
+  box-shadow: 0 0 6px rgba(255, 255, 255, .9);
+  animation: ops-xmas-twinkle 4.5s ease-in-out infinite;
+}
+.ops-xmas-forest { position: absolute; left: 0; right: 0; bottom: 0; width: 100%; height: 132px; opacity: .9; }
+.ops-xmas-hill { fill: var(--fx-hill); }
+.ops-xmas-pine--back polygon { fill: var(--fx-forest-back); }
+.ops-xmas-pine--front polygon { fill: var(--fx-forest-front); }
+.ops-xmas-pine .ops-xmas-cap { fill: rgba(255, 255, 255, .5); }
+.ops-xmas-pine--back .ops-xmas-cap { fill: rgba(255, 255, 255, .22); }
+.ops-xmas-pine .ops-xmas-trunk { fill: #1a0f0a; }
+.ops-xmas-cabin polygon, .ops-xmas-cabin rect { fill: #2a1a12; }
+.ops-xmas-cabin .ops-xmas-cap { fill: rgba(255, 255, 255, .85); }
+.ops-xmas-cabin .ops-xmas-window { fill: #fcd34d; }
+.ops-xmas-windowglow { mix-blend-mode: screen; animation: ops-xmas-flicker 3.2s ease-in-out infinite; }
+/* Kept faint: the profile + Sign out sit on top of it. */
+.ops-xmas-ground { fill: rgba(241, 245, 249, .16); }
+
+/* The Santa hat on the logo tile (its wrapper is `relative`). */
+.ops-xmas-hat {
+  position: absolute; z-index: 2; top: -13px; left: -9px; width: 34px; max-width: none; height: auto;
+  pointer-events: none; transform: rotate(-16deg); transform-origin: 70% 90%;
+  filter: drop-shadow(0 3px 4px rgba(0, 0, 0, .35));
+  animation: ops-xmas-hat .9s .2s cubic-bezier(.34, 1.56, .64, 1) both;
+}
+
+/* ── header fairy lights ────────────────────────────────────────────────── */
+.ops-xmas-lights {
+  position: absolute; left: 0; right: 0; top: 100%; height: 30px; margin-top: -1px;
+  overflow: hidden; pointer-events: none; z-index: 1;
+}
+.ops-xmas-wire { position: absolute; left: 0; top: 0; overflow: visible; }
+.ops-xmas-wire path { fill: none; stroke: var(--fx-wire); stroke-width: 1.4; opacity: .85; }
+.ops-xmas-bulb {
+  position: absolute; top: 9px; width: 8px; height: 12px; border-radius: 45% 45% 50% 50% / 40% 40% 60% 60%;
+  transform-origin: 50% 0;
+  --c: var(--fx-b0);
+  background: radial-gradient(circle at 35% 30%, rgba(255, 255, 255, .85) 0 1.5px, transparent 2.5px), var(--c);
+  box-shadow: 0 0 6px 1px var(--c), 0 0 16px 3px color-mix(in srgb, var(--c) 45%, transparent);
+  animation: ops-xmas-bulb 2.6s ease-in-out infinite;
+}
+.ops-xmas-bulb::before {
+  content: ''; position: absolute; left: 1.5px; top: -3px; width: 5px; height: 4px; border-radius: 1px;
+  background: linear-gradient(#475569, #1e293b);
+}
+.ops-xmas-bulb--1 { --c: var(--fx-b1); }
+.ops-xmas-bulb--2 { --c: var(--fx-b2); }
+.ops-xmas-bulb--3 { --c: var(--fx-b3); }
+
+/* ── header chip + popover ──────────────────────────────────────────────── */
+.ops-xmas-chip {
+  position: relative; display: inline-flex; align-items: center; gap: 7px;
+  height: 34px; padding: 0 12px 0 5px; border-radius: 9999px;
+  font-size: 12px; font-weight: 700; color: #fff; white-space: nowrap; overflow: hidden;
+  background: linear-gradient(120deg, var(--fx-accent), color-mix(in srgb, var(--fx-accent) 70%, #000) 45%, var(--fx-accent-2) 120%);
+  background-size: 200% 100%;
+  box-shadow: 0 8px 20px -8px var(--fx-accent), inset 0 1px 0 rgba(255, 255, 255, .25);
+  animation: ops-xmas-sheen 6s ease-in-out infinite;
+  transition: transform .15s ease;
+}
+.ops-xmas-chip:hover { transform: translateY(-1px); }
+.ops-xmas-chip::after {
+  content: ''; position: absolute; inset: 0; border-radius: inherit; pointer-events: none;
+  background: linear-gradient(100deg, transparent 30%, rgba(255, 255, 255, .35) 48%, transparent 66%);
+  transform: translateX(-120%); animation: ops-xmas-shine 5s 1.5s ease-in-out infinite;
+}
+.ops-xmas-chip__icon {
+  display: inline-flex; align-items: center; justify-content: center; width: 24px; height: 24px; border-radius: 50%;
+  background: rgba(255, 255, 255, .2); box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .25);
+}
+.ops-xmas-chip--muted, .ops-xmas-chip:not(:has(> span + span)) { padding-right: 5px; }
+.ops-xmas-chip--muted {
+  color: #64748b; background: #f1f5f9; box-shadow: inset 0 0 0 1px #e2e8f0; animation: none;
+}
+.ops-xmas-chip--muted::after { display: none; }
+.ops-xmas-chip--muted .ops-xmas-chip__icon { background: transparent; box-shadow: none; }
+/* Muted chip still needs its own palette when the scene vars are gone. */
+html:not(.ops-xmas) .ops-xmas-chip { --fx-accent: #c8102e; --fx-accent-2: #d4a64a; }
+
+.ops-xmas-pop {
+  position: absolute; right: 0; top: calc(100% + 10px); z-index: 60; width: 280px;
+  border-radius: 18px; overflow: hidden; background: rgba(255, 255, 255, .96);
+  backdrop-filter: blur(14px);
+  box-shadow: 0 24px 60px -18px rgba(15, 23, 42, .45), 0 0 0 1px rgba(15, 23, 42, .06);
+  animation: ops-xmas-pop .18s ease-out;
+}
+.ops-xmas-pop__head {
+  position: relative; overflow: hidden; padding: 16px 16px 14px; color: #fff;
+  background: var(--fx-rail, linear-gradient(175deg, #10503b, #06231a));
+}
+.ops-xmas-pop__glow {
+  position: absolute; right: -40px; top: -50px; width: 160px; height: 120px; border-radius: 50%;
+  background: var(--fx-glow-a, rgba(200, 16, 46, .35)); filter: blur(26px);
+}
+.ops-xmas-pop__title { position: relative; font-size: 17px; font-weight: 800; letter-spacing: -.01em; }
+.ops-xmas-pop__sub { position: relative; font-size: 11.5px; opacity: .75; margin-top: 2px; }
+.ops-xmas-pop__item {
+  display: flex; width: 100%; align-items: flex-start; gap: 10px; padding: 9px 10px; border-radius: 12px;
+  text-align: left; transition: background .12s;
+}
+.ops-xmas-pop__item:hover { background: #f8fafc; }
+.ops-xmas-pop__item > svg { margin-top: 2px; flex-shrink: 0; }
+.ops-xmas-pop__item b { display: block; font-size: 13px; font-weight: 600; color: #0f172a; }
+.ops-xmas-pop__item small { display: block; font-size: 11px; color: #64748b; line-height: 1.35; }
+.ops-xmas-pop__foot {
+  display: flex; align-items: center; gap: 6px; padding: 9px 14px; font-size: 10.5px; color: #94a3b8;
+  border-top: 1px solid #f1f5f9;
+}
+
+/* ── Santa ─────────────────────────────────────────────────────────────── */
+.ops-xmas-santa-layer { position: fixed; inset: 0 0 auto 0; height: 140px; z-index: 45; pointer-events: none; overflow: hidden; }
+.ops-xmas-santa {
+  position: absolute; left: 0; top: 0; width: 132px; max-width: none; height: auto; opacity: 0;
+  filter: drop-shadow(0 8px 10px rgba(30, 10, 10, .25));
+  will-change: transform; transition: opacity .4s;
+}
+.ops-xmas-dust {
+  position: absolute; border-radius: 50%; pointer-events: none;
+  background: radial-gradient(circle, #fff7d1 0 30%, #fbbf24 60%, transparent 72%);
+  box-shadow: 0 0 6px rgba(251, 191, 36, .9);
+  animation: ops-xmas-dust 1.1s ease-out forwards;
+}
+
+/* ── keyframes ─────────────────────────────────────────────────────────── */
+@keyframes ops-xmas-drift { from { transform: translate(0, 0) scale(1); } to { transform: translate(-30px, 24px) scale(1.15); } }
+@keyframes ops-xmas-aurora {
+  0% { transform: rotate(-18deg) translateX(0) scaleY(1); opacity: .6; }
+  50% { opacity: 1; }
+  100% { transform: rotate(-10deg) translateX(-60px) scaleY(1.6); opacity: .75; }
+}
+@keyframes ops-xmas-twinkle { 0%, 100% { opacity: .25; transform: scale(.8); } 50% { opacity: 1; transform: scale(1.15); } }
+@keyframes ops-xmas-flicker { 0%, 100% { opacity: .85; } 45% { opacity: 1; } 55% { opacity: .7; } }
+@keyframes ops-xmas-hat { from { opacity: 0; transform: translateY(-10px) rotate(-30deg); } to { opacity: 1; transform: rotate(-16deg); } }
+@keyframes ops-xmas-bulb {
+  0%, 100% { filter: brightness(1); opacity: 1; }
+  50% { filter: brightness(.55) saturate(.8); opacity: .55; }
+}
+@keyframes ops-xmas-sheen { 0%, 100% { background-position: 0% 50%; } 50% { background-position: 100% 50%; } }
+@keyframes ops-xmas-shine { 0%, 70% { transform: translateX(-120%); } 100% { transform: translateX(120%); } }
+@keyframes ops-xmas-pop { from { opacity: 0; transform: translateY(-6px) scale(.98); } to { opacity: 1; transform: none; } }
+@keyframes ops-xmas-dust {
+  from { opacity: 1; transform: translateY(0) scale(1); }
+  to { opacity: 0; transform: translateY(14px) scale(.3); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ops-xmas-aurora, .ops-xmas-star, .ops-xmas-windowglow, .ops-xmas-bulb,
+  .ops-xmas-chip, .ops-xmas-chip::after, .ops-xmas-hat { animation: none; }
+}
+@media print {
+  html.ops-xmas body { background: #fff; }
+  .ops-xmas-pagesnow, .ops-xmas-santa-layer, .ops-xmas-lights, .ops-xmas-rail, .ops-xmas-hat { display: none !important; }
+}

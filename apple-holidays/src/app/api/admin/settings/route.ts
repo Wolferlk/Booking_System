@@ -7,6 +7,7 @@ import { SETTING_DAILY_BRIEFING_TIME, SETTING_FEEDBACK_REQUEST_TIME, normaliseBr
 import { SETTING_SUPER_PARTNERS, parseSuperPartners } from '@/lib/super-partners'
 import { CUSTOMER_BRANDING_KEY, parseCustomerBranding, serialiseCustomerBranding } from '@/lib/customer-branding'
 import { invalidateCustomerBranding } from '@/lib/customer-branding-server'
+import { FESTIVE_THEME_KEY, parseFestiveTheme, serialiseFestiveTheme } from '@/lib/festive-theme'
 
 export const dynamic = 'force-dynamic'
 const PROTECTED_KEYS = new Set([
@@ -69,6 +70,15 @@ export async function POST(req: NextRequest) {
   // Normalised on the way in, so every sender reads the same well-formed policy.
   if (key === CUSTOMER_BRANDING_KEY) {
     value = serialiseCustomerBranding(parseCustomerBranding(String(value ?? '')))
+  }
+
+  // Festive Theme: normalised, stamped with who changed it and when.
+  if (key === FESTIVE_THEME_KEY) {
+    value = serialiseFestiveTheme({
+      ...parseFestiveTheme(String(value ?? '')),
+      updatedAt: new Date().toISOString(),
+      updatedBy: session.user.name || session.user.email || 'admin',
+    })
   }
 
   await prisma.systemSetting.upsert({

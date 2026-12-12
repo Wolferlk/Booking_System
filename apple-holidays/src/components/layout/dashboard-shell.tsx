@@ -6,6 +6,7 @@ import { useSidebar } from '@/hooks/use-sidebar'
 import Sidebar from './sidebar'
 import { ChatProvider } from '@/components/chat/chat-store'
 import { ChatDock } from '@/components/chat/chat-dock'
+import { FestiveProvider } from '@/components/festive/festive-provider'
 
 // Routes that render their own full-screen chrome instead of the persistent
 // sidebar shell — e.g. the WhatsApp inbox, which opens in its own browser tab
@@ -32,7 +33,9 @@ export default function DashboardShell({ children }: { children: React.ReactNode
      * request per tick. See components/chat/chat-store.tsx.
      */
     <ChatProvider>
-      <div className="flex min-h-screen bg-slate-50">
+      {/* Settings → Festive Theme (default OFF). Renders nothing extra while off. */}
+      <FestiveProvider>
+      <div data-ops-shell className="flex min-h-screen bg-slate-50">
         <Sidebar />
         <main
           className={cn(
@@ -48,6 +51,7 @@ export default function DashboardShell({ children }: { children: React.ReactNode
       {/* Minimizable chat boxes, on every screen of the product. Restores
           whatever this user had open, so a conversation survives navigating. */}
       <ChatDock />
+      </FestiveProvider>
     </ChatProvider>
   )
 }

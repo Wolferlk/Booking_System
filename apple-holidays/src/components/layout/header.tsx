@@ -13,6 +13,7 @@ import LastMinutePanel from '@/components/layout/last-minute-panel'
 import D7AmendmentAlert from '@/components/layout/d7-amendment-alert'
 import B2cAmendmentChip from '@/components/layout/b2c-amendment-chip'
 import NotesHeaderButton from '@/components/notes/notes-header-button'
+import { FestiveChip, FestiveLights } from '@/components/festive/festive-decor'
 import type { UserRole } from '@prisma/client'
 
 interface HeaderProps {
@@ -49,6 +50,9 @@ export default function Header({ title, subtitle, actions }: HeaderProps) {
         {/* Right: actions + bell + user */}
         <div className="flex items-center gap-2 sm:gap-3 flex-shrink-0">
           {actions}
+
+          {/* Festive Theme chip (countdown, Let it snow, Hide for me) — only while it is on. */}
+          <FestiveChip />
 
           {/* Internal chat button removed from the header 2026-12-03 — Chat is
               parked under Under Development in the sidebar until it shows data. */}
@@ -114,6 +118,8 @@ export default function Header({ title, subtitle, actions }: HeaderProps) {
           </Link>
         </div>
       </div>
+      {/* Fairy lights along the bottom edge — only while Festive Theme is on. */}
+      <FestiveLights />
     </header>
   )
 }

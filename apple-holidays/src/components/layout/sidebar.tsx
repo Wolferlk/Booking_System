@@ -23,6 +23,7 @@ import { useCountryFilter, type CountryFilter } from '@/hooks/use-country-filter
 import { useSidebar } from '@/hooks/use-sidebar'
 import type { UserRole } from '@prisma/client'
 import { CountryFlag } from '@/components/ui/country-flag'
+import { FestiveHat, FestiveRail } from '@/components/festive/festive-decor'
 
 const COUNTRY_PILLS: { value: CountryFilter; short: string }[] = [
   { value: 'ALL',                short: 'All' },
@@ -905,6 +906,8 @@ export default function Sidebar() {
       <aside
         // Already dark — the booking page's dark-mode palette swap skips it.
         data-theme-keep
+        // Festive Theme repaints the rail through this hook (festive.css).
+        data-festive-rail
         onMouseEnter={onRailEnter}
         onMouseLeave={onRailLeave}
         className={cn(
@@ -920,6 +923,9 @@ export default function Sidebar() {
           !isPinned && !isCollapsed && 'lg:shadow-2xl lg:shadow-black/40',
         )}
       >
+        {/* Winter scene under the links — nothing unless Festive Theme is on. */}
+        <FestiveRail />
+
         <button
           onClick={closeMobile}
           className="lg:hidden absolute top-3 right-3 z-10 p-1.5 text-slate-400 hover:text-white hover:bg-slate-800 rounded-lg transition-colors"
@@ -937,14 +943,17 @@ export default function Sidebar() {
               isCollapsed && 'lg:justify-center lg:mb-0 lg:gap-0',
             )}
           >
-            <div className="relative w-9 h-9 rounded-xl overflow-hidden flex-shrink-0 shadow-lg shadow-brand-500/30 bg-white">
-              <Image
-                src="/png/apple-logo.png"
-                alt="Aahas logo"
-                fill
-                sizes="36px"
-                className="object-contain p-1"
-              />
+            <div className="relative flex-shrink-0">
+              <div className="relative w-9 h-9 rounded-xl overflow-hidden shadow-lg shadow-brand-500/30 bg-white">
+                <Image
+                  src="/png/apple-logo.png"
+                  alt="Aahas logo"
+                  fill
+                  sizes="36px"
+                  className="object-contain p-1"
+                />
+              </div>
+              <FestiveHat />
             </div>
             <div className={cn('flex-1 min-w-0', isCollapsed && 'lg:hidden')}>
               <p className="text-white font-bold text-sm leading-tight">AppleHolidays</p>

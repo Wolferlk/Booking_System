@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { toast } from 'sonner'
-import { Settings, FlaskConical, Users, Loader2, Mail, MessageCircle, ShieldAlert, HardDrive, Zap, Power, Lock, Unlock, Eye, EyeOff, BrainCircuit, FileSearch, Tags, FolderSync, TrendingUp, Bot, BarChart3, Database, RefreshCw, CheckCircle2, Pencil, Truck, Ticket, Fuel, Send, MonitorPlay, Copy, Link2, ExternalLink, Sparkles, Store, Search, X, BellRing, SearchX, Map as MapIcon, RotateCcw, FileSpreadsheet, PlaneTakeoff, PhoneCall, Palmtree, Bus, BusFront, CalendarClock } from 'lucide-react'
+import { Settings, FlaskConical, Users, Loader2, Mail, MessageCircle, ShieldAlert, HardDrive, Zap, Power, Lock, Unlock, Eye, EyeOff, BrainCircuit, FileSearch, Tags, FolderSync, TrendingUp, Bot, BarChart3, Database, RefreshCw, CheckCircle2, Pencil, Truck, Ticket, Fuel, Send, MonitorPlay, Copy, Link2, ExternalLink, Sparkles, Store, Search, X, BellRing, SearchX, Map as MapIcon, RotateCcw, FileSpreadsheet, PlaneTakeoff, PhoneCall, Palmtree, Bus, BusFront, CalendarClock, TreePine } from 'lucide-react'
 import type { LucideIcon } from 'lucide-react'
 import Header from '@/components/layout/header'
 import { Card, CardHeader, CardBody } from '@/components/ui/card'
@@ -28,6 +28,8 @@ import AgendaGateCard from '@/components/settings/agenda-gate-card'
 import AgendaEmailSettings from '@/components/settings/agenda-email-settings'
 import ArrivalChangeReportSettings from '@/components/settings/arrival-change-report-settings'
 import CustomerBrandingCard from '@/components/settings/customer-branding-card'
+import FestiveThemeCard from '@/components/settings/festive-theme-card'
+import { FESTIVE_THEME_KEY, festiveActive, parseFestiveTheme } from '@/lib/festive-theme'
 import { BRAND_CHANNELS, CUSTOMER_BRANDING_KEY, parseCustomerBranding } from '@/lib/customer-branding'
 import TicketPortalCard from '@/components/settings/ticket-portal-card'
 import DataProtectionCard from '@/components/settings/data-protection-card'
@@ -339,6 +341,7 @@ const SECTIONS: SectionMeta[] = [
   { id: 'live-screen',    title: 'Live Screen Dashboard',        group: 'Core',            icon: MonitorPlay,  keywords: 'tv office board view public link token realtime sound alert' },
   { id: 'partners',       title: 'Guides & Tour Vendors',        group: 'Core',            icon: Sparkles,     keywords: 'countries registration link directory movement chart local partner' },
   { id: 'journey-map',    title: 'Journey Map Fly-Through',      group: 'Core',            icon: MapIcon,      keywords: 'camera speed zoom cinematic portal fullscreen animation route' },
+  { id: 'festive-theme',  title: 'Festive Theme (Christmas)',    group: 'Core',            icon: TreePine,     keywords: 'christmas xmas holiday season snow santa sleigh lights fairy theme decoration festive new year countdown aurora pine candy look appearance' },
   { id: 'data-mode',      title: 'Mail & WhatsApp Mode',         group: 'Core',            icon: FlaskConical, keywords: 'test data real customer sandbox email whatsapp number redirect safe' },
   { id: 'data-protection', title: 'Data Protection — Flights',   group: 'Core',            icon: ShieldAlert,  keywords: 'flights erased reset wiped onedrive sync tc re-sync file handler manual keep lock padlock hotels passengers restore history version pnl only' },
 
@@ -797,6 +800,10 @@ export default function ConfigPage() {
       const on = s.rules.filter(r => r.enabled).length
       return s.enabled ? { label: `${on}/${s.rules.length}`, tone: on === s.rules.length ? 'on' : 'warn' } : { label: 'Off', tone: 'off' }
     })(),
+    'festive-theme': (() => {
+      const f = parseFestiveTheme((settings as Record<string, string | undefined>)[FESTIVE_THEME_KEY])
+      return festiveActive(f) ? { label: 'On', tone: 'on' } : f.enabled ? { label: 'Waiting', tone: 'warn' } : { label: 'Off', tone: 'off' }
+    })(),
     'data-protection': { label: `${dataProtectionOn}/4`, tone: dataProtectionOn === 4 ? 'on' : dataProtectionOn === 0 ? 'off' : 'warn' },
     // Sealed cancellation is the louder fact, so it wins the pill when it is live.
     'cancel-recovery': cancelPolicy.fullEnabled
@@ -877,6 +884,11 @@ export default function ConfigPage() {
             <Section id="journey-map" visible={show('journey-map')} flashed={flashId === 'journey-map'}>
               {/* How the journey map's fly-through plays, for everyone */}
               <JourneyMapCard settings={settings} saving={saving} onSave={saveSetting} />
+            </Section>
+
+            <Section id="festive-theme" visible={show('festive-theme')} flashed={flashId === 'festive-theme'}>
+              {/* Christmas dressing for every OPS screen — default off, decoration only */}
+              <FestiveThemeCard settings={settings as Record<string, string | undefined>} saving={saving} onSave={saveSetting} />
             </Section>
 
             <Section id="data-protection" visible={show('data-protection')} flashed={flashId === 'data-protection'}>
