@@ -197,7 +197,7 @@ export default function GuestAutopilot({ bookingRef, hasWhatsapp, canEdit, reloa
 
       {/* What actually went out: daily plans + AI calls, day by day */}
       {snap.activity && snap.activity.days.length > 0 && (
-        <ActivityPanel a={snap.activity} messagesOn={switches.messages} callsOn={switches.calls} />
+        <ActivityPanel a={snap.activity} messagesOn={switches.messages} callsOn={switches.calls} emailOn={emailFeature && emailsOn} />
       )}
 
       {/* Turn-off confirm: reason, then the emailed code */}
@@ -535,13 +535,179 @@ function CallCell({ d }: { d: ActDay }) {
   )
 }
 
-function ActivityPanel({ a, messagesOn, callsOn }: { a: GuestActivity; messagesOn: boolean; callsOn: boolean }) {
+function MailCell({ d, emailOn }: { d: ActDay; emailOn: boolean }) {
+  const m = d.mail
+  const cls = m?.state === 'sent' ? 'bg-teal-500 text-white shadow-sm shadow-teal-500/30'
+    : m?.state === 'failed' ? 'bg-rose-500 text-white'
+    : emailOn ? 'border border-dashed border-slate-200 text-slate-300' : 'bg-slate-50 text-slate-200'
+  const tip = m?.state === 'sent' ? `Emailed${m.to ? ` to ${m.to}` : ''}${m.at ? ` · ${when(m.at)}` : ''}`
+    : m?.state === 'failed' ? 'Email failed' : emailOn ? 'No email yet' : 'Guest emails are off'
+  return (
+    <span title={`Day ${d.dayNo} plan email — ${tip}`}
+      className={`flex h-6 w-6 items-center justify-center rounded-full transition hover:scale-110 ${cls}`}>
+      {m?.state === 'failed' ? <AlertTriangle className="h-3 w-3" /> : <Mail className="h-3 w-3" />}
+    </span>
+  )
+}
+
+// ── Before / after tour ──────────────────────────────────────────────────────
+
+type Touch = GuestActivity['pre'][number]
+type TouchSt = Touch['state']
+type Side = 'pre' | 'post'
+
+const TOUCH_RANK: Record<TouchSt, number> = {
+  read: 9, answered: 9, delivered: 8, sent: 7, calling: 6, scheduled: 5, missed: 2, failed: 1, cancelled: 0,
+}
+const bestOf = (ts: Touch[]): TouchSt | null =>
+  ts.reduce<TouchSt | null>((b, t) => (b == null || TOUCH_RANK[t.state] > TOUCH_RANK[b] ? t.state : b), null)
+
+const STATE_WORD: Record<TouchSt, string> = {
+  read: 'read', delivered: 'delivered', sent: 'sent', failed: 'failed', answered: 'answered',
+  missed: 'not answered', calling: 'calling now', scheduled: 'scheduled', cancelled: 'cancelled',
+}
+const STATE_CHIP: Record<TouchSt, string> = {
+  read: 'border-sky-200 bg-sky-50 text-sky-700',
+  delivered: 'border-slate-300 bg-slate-50 text-slate-700',
+  sent: 'border-slate-200 bg-white text-slate-500',
+  failed: 'border-rose-200 bg-rose-50 text-rose-700',
+  answered: 'border-violet-200 bg-violet-50 text-violet-700',
+  missed: 'border-rose-200 bg-rose-50 text-rose-700',
+  calling: 'border-violet-300 bg-violet-100 text-violet-800',
+  scheduled: 'border-amber-200 bg-amber-50 text-amber-700',
+  cancelled: 'border-slate-200 bg-slate-50 text-slate-400',
+}
+const KIND_ICON: Record<Touch['kind'], { Icon: typeof Bot; cls: string; word: string }> = {
+  message: { Icon: MessageCircle, cls: 'text-sky-500', word: 'WhatsApp' },
+  call: { Icon: Bot, cls: 'text-violet-500', word: 'AI call' },
+  email: { Icon: Mail, cls: 'text-teal-500', word: 'Email' },
+}
+
+function touchLook(kind: Touch['kind'], st: TouchSt | null, sentiment: string | null): { cls: string; Icon: typeof Bot } {
+  if (st == null) return { cls: 'border border-dashed border-slate-200 text-slate-300', Icon: KIND_ICON[kind].Icon }
+  if (kind === 'call') {
+    const mood = moodKind(sentiment)
+    switch (st) {
+      case 'answered': return { cls: `bg-gradient-to-br ${mood ? MOOD[mood].bar : 'from-violet-400 to-violet-500'} text-white shadow-sm`, Icon: PhoneIncoming }
+      case 'calling': return { cls: 'bg-violet-500 text-white ring-4 ring-violet-100 animate-pulse', Icon: PhoneCall }
+      case 'scheduled': return { cls: 'border border-violet-200 bg-violet-50 text-violet-500', Icon: Clock }
+      case 'cancelled': return { cls: 'bg-slate-100 text-slate-400', Icon: XCircle }
+      default: return { cls: 'bg-rose-500 text-white', Icon: PhoneMissed }
+    }
+  }
+  if (st === 'failed' || st === 'missed') return { cls: 'bg-rose-500 text-white', Icon: AlertTriangle }
+  if (st === 'scheduled') return { cls: 'border border-amber-200 bg-amber-50 text-amber-500', Icon: Clock }
+  if (kind === 'email') return { cls: 'bg-teal-500 text-white shadow-sm shadow-teal-500/30', Icon: Mail }
+  if (st === 'read') return { cls: 'bg-sky-500 text-white shadow-sm shadow-sky-500/30', Icon: CheckCheck }
+  if (st === 'delivered') return { cls: 'bg-slate-600 text-white', Icon: CheckCheck }
+  return { cls: 'bg-slate-300 text-white', Icon: Check }
+}
+
+/** One PRE / POST cell: every touch of one kind folded into a single dot + count. */
+function TouchCell({ touches, kind, side, onOpen }: { touches: Touch[]; kind: Touch['kind']; side: Side; onOpen: () => void }) {
+  const list = touches.filter(t => t.kind === kind)
+  const st = bestOf(list)
+  const lastCall = kind === 'call' ? [...list].reverse().find(t => t.state === 'answered') : undefined
+  const look = touchLook(kind, st, lastCall?.sentiment ?? null)
+  const phase = side === 'pre' ? 'Before tour' : 'After tour'
+  const tip = list.length
+    ? `${phase} · ${KIND_ICON[kind].word}\n${list.map(t => `• ${t.label} · ${fmtDay(t.date)} · ${STATE_WORD[t.state]}`).join('\n')}`
+    : `${phase} · no ${KIND_ICON[kind].word.toLowerCase()} yet`
+  return (
+    <button type="button" onClick={onOpen} title={tip}
+      className={`relative flex h-6 w-6 items-center justify-center rounded-full transition hover:scale-110 ${look.cls}`}>
+      <look.Icon className="h-3 w-3" />
+      {list.length > 1 && (
+        <span className="absolute -right-1.5 -top-1 rounded-full bg-white px-1 text-[8px] font-bold leading-[12px] text-slate-600 shadow ring-1 ring-slate-200">
+          {list.length}
+        </span>
+      )}
+    </button>
+  )
+}
+
+function PhaseColumn({ side, touches, showCalls, showMail, active, onOpen }: {
+  side: Side; touches: Touch[]; showCalls: boolean; showMail: boolean; active: boolean; onOpen: () => void
+}) {
+  return (
+    <div className={`flex min-w-[46px] shrink-0 flex-col items-center gap-1.5 rounded-lg px-1 pb-1 pt-0.5 ${
+      active ? 'bg-indigo-50 ring-1 ring-indigo-200' : 'bg-slate-50/80'}`}>
+      <button type="button" onClick={onOpen} className="text-center leading-none" title={side === 'pre' ? 'Everything sent before arrival' : 'Everything sent after the tour'}>
+        <p className="text-[9.5px] font-bold text-indigo-700">{side === 'pre' ? 'PRE' : 'POST'}</p>
+        <p className="text-[8.5px] text-slate-400">{side === 'pre' ? 'before' : 'after'}</p>
+      </button>
+      <TouchCell touches={touches} kind="message" side={side} onOpen={onOpen} />
+      {showCalls && <TouchCell touches={touches} kind="call" side={side} onOpen={onOpen} />}
+      {showMail && <TouchCell touches={touches} kind="email" side={side} onOpen={onOpen} />}
+    </div>
+  )
+}
+
+function phaseSummary(ts: Touch[]): string {
+  const n = (k: Touch['kind']) => ts.filter(t => t.kind === k).length
+  const parts = [
+    n('message') && `${n('message')} msg${n('message') === 1 ? '' : 's'}`,
+    n('call') && `${n('call')} call${n('call') === 1 ? '' : 's'}`,
+    n('email') && `${n('email')} email${n('email') === 1 ? '' : 's'}`,
+  ].filter(Boolean)
+  return parts.length ? parts.join(' · ') : 'nothing yet'
+}
+
+function PhaseList({ side, touches, onClose }: { side: Side; touches: Touch[]; onClose: () => void }) {
+  return (
+    <div className="mt-1.5 rounded-lg border border-indigo-100 bg-indigo-50/30 p-2">
+      <div className="mb-1 flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-wider text-indigo-700">
+        <CalendarDays className="h-3 w-3" /> {side === 'pre' ? 'Before tour' : 'After tour'} · {touches.length}
+        <button type="button" onClick={onClose} className="ml-auto rounded px-1 text-slate-400 hover:text-slate-600" title="Close">
+          <XCircle className="h-3.5 w-3.5" />
+        </button>
+      </div>
+      {touches.length === 0 ? (
+        <p className="px-1 py-1 text-[11px] text-slate-400">
+          {side === 'pre' ? 'Nothing went out before arrival yet.' : 'Nothing went out after the tour yet. The feedback invite goes on departure day and the after-tour call follows.'}
+        </p>
+      ) : (
+        <ul className="max-h-56 space-y-1 overflow-y-auto pr-0.5">
+          {touches.map((t, i) => {
+            const k = KIND_ICON[t.kind]
+            const mood = t.kind === 'call' ? moodKind(t.sentiment) : null
+            return (
+              <li key={i} className="flex items-start gap-2 rounded-md bg-white px-2 py-1 shadow-[0_1px_2px_rgba(15,23,42,0.04)]">
+                <k.Icon className={`mt-0.5 h-3.5 w-3.5 shrink-0 ${k.cls}`} />
+                <div className="min-w-0 flex-1">
+                  <p className="flex flex-wrap items-center gap-x-1.5 text-[11.5px] font-medium text-slate-700">
+                    {t.label}
+                    {t.kind === 'message' && t.count > 1 && <span className="text-[10px] font-normal text-slate-400">× {t.count} numbers</span>}
+                    {t.kind === 'call' && t.count > 1 && <span className="text-[10px] font-normal text-slate-400">{t.count} tries</span>}
+                    {mood && <span className={`rounded-full border px-1.5 text-[9.5px] ${MOOD[mood].cls}`}>{MOOD[mood].label}</span>}
+                  </p>
+                  {t.detail && <p className="truncate text-[10.5px] text-slate-500" title={t.detail}>{t.detail}</p>}
+                </div>
+                <div className="shrink-0 text-right">
+                  <span className={`inline-block rounded-full border px-1.5 py-px text-[9.5px] font-semibold ${STATE_CHIP[t.state]}`}>{STATE_WORD[t.state]}</span>
+                  <p className="text-[9.5px] text-slate-400">{t.at ? when(t.at) : fmtDay(t.date)}</p>
+                </div>
+              </li>
+            )
+          })}
+        </ul>
+      )}
+    </div>
+  )
+}
+
+function ActivityPanel({ a, messagesOn, callsOn, emailOn }: { a: GuestActivity; messagesOn: boolean; callsOn: boolean; emailOn: boolean }) {
+  const [openSide, setOpenSide] = useState<Side | null>(null)
   const plansDue = Math.max(a.days.filter(d => d.date <= a.today).length, a.stats.plansSent)
   const mood = a.stats.mood
   const MoodIcon = mood ? MOOD[mood].icon : Meh
   const showCalls = a.callsAvailable
   const lastMood = moodKind(a.lastCall?.sentiment)
   const LastMoodIcon = lastMood ? MOOD[lastMood].icon : null
+  const pre = a.pre ?? []
+  const post = a.post ?? []
+  const showMail = emailOn || a.days.some(d => d.mail) || [...pre, ...post].some(t => t.kind === 'email')
+  const toggle = (s: Side) => setOpenSide(cur => (cur === s ? null : s))
 
   return (
     <div className="mt-3 space-y-2.5">
@@ -571,38 +737,51 @@ function ActivityPanel({ a, messagesOn, callsOn }: { a: GuestActivity; messagesO
 
       {/* Day-by-day timeline */}
       <div className="rounded-xl border border-slate-100 bg-white/80 p-2">
-        <div className="flex items-stretch gap-1 overflow-x-auto pb-0.5">
-          <div className="sticky left-0 z-10 flex shrink-0 flex-col justify-end gap-1.5 bg-white/95 pb-1 pr-1.5 text-[9.5px] font-semibold text-slate-400">
-            <span className="flex h-6 items-center gap-1"><MessageCircle className="h-3 w-3 text-sky-500" />Plan</span>
+        <div className="flex items-stretch gap-1">
+          <div className="flex shrink-0 flex-col justify-end gap-1.5 pb-1 pr-1 text-[9.5px] font-semibold text-slate-400">
+            <span className="flex h-6 items-center gap-1" title="Daily plan on trip days · every automatic WhatsApp in PRE / POST"><MessageCircle className="h-3 w-3 text-sky-500" />Msg</span>
             {showCalls && <span className="flex h-6 items-center gap-1"><Bot className="h-3 w-3 text-violet-500" />Call</span>}
+            {showMail && <span className="flex h-6 items-center gap-1"><Mail className="h-3 w-3 text-teal-500" />Mail</span>}
           </div>
-          {a.days.map(d => {
-            const isToday = d.date === a.today
-            return (
-              <div key={d.date}
-                className={`flex min-w-[38px] flex-1 flex-col items-center gap-1.5 rounded-lg px-0.5 pb-1 pt-0.5 ${isToday ? 'bg-amber-50 ring-1 ring-amber-200' : ''}`}>
-                <div className="text-center leading-none">
-                  <p className={`text-[9.5px] font-bold ${isToday ? 'text-amber-700' : 'text-slate-600'}`}>D{d.dayNo}</p>
-                  <p className="text-[8.5px] text-slate-400">{isToday ? 'Today' : fmtDay(d.date)}</p>
+          {/* PRE stays pinned on the left, POST on the right; the trip days scroll between them. */}
+          <PhaseColumn side="pre" touches={pre} showCalls={showCalls} showMail={showMail} active={openSide === 'pre'} onOpen={() => toggle('pre')} />
+          <div className="flex min-w-0 flex-1 items-stretch gap-1 overflow-x-auto border-x border-dashed border-slate-200 px-1 pb-0.5">
+            {a.days.map(d => {
+              const isToday = d.date === a.today
+              return (
+                <div key={d.date}
+                  className={`flex min-w-[38px] flex-1 flex-col items-center gap-1.5 rounded-lg px-0.5 pb-1 pt-0.5 ${isToday ? 'bg-amber-50 ring-1 ring-amber-200' : ''}`}>
+                  <div className="text-center leading-none">
+                    <p className={`text-[9.5px] font-bold ${isToday ? 'text-amber-700' : 'text-slate-600'}`}>D{d.dayNo}</p>
+                    <p className="text-[8.5px] text-slate-400">{isToday ? 'Today' : fmtDay(d.date)}</p>
+                  </div>
+                  <PlanCell d={d} />
+                  {showCalls && <CallCell d={d} />}
+                  {showMail && <MailCell d={d} emailOn={emailOn} />}
                 </div>
-                <PlanCell d={d} />
-                {showCalls && <CallCell d={d} />}
-              </div>
+              )
+            })}
+          </div>
+          <PhaseColumn side="post" touches={post} showCalls={showCalls} showMail={showMail} active={openSide === 'post'} onOpen={() => toggle('post')} />
+        </div>
+
+        <div className="mt-1.5 flex flex-wrap gap-1.5 border-t border-slate-100 pt-1.5">
+          {(['pre', 'post'] as const).map(s => {
+            const ts = s === 'pre' ? pre : post
+            const bad = ts.some(t => t.state === 'failed' || t.state === 'missed')
+            return (
+              <button key={s} type="button" onClick={() => toggle(s)}
+                className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-medium transition ${
+                  openSide === s ? 'border-indigo-300 bg-indigo-50 text-indigo-700'
+                  : bad ? 'border-rose-200 bg-rose-50/60 text-rose-700 hover:border-rose-300'
+                  : 'border-slate-200 bg-slate-50 text-slate-600 hover:border-slate-300'}`}>
+                <CalendarDays className="h-3 w-3" />
+                <span className="font-semibold">{s === 'pre' ? 'Before tour' : 'After tour'}</span> · {phaseSummary(ts)}
+              </button>
             )
           })}
         </div>
-        {a.extras.length > 0 && (
-          <div className="mt-1.5 flex flex-wrap gap-1 border-t border-slate-100 pt-1.5">
-            {a.extras.map((x, i) => (
-              <span key={i} title={x.summary ?? undefined}
-                className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-medium ${
-                  x.state === 'answered' ? 'border-violet-200 bg-violet-50 text-violet-700'
-                  : x.state === 'missed' ? 'border-rose-200 bg-rose-50 text-rose-700' : 'border-slate-200 bg-slate-50 text-slate-500'}`}>
-                <CalendarDays className="h-3 w-3" /> {x.phase} · {fmtDay(x.date)} · {x.state === 'answered' ? 'answered' : x.state === 'missed' ? 'missed' : x.state === 'calling' ? 'calling' : 'scheduled'}
-              </span>
-            ))}
-          </div>
-        )}
+        {openSide && <PhaseList side={openSide} touches={openSide === 'pre' ? pre : post} onClose={() => setOpenSide(null)} />}
       </div>
 
       {/* Latest call — what the guest said */}
@@ -610,7 +789,7 @@ function ActivityPanel({ a, messagesOn, callsOn }: { a: GuestActivity; messagesO
         <div className="relative overflow-hidden rounded-xl border border-violet-100 bg-gradient-to-br from-violet-50/80 via-white to-white p-2.5 pl-3.5">
           <span aria-hidden className={`absolute inset-y-0 left-0 w-1 bg-gradient-to-b ${lastMood ? MOOD[lastMood].bar : 'from-violet-400 to-violet-500'}`} />
           <div className="flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-wider text-violet-600">
-            <Quote className="h-3 w-3" /> Last AI call{a.lastCall.dayNo ? ` · Day ${a.lastCall.dayNo}` : ''} · {fmtDay(a.lastCall.date)}
+            <Quote className="h-3 w-3" /> Last AI call{a.lastCall.dayNo ? ` · Day ${a.lastCall.dayNo}` : a.lastCall.label ? ` · ${a.lastCall.label}` : ''} · {fmtDay(a.lastCall.date)}
             {lastMood && LastMoodIcon && (
               <span className={`ml-auto inline-flex items-center gap-1 rounded-full border px-1.5 py-px normal-case tracking-normal ${MOOD[lastMood].cls}`}>
                 <LastMoodIcon className="h-3 w-3" />{MOOD[lastMood].label}

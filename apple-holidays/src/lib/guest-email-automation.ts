@@ -89,6 +89,12 @@ export async function guestEmailState(bookingRef: string, contactEmail: string |
   return { enabled, email, sent }
 }
 
+/** Every recorded guest-email item for one booking (failed ones too), read-only. */
+export async function guestEmailLedger(bookingRef: string): Promise<{ key: string; at: string; to: string | null; ok: boolean; error: string | null }[]> {
+  const ledger = await readLedger(bookingRef).catch(() => ({} as Ledger))
+  return Object.entries(ledger).map(([key, e]) => ({ key, at: e.at, to: e.to ?? null, ok: e.ok, error: e.error ?? null }))
+}
+
 /**
  * The guest's addresses if this item is due by email now, else null.
  * Cheap when the master switch is off (one settings read).

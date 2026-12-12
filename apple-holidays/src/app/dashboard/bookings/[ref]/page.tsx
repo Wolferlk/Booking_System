@@ -58,6 +58,7 @@ import {
 import { LOCK_SECTION_LABELS, type LockSection } from '@/lib/data-protection'
 import AppleSystemActions from '@/components/bookings/applesystem-actions'
 import B2cUpdateActions from '@/components/bookings/b2c-update-actions'
+import RaiseIssueButton from '@/components/alert-mail/raise-issue-button'
 import B2cAmendmentAttention from '@/components/bookings/b2c-amendment-attention'
 import B2cVersionPanel, { type VersionViewState } from '@/components/bookings/b2c-version-panel'
 import B2cOrderPanel from '@/components/bookings/b2c-order-panel'
@@ -1636,6 +1637,7 @@ Wishing you a wonderful trip! ✈️
         actions={
           <div className="flex items-center gap-2">
             <ThemeSwitch theme={theme} onToggle={toggleTheme} />
+            <RaiseIssueButton bookingRef={ref} />
             <button onClick={() => router.back()} className="btn-ghost btn text-sm">
               <ArrowLeft className="w-4 h-4" /> Back
             </button>

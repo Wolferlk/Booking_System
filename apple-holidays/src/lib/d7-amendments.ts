@@ -23,6 +23,10 @@
  *
  * Never throws on the write side: an alert must not fail the booking save /
  * sync that caused it.
+ *
+ * Email: each NEW change is also mailed through Settings → Alert Auto Mail
+ * (lib/alert-mail, issue type "D-7 Amendment") — To / CC / file handler /
+ * countries / how close live there. Repeats are counted here, so not re-mailed.
  */
 import { randomUUID } from 'crypto'
 import { prisma } from '@/lib/prisma'
@@ -170,6 +174,14 @@ export async function noteD7Amendment(ref: string | null | undefined, input: D7A
     }
     const value = JSON.stringify({ items: [item, ...row.items].slice(0, MAX_KEPT) })
     await prisma.systemSetting.upsert({ where: { key }, create: { key, value }, update: { value } })
+
+    // Settings → Alert Auto Mail: email the new change in the background (off /
+    // no recipients = nothing sent). The caller never waits on Graph.
+    const otherOpen = row.items.filter(i => !i.ackedAt).slice(0, 6)
+      .map(i => ({ summary: i.summary, source: i.source, at: i.at }))
+    void import('@/lib/alert-mail/send')
+      .then(m => m.sendD7AlertMail(booking.bookingRef, item, otherOpen))
+      .catch(err => console.warn('[d7-amend] alert mail failed (non-fatal):', err instanceof Error ? err.message : err))
     return true
   } catch (err) {
     console.warn('[d7-amend] note failed (non-fatal):', err instanceof Error ? err.message : err)

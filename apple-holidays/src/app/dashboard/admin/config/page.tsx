@@ -10,6 +10,7 @@ import { useSession } from 'next-auth/react'
 import { useRouter } from 'next/navigation'
 import AiUsageMonitor from '@/components/settings/ai-usage-monitor'
 import LastMinuteAlertSettings from '@/components/settings/last-minute-alert-settings'
+import AlertMailSettings from '@/components/settings/alert-mail-settings'
 import JourneyMapCard from '@/components/settings/journey-map-card'
 import FileHandlerResolveSettings from '@/components/settings/file-handler-resolve-settings'
 import CancellationRecoveryCard from '@/components/settings/cancellation-recovery-card'
@@ -356,6 +357,7 @@ const SECTIONS: SectionMeta[] = [
   { id: 'sic-timings',    title: 'VN SIC Pickup Times',          group: 'Operations',      icon: Bus,          keywords: 'vietnam sic shared tour pickup pick-up time window meeting time meal local lunch indian halong cruise ninh binh hanoi da nang hoi an phu quoc saigon sapa movement chart agenda conditions rules' },
   { id: 'no-sic-hotels',  title: 'Hotels with no SIC',           group: 'Operations',      icon: BusFront,     keywords: 'sic shared transfer tour pickup hotel not available no sic hide option agenda movement chart private transfer zone' },
   { id: 'leisure-days',   title: 'Leisure Days (Auto-mark)',     group: 'Operations',      icon: Palmtree,     keywords: 'leisure day at leisure free day own arrangement relax hotel no driver needed auto mark agenda movement chart generate backfill existing its leisure day' },
+  { id: 'alert-mail',     title: 'Alert Auto Mail (D-7 & Issues)', group: 'Operations',    icon: BellRing,     keywords: 'alert auto mail email d-7 d7 amendment amended issue type raise issue cc to recipients notify notification hotel driver flight ticket complaint file handler' },
   { id: 'last-minute',    title: 'Last-Minute Booking Alerts',   group: 'Operations',      icon: BellRing,     keywords: 'd-4 alarm sound browser notification late file acknowledge' },
   { id: 'file-handler',   title: 'File Handler Resolution',      group: 'Operations',      icon: FolderSync,   keywords: '30 sundays placeholder onedrive handler mapping resolve' },
   { id: 'vn-products',    title: 'Vietnam Product Sheet',        group: 'Operations',      icon: Store,        keywords: 'includes agenda sic transfer private tour product list sharepoint excel link manual payable split vietnam' },
@@ -1259,6 +1261,11 @@ export default function ConfigPage() {
             <Section id="leisure-days" visible={show('leisure-days')} flashed={flashId === 'leisure-days'}>
               {/* "Day at leisure at the Hotel!" → It's Leisure Day, automatically + backfill */}
               <LeisureAutoCard />
+            </Section>
+
+            <Section id="alert-mail" visible={show('alert-mail')} flashed={flashId === 'alert-mail'}>
+              {/* D-7 amendment emails + custom issue types staff raise from a booking */}
+              <AlertMailSettings />
             </Section>
 
             <Section id="last-minute" visible={show('last-minute')} flashed={flashId === 'last-minute'}>
