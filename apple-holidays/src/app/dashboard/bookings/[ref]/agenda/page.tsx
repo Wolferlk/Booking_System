@@ -1254,7 +1254,14 @@ export default function AgendaPage() {
 
   /** Edit one field of row `idx`, then let leisure auto-mark have its say. */
   function editRowText(idx: number, patch: Partial<Pick<AgendaItem, 'location' | 'toPoint' | 'details' | 'serviceType'>>) {
-    setItems(is => is.map((x, j) => j === idx ? withLeisureAuto({ ...x, ...patch }) : x))
+    setItems(is => is.map((x, j) => {
+      if (j !== idx) return x
+      // Switching a transfer to Own Arrangement drops the transfer's meet time:
+      // VN43244 12 Dec kept the AI's 08:00 and the guest plan read it as our
+      // pick-up. Staff can still type a time back (e.g. another vendor's bus).
+      const toOwn = patch.serviceType === 'OWN_ARRANGEMENT' && x.serviceType !== 'OWN_ARRANGEMENT'
+      return withLeisureAuto({ ...x, ...patch, ...(toOwn ? { meetingTime: '' } : {}) })
+    }))
   }
 
   function normaliseItems(raw: AgendaItem[]): AgendaItem[] {

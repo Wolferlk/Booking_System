@@ -1022,6 +1022,13 @@ export interface BriefingMovement {
   tourVendorName?:  string | null
   tourVendorPhone?: string | null
   tickets:      BriefingTicket[]
+  /**
+   * Nothing is arranged on this row (leisure / own-arrangement, no service —
+   * lib/leisure-day.ts isGuestFreeDay). Never listed as a movement and never
+   * given a "Pick-up" time: a leftover meet time on a converted transfer told
+   * VN43244's guest we would collect them at 08:00 on a day we had no transfer.
+   */
+  freeDay?:     boolean
 }
 
 /**
@@ -1132,18 +1139,27 @@ export function formatCustomerDailyBriefingMessage(params: {
   }
   if (params.checkIns.length > 0 || params.checkOuts.length > 0 || params.stayingAtHotel) lines.push(``)
 
-  if (params.movements.length > 0) {
-    const multi = params.movements.length > 1
+  // Free-day rows (leisure / own arrangement with no service) are not movements:
+  // listing them printed the hotel name + a leftover "Pick-up" time (VN43244).
+  const services = params.movements.filter(m => !m.freeDay)
+  const hasFreeDayRow = services.length < params.movements.length
+
+  if (services.length > 0) {
+    const multi = services.length > 1
     lines.push(`📋 *Today's Movements & Activities*`)
     lines.push(``)
-    params.movements.forEach((m, idx) => {
+    services.forEach((m, idx) => {
       const route = [m.fromPoint, m.toPoint].filter(Boolean).join(' → ') || m.location
       const window = m.timeFrom ? `${m.timeFrom}${m.timeTo ? `–${m.timeTo}` : ''}` : null
+      const own = m.serviceType === 'OWN_ARRANGEMENT'
       lines.push(`${multi ? `*${idx + 1}. ` : `*`}${route}*`)
-      if (m.meetingTime) lines.push(`   ⏰ Pick-up: *${m.meetingTime}*`)
+      // Own arrangement = booked by the guest or another vendor: we do not pick
+      // them up, so a time is shown as a time, never as "Pick-up".
+      if (m.meetingTime) lines.push(own ? `   ⏰ ${m.meetingTime}` : `   ⏰ Pick-up: *${m.meetingTime}*`)
       else if (window)   lines.push(`   ⏰ ${window}`)
+      if (own) lines.push(`   🧭 Own arrangement — not arranged by our team`)
       const svc = SERVICE_LABEL[m.serviceType]
-      if (svc && m.serviceType !== 'OWN_ARRANGEMENT') lines.push(`   🚐 ${svc}`)
+      if (svc && !own) lines.push(`   🚐 ${svc}`)
       if (m.mealPlan) lines.push(`   🍽 Meals: ${m.mealPlan}`)
       const gd = guestDriver(m.driverName, m.driverPhone)
       if (gd.name) {
@@ -1191,10 +1207,17 @@ export function formatCustomerDailyBriefingMessage(params: {
     lines.push(``)
   }
 
-  const nothing = params.flights.length === 0 && params.movements.length === 0 &&
-    params.checkIns.length === 0 && params.checkOuts.length === 0
+  const hotelChange = params.checkIns.length > 0 || params.checkOuts.length > 0
+  const nothing = params.flights.length === 0 && services.length === 0 && !hotelChange
   if (nothing && !params.isDeparting) {
     lines.push(`Nothing scheduled today — a free day to relax and explore at your own pace! 🌞`)
+    lines.push(``)
+  } else if (services.length === 0 && hasFreeDayRow) {
+    // A hotel-change / flight day whose only agenda row is own arrangement:
+    // say plainly that no transfer is coming, so the guest does not wait for one.
+    lines.push(hotelChange || params.flights.length > 0 || params.isDeparting
+      ? `🧭 No transfer or activity is arranged by our team today — please make your own way as planned.`
+      : `🌞 No tours or transfers are arranged by our team today — enjoy the day at your own pace!`)
     lines.push(``)
   }
 

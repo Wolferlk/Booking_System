@@ -35,6 +35,7 @@ import { testBookingRefs, isTestBookingForGuestMessages, TEST_BOOKING_GUEST_SKIP
 import { sentViaTempWhatsApp } from '@/lib/temp-wa/dedupe'
 import { contactCandidateOr, messageTargetsFor } from '@/lib/guest-route'
 import { emailGuestCopy, guestEmailDue, emailMutedFilter, emailCandidateOr } from '@/lib/guest-email-automation'
+import { isGuestFreeDay } from '@/lib/leisure-day'
 
 // Same fixed-offset convention as /api/cron/driver-notify (UTC+7 Vietnam default)
 const TZ_OFFSET_HOURS = Number(process.env.CUSTOMER_MSG_TZ_OFFSET_HOURS ?? '7')
@@ -378,17 +379,26 @@ async function sendDailyBriefingForBookingInner(
 
   const isArrival = onDay(b.arrivalDate)
 
-  const hasContent = agendaItems.length > 0 || flights.length > 0 ||
-    checkIns.length > 0 || checkOuts.length > 0 || isDeparting
-  if (!hasContent && !opts.allowEmpty) {
-    return { ok: false, reason: 'Nothing scheduled for this day' }
-  }
-
   // Group this day's tickets by the agenda item they belong to. Booking-level
   // tickets (no agenda link) fall through and are ignored for per-movement display.
   const dayItemIds = new Set(agendaItems.map(i => i.id))
   const dayTickets = (b.tickets ?? []).filter(t =>
     t.activated && t.agendaItemId && dayItemIds.has(t.agendaItemId))
+
+  // Leisure / own-arrangement rows with no service are not something scheduled
+  // (VN43244 12 Dec: a converted transfer kept 08:00 and went out as "Pick-up").
+  // A row with a ticket or a driver on it is a real service whatever its flag.
+  const freeDayIds = new Set(agendaItems.filter(i =>
+    isGuestFreeDay(i) &&
+    !dayTickets.some(t => t.agendaItemId === i.id) &&
+    !(i.assignment?.driverName?.trim() || i.assignment?.driver?.name?.trim()),
+  ).map(i => i.id))
+
+  const hasContent = agendaItems.some(i => !freeDayIds.has(i.id)) || flights.length > 0 ||
+    checkIns.length > 0 || checkOuts.length > 0 || isDeparting
+  if (!hasContent && !opts.allowEmpty) {
+    return { ok: false, reason: 'Nothing scheduled for this day' }
+  }
 
   const ticketLabel = (t: (typeof dayTickets)[number]) =>
     t.category?.trim() || t.type || 'Ticket'
@@ -431,6 +441,7 @@ async function sendDailyBriefingForBookingInner(
         confirmed: t.status === 'PURCHASED' || t.status === 'PAID',
         hasImage:  Boolean(t.fileUrl),
       })),
+    freeDay: freeDayIds.has(item.id),
   }))
 
   // Ticket/voucher files to send as media right after the text. fileUrl is a

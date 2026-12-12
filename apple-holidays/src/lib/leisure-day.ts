@@ -140,3 +140,24 @@ export function resolveIsLeisure(
   if (item.isLeisure === false) return false
   return detectLeisureDay(item)
 }
+
+/**
+ * True when a row means "nothing is arranged for the guest" — what the guest's
+ * day plan must show as a free day rather than as a movement with a pick-up.
+ *
+ * Stricter than `resolveIsLeisure`: desks also tick Leisure on real services
+ * that simply need no driver from us (a vendor-run tour, a hotel-arranged
+ * airport drop — VN43244 10/11/14 Dec). Those still happen and keep their
+ * time in the plan. A row only counts as a free day when it is leisure AND has
+ * no service of its own: Own Arrangement, or no destination / a free-day title.
+ */
+export function isGuestFreeDay(
+  item: LeisureCandidate & { isLeisure?: boolean | null },
+): boolean {
+  if (!resolveIsLeisure(item)) return false
+  const type = String(item.serviceType ?? '').trim()
+  if (type === 'OWN_ARRANGEMENT') return true
+  if (NEVER_LEISURE_TYPES.has(type)) return false
+  const toPoint = String(item.toPoint ?? '').trim()
+  return !toPoint || LEISURE_TITLE_START_RE.test(toPoint)
+}
