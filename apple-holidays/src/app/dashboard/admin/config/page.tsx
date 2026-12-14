@@ -445,8 +445,22 @@ function SectionRail({
   statuses: Record<string, SectionStatus | undefined>
   onJump: (id: string) => void
 }) {
+  // The rail scrolls on its own now — keep the highlighted section in view as
+  // the page scrolls, without moving the page itself.
+  const navRef = useRef<HTMLElement | null>(null)
+  useEffect(() => {
+    if (!activeId || !navRef.current) return
+    const btn = navRef.current.querySelector<HTMLElement>(`[data-section-id="${activeId}"]`)
+    const box = navRef.current.parentElement // the scrolling <aside>
+    if (!btn || !box) return
+    const b = btn.getBoundingClientRect()
+    const r = box.getBoundingClientRect()
+    if (b.top < r.top + 8)          box.scrollTop -= (r.top + 8) - b.top
+    else if (b.bottom > r.bottom - 8) box.scrollTop += b.bottom - (r.bottom - 8)
+  }, [activeId])
+
   return (
-    <nav className="space-y-4">
+    <nav ref={navRef} className="space-y-4">
       {SECTION_GROUPS.map(group => {
         const rows = SECTIONS.filter(s => s.group === group && matches.has(s.id))
         if (rows.length === 0) return null
@@ -460,6 +474,7 @@ function SectionRail({
                 return (
                   <button
                     key={s.id}
+                    data-section-id={s.id}
                     onClick={() => onJump(s.id)}
                     className={`group w-full flex items-center gap-2 px-2 py-1.5 rounded-lg text-left transition-colors ${
                       active ? 'bg-white shadow-card text-slate-900' : 'text-slate-500 hover:bg-white/70 hover:text-slate-800'
@@ -830,7 +845,7 @@ export default function ConfigPage() {
 
           {/* Jump-to rail — wide screens only; the finder above the cards does
               the same job on narrow ones. */}
-          <aside className="hidden xl:block w-56 flex-shrink-0 sticky top-[88px]">
+          <aside className="hidden xl:block w-56 flex-shrink-0 sticky top-[88px] max-h-[calc(100vh-104px)] overflow-y-auto overscroll-contain pr-1 pb-4">
             <SectionRail
               matches={visibleIds}
               activeId={activeId}

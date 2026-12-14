@@ -197,7 +197,7 @@ export default function GuestAutopilot({ bookingRef, hasWhatsapp, canEdit, reloa
 
       {/* What actually went out: daily plans + AI calls, day by day */}
       {snap.activity && snap.activity.days.length > 0 && (
-        <ActivityPanel a={snap.activity} messagesOn={switches.messages} callsOn={switches.calls} emailOn={emailFeature && emailsOn} />
+        <ActivityPanel a={snap.activity} messagesOn={switches.messages} callsOn={switches.calls} emailOn={emailFeature && emailsOn} guestEmail={snap.email?.email ?? null} />
       )}
 
       {/* Turn-off confirm: reason, then the emailed code */}
@@ -541,7 +541,7 @@ function MailCell({ d, emailOn }: { d: ActDay; emailOn: boolean }) {
     : m?.state === 'failed' ? 'bg-rose-500 text-white'
     : emailOn ? 'border border-dashed border-slate-200 text-slate-300' : 'bg-slate-50 text-slate-200'
   const tip = m?.state === 'sent' ? `Emailed${m.to ? ` to ${m.to}` : ''}${m.at ? ` · ${when(m.at)}` : ''}`
-    : m?.state === 'failed' ? 'Email failed' : emailOn ? 'No email yet' : 'Guest emails are off'
+    : m?.state === 'failed' ? 'Email failed' : emailOn ? 'No email yet' : 'No email yet · daily plan emails are off in Settings'
   return (
     <span title={`Day ${d.dayNo} plan email — ${tip}`}
       className={`flex h-6 w-6 items-center justify-center rounded-full transition hover:scale-110 ${cls}`}>
@@ -696,7 +696,7 @@ function PhaseList({ side, touches, onClose }: { side: Side; touches: Touch[]; o
   )
 }
 
-function ActivityPanel({ a, messagesOn, callsOn, emailOn }: { a: GuestActivity; messagesOn: boolean; callsOn: boolean; emailOn: boolean }) {
+function ActivityPanel({ a, messagesOn, callsOn, emailOn, guestEmail }: { a: GuestActivity; messagesOn: boolean; callsOn: boolean; emailOn: boolean; guestEmail: string | null }) {
   const [openSide, setOpenSide] = useState<Side | null>(null)
   const plansDue = Math.max(a.days.filter(d => d.date <= a.today).length, a.stats.plansSent)
   const mood = a.stats.mood
@@ -706,7 +706,8 @@ function ActivityPanel({ a, messagesOn, callsOn, emailOn }: { a: GuestActivity; 
   const LastMoodIcon = lastMood ? MOOD[lastMood].icon : null
   const pre = a.pre ?? []
   const post = a.post ?? []
-  const showMail = emailOn || a.days.some(d => d.mail) || [...pre, ...post].some(t => t.kind === 'email')
+  // An email on the booking is enough to show the row, even before anything was sent.
+  const showMail = emailOn || Boolean(guestEmail) || a.days.some(d => d.mail) || [...pre, ...post].some(t => t.kind === 'email')
   const toggle = (s: Side) => setOpenSide(cur => (cur === s ? null : s))
 
   return (
@@ -741,7 +742,7 @@ function ActivityPanel({ a, messagesOn, callsOn, emailOn }: { a: GuestActivity; 
           <div className="flex shrink-0 flex-col justify-end gap-1.5 pb-1 pr-1 text-[9.5px] font-semibold text-slate-400">
             <span className="flex h-6 items-center gap-1" title="Daily plan on trip days · every automatic WhatsApp in PRE / POST"><MessageCircle className="h-3 w-3 text-sky-500" />Msg</span>
             {showCalls && <span className="flex h-6 items-center gap-1"><Bot className="h-3 w-3 text-violet-500" />Call</span>}
-            {showMail && <span className="flex h-6 items-center gap-1"><Mail className="h-3 w-3 text-teal-500" />Mail</span>}
+            {showMail && <span className="flex h-6 items-center gap-1" title={guestEmail ? `Guest email: ${guestEmail}` : undefined}><Mail className="h-3 w-3 text-teal-500" />Mail</span>}
           </div>
           {/* PRE stays pinned on the left, POST on the right; the trip days scroll between them. */}
           <PhaseColumn side="pre" touches={pre} showCalls={showCalls} showMail={showMail} active={openSide === 'pre'} onOpen={() => toggle('pre')} />
