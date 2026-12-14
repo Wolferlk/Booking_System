@@ -5,7 +5,7 @@
  *   npx tsx scripts/agenda-airport-coverage-check.mts
  */
 import assert from 'node:assert/strict'
-import { airportCoveredSources, airportDirectionOfRow, airportDirectionOfTitle } from '../src/lib/agenda-airport-coverage'
+import { airportCoveredSources, airportDirectionOfRow, airportDirectionOfTitle, untimedAirportDetails } from '../src/lib/agenda-airport-coverage'
 
 // Titles
 assert.equal(airportDirectionOfTitle('Ho Chi Minh City (Saigon) -> Drop Off to Tan Son Nhat International Airport'), 'departure')
@@ -58,5 +58,39 @@ assert.equal(airportCoveredSources([
   { date: '2026-12-26', title: 'Hotel A -> Drop Off to Tan Son Nhat International Airport', textCovered: false },
   { date: '2026-12-26', title: 'Hotel B -> Drop Off to Tan Son Nhat International Airport', textCovered: false },
 ], [vn43915Rows[1]]).size, 1)
+
+// ── Fix 2: airport rows with no flight ─────────────────────────────────────
+const aiDeparture = 'Transfer to airport for home bound flight. Private transfer from Alagon City Hotel & Spa to SGN Airport for departure. '
+  + 'Pickup from hotel lobby at 10:30 (3 hours before departure). Please have passports and boarding documents ready. '
+  + 'Driver assists with check-in baggage. Drop-off at departures terminal.'
+const depRow = { ...vn43915Rows[1], details: aiDeparture }
+const vn43915Texts = [
+  { date: '2026-12-25', title: 'SIC-Cu Chi Tunnel & Mekong Delta Full day (Small group)', description: 'At 7:30, you will be picked up…' },
+  { date: '2026-12-26', title: 'Ho Chi Minh City (Saigon) -> Drop Off to Tan Son Nhat International Airport', description: 'Transfer to airport for home bound flight' },
+]
+// VN43915: the confirmed line's own text, nothing invented.
+assert.equal(untimedAirportDetails(depRow, vn43915Texts), 'Transfer to airport for home bound flight')
+
+// No confirmed airport text that day → only the invented sentences go.
+const stripped = untimedAirportDetails(depRow, [vn43915Texts[0]])
+assert.ok(stripped && !/10:30|before departure/.test(stripped), String(stripped))
+assert.ok(stripped!.includes('Private transfer from Alagon City Hotel & Spa to SGN Airport for departure.'))
+assert.ok(stripped!.includes('Drop-off at departures terminal.'))
+
+// The model's flight line for a flight that does not exist goes too.
+assert.equal(
+  untimedAirportDetails({ date: '2026-12-17', fromPoint: 'HAN Airport', toPoint: 'Bonne Nuit Hotel',
+    details: 'Private airport transfer from HAN Airport to Bonne Nuit Hotel. ✈ Flight VJ815 (VietJet) | SGN → HAN | Dep: 06:10 | Arr: 08:20. Driver will be waiting at the arrivals hall holding a name board.' }, []),
+  'Private airport transfer from HAN Airport to Bonne Nuit Hotel. Driver will be waiting at the arrivals hall holding a name board.',
+)
+// An arrival row never takes the departure line's text.
+assert.equal(
+  untimedAirportDetails({ date: '2026-12-26', fromPoint: 'SGN Airport', toPoint: 'Alagon City Hotel & Spa', details: 'Arrival transfer.' }, vn43915Texts),
+  'Arrival transfer.',
+)
+// Not an airport row → untouched, times and all.
+assert.equal(untimedAirportDetails({ ...vn43915Rows[0], details: 'Pickup at 07:30.' }, vn43915Texts), 'Pickup at 07:30.')
+// Everything invented → blank, not a made-up sentence.
+assert.equal(untimedAirportDetails({ ...depRow, details: 'Pickup from hotel lobby at 10:30 (3 hours before departure).' }, []), null)
 
 console.log('agenda-airport-coverage-check: all assertions passed')

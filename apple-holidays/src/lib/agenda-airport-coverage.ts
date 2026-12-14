@@ -1,5 +1,8 @@
 /**
- * Airport transfers in the agenda builders' "coverage safety net".
+ * Airport transfers in the agenda builders.
+ *
+ * 1. Coverage safety net (`airportCoveredSources`, below).
+ * 2. No-flight details (`untimedAirportDetails`, at the end of the file).
  *
  * The safety net puts back any confirmed itinerary line the AI seems to have
  * dropped, judged by how many of the line's title words appear on some row.
@@ -115,4 +118,46 @@ export function airportCoveredSources(sources: CoverageSource[], rows: AirportRo
     out.add(c.idx)
   }
   return out
+}
+
+// ── Airport rows with no flight ─────────────────────────────────────────────
+// The AI prompt asks for a flight line and "Pickup from hotel lobby at [time]
+// ([buffer] before departure)" on airport days. With no flight on the booking the
+// model makes both up: VN43915's departure read "Pickup from hotel lobby at 10:30
+// (3 hours before departure)… Driver assists with check-in baggage" while the
+// booking has no flight and the meeting time was (rightly) left blank.
+
+export type AirportSourceText = { date?: unknown; title?: string | null; description?: string | null }
+
+const CLOCK_RE = /\b\d{1,2}[:h]\d{2}\b/i
+const INVENTED_SENTENCE_RE = /✈|\bflight\s+(no\.?\s*)?[A-Z0-9]{2}\s?\d{2,4}\b|\b(dep|arr)\s*:|\bbefore\s+(the\s+)?departure\b|\bafter\s+(landing|arrival)\b|\[[^\]]*\]/i
+
+/**
+ * Details for an airport row that has no flight to time it from: the confirmed
+ * text of that day's airport line going the same way when there is exactly one,
+ * otherwise the model's text without the sentences that carry an invented time
+ * or flight. Returns the row's own details unchanged when it is not an airport
+ * transfer.
+ */
+export function untimedAirportDetails(
+  row: AirportRowLike & { details?: string | null },
+  sources: AirportSourceText[],
+): string | null {
+  const dir = airportDirectionOfRow(row)
+  const current = row.details ?? null
+  if (!dir) return current
+
+  const day = dayOf(row.date)
+  const confirmed = sources.filter(s =>
+    day && dayOf(s.date) === day
+    && String(s.description ?? '').trim()
+    && airportDirectionOfTitle(String(s.title ?? '')) === dir)
+  if (confirmed.length === 1) return String(confirmed[0].description).trim()
+
+  if (!current) return current
+  const kept = current
+    .split(/(?<=[.!?])\s+/)
+    .map(s => s.trim())
+    .filter(s => s && !CLOCK_RE.test(s) && !INVENTED_SENTENCE_RE.test(s))
+  return kept.length ? kept.join(' ') : null
 }

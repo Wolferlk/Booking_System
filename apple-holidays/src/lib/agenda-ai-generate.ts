@@ -33,7 +33,8 @@ import { cityForDate, isTripCity, loadDestinationPlan } from '@/lib/b2c-destinat
 import { EMPTY_PRODUCT_DESCRIPTIONS, productDescriptionFor, withProductDescriptions } from '@/lib/b2c-product-description'
 import { loadB2cProductDescriptions } from '@/lib/b2c-product-description-server'
 import { fixSameDayTimes } from '@/lib/agenda-same-day-times'
-import { airportCoveredSources } from '@/lib/agenda-airport-coverage'
+import { airportCoveredSources, untimedAirportDetails } from '@/lib/agenda-airport-coverage'
+import { titleOnlyDetails } from '@/lib/agenda-title-only-details'
 
 export const dynamic = 'force-dynamic'
 const CONDITIONS_PATH = path.join(process.cwd(), 'public', 'Generating_Agenda_conditions.md')
@@ -264,11 +265,13 @@ DETAILS FIELD — TWO-PART STRUCTURE (MANDATORY):
 PART 1 — TQ Description (corrected):
   Take itineraryItem.description verbatim, correct grammar and spelling, improve clarity.
   Preserve all original activities, attractions, and inclusions — do NOT add or remove anything.
-  If description is null or empty, write a 1–2 sentence summary from the title.
+  If description is null or empty, use the itinerary title as it stands. Do NOT invent a summary.
 
 PART 2 — Operational / Logistic Info:
   Add: pickup time, exact pickup spot, vehicle type, journey duration, driver instructions,
   drop-off point. For airport days: include the full formatted flight line.
+  Only state facts given in the booking data. If no flight is listed for an airport transfer's
+  date, write NO flight line and NO pickup time for it (no "Pickup … at HH:MM", no "… before departure").
 
 Merge PART 1 and PART 2 into 3–6 natural sentences in a single paragraph.
 The description content comes FIRST, then the logistics at the end.
@@ -630,6 +633,10 @@ ${tqDocumentText
       isAdminText: isB2c && productDescriptionFor(adminDescriptions, source) !== null,
     }))
     .filter(source => source.description)
+  // Confirmed lines with nothing to show but their title (no AppleSystem text,
+  // no B2C admin text). One-way B2C legs keep their own leg handling.
+  const emptySourceLines = structuredData.itineraryItems
+    .filter((source, idx) => !legSources.has(idx) && !String(detailTextOf(source) ?? '').trim())
   const sourceAware = deduped.map((item, rowIdx) => {
     const date = String(item.date ?? '').slice(0, 10)
     const titleKey = String(item.toPoint ?? '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim()
@@ -641,7 +648,12 @@ ${tqDocumentText
       ? sourceDescriptionRows.find(row => row.idx === leg.src)
       : sameDate.find(row => row.titleKey === titleKey)
         ?? sameDate.find(row => row.titleKey && titleKey && (row.titleKey.includes(titleKey) || titleKey.includes(row.titleKey)))
-    if (!source) return item
+    if (!source) {
+      // A confirmed line with no description gets its title, not the summary the
+      // model wrote for it (VN43915's lantern boat). See lib/agenda-title-only-details.ts.
+      const title = leg ? null : titleOnlyDetails(item, emptySourceLines)
+      return title ? { ...item, details: title } : item
+    }
     // B2C product: the details read exactly as the admin dashboard does, not
     // the model's paraphrase. Transfer-leg remarks are added after this.
     if (source.isAdminText) return { ...item, details: source.description }
@@ -834,6 +846,7 @@ ${tqDocumentText
       location: item.location, details: item.details, serviceType: item.serviceType,
     }
     const link = linkFlight(row, flightRows, pickupRules)
+    const untimed = isUntimedAirportTransfer(row, flightRows, pickupRules)
     // An airport transfer with no flight to time it from stays blank — never
     // the model's guess (a no-flight B2C arrival came out as 00:30) or 09:00.
     // Own arrangement keeps no time: there is no driver to meet.
@@ -841,9 +854,14 @@ ${tqDocumentText
       ? null
       : link?.suggestedPickup && link.role !== 'sector'
       ? link.suggestedPickup
-      : isUntimedAirportTransfer(row, flightRows, pickupRules) ? null : item.meetingTime
+      : untimed ? null : item.meetingTime
+    // …and its details lose the flight line and pickup time the model made up
+    // for it (VN43915: "Pickup from hotel lobby at 10:30 (3 hours before
+    // departure)" with no flight on the booking). See lib/agenda-airport-coverage.ts.
+    const details = untimed ? untimedAirportDetails(item, sourceDescriptionRows) : item.details
     return {
       ...item,
+      details,
       // B2C: a location outside the verified trip cities is replaced by that
       // day's city from the plan (empty if the plan has none for the date).
       ...(destPlan && { location: b2cLocation(String(item.date ?? ''), item.location) }),
