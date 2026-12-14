@@ -36,9 +36,9 @@ export default function Header({ title, subtitle, actions, toolbar }: HeaderProp
     <header className="sticky top-0 z-20 bg-white/80 backdrop-blur border-b border-slate-200">
       <div className="px-4 sm:px-8 py-3 sm:py-4 flex items-center justify-between gap-3">
         {/* Left: hamburger (mobile) + title */}
-        {/* The title keeps at least 10rem, so a long action row can never push
-            it off the left edge (agenda page, 2026-12-14). */}
-        <div className="flex items-center gap-3 flex-1 min-w-[10rem]">
+        {/* The title keeps at least 12rem, so the right side can never push it
+            off the left edge (agenda + All Bookings pages, 2026-12-14). */}
+        <div className="flex items-center gap-3 flex-1 min-w-[12rem]">
           <button
             onClick={openMobile}
             className="lg:hidden p-2 -ml-1 rounded-lg text-slate-500 hover:bg-slate-100 hover:text-slate-700 transition-colors flex-shrink-0"
@@ -52,18 +52,20 @@ export default function Header({ title, subtitle, actions, toolbar }: HeaderProp
           </div>
         </div>
 
-        {/* Page actions: shrink into the space left between the title and the
-            header icons, and wrap onto extra lines (right-aligned) rather than
-            overflowing. Before, they could not shrink: on the agenda page in
-            edit mode they pushed the title off the left and the festive chip,
-            bell and profile off the right. */}
+        {/* Right side: page actions + the header icons. They used to sit in one
+            row that could not shrink, so a long right side pushed the title off
+            the left and the profile off the right. Now, when the two do not fit
+            beside the title they wrap onto two right-aligned lines; wrap-reverse
+            keeps the icons on top and puts the page actions underneath. When
+            everything fits, it is one line exactly as before. */}
+        <div className="min-w-0 flex flex-wrap-reverse items-center justify-end gap-x-2 sm:gap-x-3 gap-y-2">
         {actions && (
-          <div className="min-w-0 flex flex-wrap items-center justify-end gap-2 sm:gap-3 [&>*]:justify-end">
+          <div className="min-w-0 max-w-full flex flex-wrap items-center justify-end gap-2 sm:gap-3 [&>*]:justify-end">
             {actions}
           </div>
         )}
 
-        {/* Right: festive chip + alerts + bell + user, never squeezed */}
+        {/* Festive chip + alerts + bell + user, kept together on one line */}
         <div className="flex items-center gap-2 sm:gap-3 flex-shrink-0">
           {/* Festive Theme chip (countdown, Let it snow, Hide for me) — only while it is on. */}
           <FestiveChip />
@@ -130,6 +132,7 @@ export default function Header({ title, subtitle, actions, toolbar }: HeaderProp
               </p>
             </div>
           </Link>
+        </div>
         </div>
       </div>
       {toolbar && (
