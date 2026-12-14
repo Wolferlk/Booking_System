@@ -43,6 +43,7 @@ export default function SettingsModal({ initial, canManage, onClose, onSaved }: 
       `• open every tour arriving within ${s.leadDays} days\n• ring guests with AI calls (up to ${s.callTimes.length} tries at ${s.callTimes.map(callTimeText).join(', ')} guest time)\n` +
       `${s.autoFallback ? '• email + WhatsApp the final agenda to guests/agents ONLY when the calls fail\n' : ''}` +
       `${s.callConfirmEmail ? '• email a "tour reconfirmed" note + call transcript after an answered call (only when there is an email)\n' : ''}` +
+      `${s.waReplyReconfirm ? `• ask guests to reply YES on WhatsApp when the call fails; no YES within ${s.waReplyWaitHours} h → email the team (Alert Auto Mail)\n` : ''}` +
       `${s.autoBuildAgenda ? '• build missing movement charts with AI (uses AI tokens)\n' : ''}\nThese reach real customers.`,
     )) return
     setSaving(true)
@@ -104,6 +105,8 @@ export default function SettingsModal({ initial, canManage, onClose, onSaved }: 
             <span className="rounded-full bg-emerald-500/30 px-2.5 py-1">Answered → Reconfirmed{s.callConfirmEmail ? ' + transcript email (if email)' : ''}</span>
             <span className="text-white/40">·</span>
             <span className="rounded-full bg-amber-500/30 px-2.5 py-1">Not answered → {s.autoFallback ? 'auto' : 'manual'} final agenda {[s.fallbackEmail && 'email', s.fallbackWhatsapp && 'WhatsApp'].filter(Boolean).join(' + ')}</span>
+            {s.waReplyReconfirm && <>→
+              <span className="rounded-full bg-teal-500/30 px-2.5 py-1">WhatsApp asks “reply YES” · YES → Reconfirmed · else / {s.waReplyWaitHours} h silence → team email</span></>}
           </div>
 
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
@@ -119,6 +122,20 @@ export default function SettingsModal({ initial, canManage, onClose, onSaved }: 
             <Toggle on={s.autoBuildAgenda} ro={ro} onChange={v => set('autoBuildAgenda', v)} icon={Sparkles} title="Build missing agendas with AI" sub="for bookings on the desk with no movement chart (2 per tick)" />
             <Toggle on={s.requireConfirmedAgenda} ro={ro} onChange={v => set('requireConfirmedAgenda', v)} icon={ShieldCheck} title="Only after TE confirms the agenda" sub="no AI call or final agenda until the agenda is slid to Confirmed" />
             <Toggle on={s.callConfirmEmail} ro={ro} onChange={v => set('callConfirmEmail', v)} icon={MailCheck} title="Call answered → transcript email" sub="tour-reconfirmed note + call transcript, only if there is an email (no final agenda)" />
+          </div>
+
+          <div className={cn('space-y-2 rounded-xl border p-3', s.waReplyReconfirm ? 'border-teal-300 bg-teal-50/50' : 'border-slate-200')}>
+            <Toggle on={s.waReplyReconfirm} ro={ro} onChange={v => set('waReplyReconfirm', v)} icon={MessageCircle}
+              title="WhatsApp reply reconfirm (call-missed backup)"
+              sub="AI call not answered / not allowed / could not ring → the final-agenda WhatsApp lists what the guest must check (flight, first pickup, hotels, guests) and asks them to reply YES. YES = reconfirmed. Any other reply, or no reply in time → Needs attention + a “human needed” email (Settings → Alert Auto Mail). Default OFF." />
+            {s.waReplyReconfirm && (
+              <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                <Num label="Wait for reply" value={s.waReplyWaitHours} min={1} max={48} ro={ro} onChange={v => set('waReplyWaitHours', v)} hint="hours (never past the arrival day)" icon={Clock} />
+                <p className="self-center text-[11px] leading-snug text-slate-500">
+                  Recipients of the “human needed” email: Settings → Alert Auto Mail → <b>Reconfirmation — human needed</b>. With no To address it goes to the booking&apos;s file handler.
+                </p>
+              </div>
+            )}
           </div>
 
           <div>

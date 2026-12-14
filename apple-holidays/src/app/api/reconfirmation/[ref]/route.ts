@@ -6,7 +6,8 @@
  * 'recheck' (after a contact / agenda fix on the page) logs the fix and moves
  * the case in or out of Needs attention; it never sends anything.
  * 'call' rings the guest now and 'send_fallback' emails + WhatsApps the final
- * agenda now — both reach a real customer, so the page confirms them first.
+ * agenda now (`channels`: 'email' | 'whatsapp' | 'both'); 'retry' re-sends only
+ * the channels that failed last time — both reach a real customer, so the page confirms them first.
  */
 import { NextRequest } from 'next/server'
 import { prisma } from '@/lib/prisma'
@@ -19,7 +20,7 @@ import { getCase } from '@/lib/reconfirmation/store'
 export const dynamic = 'force-dynamic'
 export const maxDuration = 120
 
-const ACTIONS = new Set(['open', 'call', 'send_fallback', 'mark_done', 'pause', 'resume', 'exclude', 'include', 'reset', 'note', 'test_send', 'refresh', 'recheck', 'send_confirm_mail'])
+const ACTIONS = new Set(['open', 'call', 'send_fallback', 'retry', 'mark_done', 'pause', 'resume', 'exclude', 'include', 'reset', 'note', 'test_send', 'refresh', 'recheck', 'send_confirm_mail'])
 const MANAGER_ONLY = new Set(['reset', 'exclude', 'include'])
 
 async function scoped(ref: string, countries: string[] | null): Promise<boolean> {

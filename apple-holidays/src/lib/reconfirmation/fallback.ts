@@ -155,6 +155,59 @@ export function buildFallbackWhatsappText(booking: AgendaBooking, reason: Fallba
   ].join('\n')
 }
 
+// ─── WhatsApp reply reconfirm (Settings → waReplyReconfirm) ─────────────────
+
+const dm = (d: Date | string) => new Date(d).toLocaleDateString('en-GB', { day: '2-digit', month: 'short', timeZone: 'UTC' })
+
+/**
+ * What the guest should check before the trip — sent with the "reply YES" ask:
+ * arrival flight (or a request for it), the first service, hotels, guests.
+ */
+export function replyAskFacts(booking: AgendaBooking): string[] {
+  const out: string[] = []
+  const f = booking.flights?.[0]
+  out.push(f
+    ? `✈️ Arrival flight: ${f.flightNo} on ${dm(f.date)}, landing ${f.arrTime || '—'} at ${f.toApt}`
+    : '✈️ Arrival flight: we do not have it yet — please send your flight number and landing time')
+  const first = booking.tourAgenda?.items?.[0]
+  if (first) {
+    const t = first.meetingTime || first.timeFrom
+    out.push(`🚩 First service: ${dm(first.date)}${t ? ` at ${t}` : ''} — ${String(first.location || 'Arrival').replace(/\s+/g, ' ').slice(0, 140)}`)
+  }
+  const hotels = (booking.accommodations ?? []).filter(a => a.hotel?.trim() && !a.ownArrangement).slice(0, 4)
+  if (hotels.length) out.push(`🏨 Hotels: ${hotels.map(h => `${h.hotel.trim()} (${h.city}, from ${dm(h.checkIn)})`).join('; ')}`)
+  out.push(`👥 Guests: ${paxLabel(booking.paxAdults, booking.paxChildren, booking.paxInfants)}`)
+  return out
+}
+
+export const REPLY_ASK_LINE = 'Please reply *YES* to reconfirm your trip. If anything needs to change (flight, pickup time, hotel, number of guests), reply with the change and our team will contact you.'
+
+/** Free text (24 h window): the final agenda + the facts + "reply YES". */
+export function buildReplyAskWhatsappText(booking: AgendaBooking, reason: FallbackReason, attempts: number): string {
+  const ref = booking.isNumber?.trim() || booking.bookingRef
+  return [
+    '*AppleHolidays — Please reconfirm your trip* ✅',
+    '',
+    `Hello ${agendaGreetingName(booking)},`,
+    `${contextLine(reason, attempts)} Your final agenda for trip ${ref} (${dateSpan(booking.arrivalDate, booking.departureDate)}) is attached.`,
+    '',
+    '*Please check:*',
+    ...replyAskFacts(booking),
+    '',
+    `👉 ${REPLY_ASK_LINE}`,
+    '',
+    ...FINAL_AGENDA_NOTICE.flatMap((p, i) => (i ? ['', p] : [`*${p}*`])),
+  ].join('\n')
+}
+
+/** {{6}} of the booking-details template for the reply ask — one line, ≤ 300 characters. */
+function replyAskNote(booking: AgendaBooking): string {
+  const first = booking.tourAgenda?.items?.[0]
+  const t = first ? (first.meetingTime || first.timeFrom) : null
+  const pickup = first ? ` First service ${dm(first.date)}${t ? ` ${t}` : ''}.` : ''
+  return `Please reply YES to reconfirm this final agenda.${pickup} If anything must change (flight, pickup, hotel, guests), reply with it and our team will call you.`
+}
+
 /** {{6}} of the booking-details template — one line, ≤ 300 characters. */
 const SHORT_NOTICE =
   'This is your FINAL agenda; all services run as per this confirmed schedule. ' +
@@ -243,6 +296,12 @@ export async function sendFallbackWhatsapp(p: {
   reason: FallbackReason
   attempts: number
   senderName: string
+  /**
+   * WhatsApp reply reconfirm: ask the guest to reply YES. The order becomes
+   * free text (24 h window, full facts) → booking template with the ask in
+   * its note → the reconfirm template (no ask — it has fixed wording).
+   */
+  askReply?: boolean
 }): Promise<FallbackWaResult> {
   const phone = normalisePhone(p.phone)
   const base: FallbackWaResult = { who: p.who, phone, ok: false, via: null }
@@ -262,9 +321,10 @@ export async function sendFallbackWhatsapp(p: {
     return { ...base, ok: true, via, waMessageId: id }
   }
 
-  // 1. The dedicated template — cold delivery, full notice.
-  const tpl = await reconfirmTemplateStatus().catch(() => null)
-  if (tpl?.status === 'APPROVED') {
+  // The dedicated template — cold delivery, full notice.
+  const viaReconfirmTemplate = async (): Promise<FallbackWaResult | null> => {
+    const tpl = await reconfirmTemplateStatus().catch(() => null)
+    if (tpl?.status !== 'APPROVED') return null
     try {
       const params = [param(name, 'Guest'), param(ref), param(dates)]
       const mediaId = await uploadMetaMedia(p.pdf.buffer, p.pdf.filename)
@@ -277,32 +337,48 @@ export async function sendFallbackWhatsapp(p: {
     } catch (err) {
       errors.push(`template: ${err instanceof Error ? err.message : String(err)}`.slice(0, 200))
     }
+    return null
   }
 
-  // 2. Inside the 24 h window — free text with the full notice + the PDF.
-  if (await isWithin24hWindow(phone).catch(() => false)) {
+  // Inside the 24 h window — free text with the full notice + the PDF.
+  const viaFreeText = async (): Promise<FallbackWaResult | null> => {
+    if (!(await isWithin24hWindow(phone).catch(() => false))) return null
     try {
-      const text = buildFallbackWhatsappText(p.booking, p.reason, p.attempts)
+      const text = p.askReply
+        ? buildReplyAskWhatsappText(p.booking, p.reason, p.attempts)
+        : buildFallbackWhatsappText(p.booking, p.reason, p.attempts)
       const res = await sendViaMetaApi({ to: phone, message: text, media: { buffer: p.pdf.buffer, filename: p.pdf.filename, kind: 'document' } })
       if (res) return await log(text, 'free_text', waId(res, 'text'))
     } catch (err) {
       errors.push(`free text: ${err instanceof Error ? err.message : String(err)}`.slice(0, 200))
     }
+    return null
   }
 
-  // 3. The approved booking-documents template with the short notice.
-  try {
-    const sent = await sendBookingDocTemplate({
-      bookingRef: p.booking.bookingRef,
-      to: phone,
-      document: { buffer: p.pdf.buffer, filename: p.pdf.filename, mimeType: 'application/pdf' },
-      attachedLabel: 'Final Agenda (PDF)',
-      note: SHORT_NOTICE,
-      senderName: `${WA_TAG} ${p.senderName}`.trim(),
-    })
-    return { ...base, ok: true, via: 'booking_template', waMessageId: sent.waMessageId }
-  } catch (err) {
-    errors.push(`booking template: ${err instanceof Error ? err.message : String(err)}`.slice(0, 240))
+  // The approved booking-documents template with the short notice (or the ask).
+  const viaBookingTemplate = async (): Promise<FallbackWaResult | null> => {
+    try {
+      const sent = await sendBookingDocTemplate({
+        bookingRef: p.booking.bookingRef,
+        to: phone,
+        document: { buffer: p.pdf.buffer, filename: p.pdf.filename, mimeType: 'application/pdf' },
+        attachedLabel: 'Final Agenda (PDF)',
+        note: p.askReply ? replyAskNote(p.booking) : SHORT_NOTICE,
+        senderName: `${WA_TAG} ${p.senderName}`.trim(),
+      })
+      return { ...base, ok: true, via: 'booking_template', waMessageId: sent.waMessageId }
+    } catch (err) {
+      errors.push(`booking template: ${err instanceof Error ? err.message : String(err)}`.slice(0, 240))
+    }
+    return null
+  }
+
+  const ladder = p.askReply
+    ? [viaFreeText, viaBookingTemplate, viaReconfirmTemplate]
+    : [viaReconfirmTemplate, viaFreeText, viaBookingTemplate]
+  for (const step of ladder) {
+    const r = await step()
+    if (r) return r
   }
   return { ...base, error: errors.join(' · ') || 'not sent' }
 }

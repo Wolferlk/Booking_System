@@ -204,15 +204,27 @@ export async function uploadMetaMedia(buffer: Buffer, filename: string): Promise
   const { accessToken, phoneNumberId } = getMetaCreds()
   if (!accessToken || !phoneNumberId) throw new Error('WHATSAPP_ACCESS_TOKEN / WHATSAPP_PHONE_NUMBER_ID not configured')
 
-  const form = new FormData()
-  form.append('messaging_product', 'whatsapp')
   const arrayBuffer = buffer.buffer.slice(buffer.byteOffset, buffer.byteOffset + buffer.byteLength) as ArrayBuffer
-  form.append('file', new Blob([arrayBuffer], { type: contentTypeFor(filename) }), filename)
-
-  const res = await fetch(`https://graph.facebook.com/${META_API_VERSION}/${phoneNumberId}/media`, {
-    method: 'POST', headers: { Authorization: `Bearer ${accessToken}` }, body: form,
-  })
-  const body = await res.text()
+  // An upload sends nothing to anyone, so Meta's temporary failures (131000…)
+  // are retried like a message send (IS49696 2026-12-14: one 131000 on the
+  // upload failed the whole final-agenda WhatsApp).
+  let res: Response
+  let body = ''
+  for (let attempt = 0; ; attempt++) {
+    const form = new FormData()
+    form.append('messaging_product', 'whatsapp')
+    form.append('file', new Blob([arrayBuffer], { type: contentTypeFor(filename) }), filename)
+    res = await fetch(`https://graph.facebook.com/${META_API_VERSION}/${phoneNumberId}/media`, {
+      method: 'POST', headers: { Authorization: `Bearer ${accessToken}` }, body: form,
+    })
+    body = await res.text()
+    if (res.ok) break
+    const code = metaErrorCode(body)
+    const transient = code !== null ? TRANSIENT_META_CODES.has(code) : res.status >= 500
+    if (!transient || attempt >= META_RETRY_WAITS_MS.length) break
+    console.warn(`[WhatsApp] media upload ${res.status}${code !== null ? ` (code ${code})` : ''}, retrying (${attempt + 2}/${META_RETRY_WAITS_MS.length + 1})`)
+    await new Promise(r => setTimeout(r, META_RETRY_WAITS_MS[attempt]))
+  }
   if (!res.ok) throw new Error(`Meta media upload failed ${res.status}: ${body.slice(0, 300)}`)
   const json = JSON.parse(body) as { id?: string }
   if (!json.id) throw new Error('Meta media upload returned no media id')

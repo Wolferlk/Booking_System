@@ -20,7 +20,7 @@ import { DEFAULT_REPORT_TZ, dateInTz } from '@/lib/reports/report-window'
 import { appendAlertMailLog, getAlertMailSettings } from './settings'
 import { alertMailSubject, renderAlertMail, type AlertMailBooking, type AlertMailContent } from './render'
 import {
-  D7_TYPE_ID, countryPasses, tierPasses,
+  D7_TYPE_ID, RECONFIRM_HUMAN_TYPE_ID, countryPasses, tierPasses,
   type AlertMailType, type AlertSeverity, type AlertTier,
 } from './types'
 
@@ -176,6 +176,49 @@ export async function sendD7AlertMail(
     return deliver(type, content, to, cc, { trigger: 'auto', by: item.by, note: item.summary.slice(0, 200) })
   } catch (err) {
     console.warn('[alert-mail] D-7 mail failed (non-fatal):', err instanceof Error ? err.message : err)
+    return { status: 'error', reason: err instanceof Error ? err.message : String(err), to: [], cc: [] }
+  }
+}
+
+// ── Reconfirmation: human needed (automatic) ────────────────────────────────
+
+/**
+ * The guest did not reply YES to the WhatsApp reconfirmation (lib/reconfirmation
+ * engine). Goes to the type's To list; with no To set, to the booking's file
+ * handler. Never throws.
+ */
+export async function sendReconfirmHumanMail(
+  ref: string,
+  input: { title: string; message: string | null; by: string | null },
+): Promise<AlertSendResult> {
+  try {
+    const type = (await getAlertMailSettings()).types.find(t => t.id === RECONFIRM_HUMAN_TYPE_ID)
+    if (!type || !type.enabled) return { status: 'skipped', reason: 'Reconfirmation alert mail is off', to: [], cc: [] }
+    const b = await loadBooking(ref)
+    if (!b) return skip(type, ref, 'auto', 'Booking not found')
+    if (!countryPasses(type.countries, b.operationCountry)) return skip(type, b.bookingRef, 'auto', `Country ${b.operationCountry ?? '—'} not selected`)
+    if (type.skipTestBookings && await isTestBookingForGuestMessages(b.bookingRef)) return skip(type, b.bookingRef, 'auto', 'Test booking')
+
+    let { to, cc } = await recipients(type, b.fileHandler)
+    if (!to.length && cc.length) { to = [cc[0]]; cc = cc.slice(1) }
+    if (!to.length) return skip(type, b.bookingRef, 'auto', 'No To address and no file handler email — add one in Settings → Alert Auto Mail')
+    const countdown = countdownFor(b)
+    const content: AlertMailContent = {
+      type,
+      severity: countdown.tier === 'CRITICAL' ? 'critical' : type.severity,
+      title: input.title,
+      message: input.message,
+      booking: toCard(b),
+      countdown,
+      changes: [],
+      source: 'Reconfirmation desk',
+      by: input.by,
+      at: new Date().toISOString(),
+      appUrl: APP_URL,
+    }
+    return deliver(type, content, to, cc, { trigger: 'auto', by: input.by, note: input.title.slice(0, 200) })
+  } catch (err) {
+    console.warn('[alert-mail] reconfirm human mail failed (non-fatal):', err instanceof Error ? err.message : err)
     return { status: 'error', reason: err instanceof Error ? err.message : String(err), to: [], cc: [] }
   }
 }

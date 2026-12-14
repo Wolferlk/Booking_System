@@ -9,15 +9,18 @@
  *   │ Messages | AI calls | Emails                                          │  the detail
  *   └───────────────────────────────────────────────────────────────────────┘
  *
- * Read-only: GET /api/bookings/[ref]/guest-reach (lib/guest-reach.ts).
+ * Reads GET /api/bookings/[ref]/guest-reach (lib/guest-reach.ts). The "Act now"
+ * bar works the D-7 reconfirmation case through POST /api/reconfirmation/[ref]
+ * (call / send_fallback by channel / retry) — each asks first, it reaches the guest.
  */
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import Link from 'next/link'
+import { toast } from 'sonner'
 import {
   X, RefreshCw, Loader2, User, UserPlus, Users, Building2, Phone, MessageCircle, Bot, Mail,
   Check, CheckCheck, AlertTriangle, Clock, Pause, RotateCw, PhoneIncoming, PhoneMissed, PhoneCall,
-  ShieldCheck, ShieldAlert, Hourglass, ExternalLink, Smile, Meh, Frown, Ban, Radar, CornerDownLeft,
+  ShieldCheck, ShieldAlert, Hourglass, ExternalLink, Smile, Meh, Frown, Ban, Radar, CornerDownLeft, Zap,
 } from 'lucide-react'
 import { CATEGORY_META, type MsgStatus } from '@/lib/ai-messages/shared'
 import type {
@@ -142,6 +145,7 @@ export default function GuestReach360({ bookingRef, open, onClose }: { bookingRe
           {data && (
             <div className="space-y-6">
               <Countdown data={data} />
+              <ActNow data={data} onDone={load} />
               <Numbers data={data} focus={focus} onFocus={k => setFocus(f => f === k ? null : k)} />
               <section>
                 <div className="mb-2 flex flex-wrap items-center gap-2">
@@ -304,6 +308,114 @@ function MilestoneCard({ m, today }: { m: ReachMilestone; today: string }) {
         {m.at && <p className="mt-1 text-[9.5px] text-slate-400">{stamp(m.at)}</p>}
       </div>
     </li>
+  )
+}
+
+// ─── Act now (manual reconfirmation) ─────────────────────────────────────────
+
+type ActKey = 'call' | 'whatsapp' | 'email' | 'retry'
+
+function ActNow({ data, onDone }: { data: GuestReach; onDone: () => void }) {
+  const r = data.reconfirm
+  const [busy, setBusy] = useState<ActKey | null>(null)
+  const [last, setLast] = useState<{ ok: boolean; text: string } | null>(null)
+  const done = r.stage === 'DONE'
+  const excluded = r.stage === 'EXCLUDED'
+  const locked = done || excluded
+  const ringing = r.stage === 'CALLING' && busy === 'call'
+  const hasEmail = !!(data.contactEmail || data.agentEmail)
+  const hasWa = data.numbers.some(n => n.getsMessages)
+  const retryWhat = r.lastFailed === 'both' ? 'email + WhatsApp' : r.lastFailed === 'email' ? 'email' : r.lastFailed === 'whatsapp' ? 'WhatsApp' : null
+
+  const run = async (key: ActKey) => {
+    const what: Record<ActKey, string> = {
+      call: `Ring the guest NOW with the AI reconfirmation call (${data.bookingRef})?`,
+      whatsapp: `Send the FINAL AGENDA on WhatsApp to the guest NOW (${data.bookingRef})?${r.waReplyOn ? '\n\nIt asks them to reply YES — a YES marks the booking reconfirmed.' : ''}`,
+      email: `Email the FINAL AGENDA (PDF) to the guest / agent NOW (${data.bookingRef})?`,
+      retry: `Send the final agenda again on ${retryWhat ?? 'email + WhatsApp'} NOW (${data.bookingRef})?`,
+    }
+    if (!window.confirm(`${what[key]}\n\nThis reaches the real customer.`)) return
+    const body = key === 'call' ? { action: 'call' }
+      : key === 'retry' ? { action: 'retry' }
+      : { action: 'send_fallback', channels: key }
+    setBusy(key); setLast(null)
+    try {
+      const res = await fetch(`/api/reconfirmation/${encodeURIComponent(data.bookingRef)}`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+      })
+      const j = await res.json().catch(() => null)
+      if (!res.ok || !j?.success) throw new Error(j?.error || `Failed (${res.status})`)
+      const text = j.message || 'Done'
+      setLast({ ok: true, text }); toast.success(text)
+    } catch (e) {
+      const text = e instanceof Error ? e.message : 'Failed'
+      setLast({ ok: false, text }); toast.error(text)
+    } finally {
+      setBusy(null)
+      onDone()
+    }
+  }
+
+  const status = !r.hasCase ? 'Not on the reconfirmation desk yet — any button below opens it.'
+    : r.stage === 'AWAITING_REPLY' && r.waReply ? `Waiting for the guest to reply YES on WhatsApp (until ${stamp(r.waReply.deadline)}).`
+    : done ? 'Reconfirmed — nothing more to do. Reset it on the Reconfirmation desk to run again.'
+    : excluded ? 'Taken off the reconfirmation desk — put it back there first.'
+    : `AI call tries ${r.tries}/${r.maxTries}${r.attention ? ` · ${r.attention}` : ''}`
+
+  return (
+    <section className="rounded-2xl border border-violet-200 bg-gradient-to-r from-violet-50 via-white to-fuchsia-50 p-3 shadow-sm">
+      <div className="flex flex-wrap items-center gap-2">
+        <span className="flex h-8 w-8 items-center justify-center rounded-xl bg-violet-600 text-white shadow"><Zap className="h-4 w-4" /></span>
+        <div className="min-w-0 flex-1">
+          <p className="text-[13px] font-bold text-slate-800">Act now · D-7 reconfirmation</p>
+          <p className="truncate text-[11px] text-slate-500" title={status}>{status}</p>
+        </div>
+        <Link href="/dashboard/te/reconfirmation" className="inline-flex items-center gap-1 text-[11px] font-semibold text-violet-700 hover:underline">
+          Reconfirmation desk <ExternalLink className="h-3 w-3" />
+        </Link>
+      </div>
+      <div className="mt-2.5 grid grid-cols-2 gap-2 md:grid-cols-4">
+        <ActBtn icon={PhoneCall} label="Call now" sub={r.canCall ? 'AI reconfirmation call' : 'No callable number / calls off'}
+          tone="violet" busy={busy === 'call' || ringing} disabled={locked || !r.canCall || !!busy} onClick={() => run('call')} />
+        <ActBtn icon={MessageCircle} label="WhatsApp now" sub={hasWa ? (r.waReplyOn ? 'Final agenda + "reply YES"' : 'Final agenda PDF') : 'No WhatsApp number'}
+          tone="emerald" busy={busy === 'whatsapp'} disabled={locked || !hasWa || !!busy} onClick={() => run('whatsapp')} />
+        <ActBtn icon={Mail} label="Email now" sub={hasEmail ? 'Final agenda PDF' : 'No email on booking — agent directory is tried'}
+          tone="sky" busy={busy === 'email'} disabled={locked || !!busy} onClick={() => run('email')} />
+        <ActBtn icon={RotateCw} label="Retry now" sub={retryWhat ? `Re-send failed ${retryWhat}` : 'Nothing failed to retry'}
+          tone="amber" busy={busy === 'retry'} disabled={locked || !retryWhat || !!busy} onClick={() => run('retry')} />
+      </div>
+      {r.waReply?.reply && (
+        <p className="mt-2 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-[11px] text-slate-600">
+          <CornerDownLeft className="mr-1 inline h-3 w-3 text-slate-400" />Guest replied: <b>“{r.waReply.reply}”</b>
+          {r.waReply.alert && <span className="text-slate-400"> · team email {r.waReply.alert}</span>}
+        </p>
+      )}
+      {last && (
+        <p className={`mt-2 rounded-lg px-2.5 py-1.5 text-[11px] ${last.ok ? 'bg-emerald-50 text-emerald-700' : 'bg-rose-50 text-rose-700'}`}>{last.text}</p>
+      )}
+    </section>
+  )
+}
+
+const ACT_TONE = {
+  violet:  'border-violet-200 hover:border-violet-400 hover:bg-violet-50 text-violet-700',
+  emerald: 'border-emerald-200 hover:border-emerald-400 hover:bg-emerald-50 text-emerald-700',
+  sky:     'border-sky-200 hover:border-sky-400 hover:bg-sky-50 text-sky-700',
+  amber:   'border-amber-200 hover:border-amber-400 hover:bg-amber-50 text-amber-700',
+} as const
+
+function ActBtn({ icon: Icon, label, sub, tone, busy, disabled, onClick }: {
+  icon: typeof Mail; label: string; sub: string; tone: keyof typeof ACT_TONE; busy: boolean; disabled: boolean; onClick: () => void
+}) {
+  return (
+    <button type="button" onClick={onClick} disabled={disabled} title={sub}
+      className={`flex items-center gap-2 rounded-xl border bg-white px-3 py-2 text-left shadow-sm transition disabled:cursor-not-allowed disabled:opacity-45 disabled:hover:bg-white ${ACT_TONE[tone]}`}>
+      {busy ? <Loader2 className="h-4 w-4 shrink-0 animate-spin" /> : <Icon className="h-4 w-4 shrink-0" />}
+      <span className="min-w-0">
+        <span className="block text-[12.5px] font-bold">{label}</span>
+        <span className="block truncate text-[10px] font-medium text-slate-400">{sub}</span>
+      </span>
+    </button>
   )
 }
 

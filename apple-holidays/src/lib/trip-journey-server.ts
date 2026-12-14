@@ -145,6 +145,7 @@ const RECONFIRM_METHOD_LABEL: Record<DoneMethod, string> = {
   MANUAL_EMAIL: 'By hand · email',
   MANUAL_WHATSAPP: 'By hand · WhatsApp',
   AGENT: 'Via the agent',
+  WHATSAPP_REPLY: 'Guest replied YES on WhatsApp',
 }
 
 const AI_RECONFIRMED = new Set(['confirmed', 'all_good', 'changes_requested'])

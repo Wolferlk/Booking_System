@@ -24,7 +24,7 @@ import { messageTargetsFor, callDigitsFor, type GuestRoute } from '@/lib/guest-r
 import { getExtraNumbers, teExtraRef } from '@/lib/guest-extra-numbers'
 import { getApprovalEntry } from '@/lib/te/call-approvals'
 import { getGuestAutoSwitches, getEngageJourney } from '@/lib/guest-auto-switches'
-import { getCase } from '@/lib/reconfirmation/store'
+import { getCase, getSettings as getReconfirmSettings } from '@/lib/reconfirmation/store'
 import { parseSender, normaliseStatus, type CategoryKey, type MsgStatus } from '@/lib/ai-messages/shared'
 import { releaseViewFor } from '@/lib/agenda-release/store'
 
@@ -107,6 +107,22 @@ export interface ReachEmail {
   detail: string | null
 }
 
+/** The D-7 reconfirmation case, for the 360 "do it now" buttons. */
+export interface ReachReconfirm {
+  hasCase: boolean
+  stage: string | null
+  tries: number
+  maxTries: number
+  /** A number the AI can ring, and AI calls on for this booking. */
+  canCall: boolean
+  /** Channels of the last final-agenda send that failed. */
+  lastFailed: 'email' | 'whatsapp' | 'both' | null
+  attention: string | null
+  /** Settings → WhatsApp reply reconfirm. */
+  waReplyOn: boolean
+  waReply: { state: string; deadline: string; reply: string | null; alert: string | null } | null
+}
+
 export interface GuestReach {
   bookingRef: string
   today: string
@@ -123,6 +139,7 @@ export interface GuestReach {
   messages: ReachMessage[]
   calls: ReachCall[]
   emails: ReachEmail[]
+  reconfirm: ReachReconfirm
   totals: {
     numbers: number; autoSent: number; read: number; failed: number; replies: number
     callsAnswered: number; callsPlaced: number; approved: number; approvalsAsked: number
@@ -189,6 +206,7 @@ export async function getGuestReach(bookingRef: string): Promise<GuestReach | nu
     prisma.systemSetting.findUnique({ where: { key: SETTING_AGENDA_AUTO_EMAIL } }).catch(() => null),
     releaseViewFor(bookingRef).catch(() => null),
   ])
+  const rSettings = await getReconfirmSettings().catch(() => null)
 
   // ── Numbers ──
   const numbers: ReachNumber[] = []
@@ -391,12 +409,16 @@ export async function getGuestReach(bookingRef: string): Promise<GuestReach | nu
         case 'DONE': state = 'done'; headline = `Reconfirmed · ${String(rcase.done?.method ?? '').replace(/_/g, ' ').toLowerCase()}`; detail = rcase.done?.summary ?? rcase.done?.note ?? null; break
         case 'CALLING': case 'QUEUED': state = 'due'; headline = rcase.stage === 'QUEUED' ? 'Opened · first call not placed yet' : `Calling · try ${tries} of 3`; break
         case 'FALLBACK_PENDING': state = 'partial'; headline = 'Calls exhausted · final agenda still to send'; break
+        case 'AWAITING_REPLY': state = 'due'; headline = 'Asked on WhatsApp · waiting for the guest to reply YES'
+          detail = rcase.waReply ? `Waiting until ${new Date(rcase.waReply.deadline).toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', timeZone: tz })}. YES = reconfirmed; any other reply or none → team email.` : detail
+          break
         case 'FAILED': state = 'failed'; headline = 'Could not reach anyone · needs a human'; break
         case 'PAUSED': state = 'off'; headline = 'Paused by staff'; break
         case 'EXCLUDED': state = 'skipped'; headline = 'Taken off the reconfirmation desk'; break
         case 'EXPIRED': state = 'failed'; headline = 'Trip started before it was reconfirmed'; break
       }
       if (rcase.attention?.text) detail = rcase.attention.text
+      if (rcase.waReply?.reply && (rcase.stage === 'FAILED' || rcase.stage === 'DONE')) detail = `Guest replied: "${rcase.waReply.reply.text}"${rcase.stage === 'FAILED' && rcase.attention?.text ? ` — ${rcase.attention.text}` : ''}`
     } else if (rCalls.length) {
       const ok = rCalls.some(c => c.state === 'answered')
       channels.push({ kind: 'call', label: `AI call · ${rCalls.length}`, state: ok ? 'done' : rCalls.some(c => c.state === 'missed') ? 'failed' : 'pending' })
@@ -523,6 +545,23 @@ export async function getGuestReach(bookingRef: string): Promise<GuestReach | nu
     briefing: { enabled: reach.briefing.enabled, time: reach.briefing.time },
     contactEmail: booking.contactEmail, agentEmail: booking.agentEmail,
     numbers, milestones, messages, calls, emails,
+    reconfirm: (() => {
+      const fb = rcase?.fallback
+      const emailFailed = !!fb?.email && !fb.email.ok
+      const waFailed = !!fb?.whatsapp?.some(w => !w.ok) && !fb?.whatsapp?.some(w => w.ok)
+      const w = rcase?.waReply
+      return {
+        hasCase: !!rcase,
+        stage: rcase?.stage ?? null,
+        tries: rcase?.attempts?.filter(a => !a.waived).length ?? 0,
+        maxTries: rSettings?.maxAttempts ?? 3,
+        canCall: !!callDigits && switches.calls,
+        lastFailed: emailFailed && waFailed ? 'both' : emailFailed ? 'email' : waFailed ? 'whatsapp' : null,
+        attention: rcase?.attention?.text ?? null,
+        waReplyOn: !!rSettings?.waReplyReconfirm,
+        waReply: w ? { state: w.state, deadline: w.deadline, reply: w.reply?.text ?? null, alert: w.alert ? `${w.alert.status}${w.alert.note ? ` — ${w.alert.note}` : ''}` : null } : null,
+      }
+    })(),
     totals: {
       numbers: numbers.length,
       autoSent: outAuto.filter(m => m.status !== 'failed').length,

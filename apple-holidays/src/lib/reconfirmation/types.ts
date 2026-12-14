@@ -33,6 +33,7 @@ export type CaseStage =
   | 'QUEUED'            // opened, no call placed yet
   | 'CALLING'           // AI calls in progress
   | 'FALLBACK_PENDING'  // calls exhausted — final agenda still to be sent
+  | 'AWAITING_REPLY'    // WhatsApp reconfirm sent — waiting for the guest's "Yes" (waReplyReconfirm)
   | 'DONE'              // reconfirmed
   | 'FAILED'            // fallback could not reach anyone — needs a human
   | 'PAUSED'            // staff paused the automation for this booking
@@ -51,6 +52,7 @@ export type DoneMethod =
   | 'MANUAL_EMAIL'
   | 'MANUAL_WHATSAPP'
   | 'AGENT'
+  | 'WHATSAPP_REPLY'
 
 export type FallbackReason =
   | 'NO_ANSWER'       // rang, nobody picked up
@@ -152,6 +154,8 @@ export type AttentionCode =
   | 'NO_AGENDA'     // no movement chart — nothing to attach
   | 'NOT_REACHED'   // sends were tried and every channel failed
   | 'NOT_CONFIRMED' // TE has not confirmed the agenda — no call / final agenda until it is
+  | 'NEEDS_HUMAN'   // the guest answered the WhatsApp reconfirm with something other than "yes"
+  | 'NO_REPLY'      // the guest did not answer the WhatsApp reconfirm in time
 
 export interface CaseAttention {
   code: AttentionCode
@@ -159,6 +163,24 @@ export interface CaseAttention {
   /** Human list of what is missing, e.g. ['Guest email', 'WhatsApp number']. */
   missing: string[]
   text: string
+}
+
+/**
+ * WhatsApp reply reconfirmation (Settings → waReplyReconfirm, default off).
+ * The final agenda went on WhatsApp with "reply YES to reconfirm"; the case
+ * waits for the answer: yes → DONE (WHATSAPP_REPLY), anything else / no answer
+ * by `deadline` → Needs attention + a "human needed" Alert Auto Mail.
+ */
+export interface CaseWaReply {
+  askedAt: string
+  /** International digits the ask went to. */
+  phones: string[]
+  deadline: string
+  state: 'waiting' | 'yes' | 'other' | 'none'
+  /** The guest's reply that settled it. */
+  reply?: { text: string; phone: string; at: string } | null
+  /** The team alert email ("needs a human"). */
+  alert?: { at: string; status: 'sent' | 'skipped' | 'error'; note: string | null } | null
 }
 
 export interface ReconfirmCase {
@@ -183,6 +205,8 @@ export interface ReconfirmCase {
   attention?: CaseAttention | null
   /** Set once the post-call "tour reconfirmed" email went (or was skipped). */
   confirmMail?: CallConfirmMail | null
+  /** WhatsApp "reply YES" reconfirmation, when the setting is on. */
+  waReply?: CaseWaReply | null
   events: CaseEvent[]
   updatedAt: string
 }
@@ -235,6 +259,15 @@ export interface ReconfirmSettings {
    * booking has an email address; no address = nothing sent, nothing flagged.
    */
   callConfirmEmail: boolean
+  /**
+   * WhatsApp backup when the AI call misses (not answered / call request not
+   * approved / could not ring): the final agenda WhatsApp asks the guest to
+   * reply YES. Yes → reconfirmed; any other reply or no reply within
+   * `waReplyWaitHours` → Needs attention + "human needed" Alert Auto Mail.
+   * Default OFF.
+   */
+  waReplyReconfirm: boolean
+  waReplyWaitHours: number
   updatedAt?: string | null
   updatedBy?: string | null
 }
@@ -318,6 +351,8 @@ export const DEFAULT_SETTINGS: ReconfirmSettings = {
   autoBuildAgenda: true,
   requireConfirmedAgenda: true,
   callConfirmEmail: true,
+  waReplyReconfirm: false,
+  waReplyWaitHours: 6,
 }
 
 // ─── The notice ───────────────────────────────────────────────────────────────
@@ -336,6 +371,7 @@ export const STAGE_META: Record<BoardStage, { label: string; short: string; hint
   QUEUED:           { label: 'Queued',             short: 'Queued',     hint: 'Inside the window — the first AI call goes at the next call-window slot', tone: 'sky' },
   CALLING:          { label: 'AI calling',         short: 'Calling',    hint: 'AI reconfirmation calls in progress', tone: 'violet' },
   FALLBACK_PENDING: { label: 'Send final agenda',  short: 'Fallback',   hint: 'Calls exhausted — the final agenda has to go by email + WhatsApp', tone: 'amber' },
+  AWAITING_REPLY:   { label: 'Waiting for guest reply', short: 'WA reply', hint: 'WhatsApp reconfirm sent — waiting for the guest to reply YES', tone: 'teal' },
   DONE:             { label: 'Reconfirmed',        short: 'Done',       hint: 'Reconfirmed — see how', tone: 'emerald' },
   FAILED:           { label: 'Needs attention',    short: 'Attention',  hint: 'Missing email / WhatsApp / agenda, or the final agenda reached nobody — fix it on the booking', tone: 'rose' },
   PAUSED:           { label: 'Paused',             short: 'Paused',     hint: 'Automation paused by staff for this booking', tone: 'zinc' },
@@ -353,6 +389,7 @@ export const METHOD_META: Record<DoneMethod, { label: string; short: string; emo
   MANUAL_EMAIL:    { label: 'Guest replied by email',           short: 'Email reply',   emoji: '📧', tone: 'sky' },
   MANUAL_WHATSAPP: { label: 'Guest replied on WhatsApp',        short: 'WA reply',      emoji: '✅', tone: 'emerald' },
   AGENT:           { label: 'Agent reconfirmed',                short: 'Agent',         emoji: '🤝', tone: 'amber' },
+  WHATSAPP_REPLY:  { label: 'Guest replied YES on WhatsApp',    short: 'WA yes',        emoji: '👍', tone: 'emerald' },
 }
 
 export const REASON_META: Record<FallbackReason, string> = {
@@ -379,6 +416,8 @@ export const ATTENTION_META: Record<AttentionCode, { label: string; hint: string
   NO_CONTACT:  { label: 'No email or WhatsApp', hint: 'There is no guest / agent email and no WhatsApp number, so the final agenda cannot go anywhere. Add one and it goes.' },
   NO_AGENDA:   { label: 'No agenda',            hint: 'The booking has no movement chart, so there is no agenda PDF to send. Generate it with AI or build it by hand.' },
   NOT_REACHED: { label: 'Sends failed',         hint: 'The email and WhatsApp sends were tried and failed. Check the numbers / addresses, or reconfirm by phone.' },
+  NEEDS_HUMAN: { label: 'Guest replied — needs a human', hint: 'The guest answered the WhatsApp reconfirmation with something other than YES. Read the reply, call them and sort it out, then mark it reconfirmed.' },
+  NO_REPLY:    { label: 'No reply on WhatsApp', hint: 'The guest did not reply YES to the WhatsApp reconfirmation in time. Call them or the agent and mark it reconfirmed.' },
   NOT_CONFIRMED: { label: 'Agenda not confirmed', hint: 'Travel Experience has not confirmed the agenda yet, so no AI call and no final agenda goes to the guest. Open the agenda, check it and slide "Confirm agenda" — it moves on by itself.' },
 }
 

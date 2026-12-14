@@ -57,6 +57,8 @@ export function normaliseSettings(raw: Partial<ReconfirmSettings> | null | undef
     autoBuildAgenda: r.autoBuildAgenda !== false,
     requireConfirmedAgenda: r.requireConfirmedAgenda !== false,
     callConfirmEmail: r.callConfirmEmail !== false,
+    waReplyReconfirm: r.waReplyReconfirm === true,
+    waReplyWaitHours: clampInt(r.waReplyWaitHours, 1, 48, DEFAULT_SETTINGS.waReplyWaitHours),
     updatedAt: r.updatedAt ?? null,
     updatedBy: r.updatedBy ?? null,
   }

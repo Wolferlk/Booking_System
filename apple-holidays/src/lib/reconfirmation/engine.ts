@@ -48,6 +48,8 @@ import {
 } from './fallback'
 import { confirmMailDue, sendCallConfirmMail } from './call-confirm'
 import { approvedSince } from './approval-ring'
+import { isGuestReply, isYesReply, replySnippet } from './wa-reply'
+import { sendReconfirmHumanMail } from '@/lib/alert-mail/send'
 import {
   ATTENTION_META, BLOCKER_META, METHOD_META,
   type AttemptResult, type AttentionCode, type CaseStage, type ContactBook, type DoneMethod, type FallbackReason,
@@ -298,7 +300,40 @@ function targetsText(c: ContactBook): string {
  *  • a case parked for a missing piece comes back by itself the moment the
  *    piece is there — the final agenda is then ready to go.
  */
-function triage(c: ReconfirmCase, info: ReachInfo, by: string): boolean {
+/** Fallback reasons that only meant "could not ring" — a later fix puts the calls back on. */
+const CANT_CALL_REASONS: FallbackReason[] = ['NO_PHONE', 'NOT_ENROLLED', 'CALLS_OFF']
+
+/**
+ * The desk skipped the AI calls because the guest could not be rung (no
+ * WhatsApp number with a country code / not enrolled / calls off) and that is
+ * fixed now → back to the calls instead of sending the final agenda (IS49696
+ * 2026-12-14: number added 40 min after the desk opened, the final agenda went
+ * and the call never did). Only while nobody has been reached and tries are left.
+ */
+function callsPossibleAgain(c: ReconfirmCase, info: ReachInfo, maxAttempts: number): boolean {
+  if (!c.reason || !CANT_CALL_REASONS.includes(c.reason)) return false
+  if (!info.callDigits || !info.callsOn) return false
+  if (!info.agendaItems || info.confirmed === false) return false
+  if (countedTries(c.attempts) >= maxAttempts) return false
+  if (c.fallback && (c.fallback.whatsapp.some(w => w.ok) || (c.fallback.email?.ok && c.fallback.email.reachedClient))) return false
+  if (c.stage === 'FALLBACK_PENDING') return true
+  if (c.stage === 'FAILED') {
+    const code = c.attention?.code
+    return !code || code === 'NO_CONTACT' || code === 'NO_AGENDA' || code === 'NOT_CONFIRMED' || code === 'NOT_REACHED'
+  }
+  return false
+}
+
+function triage(c: ReconfirmCase, info: ReachInfo, by: string, maxAttempts = 3): boolean {
+  if (callsPossibleAgain(c, info, maxAttempts)) {
+    const was = c.reason ? reasonText(c.reason) : 'could not call'
+    c.stage = c.attempts.length ? 'CALLING' : 'QUEUED'
+    c.reason = null
+    c.attention = null
+    c.nextAttemptAt = null
+    addEvent(c, by, 'fix', `AI calls back on (was: ${was}) — the guest can be rung on +${info.callDigits}; the reconfirmation call goes at the next call time`)
+    return true
+  }
   const noAgenda = !info.agendaItems
   const noContact = !info.contacts.emailTo && !info.contacts.waTargets.length
   // The guest gets nothing until TE has confirmed the agenda (slide-to-confirm).
@@ -441,6 +476,8 @@ export interface FallbackSendOptions {
   note?: string | null
   /** Staff test: send only to these, never touch the case stage. */
   test?: { email?: string | null; phone?: string | null }
+  /** Staff picked one channel by hand ("Email now" / "WhatsApp now"): a missing target is an answer, not Needs attention. */
+  manual?: boolean
 }
 
 export async function sendCaseFallback(c: CaseExt, settings: ReconfirmSettings, opts: FallbackSendOptions): Promise<{ ok: boolean; message: string }> {
@@ -465,6 +502,12 @@ export async function sendCaseFallback(c: CaseExt, settings: ReconfirmSettings, 
   if (rcpt) {
     const willEmail = settings.fallbackEmail && !!rcpt.email.to
     const willWa = settings.fallbackWhatsapp && rcpt.whatsapp.length > 0
+    if (!willEmail && !willWa && opts.manual) {
+      const what = settings.fallbackEmail && !settings.fallbackWhatsapp ? 'guest or agent email'
+        : settings.fallbackWhatsapp && !settings.fallbackEmail ? (rcpt.testBooking ? 'WhatsApp (test booking — guest messages blocked)' : 'WhatsApp number')
+        : 'guest / agent email or WhatsApp number'
+      return { ok: false, message: `Nothing sent — this booking has no ${what}. Add it on the booking and try again.` }
+    }
     if (!willEmail && !willWa) {
       const missing = [
         ...(rcpt.email.to ? [] : ['Guest or agent email']),
@@ -507,7 +550,7 @@ export async function sendCaseFallback(c: CaseExt, settings: ReconfirmSettings, 
   const whatsapp: FallbackWaResult[] = []
   if (settings.fallbackWhatsapp) {
     for (const t of rcpt.whatsapp) {
-      whatsapp.push(await sendFallbackWhatsapp({ booking, pdf, phone: t.phone, who: t.who, reason, attempts, senderName: opts.by }))
+      whatsapp.push(await sendFallbackWhatsapp({ booking, pdf, phone: t.phone, who: t.who, reason, attempts, senderName: opts.by, askReply: settings.waReplyReconfirm }))
     }
   }
 
@@ -522,6 +565,25 @@ export async function sendCaseFallback(c: CaseExt, settings: ReconfirmSettings, 
   ].join(' · ')
   addEvent(c, opts.by, 'fallback', `Final agenda sent: ${summary}`)
 
+  // WhatsApp reply reconfirm: delivered is not enough — wait for the guest's YES.
+  if (waHit && settings.waReplyReconfirm) {
+    const nowMs = Date.now()
+    const off = tzOffsetMin(booking.operationCountry, c.ref)
+    const tripStart = localInstant(c.arrival, 0, off).getTime()
+    const deadline = Math.max(nowMs + 3_600_000, Math.min(nowMs + settings.waReplyWaitHours * 3_600_000, tripStart))
+    c.stage = 'AWAITING_REPLY'
+    c.nextAttemptAt = null
+    c.attention = null
+    c.waReply = {
+      askedAt: now,
+      phones: whatsapp.filter(w => w.ok).map(w => w.phone.replace(/\D/g, '')),
+      deadline: new Date(deadline).toISOString(),
+      state: 'waiting', reply: null, alert: null,
+    }
+    addEvent(c, opts.by, 'fallback', `Asked the guest to reply YES on WhatsApp — waiting until ${new Date(deadline + off * 60_000).toISOString().slice(5, 16).replace('T', ' ')} guest time`)
+    return { ok: true, message: `${summary} · waiting for the guest to reply YES` }
+  }
+
   if (emailHit || waHit) {
     const method: DoneMethod = emailHit && waHit ? 'EMAIL_WHATSAPP' : emailHit ? 'EMAIL' : 'WHATSAPP'
     closeDone(c, method, opts.by, { note: reasonText(reason) })
@@ -533,6 +595,72 @@ export async function sendCaseFallback(c: CaseExt, settings: ReconfirmSettings, 
     c.stage = 'FALLBACK_PENDING'
   }
   return { ok: false, message: `Nobody was reached. ${summary}` }
+}
+
+// ─── WhatsApp reply reconfirm ────────────────────────────────────────────────
+
+const last9 = (v: string) => v.replace(/\D/g, '').slice(-9)
+
+/**
+ * Read the guest's answer to the "reply YES" WhatsApp. Runs every tick for a
+ * case waiting on it, and for one flagged "no reply" (a late YES still closes
+ * it). Returns true when the case changed.
+ */
+async function checkWaReply(c: ReconfirmCase, by: string, nowMs: number): Promise<boolean> {
+  const w = c.waReply
+  if (!w) return false
+  const waiting = c.stage === 'AWAITING_REPLY'
+  const lateYes = c.stage === 'FAILED' && c.attention?.code === 'NO_REPLY'
+  if (!waiting && !lateYes) return false
+  const keys = Array.from(new Set(w.phones.map(last9).filter(k => k.length === 9)))
+  if (!keys.length) return false
+
+  const rows = await prisma.whatsAppMessage.findMany({
+    where: { direction: 'inbound', createdAt: { gt: new Date(w.askedAt) }, OR: keys.map(k => ({ phone: { endsWith: k } })) },
+    orderBy: { createdAt: 'asc' },
+    take: 20,
+    select: { phone: true, body: true, createdAt: true },
+  }).catch(() => [])
+  const replies = rows.filter(r => isGuestReply(r.body))
+
+  const yes = replies.find(r => isYesReply(r.body))
+  if (yes) {
+    w.state = 'yes'
+    w.reply = { text: replySnippet(yes.body), phone: yes.phone, at: yes.createdAt.toISOString() }
+    closeDone(c, 'WHATSAPP_REPLY', 'guest (WhatsApp)', { note: `"${replySnippet(yes.body, 80)}"` })
+    return true
+  }
+  if (!waiting) return false
+
+  if (replies.length) {
+    const r = replies[0]
+    w.state = 'other'
+    w.reply = { text: replySnippet(r.body), phone: r.phone, at: r.createdAt.toISOString() }
+    flagAttention(c, 'NEEDS_HUMAN', [], by)
+    await alertHuman(c, by, `Guest replied on WhatsApp — not a clear YES`,
+      `The AI call could not reconfirm ${c.ref}, so the final agenda went on WhatsApp asking the guest to reply YES. ` +
+      `They replied (+${r.phone.replace(/\D/g, '')}, ${r.createdAt.toISOString().slice(0, 16).replace('T', ' ')} UTC):\n\n"${replySnippet(r.body, 600)}"\n\n` +
+      'Please read the chat, call the guest / agent and sort it out, then mark the booking reconfirmed on the Reconfirmation desk.')
+    return true
+  }
+  if (nowMs >= Date.parse(w.deadline)) {
+    w.state = 'none'
+    flagAttention(c, 'NO_REPLY', [], by)
+    await alertHuman(c, by, 'No reply to the WhatsApp reconfirmation',
+      `The AI call could not reconfirm ${c.ref}${c.reason ? ` (${reasonText(c.reason).toLowerCase()})` : ''}, so the final agenda went on WhatsApp ` +
+      `at ${w.askedAt.slice(0, 16).replace('T', ' ')} UTC asking the guest to reply YES. No reply came by ${w.deadline.slice(0, 16).replace('T', ' ')} UTC.\n\n` +
+      'Please call the guest or the agent to reconfirm the tour, then mark it reconfirmed on the Reconfirmation desk. A late YES on WhatsApp still closes it by itself.')
+    return true
+  }
+  return false
+}
+
+async function alertHuman(c: ReconfirmCase, by: string, title: string, message: string): Promise<void> {
+  const r = await sendReconfirmHumanMail(c.ref, { title, message, by })
+  if (c.waReply) c.waReply.alert = { at: new Date().toISOString(), status: r.status, note: r.reason ?? (r.to.length ? `to ${r.to.join(', ')}` : null) }
+  addEvent(c, by, 'note', r.status === 'sent'
+    ? `Human-needed email sent to ${[...r.to, ...r.cc].join(', ')}`
+    : `Human-needed email not sent — ${r.reason ?? r.status}`)
 }
 
 // ─── Scope ───────────────────────────────────────────────────────────────────
@@ -656,7 +784,8 @@ export async function runReconfirmEngine(opts: { by?: string; force?: boolean } 
     const nowMs = now.getTime()
     const mailOn = settings.enabled && settings.callConfirmEmail
     const active = Array.from(cases.values()).filter(c =>
-      ACTIVE.includes(c.stage) || c.stage === 'FALLBACK_PENDING' || c.stage === 'FAILED' || (mailOn && confirmMailDue(c, nowMs)))
+      ACTIVE.includes(c.stage) || c.stage === 'FALLBACK_PENDING' || c.stage === 'FAILED' || c.stage === 'AWAITING_REPLY' ||
+      (mailOn && confirmMailDue(c, nowMs)))
     if (active.length) {
       const refs = active.map(c => c.ref)
       const [bookings, dir, routes, callsOffRefs, autoGenOn, extras, sealed] = await Promise.all([
@@ -688,7 +817,7 @@ export async function runReconfirmEngine(opts: { by?: string; force?: boolean } 
             // Needs attention in / out — runs with Automatic off too.
             const info = reachInfo(b, routes, dir, facts.testRefs, !callsOffRefs.has(c.ref), extras, confirmedOf(c.ref))
             const stageBefore = c.stage
-            if (triage(c, info, by)) {
+            if (triage(c, info, by, settings.maxAttempts)) {
               changed = true
               if (c.stage === 'FAILED' && stageBefore !== 'FAILED') out.attention++
               if (stageBefore === 'FAILED' && c.stage === 'FALLBACK_PENDING') out.healed++
@@ -757,6 +886,10 @@ export async function runReconfirmEngine(opts: { by?: string; force?: boolean } 
             }
           }
 
+          // WhatsApp reply reconfirm: the guest's YES closes it; anything else
+          // or no answer by the deadline → Needs attention + alert mail.
+          if (await checkWaReply(c, by, Date.now())) changed = true
+
           if (c.stage === 'FALLBACK_PENDING' && settings.enabled && settings.autoFallback && fallbacks < MAX_FALLBACKS_PER_TICK) {
             const lastTry = c.fallback?.at ? Date.parse(c.fallback.at) : 0
             if (now.getTime() - lastTry >= FALLBACK_RETRY_MS) {
@@ -797,7 +930,8 @@ export async function runReconfirmEngine(opts: { by?: string; force?: boolean } 
 export type CaseAction =
   | { action: 'open' }
   | { action: 'call' }
-  | { action: 'send_fallback'; note?: string | null }
+  | { action: 'send_fallback'; note?: string | null; channels?: 'email' | 'whatsapp' | 'both' }
+  | { action: 'retry' }
   | { action: 'mark_done'; method: DoneMethod; note?: string | null }
   | { action: 'pause' } | { action: 'resume' }
   | { action: 'exclude'; note?: string | null } | { action: 'include' }
@@ -839,7 +973,7 @@ export async function actOnCase(ref: string, act: CaseAction, by: string): Promi
       if (['DONE', 'EXCLUDED'].includes(cc.stage)) throw new CaseActionError(`This booking is ${cc.stage.toLowerCase()} — reset it first`)
       if (cc.attempts.some(a => a.result === 'ringing')) throw new CaseActionError('A call is ringing right now — wait for it to finish')
       if (cc.stage === 'PAUSED') { cc.stage = cc.pausedFrom ?? 'QUEUED'; cc.pausedFrom = null }
-      if (cc.stage === 'FALLBACK_PENDING' || cc.stage === 'FAILED') { cc.stage = 'CALLING'; cc.attention = null }
+      if (cc.stage === 'FALLBACK_PENDING' || cc.stage === 'FAILED' || cc.stage === 'AWAITING_REPLY') { cc.stage = 'CALLING'; cc.attention = null }
       const r = await placeAttempt(cc, b, by)
       if (r.reason) { toFallback(cc, r.reason, by); throw new CaseActionError(r.message) }
       if (!r.ok) throw new CaseActionError(r.message)
@@ -849,13 +983,28 @@ export async function actOnCase(ref: string, act: CaseAction, by: string): Promi
       message = `AI call placed — ${r.message}`
       break
     }
-    case 'send_fallback': {
+    case 'send_fallback':
+    case 'retry': {
       const cc = await ensure()
       if (cc.stage === 'DONE') throw new CaseActionError('Already reconfirmed')
+      // Retry = the channels that failed last time (both when nothing went yet).
+      let ch: 'email' | 'whatsapp' | 'both' = act.action === 'send_fallback' ? (act.channels ?? 'both') : 'both'
+      if (act.action === 'retry' && cc.fallback) {
+        const emailFailed = !!cc.fallback.email && !cc.fallback.email.ok
+        const waFailed = cc.fallback.whatsapp.some(w => !w.ok)
+        ch = emailFailed && !waFailed ? 'email' : waFailed && !emailFailed ? 'whatsapp' : 'both'
+      }
+      const stageBefore = cc.stage
+      const reasonBefore = cc.reason
       if (!cc.reason) cc.reason = cc.attempts.length ? reasonFromAttempts(cc) : 'MANUAL'
       if (cc.stage !== 'FALLBACK_PENDING') { cc.stage = 'FALLBACK_PENDING'; cc.nextAttemptAt = null }
-      const r = await sendCaseFallback(cc, { ...settings, fallbackEmail: true, fallbackWhatsapp: true }, { by, note: act.note })
-      if (!r.ok) { await saveCase(cc); throw new CaseActionError(r.message) }
+      const r = await sendCaseFallback(cc, { ...settings, fallbackEmail: ch !== 'whatsapp', fallbackWhatsapp: ch !== 'email' }, { by, note: act.action === 'send_fallback' ? act.note : null, manual: ch !== 'both' })
+      if (!r.ok) {
+        // A one-channel send with nowhere to go changed nothing — put the case back.
+        if (!cc.fallback || /^Nothing sent/.test(r.message)) { cc.stage = stageBefore; cc.reason = reasonBefore }
+        await saveCase(cc)
+        throw new CaseActionError(r.message)
+      }
       message = r.message
       break
     }
@@ -944,7 +1093,7 @@ export async function actOnCase(ref: string, act: CaseAction, by: string): Promi
       const blockers = blockersOf(info)
       const text = act.text?.trim()
       if (c && text) addEvent(c, by, 'fix', text)
-      if (c) triage(c, info, by)
+      if (c) triage(c, info, by, settings.maxAttempts)
       const hard = blockers.filter(x => BLOCKER_META[x].severity === 'hard')
       message = hard.length
         ? `Still missing: ${hard.map(x => BLOCKER_META[x].label).join(' · ')}`

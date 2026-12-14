@@ -17,7 +17,7 @@ import type { OperationCountry } from '@/lib/country-detection'
 export const ALERT_MAIL_KEY = 'alert_auto_mail'
 export const ALERT_MAIL_LOG_KEY = 'alert_auto_mail_log'
 
-export type AlertTrigger = 'd7_amendment' | 'manual'
+export type AlertTrigger = 'd7_amendment' | 'reconfirm_human' | 'manual'
 export type AlertSeverity = 'critical' | 'high' | 'normal'
 export type AlertColor = 'rose' | 'orange' | 'amber' | 'emerald' | 'sky' | 'indigo' | 'violet' | 'slate'
 /** D-7 tiers, nearest first. A type sends for its `minTier` and everything nearer. */
@@ -140,7 +140,34 @@ export const DEFAULT_D7_TYPE: AlertMailType = {
   subjectPrefix: '[D-7 AMENDMENT]',
 }
 
-export const DEFAULT_ALERT_MAIL: AlertMailSettings = { types: [DEFAULT_D7_TYPE] }
+export const RECONFIRM_HUMAN_TYPE_ID = 'reconfirm_human'
+
+/**
+ * Reconfirmation desk → WhatsApp reply reconfirm (Settings → "WhatsApp reply
+ * reconfirm"): the guest answered with something other than YES, or did not
+ * answer in time — a person has to look at the booking.
+ */
+export const DEFAULT_RECONFIRM_HUMAN_TYPE: AlertMailType = {
+  id: RECONFIRM_HUMAN_TYPE_ID,
+  name: 'Reconfirmation — human needed',
+  description: 'The AI call could not reconfirm the tour and the guest did not reply YES to the WhatsApp reconfirmation (they replied something else, or nothing in time). Someone has to call the guest / agent.',
+  trigger: 'reconfirm_human',
+  builtIn: true,
+  enabled: true,
+  emoji: '📞',
+  color: 'orange',
+  severity: 'high',
+  // Empty To → the booking's file handler gets it (when one is known).
+  to: [],
+  cc: [],
+  ccFileHandler: true,
+  countries: [],
+  minTier: 'NOTICE',
+  skipTestBookings: true,
+  subjectPrefix: '[RECONFIRM — HUMAN NEEDED]',
+}
+
+export const DEFAULT_ALERT_MAIL: AlertMailSettings = { types: [DEFAULT_D7_TYPE, DEFAULT_RECONFIRM_HUMAN_TYPE] }
 
 /** A fresh custom issue type for the "Add issue type" button. */
 export function newCustomType(id: string): AlertMailType {

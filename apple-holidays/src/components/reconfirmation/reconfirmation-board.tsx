@@ -37,7 +37,7 @@ import TodayStrip, { inTodayScope, type Scope } from './today-strip'
 
 const REFRESH_S = 60
 const PIPELINE: BoardStage[] = ['NOT_DUE', 'QUEUED', 'CALLING', 'FALLBACK_PENDING', 'DONE']
-const LANES: BoardStage[] = ['QUEUED', 'CALLING', 'FALLBACK_PENDING', 'FAILED', 'DONE']
+const LANES: BoardStage[] = ['QUEUED', 'CALLING', 'FALLBACK_PENDING', 'AWAITING_REPLY', 'FAILED', 'DONE']
 const SIDE: BoardStage[] = ['PAUSED', 'EXPIRED', 'EXCLUDED', 'OUT_OF_SCOPE']
 const COUNTRY_CHIPS = [
   { v: 'ALL', label: 'All' }, { v: 'VIETNAM', label: 'VN' }, { v: 'SRILANKA', label: 'LK' }, { v: 'SGMY', label: 'SG & MY' },
@@ -425,7 +425,7 @@ function MethodBar({ byMethod, active, onPick }: { byMethod: Partial<Record<Done
   )
 }
 
-const RUNWAY_ORDER: BoardStage[] = ['DONE', 'CALLING', 'QUEUED', 'FALLBACK_PENDING', 'FAILED', 'EXPIRED', 'PAUSED', 'NOT_DUE', 'EXCLUDED', 'OUT_OF_SCOPE']
+const RUNWAY_ORDER: BoardStage[] = ['DONE', 'CALLING', 'QUEUED', 'FALLBACK_PENDING', 'AWAITING_REPLY', 'FAILED', 'EXPIRED', 'PAUSED', 'NOT_DUE', 'EXCLUDED', 'OUT_OF_SCOPE']
 
 function Runway({ runway, lead, active, onPick }: { runway: BoardPayload['stats']['runway']; lead: number; active: string | null; onPick: (d: string) => void }) {
   const max = Math.max(1, ...runway.map(r => r.total))
@@ -592,6 +592,7 @@ function NextLine({ r, lead }: { r: BoardRow; lead: number }) {
   if (r.stage === 'NOT_DUE') return <span className="text-xs text-slate-400">Opens in {r.dMinus - lead > 0 ? `${r.dMinus - lead}d` : 'soon'}</span>
   if (r.stage === 'OUT_OF_SCOPE') return <span className="text-xs text-slate-400">{r.scopeNote}</span>
   if (r.stage === 'FALLBACK_PENDING') return <span className="text-xs font-semibold text-amber-700">Final agenda due</span>
+  if (r.stage === 'AWAITING_REPLY') return <span className="text-xs font-semibold text-teal-700">Waiting for WhatsApp YES</span>
   if (r.stage === 'FAILED') return <span className="text-xs font-semibold text-rose-600">{r.attention ? ATTENTION_META[r.attention.code].label : 'Reached nobody'}</span>
   if (r.attempts.some(a => a.result === 'ringing')) return <span className="flex items-center gap-1 text-xs font-semibold text-sky-600"><span className="h-1.5 w-1.5 animate-ping rounded-full bg-sky-500" />Ringing now</span>
   if (r.nextAttemptAt) return <span className="text-xs text-violet-700">Next try {ago(r.nextAttemptAt)}</span>

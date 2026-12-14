@@ -26,7 +26,7 @@ export const methodTone = (m: DoneMethod) => TONE[METHOD_META[m].tone] ?? TONE.s
 
 export const METHOD_ICON: Record<DoneMethod, React.ComponentType<{ className?: string }>> = {
   AI_CALL: Bot, EMAIL: Mail, WHATSAPP: MessageCircle, EMAIL_WHATSAPP: Send,
-  MANUAL_PHONE: Phone, MANUAL_EMAIL: Mail, MANUAL_WHATSAPP: CheckCircle2, AGENT: Handshake,
+  MANUAL_PHONE: Phone, MANUAL_EMAIL: Mail, MANUAL_WHATSAPP: CheckCircle2, AGENT: Handshake, WHATSAPP_REPLY: CheckCircle2,
 }
 
 export function Pill({ className, children, title }: { className?: string; children: React.ReactNode; title?: string }) {
