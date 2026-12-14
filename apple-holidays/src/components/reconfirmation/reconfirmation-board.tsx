@@ -144,6 +144,7 @@ export default function ReconfirmationBoard() {
     for (const r of rows) c[r.stage] = (c[r.stage] ?? 0) + 1
     return c
   }, [rows])
+  const pipelineTotal = PIPELINE.reduce((a, k) => a + (counts[k] ?? 0), 0)
 
   const runNow = async () => {
     setRunning(true)
@@ -258,18 +259,35 @@ export default function ReconfirmationBoard() {
       <section className="grid grid-cols-1 gap-4 xl:grid-cols-[1.6fr_1fr]">
         <div className="rounded-2xl border border-slate-200 bg-white p-4">
           <h3 className="mb-3 flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-slate-400"><Radar className="h-4 w-4" /> Pipeline</h3>
-          <div className="flex flex-wrap items-stretch gap-2">
-            {PIPELINE.map((s, i) => (
-              <div key={s} className="flex items-center gap-2">
-                <button onClick={() => { setStageF(stageF === s ? null : s); setDayF(null) }}
-                  className={cn('min-w-[118px] rounded-xl border-2 px-3 py-2 text-left transition hover:-translate-y-0.5 hover:shadow',
-                    stageF === s ? `${stageTone(s).chip} border-current shadow` : 'border-slate-100 bg-slate-50')}>
-                  <span className="flex items-center gap-1.5 text-[11px] font-semibold text-slate-500"><span className={cn('h-2 w-2 rounded-full', stageTone(s).dot)} />{STAGE_META[s].short}</span>
-                  <span className="block text-2xl font-black text-slate-900">{counts[s] ?? 0}</span>
-                </button>
-                {i < PIPELINE.length - 1 && <ArrowRight className="h-4 w-4 text-slate-300" />}
-              </div>
-            ))}
+          {/* Five equal tiles across the card (was a left-packed row that left
+              a third of the card empty), each with its share of the pipeline. */}
+          <div className="grid grid-cols-2 gap-2 sm:grid-cols-5">
+            {PIPELINE.map((s, i) => {
+              const n = counts[s] ?? 0
+              const share = pipelineTotal ? Math.round((n / pipelineTotal) * 100) : 0
+              const t = stageTone(s)
+              return (
+                <div key={s} className="relative">
+                  <button onClick={() => { setStageF(stageF === s ? null : s); setDayF(null) }}
+                    className={cn('flex h-full w-full flex-col rounded-xl border px-3 py-2.5 text-left transition hover:-translate-y-0.5 hover:shadow-md',
+                      stageF === s ? `${t.chip} ring-2 ${t.ring} border-transparent shadow` : n ? `border-slate-200 ${t.soft}` : 'border-slate-100 bg-slate-50/60')}>
+                    <span className="flex items-center gap-1.5 text-[11px] font-semibold text-slate-500">
+                      <span className={cn('h-2 w-2 rounded-full', t.dot, s === 'CALLING' && n > 0 && 'animate-pulse')} />{STAGE_META[s].short}
+                    </span>
+                    <span className={cn('mt-0.5 block text-2xl font-black', n ? 'text-slate-900' : 'text-slate-300')}>{n}</span>
+                    <span className="mt-1.5 block h-1 w-full overflow-hidden rounded-full bg-white/80">
+                      <span className={cn('block h-full rounded-full', t.bar)} style={{ width: `${share}%` }} />
+                    </span>
+                    <span className="mt-1 text-[10px] text-slate-400">{share}% of pipeline</span>
+                  </button>
+                  {i < PIPELINE.length - 1 && (
+                    <span className="pointer-events-none absolute -right-[11px] top-1/2 z-10 hidden h-5 w-5 -translate-y-1/2 items-center justify-center rounded-full border border-slate-200 bg-white text-slate-400 shadow-sm sm:flex">
+                      <ArrowRight className="h-3 w-3" />
+                    </span>
+                  )}
+                </div>
+              )
+            })}
           </div>
           <div className="mt-3 flex flex-wrap gap-1.5">
             {(['FAILED', ...SIDE] as BoardStage[]).map(s => (counts[s] ? (
@@ -538,14 +556,19 @@ function FixItCentre({ stats, active, lead, onPick, onWalk }: {
                 className={cn('group relative overflow-hidden rounded-xl border p-3 text-left transition hover:-translate-y-0.5 hover:shadow-md disabled:opacity-50 disabled:hover:translate-y-0 disabled:hover:shadow-none',
                   active === t.b ? `border-transparent ring-2 ${t.ring}` : 'border-slate-200')}>
                 <span className={cn('absolute inset-x-0 top-0 h-1 bg-gradient-to-r', t.grad)} />
-                <div className="flex items-center justify-between">
-                  <span className={cn('flex h-8 w-8 items-center justify-center rounded-lg bg-gradient-to-br text-white shadow', t.grad)}><t.icon className="h-4 w-4" /></span>
-                  <span className="text-2xl font-black text-slate-900">{n}</span>
+                <div className="flex items-start gap-3">
+                  <span className={cn('flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br text-white shadow', t.grad)}><t.icon className="h-5 w-5" /></span>
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-baseline gap-1.5">
+                      <span className={cn('text-2xl font-black leading-none', n ? 'text-slate-900' : 'text-slate-300')}>{n}</span>
+                      <span className="text-[11px] font-semibold text-slate-400">booking{n === 1 ? '' : 's'}</span>
+                    </div>
+                    <p className="mt-1 text-xs font-bold leading-snug text-slate-700">{BLOCKER_META[t.b].label}</p>
+                    <p className="mt-1 text-[11px] text-slate-400">{n ? (
+                      <span onClick={e => { e.stopPropagation(); onWalk(t.b) }} className="font-semibold text-violet-600 hover:underline">Fix these one by one →</span>
+                    ) : <span className="font-semibold text-emerald-600">✓ All good</span>}</p>
+                  </div>
                 </div>
-                <p className="mt-1.5 text-xs font-bold text-slate-700">{BLOCKER_META[t.b].label}</p>
-                <p className="text-[11px] text-slate-400">{n ? (
-                  <span onClick={e => { e.stopPropagation(); onWalk(t.b) }} className="font-semibold text-violet-600 hover:underline">Fix these one by one →</span>
-                ) : 'All good'}</p>
               </button>
             )
           })}
@@ -626,7 +649,7 @@ function Lanes({ rows, stageF, onOpen, onQuick, busyRef, lead, doneLabel }: { ro
   const extra = rows.filter(r => !lanes.includes(r.stage))
   return (
     <div className="space-y-4">
-      <div className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-5">
+      <div className="grid grid-cols-1 items-start gap-3 md:grid-cols-2 xl:grid-cols-5">
         {lanes.map(s => {
           const list = rows.filter(r => r.stage === s).sort((a, b) => a.dMinus - b.dMinus)
           const t = stageTone(s)

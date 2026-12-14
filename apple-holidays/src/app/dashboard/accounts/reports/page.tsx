@@ -266,6 +266,17 @@ const BOARD_COUNTRIES: { value: string; label: string; title: string }[] = [
 ]
 const BOARD_COUNTRY_KEY = 'ops-board:country'
 
+/** Icon chip colour per readiness gauge — the card's identity, separate from its state colour. */
+const GAUGE_ACCENT: Partial<Record<FocusKey, { chip: string }>> = {
+  reconfirm: { chip: 'bg-sky-50 text-sky-600' },
+  calls:     { chip: 'bg-emerald-50 text-emerald-600' },
+  driver:    { chip: 'bg-amber-50 text-amber-600' },
+  tickets:   { chip: 'bg-rose-50 text-rose-500' },
+  qc1:       { chip: 'bg-indigo-50 text-indigo-600' },
+  qc2:       { chip: 'bg-violet-50 text-violet-600' },
+  agenda:    { chip: 'bg-teal-50 text-teal-600' },
+}
+
 export default function OperationsBoardPage() {
   const { countryFilter: sidebarCountry, canFilter: canPickCountry } = useCountryFilter()
   // Board-only country pick, remembered per browser. "All" defers to the
@@ -1259,8 +1270,18 @@ export default function OperationsBoardPage() {
         </AnimatePresence>
 
         {/* ── Readiness gauges ────────────────────────────────────────────── */}
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 2xl:grid-cols-7 gap-4">
-          {gauges.map((g, i) => (
+        {/*
+            Every card has the same skeleton — header, ring + count, hint,
+            extras, then the bar and legend pinned to the bottom — so across a
+            row the rings, titles and bars line up whatever the card holds.
+            Grid: 7 across on 2xl; 4 + 3 filling the full width on lg (12-col
+            spans); 2 across on sm with the last card spanning both columns.
+        */}
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 2xl:grid-cols-7 gap-4">
+          {gauges.map((g, i) => {
+            const accent = GAUGE_ACCENT[g.key] ?? { chip: 'bg-slate-50 text-slate-500' }
+            const lastOdd = i === gauges.length - 1 && gauges.length % 2 === 1
+            return (
             <motion.button
               key={g.key}
               {...fade}
@@ -1268,92 +1289,111 @@ export default function OperationsBoardPage() {
               whileHover={reduce ? undefined : { y: -3 }}
               onClick={() => setFocus(g.key)}
               title={`Open ${g.label} detail`}
-              className="group relative text-left bg-white rounded-2xl border border-slate-200 shadow-card p-4 hover:shadow-card-hover hover:border-slate-300 transition-all"
+              className={cn(
+                'group relative flex h-full flex-col overflow-hidden text-left bg-white rounded-2xl border border-slate-200 shadow-card p-4 pt-5 hover:shadow-card-hover hover:border-slate-300 transition-all',
+                i < 4 ? 'lg:col-span-3' : 'lg:col-span-4',
+                lastOdd && 'sm:col-span-2 lg:col-span-4',
+                '2xl:col-span-1',
+              )}
             >
-              <Maximize2 className="absolute right-3 top-3 w-3.5 h-3.5 text-slate-300 group-hover:text-slate-500 transition-colors" />
-              {/* 7 across (2xl) leaves ~170px a card: ring on top, text full width
-                  below, so the hint/counts don't collapse to a letter per line. */}
-              <div className="flex items-center gap-4 2xl:flex-col 2xl:items-stretch 2xl:gap-3">
-                <ProgressRing pct={g.pct} color={STATE_STYLE[g.state].ring}>
-                  <span className="text-sm font-extrabold text-slate-900 leading-none">
-                    <CountUp value={g.covered} />
-                    <span className="text-slate-400 font-semibold">/{g.scope}</span>
+              {/* State stripe: green when clear, amber in hand, red when nothing started. */}
+              <span className="absolute inset-x-0 top-0 h-1" style={{ background: STATE_STYLE[g.state].ring }} />
+              <Maximize2 className="absolute right-3 top-3.5 w-3.5 h-3.5 text-slate-300 group-hover:text-slate-500 transition-colors" />
+
+              <div className="flex min-w-0 items-center gap-2 pr-5">
+                <span className={cn('flex h-7 w-7 flex-shrink-0 items-center justify-center rounded-lg', accent.chip)}>
+                  <g.icon className="w-3.5 h-3.5" />
+                </span>
+                <span className="min-w-0 truncate text-sm font-bold text-slate-900" title={g.label}>{g.label}</span>
+                {(g.key === 'qc1' || g.key === 'qc2') && (
+                  // Two-step track: which round this card is, at a glance.
+                  <span className="ml-auto flex flex-shrink-0 items-center gap-0.5" aria-hidden>
+                    <span className={cn('w-1.5 h-1.5 rounded-full', g.key === 'qc1' ? 'bg-indigo-500 ring-2 ring-indigo-100' : 'bg-indigo-300')} />
+                    <span className="w-3 h-px bg-slate-300" />
+                    <span className={cn('w-1.5 h-1.5 rounded-full', g.key === 'qc2' ? 'bg-violet-500 ring-2 ring-violet-100' : 'bg-slate-200')} />
+                  </span>
+                )}
+              </div>
+
+              <div className="mt-3 flex items-center gap-3">
+                <ProgressRing pct={g.pct} color={STATE_STYLE[g.state].ring} size={58} stroke={6}>
+                  <span className="text-[13px] font-extrabold leading-none text-slate-900">
+                    {g.scope > 0 ? <><CountUp value={Math.round(g.pct)} /><span className="text-[9px] text-slate-400">%</span></> : '—'}
                   </span>
                 </ProgressRing>
-                <div className="min-w-0 flex-1">
-                  <div className="flex items-center gap-1.5">
-                    <g.icon className={cn('w-3.5 h-3.5 flex-shrink-0',
-                      g.key === 'qc1' ? 'text-indigo-500' : g.key === 'qc2' ? 'text-violet-500' : g.key === 'agenda' ? 'text-teal-500' : 'text-slate-400')} />
-                    <span className="text-sm font-bold text-slate-900 truncate">{g.label}</span>
-                    {(g.key === 'qc1' || g.key === 'qc2') && (
-                      // Two-step track: which round this card is, at a glance.
-                      <span className="ml-auto mr-4 flex items-center gap-0.5" aria-hidden>
-                        <span className={cn('w-1.5 h-1.5 rounded-full', g.key === 'qc1' ? 'bg-indigo-500 ring-2 ring-indigo-100' : 'bg-indigo-300')} />
-                        <span className="w-3 h-px bg-slate-300" />
-                        <span className={cn('w-1.5 h-1.5 rounded-full', g.key === 'qc2' ? 'bg-violet-500 ring-2 ring-violet-100' : 'bg-slate-200')} />
-                      </span>
+                <div className="min-w-0">
+                  <div className="text-2xl font-extrabold leading-none tracking-tight text-slate-900">
+                    <CountUp value={g.covered} />
+                    <span className="text-base font-semibold text-slate-400">/{g.scope}</span>
+                  </div>
+                  <div className="mt-1 text-[10px] font-semibold uppercase tracking-wider text-slate-400">done</div>
+                </div>
+              </div>
+
+              <p className="mt-2.5 min-h-[2.6em] text-[11px] leading-snug text-slate-500 line-clamp-2">{g.hint}</p>
+
+              <div className="mt-1 space-y-0.5">
+                {/* The hand-off between the rounds — what each card passes
+                    on to, or is waiting on from, the other. */}
+                {g.key === 'qc1' && qcFlow.total > 0 && (
+                  <p className="text-[10px] text-indigo-600/90 font-medium">
+                    → {qcFlow.mid + qcFlow.both} handed on to QC2
+                    {qcFlow.none > 0 && <span className="text-slate-400 font-normal"> · {qcFlow.none} not started</span>}
+                  </p>
+                )}
+                {g.key === 'qc2' && qcFlow.total > 0 && (
+                  <p className="text-[10px] text-violet-600/90 font-medium">
+                    {qcFlow.mid > 0
+                      ? <>⏳ {qcFlow.mid} cleared QC1 · waiting here</>
+                      : <>{qcFlow.both} fully signed off</>}
+                  </p>
+                )}
+                {/* Agenda: the whole day's count, then why the pending ones wait. */}
+                {g.key === 'agenda' && agendaFlow.all > 0 && (
+                  <div className="space-y-0.5 text-[10px] font-medium">
+                    <p className="text-teal-700">
+                      📋 {agendaFlow.all} file{agendaFlow.all === 1 ? '' : 's'} in view
+                      {g.counts.NA > 0 && <span className="text-slate-400 font-normal"> · {g.scope} need an agenda</span>}
+                    </p>
+                    {g.counts.PENDING > 0 ? (
+                      <p className="text-rose-600">
+                        ⏳ {agendaFlow.waiting} waiting for TE
+                        {agendaFlow.released > 0 && <span className="text-amber-600"> · 🔓 {agendaFlow.released} unlocked</span>}
+                        {agendaFlow.noAgenda > 0 && <span className="text-slate-400 font-normal"> · {agendaFlow.noAgenda} no agenda yet</span>}
+                      </p>
+                    ) : g.scope > 0 ? (
+                      <p className="text-emerald-600">🔒 Every agenda confirmed &amp; locked</p>
+                    ) : null}
+                    {agendaFlow.confirmedToday > 0 && (
+                      <p className="text-teal-600/90">✓ {agendaFlow.confirmedToday} confirmed today</p>
                     )}
                   </div>
-                  <p className="text-[11px] text-slate-400 mt-0.5 leading-snug pr-4">{g.hint}</p>
-                  <div className="mt-2 space-y-1.5">
-                    <SegmentBar
-                      total={visible.length}
-                      segments={[
-                        { state: 'DONE', value: g.counts.DONE },
-                        { state: 'PARTIAL', value: g.counts.PARTIAL, label: 'Done' },
-                        { state: 'PENDING', value: g.counts.PENDING },
-                        { state: 'NA', value: g.counts.NA },
-                      ]}
-                    />
-                    <div className="flex flex-wrap gap-x-3 gap-y-0.5 text-[10px] text-slate-500">
-                      {g.covered > 0 && <span className="text-amber-600 font-semibold">{g.covered} Done</span>}
-                      {g.counts.PENDING > 0 && <span className="text-rose-600 font-semibold">{g.counts.PENDING} pending</span>}
-                      {g.counts.NA > 0 && <span>{g.counts.NA} n/a</span>}
-                      {g.counts.PENDING === 0 && g.scope > 0 && (
-                        <span className="text-emerald-600 font-semibold">All clear</span>
-                      )}
-                    </div>
-                    {/* The hand-off between the rounds — what each card passes
-                        on to, or is waiting on from, the other. */}
-                    {g.key === 'qc1' && qcFlow.total > 0 && (
-                      <p className="text-[10px] text-indigo-600/90 font-medium">
-                        → {qcFlow.mid + qcFlow.both} handed on to QC2
-                        {qcFlow.none > 0 && <span className="text-slate-400 font-normal"> · {qcFlow.none} not started</span>}
-                      </p>
-                    )}
-                    {g.key === 'qc2' && qcFlow.total > 0 && (
-                      <p className="text-[10px] text-violet-600/90 font-medium">
-                        {qcFlow.mid > 0
-                          ? <>⏳ {qcFlow.mid} cleared QC1 · waiting here</>
-                          : <>{qcFlow.both} fully signed off</>}
-                      </p>
-                    )}
-                    {/* Agenda: the whole day's count, then why the pending ones wait. */}
-                    {g.key === 'agenda' && agendaFlow.all > 0 && (
-                      <div className="space-y-0.5 text-[10px] font-medium">
-                        <p className="text-teal-700">
-                          📋 {agendaFlow.all} file{agendaFlow.all === 1 ? '' : 's'} in view
-                          {g.counts.NA > 0 && <span className="text-slate-400 font-normal"> · {g.scope} need an agenda</span>}
-                        </p>
-                        {g.counts.PENDING > 0 ? (
-                          <p className="text-rose-600">
-                            ⏳ {agendaFlow.waiting} waiting for TE
-                            {agendaFlow.released > 0 && <span className="text-amber-600"> · 🔓 {agendaFlow.released} unlocked</span>}
-                            {agendaFlow.noAgenda > 0 && <span className="text-slate-400 font-normal"> · {agendaFlow.noAgenda} no agenda yet</span>}
-                          </p>
-                        ) : g.scope > 0 ? (
-                          <p className="text-emerald-600">🔒 Every agenda confirmed &amp; locked</p>
-                        ) : null}
-                        {agendaFlow.confirmedToday > 0 && (
-                          <p className="text-teal-600/90">✓ {agendaFlow.confirmedToday} confirmed today</p>
-                        )}
-                      </div>
-                    )}
-                  </div>
+                )}
+              </div>
+
+              {/* Pinned to the bottom so the bars line up across a row. */}
+              <div className="mt-auto space-y-1.5 pt-3">
+                <SegmentBar
+                  total={visible.length}
+                  segments={[
+                    { state: 'DONE', value: g.counts.DONE },
+                    { state: 'PARTIAL', value: g.counts.PARTIAL, label: 'Done' },
+                    { state: 'PENDING', value: g.counts.PENDING },
+                    { state: 'NA', value: g.counts.NA },
+                  ]}
+                />
+                <div className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-[10px] text-slate-500">
+                  {g.covered > 0 && <span className="inline-flex items-center gap-1 font-semibold text-slate-700"><span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />{g.covered} done</span>}
+                  {g.counts.PENDING > 0 && <span className="inline-flex items-center gap-1 font-semibold text-rose-600"><span className="h-1.5 w-1.5 rounded-full bg-rose-500" />{g.counts.PENDING} pending</span>}
+                  {g.counts.NA > 0 && <span className="inline-flex items-center gap-1"><span className="h-1.5 w-1.5 rounded-full bg-slate-300" />{g.counts.NA} n/a</span>}
+                  {g.counts.PENDING === 0 && g.scope > 0 && (
+                    <span className="ml-auto rounded-full bg-emerald-50 px-1.5 py-px font-bold text-emerald-700">All clear</span>
+                  )}
                 </div>
               </div>
             </motion.button>
-          ))}
+            )
+          })}
         </div>
 
         {/* ── Overall readiness strip ─────────────────────────────────────── */}
