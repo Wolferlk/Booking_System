@@ -800,28 +800,9 @@ ${tqDocumentText
   if (items.length > 0) items[0] = forcePrivateIfAirport(items[0])
   if (items.length > 1) items[items.length - 1] = forcePrivateIfAirport(items[items.length - 1])
 
-  // Vietnam: SIC tour pickup windows + meals from Settings → VN SIC Pickup
-  // Times (the desk's sheet). Runs after the first/last rule so a SIC row keeps
-  // its window; airport rows are left to the flight rules below.
   let countryItems: GeneratedItem[] = items
   if (booking.operationCountry === 'SRILANKA') {
     countryItems = applySriLankaMovementDefaults(items)
-  } else if (booking.operationCountry === 'VIETNAM') {
-    const sic = applySicTimings(items, await loadSicTimingSettings(), {
-      mode: 'generate',
-      isSic: isSicType,
-      blank: null,
-      makeExtra: (parent, extra, toPoint) => ({
-        date: parent.date, location: parent.location ?? '',
-        fromPoint: extra.fromPoint, toPoint, details: extra.details || null,
-        mealPlan: null, meetingTime: extra.time, timeFrom: null, timeTo: null,
-        serviceType: parent.serviceType,
-      }),
-    })
-    countryItems = sic.items
-    if (sic.changes.length || sic.added) {
-      console.log(`[agenda/generate] ${ref}: SIC pickup times set on ${sic.changes.length} row(s)${sic.added ? `, ${sic.added} extra row(s) added` : ''}`)
-    }
   }
 
   // ── Flag free / at-leisure days ───────────────────────────────────────────
@@ -883,13 +864,38 @@ ${tqDocumentText
     console.log(`[agenda/generate] ${ref}: same-day times fixed on ${timed.changes.length} row(s): ${timed.changes.map(c => `${c.date} ${c.label} ${c.from}→${c.to ?? 'blank'}`).join('; ')}`)
   }
 
+  // ── Vietnam: SIC pickup times ─────────────────────────────────────────────
+  // SIC tour pickup windows + meals from Settings → VN SIC Pickup Times (the
+  // desk's sheet), on by default for every new chart. Runs AFTER the
+  // confirmation wording and the same-day pass: those used to run later and
+  // blank or move the SIC times, so a first chart came out without them.
+  // Airport rows are skipped — the flight rules own them.
+  let sicTimed = timed.items
+  if (booking.operationCountry === 'VIETNAM') {
+    const sic = applySicTimings(timed.items, await loadSicTimingSettings(), {
+      mode: 'generate',
+      isSic: isSicType,
+      blank: null,
+      makeExtra: (parent, extra, toPoint) => ({
+        date: parent.date, location: parent.location ?? '',
+        fromPoint: extra.fromPoint, toPoint, details: extra.details || null,
+        mealPlan: null, meetingTime: extra.time, timeFrom: null, timeTo: null,
+        serviceType: parent.serviceType, isLeisure: false,
+      } as typeof parent),
+    })
+    sicTimed = sic.items
+    if (sic.changes.length || sic.added) {
+      console.log(`[agenda/generate] ${ref}: SIC pickup times set on ${sic.changes.length} row(s)${sic.added ? `, ${sic.added} extra row(s) added` : ''}`)
+    }
+  }
+
   // ── B2C one-way transfer chains ───────────────────────────────────────────
   // Each day's legs in travel order with the ticket / restaurant after the leg
   // that reaches it, and remarks naming the transfers booked to and from each
   // product. Runs last so the confirmation wording above cannot overwrite them.
   const chained = isB2c
-    ? arrangeTransferChains(timed.items, structuredData.itineraryItems, pointFor)
-    : { items: timed.items, legs: 0, legRows: 0, productsNoted: 0 }
+    ? arrangeTransferChains(sicTimed, structuredData.itineraryItems, pointFor)
+    : { items: sicTimed, legs: 0, legRows: 0, productsNoted: 0 }
   if (chained.legs) {
     console.log(`[agenda/generate] ${ref}: ${chained.legRows}/${chained.legs} transfer leg(s) on the chart, remark on ${chained.productsNoted} product(s)`)
   }

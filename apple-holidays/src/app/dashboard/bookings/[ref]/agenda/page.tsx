@@ -40,7 +40,7 @@ import { isDietaryNote, mealPreferenceList } from '@/lib/passenger-meal'
 import { range12h, to12h } from '@/lib/clock-time'
 import { flightLine, linkFlight, removeTransferDescription, transferDescription, type LinkableFlight } from '@/lib/agenda-flight-link'
 import { DEFAULT_FLIGHT_PICKUP_RULES, type FlightPickupRules } from '@/lib/flight-pickup-rules'
-import { DEFAULT_SIC_TIMING_SETTINGS, applySicTimings, type SicTimingSettings } from '@/lib/sic-timing-rules'
+import { DEFAULT_SIC_TIMING_SETTINGS, applySicTimings, removeSicTimings, sicTimingState, type SicBefore, type SicTimingSettings } from '@/lib/sic-timing-rules'
 import { DEFAULT_NO_SIC_HOTELS, SIC_PICKUP_TYPES, isSicPickupType, noSicHotelFor, type NoSicHotelSettings } from '@/lib/no-sic-hotels'
 import IncludePicker, { IncludeChips, UnplacedIncludesNotice } from '@/components/agenda/include-picker'
 import MovementWhatsAppModal, { MovementWhatsAppButton, type MovementSendSummary } from '@/components/agenda/movement-whatsapp-modal'
@@ -621,7 +621,7 @@ export default function AgendaPage() {
 
   // Airport pickup / arrivals timings from Settings — shipped defaults until loaded.
   const [pickupRules,       setPickupRules]       = useState<FlightPickupRules>(DEFAULT_FLIGHT_PICKUP_RULES)
-  // VN SIC tour pickup windows from Settings — the "Apply SIC times" button.
+  // VN SIC tour pickup windows from Settings — the "SIC times" ON/OFF switch.
   const [sicTimings,        setSicTimings]        = useState<SicTimingSettings>(DEFAULT_SIC_TIMING_SETTINGS)
   // Settings → Hotels with no SIC: SIC Tour / SIC Transfer not offered at them (QA #24).
   const [noSicHotels,       setNoSicHotels]       = useState<NoSicHotelSettings>(DEFAULT_NO_SIC_HOTELS)
@@ -724,12 +724,39 @@ export default function AgendaPage() {
   }, [])
 
   /**
-   * "Apply SIC times" — Settings → VN SIC Pickup Times on this chart's SIC rows.
-   * A draft change only: the operator sees the new times and presses Save.
+   * "SIC times" switch — Settings → VN SIC Pickup Times on this chart's SIC rows.
+   * New charts are built with them ON (lib/agenda-ai-generate.ts). Green = every
+   * SIC row holds its condition's times; dull = not. A click flips it as a draft
+   * change: the operator sees the times and presses Save.
    */
-  function applySicTimesToDraft() {
+  const sicState = useMemo(() => sicTimingState(items, sicTimings, isSicType), [items, sicTimings])
+  // What each SIC row held before the switch turned it ON this session, so OFF
+  // puts those back (a chart built ON clears the times instead).
+  const sicBefore = useRef<Map<string, SicBefore>>(new Map())
+  const sicRowKey = (it: AgendaItem) => [String(it.date).slice(0, 10), it.fromPoint, it.toPoint, it.serviceType].join('|')
+
+  function toggleSicTimes() {
     if (!sicTimings.enabled) {
       toast.info('VN SIC Pickup Times are switched off in Settings')
+      return
+    }
+    if (sicState === 'none') {
+      toast.info('No SIC tour on this chart fits a VN SIC Pickup Times condition')
+      return
+    }
+    if (!isEditing) setEditMode(true)
+    if (sicState === 'on') {
+      const res = removeSicTimings(items, sicTimings, {
+        isSic: isSicType,
+        blank: '',
+        restore: it => sicBefore.current.get(sicRowKey(it)),
+      })
+      setItems(res.items)
+      if (res.removed) setExpandedDetails(new Set())
+      sicBefore.current.clear()
+      toast.success(
+        `SIC times OFF — ${res.cleared} movement${res.cleared === 1 ? '' : 's'} back to ${res.cleared ? 'their own times' : 'as they were'}${res.removed ? `, ${res.removed} added row${res.removed === 1 ? '' : 's'} taken out` : ''} — review and Save`,
+      )
       return
     }
     const res = applySicTimings(items, sicTimings, {
@@ -742,16 +769,14 @@ export default function AgendaPage() {
         serviceType: parent.serviceType, isLeisure: false, isHotelOnly: false,
       }),
     })
-    if (!res.changes.length && !res.added) {
-      toast.info('SIC times already match the conditions — nothing to change')
-      return
-    }
+    // Date / From / To / type are not changed by the rules, so the key still finds the row after.
+    for (const c of res.changes) sicBefore.current.set(sicRowKey(items[c.index]), c.before)
     setItems(res.items)
     // Added rows shift the indices, so close the open detail editors rather than point them at the wrong rows.
     if (res.added) setExpandedDetails(new Set())
     const names = Array.from(new Set(res.changes.map(c => c.ruleName)))
     toast.success(
-      `SIC times set on ${res.changes.length} movement${res.changes.length === 1 ? '' : 's'}${res.added ? ` + ${res.added} row${res.added === 1 ? '' : 's'} added` : ''} — review and Save`,
+      `SIC times ON — set on ${res.changes.length} movement${res.changes.length === 1 ? '' : 's'}${res.added ? ` + ${res.added} row${res.added === 1 ? '' : 's'} added` : ''} — review and Save`,
       { description: names.slice(0, 6).join(' · ') + (names.length > 6 ? ' …' : '') },
     )
   }
@@ -2152,6 +2177,36 @@ export default function AgendaPage() {
                     onServerChanged={() => { void loadAgenda() }}
                   />
                 )}
+                {/* SIC times switch — Vietnam only. Green = SIC rows carry the Settings →
+                    VN SIC Pickup Times (default for a new chart); dull = off. */}
+                {booking && (booking.operationCountry === 'VIETNAM' || (!booking.operationCountry && /^VN/i.test(ref))) && (
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={sicState === 'on'}
+                    onClick={toggleSicTimes}
+                    disabled={agendaSealed || saving || generating || sicState === 'none' || !sicTimings.enabled}
+                    className={`btn btn-sm flex items-center gap-2 border transition-colors disabled:cursor-not-allowed ${
+                      sicState === 'on'
+                        ? 'bg-emerald-600 text-white border-emerald-700 hover:bg-emerald-700'
+                        : 'bg-slate-100 text-slate-400 border-slate-200 hover:bg-slate-200 hover:text-slate-500'
+                    } ${sicState === 'none' || !sicTimings.enabled ? 'opacity-60' : ''}`}
+                    title={
+                      !sicTimings.enabled ? 'VN SIC Pickup Times are switched off in Settings'
+                      : sicState === 'none' ? 'No SIC tour on this chart fits a VN SIC Pickup Times condition'
+                      : agendaSealed ? 'Agenda is confirmed — unlock it to change SIC times'
+                      : sicState === 'on' ? 'SIC times are ON (from Settings → VN SIC Pickup Times). Click to switch OFF — draft, review and Save'
+                      : 'SIC times are OFF. Click to set every SIC tour\'s pickup window and meal from Settings — draft, review and Save'
+                    }
+                  >
+                    <Bus className="w-4 h-4" />
+                    SIC times
+                    <span className={`relative inline-flex h-4 w-7 items-center rounded-full transition-colors ${sicState === 'on' ? 'bg-white/30' : 'bg-slate-300'}`}>
+                      <span className={`inline-block h-3 w-3 rounded-full bg-white shadow transition-transform ${sicState === 'on' ? 'translate-x-3.5' : 'translate-x-0.5'}`} />
+                    </span>
+                    <span className="text-[10px] font-bold tracking-wide">{sicState === 'on' ? 'ON' : 'OFF'}</span>
+                  </button>
+                )}
                 {isEditing && (
                   <>
                     <button
@@ -2172,18 +2227,6 @@ export default function AgendaPage() {
                       <ClipboardList className="w-4 h-4" />
                       Get Raw Data
                     </button>
-                    {booking && (booking.operationCountry === 'VIETNAM' || (!booking.operationCountry && /^VN/i.test(ref))) && (
-                      <button
-                        type="button"
-                        onClick={applySicTimesToDraft}
-                        disabled={!items.some(it => isSicType(it.serviceType))}
-                        className="btn btn-secondary btn-sm flex items-center gap-1.5 disabled:opacity-50"
-                        title="Set every SIC tour's pickup window and meal from Settings → VN SIC Pickup Times — draft only, review and Save"
-                      >
-                        <Bus className="w-4 h-4" />
-                        Apply SIC times
-                      </button>
-                    )}
                     <div className="relative">
                       <Button variant="secondary" size="sm" loading={generating}
                         icon={<Wand2 className="w-4 h-4" />}

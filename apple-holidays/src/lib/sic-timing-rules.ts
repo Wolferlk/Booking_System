@@ -9,7 +9,7 @@
  *
  * Who reads it:
  *   - AI chart generation (lib/agenda-ai-generate.ts) — Vietnam bookings, SIC rows;
- *   - the agenda editor's "Apply SIC times" button — a draft change the operator
+ *   - the agenda editor's "SIC times" ON/OFF switch — a draft change the operator
  *     reviews and saves.
  *
  * Matching: rules are tried top to bottom, the FIRST match wins, so put the
@@ -403,4 +403,82 @@ export function applySicTimings<T extends ApplyRow>(
     }
   })
   return { items: out, changes, added }
+}
+
+// ── ON / OFF toggle in the agenda editor ─────────────────────────────────────
+
+/** What a SIC row held before the rules set it — the editor keeps these to switch back. */
+export type SicBefore = { meetingTime: string; timeFrom: string; timeTo: string; mealPlan: string }
+
+/** Rows a rule would time: SIC, not airport, not a rule's own extra row. */
+function sicRuleFor<T extends ApplyRow>(row: T, settings: SicTimingSettings, isSic: (s: string | null | undefined) => boolean, extraFroms: SicExtraRow[]) {
+  if (!isSic(row.serviceType)) return null
+  if (AIRPORT_RE.test(`${row.fromPoint ?? ''} ${row.toPoint ?? ''}`)) return null
+  if (extraFroms.some(x => sameExtraPoint(row.fromPoint, x))) return null
+  return matchSicRule(row, settings)
+}
+
+/**
+ * The editor's SIC switch state, read off the chart itself (nothing stored):
+ *   - 'none' — switched off in Settings, or no SIC row any condition fits;
+ *   - 'on'   — every fitting SIC row already holds its condition's times;
+ *   - 'off'  — at least one does not (never applied, switched off, or edited by hand).
+ */
+export function sicTimingState<T extends ApplyRow>(
+  items: T[],
+  settings: SicTimingSettings,
+  isSic: (serviceType: string | null | undefined) => boolean,
+): 'none' | 'on' | 'off' {
+  if (!settings.enabled) return 'none'
+  const extraFroms = settings.rules.filter(r => r.enabled && r.extraRow).map(r => r.extraRow!)
+  if (!items.some(row => sicRuleFor(row, settings, isSic, extraFroms))) return 'none'
+  const res = applySicTimings(items, settings, { mode: 'existing', isSic, blank: '', makeExtra: p => p })
+  return res.changes.length || res.added ? 'off' : 'on'
+}
+
+/**
+ * Switch SIC times OFF on a chart (draft): every SIC row still holding its
+ * condition's time goes back to `restore(row)` when the editor remembers what it
+ * held, otherwise its pickup time / window is cleared (the meal is kept). Extra
+ * rows a condition added (Water Puppet Theater → hotel) are taken out again.
+ * Rows edited by hand since — a different time — are left alone.
+ */
+export function removeSicTimings<T extends ApplyRow>(
+  items: T[],
+  settings: SicTimingSettings,
+  opts: {
+    isSic: (serviceType: string | null | undefined) => boolean
+    blank: null | ''
+    restore?: (row: T) => SicBefore | undefined
+  },
+): { items: T[]; cleared: number; removed: number } {
+  if (!settings.enabled) return { items, cleared: 0, removed: 0 }
+  const extraFroms = settings.rules.filter(r => r.enabled && r.extraRow).map(r => r.extraRow!)
+  // Days whose SIC row a rule with an extra row fits — only those days' extras go.
+  const extraDays: { day: string; extra: SicExtraRow }[] = []
+  let cleared = 0
+  const timed = items.map(row => {
+    const rule = sicRuleFor(row, settings, opts.isSic, extraFroms)
+    if (!rule) return row
+    const day = String(row.date ?? '').slice(0, 10)
+    if (rule.extraRow) extraDays.push({ day, extra: rule.extraRow })
+    if (cleanClock(row.meetingTime) !== rule.timeFrom) return row          // edited by hand
+    const prev = opts.restore?.(row)
+    cleared++
+    if (prev) {
+      return {
+        ...row,
+        meetingTime: prev.meetingTime || opts.blank,
+        timeFrom: prev.timeFrom || opts.blank,
+        timeTo: prev.timeTo || opts.blank,
+        mealPlan: prev.mealPlan || opts.blank,
+      } as T
+    }
+    return { ...row, meetingTime: opts.blank, timeFrom: opts.blank, timeTo: opts.blank } as T
+  })
+  const out = timed.filter(row => {
+    const day = String(row.date ?? '').slice(0, 10)
+    return !extraDays.some(e => e.day === day && sameExtraPoint(row.fromPoint, e.extra) && cleanClock(row.meetingTime) === cleanClock(e.extra.time))
+  })
+  return { items: out, cleared, removed: timed.length - out.length }
 }
