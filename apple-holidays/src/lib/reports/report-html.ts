@@ -2121,14 +2121,19 @@ function lookAheadRow(d: ReportData): string {
   const CHART_H = 38
 
   // One column per day, bottom-aligned. The busiest day is drawn in the
-  // eyebrow colour so it is the first thing the eye lands on.
+  // eyebrow colour so it is the first thing the eye lands on. Each column is
+  // labelled with its calendar date (day over month), so a reader sees
+  // "16 Dec" rather than having to count on from the range below.
   const columns = a.byDay.map(x => {
     const h = x.count ? Math.max(3, Math.round((x.count / max) * CHART_H)) : 2
     const colour = x.count === max && x.count > 0 ? HERO.eyebrow : x.count ? HERO.tileLine : HERO.track
-    return `<td valign="bottom" align="center" style="padding:0 2px;">
+    const [dd, mon] = formatReportDate(x.date).split(' ')
+    const day = String(Number(dd))
+    return `<td valign="bottom" align="center" style="padding:0 2px;" title="${esc(`${x.tag} · ${formatReportDate(x.date, { weekday: true })}`)}">
       <div style="font:700 9px/1.2 ${FONT};color:${HERO.soft};padding-bottom:2px;">${x.count ? num(x.count) : '&nbsp;'}</div>
       <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0"><tr><td style="background:${colour};height:${h}px;line-height:${h}px;font-size:0;border-radius:3px 3px 0 0;">&nbsp;</td></tr></table>
-      <div style="font:600 9px/1.4 ${FONT};color:${HERO.dim};padding-top:3px;">${esc(x.tag.replace('D-', ''))}</div>
+      <div style="font:700 10px/1.2 ${FONT};color:${HERO.soft};padding-top:3px;white-space:nowrap;">${esc(day)}</div>
+      <div style="font:600 8px/1.2 ${FONT};color:${HERO.dim};text-transform:uppercase;letter-spacing:.04em;white-space:nowrap;">${esc(mon)}</div>
     </td>`
   }).join('')
 
