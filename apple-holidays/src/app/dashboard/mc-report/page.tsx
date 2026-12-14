@@ -2797,10 +2797,13 @@ export default function MCReportPage() {
                 )}
               </div>
             ) : (
-              <div className="overflow-x-auto">
+              /* Own scroll box capped at the visible screen height: the horizontal
+                 scrollbar stays on screen (no scrolling down past every row to reach
+                 it) and the column headers stay pinned while scrolling rows. */
+              <div className="overflow-auto overscroll-x-contain max-h-[calc(100vh-130px)]">
                 <table className="w-full text-xs min-w-[1200px]">
-                  <thead>
-                    <tr className="bg-slate-50 border-b border-slate-200 sticky top-0">
+                  <thead className="sticky top-0 z-10 shadow-[0_1px_0_0_rgb(226_232_240)]">
+                    <tr className="bg-slate-50 border-b border-slate-200">
                       {showDoneCol && (
                         <th className="pl-4 pr-1 py-2.5 w-[64px]">
                           <input

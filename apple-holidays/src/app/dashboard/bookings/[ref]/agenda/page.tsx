@@ -2085,7 +2085,7 @@ export default function AgendaPage() {
             </span>
           )
         })()}</span>}
-        actions={
+        toolbar={
           <div className="flex gap-2 flex-wrap">
             <SectionLogsButton bookingRef={ref} section="agenda" label="Movement chart" className="h-8 w-8 self-center" />
             {/* PDF Download — all users, full details */}

@@ -20,9 +20,12 @@ interface HeaderProps {
   title: React.ReactNode
   subtitle?: React.ReactNode
   actions?: React.ReactNode
+  /** A long button row: drawn on its own full-width line under the title,
+   *  so neither the title nor the header icons get squeezed. */
+  toolbar?: React.ReactNode
 }
 
-export default function Header({ title, subtitle, actions }: HeaderProps) {
+export default function Header({ title, subtitle, actions, toolbar }: HeaderProps) {
   const { data: session } = useSession()
   const role = session?.user?.role as UserRole | undefined
   const { openMobile } = useSidebar()
@@ -33,7 +36,9 @@ export default function Header({ title, subtitle, actions }: HeaderProps) {
     <header className="sticky top-0 z-20 bg-white/80 backdrop-blur border-b border-slate-200">
       <div className="px-4 sm:px-8 py-3 sm:py-4 flex items-center justify-between gap-3">
         {/* Left: hamburger (mobile) + title */}
-        <div className="flex items-center gap-3 min-w-0">
+        {/* The title keeps at least 10rem, so a long action row can never push
+            it off the left edge (agenda page, 2026-12-14). */}
+        <div className="flex items-center gap-3 flex-1 min-w-[10rem]">
           <button
             onClick={openMobile}
             className="lg:hidden p-2 -ml-1 rounded-lg text-slate-500 hover:bg-slate-100 hover:text-slate-700 transition-colors flex-shrink-0"
@@ -47,10 +52,19 @@ export default function Header({ title, subtitle, actions }: HeaderProps) {
           </div>
         </div>
 
-        {/* Right: actions + bell + user */}
-        <div className="flex items-center gap-2 sm:gap-3 flex-shrink-0">
-          {actions}
+        {/* Page actions: shrink into the space left between the title and the
+            header icons, and wrap onto extra lines (right-aligned) rather than
+            overflowing. Before, they could not shrink: on the agenda page in
+            edit mode they pushed the title off the left and the festive chip,
+            bell and profile off the right. */}
+        {actions && (
+          <div className="min-w-0 flex flex-wrap items-center justify-end gap-2 sm:gap-3 [&>*]:justify-end">
+            {actions}
+          </div>
+        )}
 
+        {/* Right: festive chip + alerts + bell + user, never squeezed */}
+        <div className="flex items-center gap-2 sm:gap-3 flex-shrink-0">
           {/* Festive Theme chip (countdown, Let it snow, Hide for me) — only while it is on. */}
           <FestiveChip />
 
@@ -118,6 +132,11 @@ export default function Header({ title, subtitle, actions }: HeaderProps) {
           </Link>
         </div>
       </div>
+      {toolbar && (
+        <div className="px-4 sm:px-8 pb-3 flex flex-wrap items-center justify-end gap-2 [&>*]:justify-end">
+          {toolbar}
+        </div>
+      )}
       {/* Fairy lights along the bottom edge — only while Festive Theme is on. */}
       <FestiveLights />
     </header>
