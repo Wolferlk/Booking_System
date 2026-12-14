@@ -27,7 +27,8 @@ import { testBookingGuestBlockRefs } from '@/lib/test-bookings'
 import { dateInTz, shiftDate, zonedDayStart, DEFAULT_REPORT_TZ } from '@/lib/reports/report-window'
 import { getComplaintSettings, routeTeam } from './settings'
 import {
-  bumpRepeat, findRecentOpenByPhone, insertComplaint, isMissingComplaintsTable, sourceKeysExisting, type NewComplaint,
+  bumpRepeat, findRecentOpenByPhone, insertComplaint, isMissingComplaintsTable, sourceKeysExisting, NOT_ALLOWED_TITLE_PREFIX,
+  type NewComplaint,
 } from './store'
 import { normaliseCategory, type ComplaintSeverity, type ComplaintSettings } from './types'
 import { notifyPending } from './notify'
@@ -115,6 +116,8 @@ async function sweepCalls(s: ComplaintSettings, cur: Cursor, blocked: Set<string
   for (const a of alerts) {
     const ref = cleanRef(a.booking_ref)
     if (ref && blocked.has(ref)) continue
+    // Guest hasn't tapped "Allow calls" — a call-permission notice, not a complaint.
+    if ((a.category ?? '').toLowerCase() === 'calls_not_allowed' || (a.title ?? '').startsWith(NOT_ALLOWED_TITLE_PREFIX)) continue
     const b = ref ? info.get(ref) : undefined
     const sev = (['high', 'medium', 'low'].includes(a.severity) ? a.severity : 'medium') as ComplaintSeverity
     const id = await insertComplaint(decide(s, {

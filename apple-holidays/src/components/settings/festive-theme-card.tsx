@@ -189,7 +189,7 @@ export default function FestiveThemeCard({ settings, saving, onSave }: Props) {
           <Toggle on={t.lights} disabled={busy} onClick={() => void save({ lights: !t.lights })}
             icon={<Lightbulb className="h-4 w-4" />} label="Fairy lights" blurb="A twinkling string along the bottom of every page header" />
           <Toggle on={t.santa} disabled={busy} onClick={() => void save({ santa: !t.santa })}
-            icon={<Sparkles className="h-4 w-4" />} label="Santa fly-by" blurb="The sleigh crosses the top of the screen every 6–9 minutes, with stardust" />
+            icon={<Sparkles className="h-4 w-4" />} label="Santa fly-by" blurb="Every 4–7 minutes the sleigh flies a new route across the screen: loops, dives, the moon, falling gifts" />
           <Toggle on={t.countdown} disabled={busy} onClick={() => void save({ countdown: !t.countdown })}
             icon={<Gift className="h-4 w-4" />} label="Countdown chip" blurb="“12 days to Christmas” in the header; opens Let it snow / Call Santa / Hide for me" />
           <Toggle on={t.seasonOnly} disabled={busy} onClick={() => void save({ seasonOnly: !t.seasonOnly })}

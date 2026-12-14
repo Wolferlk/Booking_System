@@ -26,7 +26,7 @@ export interface FestiveTheme {
   snow: FestiveSnow
   /** Twinkling fairy-light string along the bottom of every page header. */
   lights: boolean
-  /** Santa's sleigh crosses the top of the screen now and then. */
+  /** Santa's sleigh flies a different route across the screen now and then. */
   santa: boolean
   /** Countdown chip in the header (days to Christmas / New Year). */
   countdown: boolean

@@ -166,8 +166,16 @@ export interface ListFilters {
   pickCountry?: string[] | 'NONE' | null
 }
 
+/**
+ * "Guest has not allowed AI calls on …" — the call bot's calls_not_allowed alert
+ * (guest never tapped "Allow calls"). A call-permission notice, not a complaint:
+ * the sweep no longer files it, and rows filed before that are hidden on read.
+ */
+export const NOT_ALLOWED_TITLE_PREFIX = 'Guest has not allowed AI calls'
+const NOT_ALLOWED_SQL = Prisma.sql`title NOT LIKE ${`${NOT_ALLOWED_TITLE_PREFIX}%`}`
+
 function whereSql(f: ListFilters, withWindow = true): Prisma.Sql {
-  const parts: Prisma.Sql[] = []
+  const parts: Prisma.Sql[] = [NOT_ALLOWED_SQL]
   if (withWindow) parts.push(Prisma.sql`raisedAt >= ${f.start} AND raisedAt < ${f.end}`)
   if (f.source) parts.push(Prisma.sql`source = ${f.source}`)
   if (f.status === 'ACTIVE') parts.push(Prisma.sql`status <> 'RESOLVED'`)
@@ -355,7 +363,7 @@ export async function applyComplaintAction(input: ActionInput): Promise<{ compla
 
 export async function pendingNotifications(limit = 20): Promise<Complaint[]> {
   const rows = await prisma.$queryRaw<Row[]>`
-    SELECT ${COLS} FROM ops_complaints WHERE notifyState = 'pending' ORDER BY raisedAt ASC LIMIT ${limit}`
+    SELECT ${COLS} FROM ops_complaints WHERE notifyState = 'pending' AND ${NOT_ALLOWED_SQL} ORDER BY raisedAt ASC LIMIT ${limit}`
   return rows.map(toPublic)
 }
 

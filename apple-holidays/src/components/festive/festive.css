@@ -232,11 +232,47 @@ html:not(.ops-xmas) .ops-xmas-chip { --fx-accent: #c8102e; --fx-accent-2: #d4a64
 }
 
 /* ── Santa ─────────────────────────────────────────────────────────────── */
-.ops-xmas-santa-layer { position: fixed; inset: 0 0 auto 0; height: 140px; z-index: 45; pointer-events: none; overflow: hidden; }
+.ops-xmas-santa-layer { position: fixed; inset: 0; z-index: 45; pointer-events: none; overflow: hidden; }
 .ops-xmas-santa {
   position: absolute; left: 0; top: 0; width: 132px; max-width: none; height: auto; opacity: 0;
   filter: drop-shadow(0 8px 10px rgba(30, 10, 10, .25));
-  will-change: transform; transition: opacity .4s;
+  will-change: transform, opacity; transition: opacity .4s, filter .6s;
+}
+/* Moon route: the sleigh crosses the moon as a dark silhouette. */
+.ops-xmas-santa.is-silhouette { filter: brightness(0) drop-shadow(0 0 6px rgba(255, 236, 179, .7)); }
+.ops-xmas-moon {
+  position: absolute; width: 132px; height: 132px; margin: -66px 0 0 -66px; border-radius: 50%;
+  background:
+    radial-gradient(circle at 34% 62%, rgba(214, 196, 150, .55) 0 9%, transparent 10%),
+    radial-gradient(circle at 63% 34%, rgba(214, 196, 150, .45) 0 6%, transparent 7%),
+    radial-gradient(circle at 70% 70%, rgba(214, 196, 150, .4) 0 5%, transparent 6%),
+    radial-gradient(circle at 40% 36%, #fffdf3, #f8ecc4 55%, #ead59b);
+  box-shadow: 0 0 40px 14px rgba(255, 240, 190, .45), 0 0 140px 50px rgba(255, 240, 190, .18);
+  opacity: 0; transform: scale(.85); transition: opacity 1s ease, transform 1.2s ease;
+}
+.ops-xmas-moon.on { opacity: .95; transform: scale(1); }
+/* Gifts route: presents tumble from the sleigh to the bottom of the screen. */
+.ops-xmas-gift {
+  position: absolute; width: 18px; height: 16px; margin: -8px 0 0 -9px; border-radius: 3px;
+  background:
+    linear-gradient(90deg, transparent 41%, #fde68a 41% 59%, transparent 59%),
+    linear-gradient(0deg, transparent 41%, #fde68a 41% 59%, transparent 59%),
+    var(--gift, #dc2626);
+  box-shadow: 0 3px 6px rgba(0, 0, 0, .25), inset 0 -3px 0 rgba(0, 0, 0, .12);
+  will-change: transform;
+}
+.ops-xmas-gift::before, .ops-xmas-gift::after {
+  content: ''; position: absolute; top: -6px; width: 7px; height: 6px;
+  border: 2px solid #fde68a; border-radius: 50% 50% 0 50%;
+}
+.ops-xmas-gift::before { left: 2px; transform: rotate(-10deg); }
+.ops-xmas-gift::after { right: 2px; transform: scaleX(-1) rotate(-10deg); }
+.ops-xmas-hoho {
+  position: absolute; transform: translate(-50%, -50%); white-space: nowrap;
+  padding: 3px 10px; border-radius: 999px; background: #fff; color: #b91c1c;
+  font: 800 13px/1.3 system-ui, sans-serif; letter-spacing: .02em;
+  box-shadow: 0 4px 14px rgba(185, 28, 28, .25); border: 1.5px solid #fecaca;
+  animation: ops-xmas-hoho 2s ease-out forwards;
 }
 .ops-xmas-dust {
   position: absolute; border-radius: 50%; pointer-events: none;
@@ -262,6 +298,13 @@ html:not(.ops-xmas) .ops-xmas-chip { --fx-accent: #c8102e; --fx-accent-2: #d4a64
 @keyframes ops-xmas-sheen { 0%, 100% { background-position: 0% 50%; } 50% { background-position: 100% 50%; } }
 @keyframes ops-xmas-shine { 0%, 70% { transform: translateX(-120%); } 100% { transform: translateX(120%); } }
 @keyframes ops-xmas-pop { from { opacity: 0; transform: translateY(-6px) scale(.98); } to { opacity: 1; transform: none; } }
+@keyframes ops-xmas-hoho {
+  0% { opacity: 0; transform: translate(-50%, -30%) scale(.6); }
+  15% { opacity: 1; transform: translate(-50%, -50%) scale(1.08); }
+  25% { transform: translate(-50%, -50%) scale(1); }
+  75% { opacity: 1; }
+  100% { opacity: 0; transform: translate(-50%, -150%) scale(.95); }
+}
 @keyframes ops-xmas-dust {
   from { opacity: 1; transform: translateY(0) scale(1); }
   to { opacity: 0; transform: translateY(14px) scale(.3); }
