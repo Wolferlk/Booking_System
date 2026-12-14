@@ -194,10 +194,11 @@ ${appleRows.length > MAX_APPLE_ROWS ? `<div style="padding:8px 16px;font-size:11
     const dd = all[0]?.daysToArrival ?? 0
     const w = whenLabel(dd)
     return `<tr><td style="padding:14px 5px 0">
-<div style="background:linear-gradient(90deg,#0f172a,#334155);border-radius:12px 12px 0 0;padding:10px 16px;color:#fff">
-<span style="font-size:15px;font-weight:800">${esc(formatReportDate(day, { weekday: true }))}</span>
-<span style="font-size:11px;opacity:.8"> &nbsp;${esc(w.text)} · ${live.length} arriving · ${ch.length} changed</span>
-</div>
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="border-collapse:separate"><tr>
+<td bgcolor="#1e293b" style="background-color:#1e293b;background-image:linear-gradient(90deg,#0f172a,#334155);border-radius:12px 12px 0 0;padding:10px 16px;color:#ffffff">
+<span style="font-size:15px;font-weight:800;color:#ffffff">${esc(formatReportDate(day, { weekday: true }))}</span>
+<span style="font-size:11px;color:#cbd5e1"> &nbsp;${esc(w.text)} · ${live.length} arriving · ${ch.length} changed</span>
+</td></tr></table>
 <div style="background:#f8fafc;border:1px solid #e2e8f0;border-top:0;border-radius:0 0 12px 12px;padding:2px 0 8px">
 ${list.map(b => fileCard(b, tz)).join('')}
 ${ch.length > list.length ? `<div style="padding:4px 16px;font-size:11px;color:#64748b">+ ${ch.length - list.length} more changed file(s) this day — see the CSV</div>` : ''}
@@ -213,18 +214,25 @@ ${ch.length > list.length ? `<div style="padding:4px 16px;font-size:11px;color:#
     }).join('')
     : ''
 
+  // Share of arriving files touched in the window, for the hero's bar + caption.
+  const touchedPct = st.arriving ? Math.round((st.changedFiles / Math.max(1, st.arriving)) * 100) : 0
+
+  // Mail clients (Gmail, Outlook) drop CSS gradients: every dark block carries a
+  // solid background-color + bgcolor first, the gradient only as an extra layer,
+  // and no text relies on `opacity` (white-on-light was unreadable in Gmail).
   return `<!doctype html><html><body style="margin:0;background:#eef2f7;font-family:Segoe UI,Arial,sans-serif;color:#0f172a">
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="padding:22px 8px"><tr><td align="center">
 <table role="presentation" width="720" cellpadding="0" cellspacing="0" style="max-width:720px">
 ${opts.test ? '<tr><td style="padding:0 5px 8px"><div style="background:#fef9c3;color:#854d0e;font-size:12px;padding:8px 14px;border-radius:10px">TEST SEND. The daily report goes to the recipients saved in Settings.</div></td></tr>' : ''}
-<tr><td style="padding:0 5px"><div style="background:linear-gradient(135deg,#0b1120,#1e3a8a 55%,#0e7490);border-radius:20px;padding:26px 28px;color:#fff">
-  <div style="font-size:11px;letter-spacing:.16em;text-transform:uppercase;opacity:.75">File arrival change brief · ${esc(scopeText)}</div>
-  <div style="font-size:26px;font-weight:800;margin-top:6px">${esc(formatReportDate(d.today, { weekday: true }))}</div>
-  <div style="font-size:12px;margin-top:4px;opacity:.8">${esc(windowText)}</div>
-  <div style="font-size:15px;margin-top:12px">${m.emoji} ${esc(m.line)}</div>
-  <div style="margin-top:14px;background:rgba(255,255,255,.15);border-radius:999px;height:10px"><div style="width:${st.arriving ? Math.max(2, Math.round((st.changedFiles / Math.max(1, st.arriving)) * 100)) : 0}%;background:#5eead4;height:10px;border-radius:999px"></div></div>
-  <div style="font-size:11px;margin-top:5px;opacity:.8">${st.arriving ? Math.round((st.changedFiles / Math.max(1, st.arriving)) * 100) : 0}% of arriving files were touched in the last ${d.lookbackHours} h</div>
-</div></td></tr>
+<tr><td style="padding:0 5px"><table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="border-collapse:separate"><tr>
+<td bgcolor="#1e3a8a" style="background-color:#1e3a8a;background-image:linear-gradient(135deg,#0b1120,#1e3a8a 55%,#0e7490);border-radius:20px;padding:26px 28px;color:#ffffff">
+  <div style="font-size:11px;letter-spacing:.16em;text-transform:uppercase;color:#bfdbfe">File arrival change brief · ${esc(scopeText)}</div>
+  <div style="font-size:26px;font-weight:800;margin-top:6px;color:#ffffff">${esc(formatReportDate(d.today, { weekday: true }))}</div>
+  <div style="font-size:12px;margin-top:4px;color:#dbeafe">${esc(windowText)}</div>
+  <div style="font-size:15px;margin-top:12px;color:#ffffff">${m.emoji} ${esc(m.line)}</div>
+  <div style="margin-top:14px;background-color:#3b5998;border-radius:999px;height:10px;font-size:0;line-height:0"><div style="width:${touchedPct ? Math.max(2, touchedPct) : 0}%;background-color:#5eead4;height:10px;border-radius:999px;font-size:0;line-height:0">&nbsp;</div></div>
+  <div style="font-size:11px;margin-top:5px;color:#dbeafe">${touchedPct}% of arriving files were touched in the last ${d.lookbackHours} h</div>
+</td></tr></table></td></tr>
 <tr><td style="padding-top:8px"><table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr>
 ${tile('Arriving', st.arriving, '#0f172a', `next ${Math.max(0, Math.round((Date.parse(d.arrivalTo) - Date.parse(d.arrivalFrom)) / 86_400_000))} days`)}
 ${tile('Files changed', st.changedFiles, '#4338ca')}
