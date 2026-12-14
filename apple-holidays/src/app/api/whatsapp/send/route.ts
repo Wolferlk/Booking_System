@@ -4,7 +4,7 @@ import { getServerSession } from 'next-auth'
 import { authOptions } from '@/lib/auth'
 import { buildApiError, buildApiSuccess } from '@/lib/utils'
 import { prisma } from '@/lib/prisma'
-import { sendViaMetaApi, sendViaMetaTemplate, sendViaNotifyProxy, findBookingByPhone, isGuestNumberOfBooking, normalisePhone, isWithin24hWindow, WHATSAPP_STAFF_ROLES, canAccessWhatsAppPhone } from '@/lib/whatsapp'
+import { sendViaMetaApi, sendViaMetaTemplate, sendViaNotifyProxy, findBookingByPhone, isGuestNumberOfBooking, normalisePhone, isWithin24hWindow, WHATSAPP_STAFF_ROLES, canAccessWhatsAppPhone, describeMetaSendError } from '@/lib/whatsapp'
 import { sendGuestMessageTemplate, GuestTemplateUnavailableError } from '@/lib/guest-message-template'
 import type { UserRole } from '@prisma/client'
 
@@ -76,7 +76,7 @@ export async function POST(req: NextRequest) {
         if (!(err instanceof GuestTemplateUnavailableError)) {
           const msg = err instanceof Error ? err.message : String(err)
           console.error('[WhatsApp] guest template send failed:', msg)
-          return buildApiError(msg, 422)
+          return buildApiError(describeMetaSendError(msg), 422)
         }
         console.warn('[WhatsApp] guest template unavailable, trying re-engagement template:', err.message)
       }
@@ -108,7 +108,7 @@ export async function POST(req: NextRequest) {
       } catch (err) {
         const msg = err instanceof Error ? err.message : String(err)
         console.error('[WhatsApp] re-engagement template send failed:', msg)
-        return buildApiError(msg, 422)
+        return buildApiError(describeMetaSendError(msg), 422)
       }
     }
 
@@ -149,6 +149,6 @@ export async function POST(req: NextRequest) {
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err)
     console.error('[WhatsApp] global send failed:', msg)
-    return buildApiError(msg, 502)
+    return buildApiError(describeMetaSendError(msg), 502)
   }
 }

@@ -4,7 +4,7 @@ import { getServerSession } from 'next-auth'
 import { authOptions } from '@/lib/auth'
 import { buildApiError, buildApiSuccess } from '@/lib/utils'
 import { prisma } from '@/lib/prisma'
-import { sendViaMetaTemplate, findBookingByPhone, normalisePhone, WHATSAPP_STAFF_ROLES, canAccessWhatsAppPhone } from '@/lib/whatsapp'
+import { sendViaMetaTemplate, findBookingByPhone, normalisePhone, WHATSAPP_STAFF_ROLES, canAccessWhatsAppPhone, describeMetaSendError } from '@/lib/whatsapp'
 import type { UserRole } from '@prisma/client'
 
 export const dynamic = 'force-dynamic'
@@ -62,6 +62,6 @@ export async function POST(req: NextRequest) {
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err)
     console.error('[WhatsApp] template send failed:', msg)
-    return buildApiError(msg, 502)
+    return buildApiError(describeMetaSendError(msg), 502)
   }
 }

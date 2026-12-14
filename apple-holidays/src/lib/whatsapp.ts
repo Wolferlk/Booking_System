@@ -20,6 +20,63 @@ function getMetaCreds() {
   }
 }
 
+/**
+ * Meta's "temporary problem on our side, try again" answers: 131000 "Something
+ * went wrong", 131016 / 133004 service unavailable, 1 / 2 API unknown /
+ * temporarily down. Meta did NOT accept the message (no message id), so sending
+ * it again is safe. Rate limits (130429/80007/131056) are left out on purpose:
+ * resending at once only makes those worse.
+ */
+const TRANSIENT_META_CODES = new Set([1, 2, 131000, 131016, 133004])
+/** Waits before each extra attempt: 3 tries in all, ~5.5 s at worst. */
+const META_RETRY_WAITS_MS = [1_500, 4_000]
+
+/** The Meta error code inside an error body or an error message, if any. */
+export function metaErrorCode(text: string | null | undefined): number | null {
+  const m = String(text ?? '').match(/"code"\s*:\s*(\d+)/)
+  return m ? Number(m[1]) : null
+}
+
+/**
+ * POST a message to Meta, retrying only Meta's own temporary failures. A
+ * network error is NOT retried: the request may have reached Meta and been
+ * sent, and a second try would message the guest twice.
+ */
+async function postMetaMessage(
+  url: string,
+  accessToken: string,
+  payload: unknown,
+): Promise<{ ok: boolean; status: number; body: string }> {
+  for (let attempt = 0; ; attempt++) {
+    const res = await fetch(url, {
+      method:  'POST',
+      headers: { Authorization: `Bearer ${accessToken}`, 'Content-Type': 'application/json' },
+      body:    JSON.stringify(payload),
+    })
+    const body = await res.text()
+    if (res.ok) return { ok: true, status: res.status, body }
+    const code = metaErrorCode(body)
+    const transient = code !== null ? TRANSIENT_META_CODES.has(code) : res.status >= 500
+    if (!transient || attempt >= META_RETRY_WAITS_MS.length) return { ok: false, status: res.status, body }
+    console.warn(`[WhatsApp] Meta ${res.status}${code !== null ? ` (code ${code})` : ''}, retrying (${attempt + 2}/${META_RETRY_WAITS_MS.length + 1})`)
+    await new Promise(r => setTimeout(r, META_RETRY_WAITS_MS[attempt]))
+  }
+}
+
+/**
+ * A send error in words the desk can act on. Meta's temporary failures get a
+ * plain sentence; anything else is returned as it is (it already names the
+ * reason, and other code matches on that text).
+ */
+export function describeMetaSendError(raw: string): string {
+  const code = metaErrorCode(raw)
+  if (code !== null && TRANSIENT_META_CODES.has(code)) {
+    return `Not sent: WhatsApp (Meta) had a temporary problem on its side and refused the message ${META_RETRY_WAITS_MS.length + 1} times ` +
+      `(Meta error ${code}). Nothing reached the recipient. Press Retry in a few minutes; if it keeps failing, call them.`
+  }
+  return raw
+}
+
 /** Normalise a phone number to E.164 (strip leading + and spaces). */
 export function normalisePhone(raw: string): string {
   // A field can hold several numbers ("+84899802839 / +84368933597" — VN Driver
@@ -191,21 +248,16 @@ export async function sendViaMetaApi(params: {
   }
 
   const baseUrl = `https://graph.facebook.com/${META_API_VERSION}/${phoneNumberId}`
-  const headers = { Authorization: `Bearer ${accessToken}` }
 
   let textResult: unknown = null
   if (params.message) {
-    const textRes = await fetch(`${baseUrl}/messages`, {
-      method: 'POST',
-      headers: { ...headers, 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        messaging_product: 'whatsapp',
-        to:   params.to,
-        type: 'text',
-        text: { body: params.message },
-      }),
+    const textRes = await postMetaMessage(`${baseUrl}/messages`, accessToken, {
+      messaging_product: 'whatsapp',
+      to:   params.to,
+      type: 'text',
+      text: { body: params.message },
     })
-    const textBody = await textRes.text()
+    const textBody = textRes.body
     if (!textRes.ok) throw new Error(`Meta text send failed ${textRes.status}: ${textBody.slice(0, 300)}`)
     textResult = JSON.parse(textBody)
   }
@@ -219,17 +271,13 @@ export async function sendViaMetaApi(params: {
       ? { id: mediaId, filename, ...(caption ? { caption } : {}) }
       : { id: mediaId, ...(caption ? { caption } : {}) }
 
-    const sendRes = await fetch(`${baseUrl}/messages`, {
-      method: 'POST',
-      headers: { ...headers, 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        messaging_product: 'whatsapp',
-        to:   params.to,
-        type: kind,
-        [kind]: mediaPayload,
-      }),
+    const sendRes = await postMetaMessage(`${baseUrl}/messages`, accessToken, {
+      messaging_product: 'whatsapp',
+      to:   params.to,
+      type: kind,
+      [kind]: mediaPayload,
     })
-    const sendBody = await sendRes.text()
+    const sendBody = sendRes.body
     if (!sendRes.ok) throw new Error(`Meta ${kind} send failed ${sendRes.status}: ${sendBody.slice(0, 300)}`)
     mediaResult = JSON.parse(sendBody)
   }
@@ -310,24 +358,21 @@ export async function sendViaMetaTemplate(params: {
     components.push({ type: 'button', sub_type: 'url', index: '0', parameters: [{ type: 'text', text: params.otpButtonCode }] })
   }
 
-  const res = await fetch(
+  const res = await postMetaMessage(
     `https://graph.facebook.com/${META_API_VERSION}/${phoneNumberId}/messages`,
+    accessToken,
     {
-      method:  'POST',
-      headers: { Authorization: `Bearer ${accessToken}`, 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        messaging_product: 'whatsapp',
-        to,
-        type: 'template',
-        template: {
-          name:     params.templateName,
-          language: { code: params.lang || 'en' },
-          ...(components.length ? { components } : {}),
-        },
-      }),
+      messaging_product: 'whatsapp',
+      to,
+      type: 'template',
+      template: {
+        name:     params.templateName,
+        language: { code: params.lang || 'en' },
+        ...(components.length ? { components } : {}),
+      },
     },
   )
-  const body = await res.text()
+  const body = res.body
   if (!res.ok) throw new Error(`Meta template send failed ${res.status}: ${body.slice(0, 300)}`)
   return { channel: 'meta', template: JSON.parse(body) }
 }

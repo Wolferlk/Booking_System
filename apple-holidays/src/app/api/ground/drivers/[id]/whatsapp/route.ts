@@ -3,7 +3,7 @@ import { getServerSession } from 'next-auth'
 import { authOptions } from '@/lib/auth'
 import { prisma } from '@/lib/prisma'
 import { buildApiError, buildApiSuccess } from '@/lib/utils'
-import { sendViaMetaApi, sendViaMetaTemplate, sendViaNotifyProxy, normalisePhone, isWithin24hWindow } from '@/lib/whatsapp'
+import { sendViaMetaApi, sendViaMetaTemplate, sendViaNotifyProxy, normalisePhone, isWithin24hWindow, describeMetaSendError } from '@/lib/whatsapp'
 
 export const dynamic = 'force-dynamic'
 export async function GET(
@@ -84,7 +84,7 @@ export async function POST(
       })
       return buildApiSuccess(log, 'Sent via approved template (driver is outside the 24h window)')
     } catch (err) {
-      return buildApiError(err instanceof Error ? err.message : String(err), 422)
+      return buildApiError(describeMetaSendError(err instanceof Error ? err.message : String(err)), 422)
     }
   }
 
@@ -98,7 +98,7 @@ export async function POST(
       return buildApiError('No WhatsApp credentials configured', 500)
     }
   } catch (err) {
-    return buildApiError(err instanceof Error ? err.message : 'Failed to send WhatsApp message', 502)
+    return buildApiError(err instanceof Error ? describeMetaSendError(err.message) : 'Failed to send WhatsApp message', 502)
   }
 
   const log = await prisma.whatsAppMessage.create({ data: { ...base, status: 'sent', waMessageId } })
