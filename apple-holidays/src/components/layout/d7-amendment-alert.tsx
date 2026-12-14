@@ -22,9 +22,11 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useSession } from 'next-auth/react'
 import Link from 'next/link'
 import { AnimatePresence, motion, useReducedMotion } from 'framer-motion'
-import { AlertTriangle, ArrowRight, BellOff, Check, CheckCheck, Clock, FilePenLine, Loader2, X } from 'lucide-react'
+import { AlertTriangle, ArrowRight, BellOff, Check, CheckCheck, Clock, FilePenLine, Loader2, Volume2, VolumeX, X } from 'lucide-react'
 import { readApiResponse } from '@/lib/utils'
-import { isMuted, onAlertPrefsChange, readAlertPrefs, type LastMinuteAlertPrefs } from '@/lib/last-minute-alert-prefs'
+import {
+  MUTE_CHOICES, isMuted, muteAlert, onAlertPrefsChange, readAlertPrefs, setAlertSound, type LastMinuteAlertPrefs,
+} from '@/lib/last-minute-alert-prefs'
 // Type-only, so the Prisma-backed module stays out of the client bundle.
 import type { D7AmendmentFeed, D7Tier } from '@/lib/d7-amendments'
 
@@ -65,6 +67,7 @@ export default function D7AmendmentAlert() {
   const [error, setError] = useState<string | null>(null)
   const [prefs, setPrefs] = useState<LastMinuteAlertPrefs>({ soundOn: true, muteUntil: 0 })
   const [tick, setTick] = useState(0)
+  const [muteMenu, setMuteMenu] = useState(false)
 
   const snoozeUntilRef = useRef(0)
   const audioCtxRef = useRef<AudioContext | null>(null)
@@ -157,17 +160,40 @@ export default function D7AmendmentAlert() {
     play(TIER_META[loudest].harsh)
   }, [alerts, count, open, worst, play, muted, tick])
 
+  // Count in the tab title too, like the last-minute alert, so someone working
+  // in another tab still sees it. Only ever strips its OWN prefix (never restores
+  // a saved title), so it cannot wipe the last-minute prefix or be wiped by it for
+  // long — the 15 s tick re-applies it after a page change or the other alert.
+  useEffect(() => {
+    const strip = (t: string) => t.replace(/\(\d+\) ✎ D-7 amended — /g, '')
+    if (count === 0) { document.title = strip(document.title); return }
+    document.title = `(${count}) ✎ D-7 amended — ${strip(document.title)}`
+    return () => { document.title = strip(document.title) }
+  }, [count, tick])
+
   const snooze = useCallback(() => {
     snoozeUntilRef.current = Date.now() + SNOOZE_MS[worst]
+    setMuteMenu(false)
     setOpen(false)
   }, [worst])
 
   useEffect(() => {
     if (!open) return
-    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') snooze() }
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return
+      if (muteMenu) { setMuteMenu(false); return }
+      snooze()
+    }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [open, snooze])
+  }, [open, muteMenu, snooze])
+
+  /** Mute for `hours`, or with no argument until switched back on (shared with the last-minute alert). */
+  const applyMute = useCallback((hours?: number) => {
+    muteAlert(hours)
+    setMuteMenu(false)
+    setOpen(false)
+  }, [])
 
   const acknowledge = useCallback(async (payload: { bookingRef?: string; all?: boolean }) => {
     setBusy(payload.all ? '__all__' : payload.bookingRef ?? null)
@@ -252,14 +278,58 @@ export default function D7AmendmentAlert() {
                         : 'Suppliers, drivers and the agenda may still be on the old version — check and update them.'}
                     </p>
                   </div>
-                  <button
-                    onClick={snooze}
-                    aria-label={`Close — reminds you again in ${snoozeMinutes} minutes`}
-                    title={`Close. Comes back in ${snoozeMinutes} min until somebody acknowledges.`}
-                    className="p-1.5 rounded-lg text-white/70 hover:text-white hover:bg-white/15 transition-colors"
-                  >
-                    <X className="w-4 h-4" />
-                  </button>
+                  <div className="flex items-center gap-0.5 shrink-0">
+                    <button
+                      onClick={() => setAlertSound(!prefs.soundOn)}
+                      aria-label={prefs.soundOn ? 'Mute the alert sound' : 'Unmute the alert sound'}
+                      title={prefs.soundOn ? 'Mute the alert sound on this browser' : 'Unmute the alert sound on this browser'}
+                      className="p-1.5 rounded-lg text-white/70 hover:text-white hover:bg-white/15 transition-colors"
+                    >
+                      {prefs.soundOn ? <Volume2 className="w-4 h-4" /> : <VolumeX className="w-4 h-4" />}
+                    </button>
+                    <div className="relative">
+                      <button
+                        onClick={() => setMuteMenu(v => !v)}
+                        aria-label="Mute these alerts for a while"
+                        aria-expanded={muteMenu}
+                        title="Stop these pop-ups for a while on this browser"
+                        className={`p-1.5 rounded-lg transition-colors ${muteMenu ? 'bg-white/25 text-white' : 'text-white/70 hover:text-white hover:bg-white/15'}`}
+                      >
+                        <BellOff className="w-4 h-4" />
+                      </button>
+                      {muteMenu && (
+                        <div className="absolute right-0 top-full mt-2 w-60 rounded-2xl bg-white shadow-2xl ring-1 ring-slate-900/10 p-2 z-10">
+                          <p className="px-2 pt-1 pb-2 text-[10px] font-bold uppercase tracking-wider text-slate-400">Mute pop-ups on this browser</p>
+                          {MUTE_CHOICES.map(h => (
+                            <button
+                              key={h}
+                              onClick={() => applyMute(h)}
+                              className="w-full text-left px-2 py-1.5 rounded-lg text-xs font-semibold text-slate-700 hover:bg-slate-100 transition-colors"
+                            >
+                              For {h} hour{h === 1 ? '' : 's'}
+                            </button>
+                          ))}
+                          <button
+                            onClick={() => applyMute()}
+                            className="w-full text-left px-2 py-1.5 rounded-lg text-xs font-semibold text-rose-600 hover:bg-rose-50 transition-colors"
+                          >
+                            Turn off until I switch it back on
+                          </button>
+                          <p className="px-2 pt-2 text-[10px] text-slate-400 leading-snug border-t border-slate-100 mt-1">
+                            Only this browser, and only the pop-ups (also mutes the last-minute alert). The header count stays.
+                          </p>
+                        </div>
+                      )}
+                    </div>
+                    <button
+                      onClick={snooze}
+                      aria-label={`Close — reminds you again in ${snoozeMinutes} minutes`}
+                      title={`Close. Comes back in ${snoozeMinutes} min until somebody acknowledges.`}
+                      className="p-1.5 rounded-lg text-white/70 hover:text-white hover:bg-white/15 transition-colors"
+                    >
+                      <X className="w-4 h-4" />
+                    </button>
+                  </div>
                 </div>
               </div>
 

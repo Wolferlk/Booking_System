@@ -254,6 +254,113 @@ export async function listD7Amendments(viewer: D7Viewer): Promise<D7AmendmentFee
   return { alerts, today, truncated: bookings.length >= MAX_BOOKINGS }
 }
 
+// ── The board (permanent header icon) ───────────────────────────────────────
+
+/** Days after departure a finished tour stays on the board. */
+const BOARD_KEEP_DAYS = 3
+/** Changes older than this drop off the board. */
+const BOARD_ITEM_DAYS = 14
+
+export interface D7BoardRow {
+  bookingRef: string
+  leadName: string | null
+  agent: string | null
+  operationCountry: string | null
+  arrivalDate: string
+  departureDate: string
+  daysToArrival: number
+  onTour: boolean
+  /** Tour already over (kept a few days so the week stays visible). */
+  departed: boolean
+  tier: D7Tier
+  openCount: number
+  /** Every recent change, newest first, acknowledged ones included. */
+  items: D7AmendmentItem[]
+  lastChangeAt: string
+  /** Set when nothing is open: who took the latest change, and when. */
+  acknowledgedBy: string | null
+  acknowledgedAt: string | null
+}
+
+export interface D7Board {
+  rows: D7BoardRow[]
+  summary: { total: number; outstanding: number; critical: number; onTour: number }
+  window: { from: string; to: string }
+}
+
+/**
+ * Every booking in the D-7 window (plus tours that finished in the last few
+ * days) with a recent amendment, acknowledged or not. Read-only: it answers
+ * "what changed late this week, and who has it?" after the popup is cleared.
+ */
+export async function listD7Board(viewer: D7Viewer): Promise<D7Board> {
+  const today = dateInTz(new Date(), TZ)
+  const todayStart = new Date(`${today}T00:00:00.000Z`)
+  const from = dayKey(new Date(todayStart.getTime() - BOARD_KEEP_DAYS * DAY_MS))
+  const to = dayKey(new Date(todayStart.getTime() + D7_WINDOW_DAYS * DAY_MS))
+  const empty: D7Board = { rows: [], summary: { total: 0, outstanding: 0, critical: 0, onTour: 0 }, window: { from, to } }
+  if (viewer.role === 'CLIENT') return empty
+
+  const where = scopeWhere(viewer, today)
+  where.departureDate = { gte: new Date(`${from}T00:00:00.000Z`) }
+  const bookings = await prisma.booking.findMany({
+    where,
+    orderBy: { arrivalDate: 'asc' },
+    take: MAX_BOOKINGS,
+    select: {
+      bookingRef: true, agent: true, operationCountry: true, arrivalDate: true, departureDate: true,
+      passengers: { where: { isLead: true }, take: 1, select: { name: true } },
+    },
+  })
+  if (!bookings.length) return empty
+
+  const rows = await prisma.systemSetting.findMany({
+    where: { key: { in: bookings.map(b => keyOf(b.bookingRef)) } },
+    select: { key: true, value: true },
+  })
+  const byRef = new Map(rows.map(r => [r.key.slice(D7_KEY_PREFIX.length), parse(r.value)]))
+  const cutoff = Date.now() - BOARD_ITEM_DAYS * DAY_MS
+
+  const out: D7BoardRow[] = []
+  for (const b of bookings) {
+    const items = (byRef.get(b.bookingRef.trim().toUpperCase())?.items ?? [])
+      .filter(i => i.ackedAt == null || Date.parse(i.lastAt || i.at) >= cutoff)
+      .sort((x, y) => Date.parse(y.lastAt || y.at) - Date.parse(x.lastAt || x.at))
+    if (!items.length) continue
+    const daysToArrival = daysBetween(today, dayKey(b.arrivalDate))
+    const departed = daysBetween(today, dayKey(b.departureDate)) < 0
+    const openCount = items.filter(i => !i.ackedAt).length
+    const latestAck = openCount ? null : items.find(i => i.ackedAt) ?? null
+    out.push({
+      bookingRef: b.bookingRef,
+      leadName: b.passengers[0]?.name ?? null,
+      agent: b.agent,
+      operationCountry: b.operationCountry,
+      arrivalDate: b.arrivalDate.toISOString(),
+      departureDate: b.departureDate.toISOString(),
+      daysToArrival,
+      onTour: daysToArrival < 0 && !departed,
+      departed,
+      tier: d7TierFor(daysToArrival),
+      openCount,
+      items,
+      lastChangeAt: items[0].lastAt || items[0].at,
+      acknowledgedBy: latestAck?.ackedBy ?? null,
+      acknowledgedAt: latestAck?.ackedAt ?? null,
+    })
+  }
+  return {
+    rows: out,
+    summary: {
+      total: out.length,
+      outstanding: out.filter(r => r.openCount > 0 && !r.departed).length,
+      critical: out.filter(r => r.tier === 'CRITICAL' && !r.departed).length,
+      onTour: out.filter(r => r.onTour).length,
+    },
+    window: { from, to },
+  }
+}
+
 // ── Acknowledging ───────────────────────────────────────────────────────────
 
 /**
