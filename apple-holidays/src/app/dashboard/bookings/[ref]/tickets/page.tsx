@@ -10,7 +10,7 @@ import {
   Eye, CreditCard, X, Zap, Sparkles, Hotel, Ticket as TicketIcon,
   Anchor, Activity, MapPin, Plane, Printer, Pencil, Trash2,
   Car, Users, Utensils, Phone, Coffee, Moon, Sun, Sparkle, HardDrive,
-  Store, Ban, Undo2, Power, Footprints,
+  Store, Ban, Undo2, Power, Footprints, CalendarDays, Wand2,
 } from 'lucide-react'
 import Header from '@/components/layout/header'
 import { Card } from '@/components/ui/card'
@@ -28,6 +28,8 @@ import TicketFilesPanel, { type TicketExtraFile } from '@/components/tickets/tic
 import PortalIssueDesk from '@/components/tickets/portal-issue-desk'
 import { NO_TICKETS_LABEL, NO_TICKETS_DONE } from '@/lib/no-tickets'
 import { ON_GROUND_LABEL, ON_GROUND_BY_TEAM, onGroundBlocker } from '@/lib/ticket-on-ground'
+import { keywordMatch, type TicketDayMovement, type TicketDaySuggestion } from '@/lib/ticket-days-match'
+import { MovementDaySelect, SuggestionLine, movementLabel } from '@/components/tickets/movement-day'
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -72,6 +74,7 @@ interface Ticket {
   driverName: string | null
   driverPhone: string | null
   pnlLine: PnlLine | null
+  agendaItemId?: string | null
   agendaItem: { date: string; location: string } | null
   // Where this ticket was bought — the reseller portal (Cebu, Global Tix,
   // Travel Vago…) or agent. Accounts pays whoever is named here, so it is not
@@ -296,8 +299,10 @@ export default function TicketsPage() {
   const extractFileRef  = useRef<HTMLInputElement>(null)
 
   const [form, setForm] = useState({
-    type: '', qty: '1', supplier: '', costPerUnit: '', currency: 'USD', notes: '',
+    type: '', qty: '1', supplier: '', costPerUnit: '', currency: 'USD', notes: '', agendaItemId: '',
   })
+  // Set once the user picks a day by hand — then typing no longer moves it.
+  const [formDayTouched, setFormDayTouched] = useState(false)
 
   const [editModal,  setEditModal]  = useState<Ticket | null>(null)
   const [editForm,   setEditForm]   = useState({
@@ -467,6 +472,100 @@ export default function TicketsPage() {
       case 'approved':  return 'Approved — waiting for Accounts to pay the portal'
       case 'rejected':  return `Accounts sent this back${t.approvalNote ? `: ${t.approvalNote}` : ''}`
       default:          return 'Send this to Accounts for approval first'
+    }
+  }
+
+  // ── Movement day ───────────────────────────────────────────────────────────
+  // Which movement (tour day) each ticket is used on — `Ticket.agendaItemId`.
+  // The MC Report counts uploaded / total per movement from it. The AI reads
+  // every movement's details / from / to and suggests; nothing is placed
+  // without a click. See src/lib/ticket-days.ts.
+  const [movements,     setMovements]     = useState<TicketDayMovement[]>([])
+  const [canPlace,      setCanPlace]      = useState(false)
+  const [daySuggest,    setDaySuggest]    = useState<Record<string, TicketDaySuggestion>>({})
+  const [dayThinking,   setDayThinking]   = useState(false)
+  const [dayBusy,       setDayBusy]       = useState<string | null>(null)
+  const [dayReview,     setDayReview]     = useState<{ ticketId: string; agendaItemId: string; on: boolean }[] | null>(null)
+  // ?movement=<agendaItemId> — opened from the MC Report: those cards are highlighted.
+  const [focusMovement, setFocusMovement] = useState<string | null>(null)
+
+  useEffect(() => {
+    const m = new URLSearchParams(window.location.search).get('movement')
+    if (m) { setFocusMovement(m); setForm(f => ({ ...f, agendaItemId: m })) }
+  }, [])
+
+  useEffect(() => {
+    if (!ref) return
+    fetch(`/api/bookings/${ref}/ticket-days`)
+      .then(r => r.json())
+      .then(json => { if (json.success) { setMovements(json.data.movements ?? []); setCanPlace(!!json.data.canPlace) } })
+      .catch(() => { /* no picker this time; the rest of the page is unaffected */ })
+  }, [ref])
+
+  // Scroll the first highlighted card into view once the list is there.
+  useEffect(() => {
+    if (!focusMovement || loading) return
+    const el = document.querySelector(`[data-movement="${CSS.escape(focusMovement)}"]`)
+    el?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+  }, [focusMovement, loading])
+
+  // New-ticket form: preselect the day the name points to, until the user picks one.
+  useEffect(() => {
+    if (!newModal || formDayTouched || !movements.length || form.type.trim().length < 3) return
+    const s = keywordMatch({ id: 'new', name: form.type, activity: null, notes: form.notes, category: null }, movements)
+    if (s.agendaItemId) setForm(f => (f.agendaItemId === s.agendaItemId ? f : { ...f, agendaItemId: s.agendaItemId! }))
+  }, [newModal, formDayTouched, movements, form.type, form.notes])
+
+  const movementById = new Map(movements.map(m => [m.id, m]))
+
+  async function placeOnDays(items: { ticketId: string; agendaItemId: string | null }[]) {
+    if (!items.length) return
+    setDayBusy(items.length === 1 ? items[0].ticketId : 'bulk')
+    try {
+      const res  = await fetch(`/api/bookings/${ref}/ticket-days`, {
+        method: 'PATCH', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ placements: items }),
+      })
+      const json = await res.json()
+      if (!json.success) throw new Error(json.error)
+      toast.success(json.message || 'Saved')
+      setTickets(ts => ts.map(t => {
+        const p = items.find(i => i.ticketId === t.id)
+        if (!p) return t
+        const m = p.agendaItemId ? movementById.get(p.agendaItemId) : undefined
+        return { ...t, agendaItemId: p.agendaItemId, agendaItem: m ? { date: m.date, location: m.location } : null }
+      }))
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Could not save the movement day')
+    } finally {
+      setDayBusy(null)
+    }
+  }
+
+  /** Ask the AI about these tickets; open the review list with its answers. */
+  async function suggestDays(ids: string[], review: boolean) {
+    if (!ids.length) return
+    setDayThinking(true)
+    try {
+      const res  = await fetch(`/api/bookings/${ref}/ticket-days`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ ticketIds: ids }),
+      })
+      const json = await res.json()
+      if (!json.success) throw new Error(json.error)
+      const list = json.data.suggestions as TicketDaySuggestion[]
+      if (json.data.movements?.length) setMovements(json.data.movements)
+      setDaySuggest(prev => ({ ...prev, ...Object.fromEntries(list.map(s => [s.ticketId, s])) }))
+      if (!json.data.aiUsed) toast.message('AI unavailable — suggestions come from matching words only')
+      if (review) {
+        const rows = list.filter(s => s.agendaItemId).map(s => ({ ticketId: s.ticketId, agendaItemId: s.agendaItemId!, on: s.confidence >= 0.5 }))
+        if (!rows.length) toast.message('The AI could not find a movement that mentions these tickets — pick the days by hand')
+        else setDayReview(rows)
+      }
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'AI suggestion failed')
+    } finally {
+      setDayThinking(false)
     }
   }
 
@@ -792,13 +891,14 @@ export default function TicketsPage() {
       const res = await fetch('/api/tickets', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ bookingRef: ref, ...form, qty: Number(form.qty), costPerUnit: Number(form.costPerUnit) || null }),
+        body: JSON.stringify({ bookingRef: ref, ...form, agendaItemId: form.agendaItemId || null, qty: Number(form.qty), costPerUnit: Number(form.costPerUnit) || null }),
       })
       const json = await res.json()
       if (!json.success) throw new Error(json.error)
       toast.success('Ticket created')
       setNewModal(false)
-      setForm({ type: '', qty: '1', supplier: '', costPerUnit: '', currency: 'USD', notes: '' })
+      setForm({ type: '', qty: '1', supplier: '', costPerUnit: '', currency: 'USD', notes: '', agendaItemId: focusMovement ?? '' })
+      setFormDayTouched(false)
       load()
     } catch (err: unknown) { toast.error(err instanceof Error ? err.message : 'Failed') }
   }
@@ -1084,8 +1184,22 @@ export default function TicketsPage() {
                 {noTickets.noTickets ? `Remove ${NO_TICKETS_LABEL}` : `Mark as ${NO_TICKETS_LABEL}`}
               </button>
             )}
+            {canPlace && movements.length > 0 && active.length > 0 && (() => {
+              const unplacedIds = active.filter(t => !t.agendaItemId).map(t => t.id)
+              return (
+                <button
+                  onClick={() => suggestDays(unplacedIds.length ? unplacedIds : active.map(t => t.id), true)}
+                  disabled={dayThinking}
+                  className="btn btn-sm flex items-center gap-1.5 bg-gradient-to-r from-violet-600 to-fuchsia-600 text-white border border-violet-700 hover:from-violet-700 hover:to-fuchsia-700 disabled:opacity-60 shadow-sm"
+                  title="AI reads every movement's details, from and to, and says which day each ticket is used on. You review before anything is saved."
+                >
+                  {dayThinking ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Wand2 className="w-3.5 h-3.5" />}
+                  {unplacedIds.length ? `AI: place ${unplacedIds.length} on days` : 'AI: re-check days'}
+                </button>
+              )
+            })()}
             {canCreate && (
-              <button onClick={() => setNewModal(true)} className="btn-primary btn">
+              <button onClick={() => { setFormDayTouched(false); setForm(f => ({ ...f, agendaItemId: focusMovement ?? '' })); setNewModal(true) }} className="btn-primary btn">
                 <Plus className="w-4 h-4" /> Add Ticket
               </button>
             )}
@@ -1463,7 +1577,7 @@ export default function TicketsPage() {
                 const payOk  = paymentOk(t)
                 const MealIc = mealIcon(t.type)
                 return (
-                  <Card key={t.id} className={`p-5 transition-colors ${selectedIds.has(t.id) ? 'ring-2 ring-brand-300 bg-brand-50' : ''}`}>
+                  <Card key={t.id} className={`p-5 transition-colors ${selectedIds.has(t.id) ? 'ring-2 ring-brand-300 bg-brand-50' : focusMovement && t.agendaItemId === focusMovement ? 'ring-2 ring-violet-400 bg-violet-50/40' : ''}`}>
                     <div className="flex items-start gap-4">
                       {canCreate && (
                         <input
@@ -1499,16 +1613,67 @@ export default function TicketsPage() {
                               )}
                             </div>
                             {t.supplier && <p className="text-xs text-slate-500 mt-0.5">{t.supplier}</p>}
-                            {t.agendaItem && (
-                              <p className="text-xs text-slate-400 mt-0.5">
-                                {formatDate(t.agendaItem.date)} · {t.agendaItem.location}
-                              </p>
-                            )}
                             {t.reference && (
                               <p className="text-xs text-slate-500 font-mono mt-0.5">Ref: {t.reference}</p>
                             )}
                           </div>
                         </div>
+
+                        {/* Movement day — which tour movement this ticket is used on. */}
+                        {t.agendaItemId && <span data-movement={t.agendaItemId} className="block" />}
+                        {movements.length > 0 && (() => {
+                          const m = t.agendaItemId ? movementById.get(t.agendaItemId) : undefined
+                          const s = daySuggest[t.id]
+                          return (
+                            <div className={`mt-3 rounded-xl border px-3 py-2 ${m ? 'border-violet-200 bg-violet-50/50' : 'border-dashed border-amber-300 bg-amber-50/40'}`}>
+                              <div className="flex flex-wrap items-center gap-2">
+                                <CalendarDays className={`w-3.5 h-3.5 ${m ? 'text-violet-600' : 'text-amber-600'}`} />
+                                <span className={`text-[10px] font-bold uppercase tracking-wide ${m ? 'text-violet-700' : 'text-amber-700'}`}>
+                                  {m ? 'Movement day' : 'Not on a movement day'}
+                                </span>
+                                {m && <span className="text-xs font-medium text-slate-700 truncate max-w-[340px]" title={m.details ?? ''}>{movementLabel(m)}</span>}
+                                {canPlace && (
+                                  <div className="ml-auto flex items-center gap-1.5">
+                                    <MovementDaySelect
+                                      movements={movements}
+                                      value={t.agendaItemId ?? null}
+                                      suggestedId={s?.agendaItemId}
+                                      disabled={dayBusy === t.id}
+                                      onChange={id => id !== (t.agendaItemId ?? null) && placeOnDays([{ ticketId: t.id, agendaItemId: id }])}
+                                      className="max-w-[230px]"
+                                    />
+                                    {!m && !s && (
+                                      <button
+                                        onClick={() => suggestDays([t.id], false)}
+                                        disabled={dayThinking}
+                                        className="inline-flex items-center gap-1 rounded-lg border border-violet-200 bg-white px-2 py-1 text-[11px] font-semibold text-violet-700 hover:bg-violet-50 disabled:opacity-50"
+                                        title="AI reads the movements and suggests the day"
+                                      >
+                                        {dayThinking ? <Loader2 className="w-3 h-3 animate-spin" /> : <Sparkles className="w-3 h-3" />} Suggest
+                                      </button>
+                                    )}
+                                  </div>
+                                )}
+                              </div>
+                              {s && s.agendaItemId !== (t.agendaItemId ?? null) && (
+                                <div className="mt-1.5 flex items-start gap-2">
+                                  <div className="flex-1 min-w-0">
+                                    <SuggestionLine s={s} movement={s.agendaItemId ? movementById.get(s.agendaItemId) : undefined} />
+                                  </div>
+                                  {canPlace && s.agendaItemId && (
+                                    <button
+                                      onClick={() => placeOnDays([{ ticketId: t.id, agendaItemId: s.agendaItemId }])}
+                                      disabled={dayBusy === t.id}
+                                      className="shrink-0 inline-flex items-center gap-1 rounded-lg bg-violet-600 px-2.5 py-1 text-[11px] font-bold text-white hover:bg-violet-700 disabled:opacity-50"
+                                    >
+                                      {dayBusy === t.id ? <Loader2 className="w-3 h-3 animate-spin" /> : <CheckCircle2 className="w-3 h-3" />} Use
+                                    </button>
+                                  )}
+                                </div>
+                              )}
+                            </div>
+                          )
+                        })()}
 
                         {/* On Ground — who decided, when and why, plus the way back. */}
                         {t.onGround && (
@@ -2200,6 +2365,25 @@ export default function TicketsPage() {
                 onChange={e => setForm(x => ({ ...x, [f.key]: e.target.value }))} />
             </div>
           ))}
+          {movements.length > 0 && (
+            <div>
+              <label className="form-label flex items-center gap-1.5">
+                <CalendarDays className="w-3.5 h-3.5 text-violet-600" /> Movement day
+                {!formDayTouched && form.agendaItemId && (
+                  <span className="ml-1 inline-flex items-center gap-1 rounded-full bg-violet-100 px-1.5 py-0.5 text-[10px] font-semibold text-violet-700">
+                    <Sparkles className="w-2.5 h-2.5" /> {form.agendaItemId === focusMovement ? 'from MC Report' : 'suggested from the name'}
+                  </span>
+                )}
+              </label>
+              <MovementDaySelect
+                movements={movements}
+                value={form.agendaItemId || null}
+                onChange={id => { setFormDayTouched(true); setForm(x => ({ ...x, agendaItemId: id ?? '' })) }}
+                className="w-full"
+              />
+              <p className="mt-1 text-[11px] text-slate-400">The MC Report shows this ticket on that movement.</p>
+            </div>
+          )}
           <div className="grid grid-cols-2 gap-4">
             <div>
               <label className="form-label">Quantity</label>
@@ -2224,6 +2408,64 @@ export default function TicketsPage() {
             <button onClick={() => setNewModal(false)} className="btn-secondary btn">Cancel</button>
           </div>
         </div>
+      </Modal>
+
+      {/* ── AI movement-day review ────────────────────────────────────────────── */}
+      <Modal open={!!dayReview} onClose={() => setDayReview(null)} title="Place tickets on movement days" size="2xl">
+        {dayReview && (
+          <div className="space-y-4">
+            <p className="text-xs text-slate-500 flex items-start gap-2">
+              <Sparkles className="w-4 h-4 text-violet-600 shrink-0" />
+              The AI read every movement&apos;s details, from and to. Check each day, change any that are wrong, then apply. Unticked rows are left as they are.
+            </p>
+            <div className="max-h-[55vh] overflow-y-auto space-y-2 pr-1">
+              {dayReview.map((row, idx) => {
+                const t = tickets.find(x => x.id === row.ticketId)
+                const s = daySuggest[row.ticketId]
+                if (!t) return null
+                return (
+                  <div key={row.ticketId} className={`rounded-xl border p-3 ${row.on ? 'border-violet-300 bg-violet-50/40' : 'border-slate-200 bg-white opacity-70'}`}>
+                    <div className="flex items-center gap-3">
+                      <input
+                        type="checkbox" checked={row.on}
+                        onChange={() => setDayReview(r => r!.map((x, i) => i === idx ? { ...x, on: !x.on } : x))}
+                        className="w-4 h-4 rounded accent-violet-600"
+                      />
+                      <CatIcon cat={effectiveCat(t)} className="w-4 h-4 text-slate-400" />
+                      <span className="flex-1 min-w-0 truncate text-sm font-semibold text-slate-800">{t.type}</span>
+                      <span className="text-[11px] text-slate-400">× {t.qty}</span>
+                    </div>
+                    <div className="mt-2 pl-7 space-y-1.5">
+                      <MovementDaySelect
+                        movements={movements}
+                        value={row.agendaItemId}
+                        suggestedId={s?.agendaItemId}
+                        onChange={id => setDayReview(r => r!.map((x, i) => i === idx ? { ...x, agendaItemId: id ?? '', on: !!id } : x))}
+                        className="w-full"
+                      />
+                      {s && <SuggestionLine s={s} movement={s.agendaItemId ? movementById.get(s.agendaItemId) : undefined} />}
+                    </div>
+                  </div>
+                )
+              })}
+            </div>
+            <div className="flex gap-3">
+              <button
+                onClick={async () => {
+                  const chosen = dayReview.filter(r => r.on && r.agendaItemId)
+                  await placeOnDays(chosen.map(r => ({ ticketId: r.ticketId, agendaItemId: r.agendaItemId })))
+                  setDayReview(null)
+                }}
+                disabled={dayBusy === 'bulk' || !dayReview.some(r => r.on && r.agendaItemId)}
+                className="btn flex-1 bg-violet-600 text-white hover:bg-violet-700 disabled:opacity-50"
+              >
+                {dayBusy === 'bulk' ? <Loader2 className="w-4 h-4 animate-spin" /> : <CheckCircle2 className="w-4 h-4" />}
+                Apply {dayReview.filter(r => r.on && r.agendaItemId).length} placement{dayReview.filter(r => r.on && r.agendaItemId).length === 1 ? '' : 's'}
+              </button>
+              <button onClick={() => setDayReview(null)} className="btn-secondary btn">Cancel</button>
+            </div>
+          </div>
+        )}
       </Modal>
 
       {/* ── Purchase Modal ───────────────────────────────────────────────────── */}

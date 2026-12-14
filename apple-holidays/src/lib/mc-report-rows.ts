@@ -12,6 +12,7 @@ import { countryScope } from '@/lib/country-detection'
 import { resolveIsLeisure } from '@/lib/leisure-day'
 import { resolveIsHotelOnly, resolveNoDriverNeeded } from '@/lib/driver-requirement'
 import { loadTicketsControl } from '@/lib/tickets-control'
+import { loadMovementTicketStats } from '@/lib/ticket-days'
 import { loadMcDetails, loadBookingContext, type McBookingContext } from '@/lib/mc-details'
 import { loadMcDone } from '@/lib/mc-done'
 import { loadMcSuppliers } from '@/lib/mc-supplier'
@@ -375,7 +376,7 @@ export async function loadMcRows(q: McRowsQuery): Promise<McRowsResult> {
 
   // Tickets Control (a Vietnam-only note per movement), the MC Report desk
   // figures (every country) and the booking-level context — independent reads.
-  const [ticketsControl, mcDetails, doneMarks, suppliers, context] = await Promise.all([
+  const [ticketsControl, mcDetails, doneMarks, suppliers, context, ticketStats] = await Promise.all([
     loadTicketsControl(
       items.filter(i => i.agenda.booking.operationCountry === 'VIETNAM').map(i => i.id),
     ),
@@ -384,6 +385,12 @@ export async function loadMcRows(q: McRowsQuery): Promise<McRowsResult> {
     // The Accounts supplier (Suppliers Manage) each movement is paid to.
     loadMcSuppliers(items.map(i => i.id)),
     loadBookingContext(Array.from(new Map(items.map(i => [i.agenda.booking.id, i.agenda.booking])).values())),
+    // Tickets placed on each movement (uploaded / total) and, per booking, the
+    // tickets still on no movement — the chart's "Tickets" column. Never throws.
+    loadMovementTicketStats(
+      items.map(i => i.id),
+      Array.from(new Set(items.map(i => i.agenda.booking.id))),
+    ),
   ])
 
   const data: Record<string, unknown>[] = items.map(item => ({
@@ -443,6 +450,8 @@ export async function loadMcRows(q: McRowsQuery): Promise<McRowsResult> {
     // question the page answers per row, so it needs the booking's country.
     operationCountry: item.agenda.booking.operationCountry ?? null,
     ticketsControl: ticketsControl[item.id] ?? null,
+    tickets:        ticketStats.byItem[item.id] ?? null,
+    unplacedTickets: ticketStats.unplacedByBooking[item.agenda.booking.id] ?? 0,
     mcDetails:      mcDetails[item.id] ?? null,
     done:           doneMarks[item.id] ?? null,
     supplier:       suppliers[item.id] ?? null,

@@ -25,6 +25,7 @@ import { loadIncludes, saveIncludes } from '@/lib/vn-includes/includes'
 import type { AgendaInclude } from '@/lib/vn-includes/shared'
 import { normaliseServiceType } from '@/lib/service-types'
 import { carryTicketsControl } from '@/lib/tickets-control'
+import { snapshotTicketDays, carryTicketDays } from '@/lib/ticket-days'
 import { carryMcDetails } from '@/lib/mc-details'
 import { carryTransRecon } from '@/lib/trans-recon/server'
 import { carryMcDone } from '@/lib/mc-done'
@@ -261,6 +262,9 @@ export async function POST(
   let createdItems: { id: string }[]
   // For the Booking Logs: the chart as it was, before the rebuild below.
   const chartBefore = await snapshotAgenda(booking.tourAgenda?.id)
+  // Tickets placed on a movement (Ticket.agendaItemId) lose that link when the
+  // rows below are recreated — the FK is ON DELETE SET NULL. Read them first.
+  const ticketDaysBefore = await snapshotTicketDays(booking.tourAgenda?.id)
 
   try {
     // Delete + recreate in one transaction: a failure part-way through rolls the
@@ -416,6 +420,8 @@ export async function POST(
     // their movement to its new id. Non-fatal: the read re-attaches by date.
     await carryVnServices(booking.bookingRef, movedIds)
   }
+  // Tickets follow their movement to its new id (MC Report "Tickets" column).
+  await carryTicketDays(ticketDaysBefore, movedIds)
   await carryMcDetails(booking.bookingRef, movedIds)
   await carryMcDone(booking.bookingRef, movedIds)
   await carryMcSupplier(booking.bookingRef, movedIds)

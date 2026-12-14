@@ -10,6 +10,7 @@ import {
   Sparkles, Store, UserPlus, Phone, XCircle, Ban, ExternalLink,
   PlaneLanding, PlaneTakeoff, Plane, Car, Gauge, Wallet, MessageSquareText, Utensils,
   Columns3, Check, CheckCircle2, Circle, Undo2, Building2, Eye, Send, MessageCircle, AlertTriangle, FlaskConical, Copy,
+  Ticket as TicketIcon, Plus, Footprints,
 } from 'lucide-react'
 import { checkPhone } from '@/lib/phone-intl'
 import Header from '@/components/layout/header'
@@ -42,6 +43,8 @@ import TestSendStudio, { type TestSendRow } from '@/components/mc-report/test-se
 import AutomateButton from '@/components/mc-report/auto-report-studio'
 import { rowMatchesDeep } from '@/lib/mc-report-deep-search'
 import { SupplierPicker, type PickedSupplier } from '@/components/suppliers/supplier-picker'
+import MovementTicketsDrawer, { type DrawerMovement } from '@/components/tickets/movement-tickets-drawer'
+import type { MovementTicketStat } from '@/lib/ticket-days-match'
 import {
   DEFAULT_CONFIG, describeFilters,
   type McDateMode, type McPdfRow, type McReportTemplate, type McTemplateConfig, type McTemplateFilters,
@@ -105,6 +108,10 @@ type MCRow = {
   operationCountry: string | null
   /** Vietnam only — the desk's short "Tickets Control" note on this movement. */
   ticketsControl?: string | null
+  /** Tickets placed on this movement — uploaded / on ground / total (src/lib/ticket-days.ts). */
+  tickets?: MovementTicketStat | null
+  /** The booking's tickets that are on no movement day yet. */
+  unplacedTickets?: number
   /** Desk figures typed on this report — see src/lib/mc-report-fields.ts. */
   mcDetails?: McDetails | null
   /** Vehicle to show when the movement has none of its own (driver's / allocation board). */
@@ -532,6 +539,71 @@ function MeetTimeCell({
 }
 
 /**
+ * Tickets — how many of this movement's tickets have their file uploaded, out
+ * of how many are placed on it. Click → MovementTicketsDrawer (upload, place,
+ * add). A booking whose tickets are on no day yet shows "to place" instead, so
+ * the AI can put them on their movements from there.
+ */
+function MovementTicketsCell({ row, onOpen }: { row: MCRow; onOpen: (row: MCRow) => void }) {
+  if (row.isHotelOnlyBooking) return <span className="text-slate-300">—</span>
+  const t = row.tickets
+  const unplaced = row.unplacedTickets ?? 0
+  if (t && t.total > 0) {
+    const ready = t.uploaded + t.onGround
+    const all = ready >= t.total
+    const tone = all
+      ? 'bg-emerald-50 text-emerald-700 ring-emerald-200 hover:bg-emerald-100'
+      : ready > 0
+        ? 'bg-amber-50 text-amber-700 ring-amber-200 hover:bg-amber-100'
+        : 'bg-rose-50 text-rose-700 ring-rose-200 hover:bg-rose-100'
+    const bar = all ? 'bg-emerald-500' : ready > 0 ? 'bg-amber-400' : 'bg-rose-300'
+    return (
+      <button
+        type="button"
+        onClick={() => onOpen(row)}
+        title={`${t.uploaded} of ${t.total} ticket${t.total === 1 ? '' : 's'} uploaded`
+          + (t.onGround ? ` · ${t.onGround} bought on ground` : '')
+          + (unplaced ? ` · ${unplaced} more on this booking not on a day yet` : '')
+          + ' — click to open'}
+        className={cn('group inline-flex flex-col items-stretch gap-1 rounded-lg px-2 py-1 ring-1 transition-colors', tone)}
+      >
+        <span className="inline-flex items-center gap-1 text-[11px] font-bold tabular-nums">
+          <TicketIcon className="w-3.5 h-3.5" />
+          {t.uploaded}<span className="opacity-50">/</span>{t.total}
+          {t.onGround > 0 && <Footprints className="w-3 h-3 text-teal-600" />}
+          {all && <Check className="w-3 h-3" />}
+        </span>
+        <span className="h-1 w-full overflow-hidden rounded-full bg-white/80">
+          <span className={cn('block h-full rounded-full transition-all', bar)} style={{ width: `${Math.round((ready / t.total) * 100)}%` }} />
+        </span>
+      </button>
+    )
+  }
+  if (unplaced > 0 && !row.isLeisure) {
+    return (
+      <button
+        type="button"
+        onClick={() => onOpen(row)}
+        title={`${unplaced} ticket${unplaced === 1 ? '' : 's'} on ${row.vnCode} ${unplaced === 1 ? 'is' : 'are'} on no movement day yet — click and AI suggests which belong here`}
+        className="inline-flex items-center gap-1 rounded-lg border border-dashed border-violet-300 bg-violet-50/60 px-2 py-1 text-[10px] font-semibold text-violet-600 hover:bg-violet-100"
+      >
+        <Sparkles className="w-3 h-3" /> {unplaced} to place
+      </button>
+    )
+  }
+  return (
+    <button
+      type="button"
+      onClick={() => onOpen(row)}
+      title="No tickets on this movement — click to add one"
+      className="inline-flex items-center gap-0.5 rounded-md px-1.5 py-0.5 text-[10px] text-slate-300 hover:bg-violet-50 hover:text-violet-600"
+    >
+      <Plus className="w-3 h-3" /> Add
+    </button>
+  )
+}
+
+/**
  * Tickets Control — a short free-text note, edited in place on the chart.
  * Saves on Enter or when the field loses focus; Escape puts it back.
  */
@@ -623,7 +695,7 @@ const ROW_BATCH = 100
  */
 type OptionalCol =
   | 'leadGuest' | 'agent' | 'location' | 'pax' | 'route' | 'details' | 'meetTime' | 'service'
-  | 'driverVendor' | 'guide' | 'tourVendor' | 'supplier' | 'flights' | 'vehicle' | 'ticketsControl'
+  | 'driverVendor' | 'guide' | 'tourVendor' | 'supplier' | 'flights' | 'vehicle' | 'ticketsControl' | 'tickets'
   | 'budgetKm' | 'actualKm' | 'packageCost' | 'budgetTransfer'
   | 'meal' | 'mealPref' | 'specialRequest'
   | 'whatsappDaily'
@@ -641,6 +713,7 @@ const COL_GROUPS: { title: string; cols: ColDef[] }[] = [
     { key: 'service',   label: 'Service',        hint: 'Transfer / SIC badges' },
   ]},
   { title: 'Operations', cols: [
+    { key: 'tickets',        label: 'Tickets',         hint: 'Uploaded / total per movement' },
     { key: 'driverVendor',   label: 'Driver / Vendor', hint: '' },
     { key: 'guide',          label: 'Guide',           hint: 'Where guides are used' },
     { key: 'tourVendor',     label: 'Tour Vendor',     hint: 'Where tour vendors are used' },
@@ -1166,6 +1239,8 @@ export default function MCReportPage() {
   const [dailyPreview, setDailyPreview] = useState<{ row: MCRow; text: string; attachments: number } | null>(null)
   const [dailyBusy, setDailyBusy] = useState(false)
   const [doneFilter, setDoneFilter] = useState<DoneFilter>('all')
+  // Header chip: only the movements whose tickets still wait for a file.
+  const [ticketsWaitingOnly, setTicketsWaitingOnly] = useState(false)
   // Arrivals / departures, time of day, allocation, airport… — see mc-report-filters.ts.
   const [adv, setAdv] = useState<AdvancedFilters>(EMPTY_FILTERS)
   const advReady = useRef(false)
@@ -1415,9 +1490,23 @@ export default function MCReportPage() {
     let base = cancelOnly ? sorted.filter(isCancelPendingRow) : sorted
     if (doneFilter === 'pending') base = base.filter(r => isDoneableRow(r) && !r.done)
     if (doneFilter === 'done')    base = base.filter(r => !!r.done)
+    if (ticketsWaitingOnly) base = base.filter(r => !!r.tickets && r.tickets.uploaded + r.tickets.onGround < r.tickets.total)
     if (!q) return base
     return base.filter(row => rowMatchesDeep(row, q))
-  }, [sorted, deferredDeepSearch, cancelOnly, doneFilter])
+  }, [sorted, deferredDeepSearch, cancelOnly, doneFilter, ticketsWaitingOnly])
+
+  // Tickets on the chart, uploaded vs placed — the header chip.
+  const ticketKpi = useMemo(() => {
+    let total = 0, ready = 0, uploaded = 0, waitingRows = 0
+    for (const r of rows) {
+      if (!r.tickets) continue
+      total += r.tickets.total
+      uploaded += r.tickets.uploaded
+      ready += r.tickets.uploaded + r.tickets.onGround
+      if (r.tickets.uploaded + r.tickets.onGround < r.tickets.total) waitingRows++
+    }
+    return { total, ready, uploaded, waitingRows }
+  }, [rows])
 
   // Advanced filters run last, and their chip counts are taken over the rows
   // every other filter left — so a count always says what a click would show.
@@ -1657,6 +1746,7 @@ export default function MCReportPage() {
   const showMealCol         = colOn('meal')
   const showMeetTimeCol     = colOn('meetTime')
   const showServiceCol      = colOn('service')
+  const showTicketsCol      = colOn('tickets')
   const showDriverVendorCol = colOn('driverVendor')
   const showGuideCol          = guideColAvailable && colOn('guide')
   const showTourVendorCol     = tourVendorColAvailable && colOn('tourVendor')
@@ -1675,7 +1765,7 @@ export default function MCReportPage() {
   const columnCount = 2 // Date + VN Code always render
     + (showPaxCol ? 2 : 0) + (showRouteCol ? 2 : 0)
     + [showDoneCol, showLeadGuestCol, showAgentCol, showLocationCol, showDetailsCol, showMealCol,
-       showMeetTimeCol, showServiceCol, showDriverVendorCol,
+       showMeetTimeCol, showServiceCol, showTicketsCol, showDriverVendorCol,
        showGuideCol, showTourVendorCol, showTicketsControlCol, showFlightsCol, showVehicleCol,
        showBudgetKmCol, showActualKmCol, showPackageCostCol, showBudgetTransferCol,
        showMealPrefCol, showSpecialReqCol, showSupplierCol, showWhatsappDailyCol].filter(Boolean).length
@@ -1684,7 +1774,7 @@ export default function MCReportPage() {
   // "not in view here" rather than silently absent.
   const colAvailable: Record<OptionalCol, boolean> = {
     leadGuest: true, agent: true, location: true, pax: true, route: true, details: true,
-    meal: true, meetTime: true, service: true, driverVendor: true, supplier: true,
+    meal: true, meetTime: true, service: true, tickets: true, driverVendor: true, supplier: true,
     mealPref: true, specialRequest: true,
     guide: guideColAvailable, tourVendor: tourVendorColAvailable, ticketsControl: ticketsControlColAvailable,
     flights: flightsColAvailable, vehicle: hasSlRows, budgetKm: hasSlRows, actualKm: hasSlRows,
@@ -1747,6 +1837,24 @@ export default function MCReportPage() {
   function applyMeetingTime(rowId: string, value: string | null) {
     setRows(rs => rs.map(r => r.id === rowId ? { ...r, meetingTime: value } : r))
   }
+
+  // ── Movement tickets drawer ─────────────────────────────────────────────────
+  const [ticketsDrawer, setTicketsDrawer] = useState<DrawerMovement | null>(null)
+  const openTicketsDrawer = useCallback((r: MCRow) => {
+    setTicketsDrawer({
+      id: r.id, bookingRef: r.vnCode, date: r.date.slice(0, 10), location: r.location,
+      fromPoint: r.fromPoint, toPoint: r.toPoint, details: r.details,
+      paxAdults: r.paxAdults, paxChildren: r.paxChildren, leadGuest: r.leadGuest ?? null,
+    })
+  }, [])
+  const closeTicketsDrawer = useCallback(() => setTicketsDrawer(null), [])
+  // The drawer re-counts the whole booking after every change; every row of
+  // that booking takes its new numbers without reloading the chart.
+  const applyTicketStats = useCallback((ref: string, byItem: Record<string, MovementTicketStat>, unplaced: number) => {
+    setRows(rs => rs.map(r => r.vnCode === ref && !r.isHotelOnlyBooking
+      ? { ...r, tickets: byItem[r.id] ?? null, unplacedTickets: unplaced }
+      : r))
+  }, [])
 
   function applyTicketsControl(rowId: string, value: string) {
     setRows(rs => rs.map(r => r.id === rowId ? { ...r, ticketsControl: value || null } : r))
@@ -2703,6 +2811,29 @@ export default function MCReportPage() {
                     </div>
                   )}
                 </div>
+                {ticketKpi.total > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => setTicketsWaitingOnly(v => !v)}
+                    title={ticketsWaitingOnly
+                      ? 'Showing only movements whose tickets still wait for a file — click to show all'
+                      : `${ticketKpi.uploaded} of ${ticketKpi.total} placed tickets uploaded`
+                        + (ticketKpi.ready > ticketKpi.uploaded ? ` (+${ticketKpi.ready - ticketKpi.uploaded} on ground)` : '')
+                        + ` — click to show the ${ticketKpi.waitingRows} movement${ticketKpi.waitingRows === 1 ? '' : 's'} still waiting`}
+                    className={cn(
+                      'mr-1 inline-flex items-center gap-1.5 rounded-lg px-2 py-1 text-[11px] font-semibold ring-1 transition-colors',
+                      ticketsWaitingOnly
+                        ? 'bg-violet-600 text-white ring-violet-600'
+                        : ticketKpi.ready >= ticketKpi.total
+                          ? 'bg-emerald-50 text-emerald-700 ring-emerald-200 hover:bg-emerald-100'
+                          : 'bg-violet-50 text-violet-700 ring-violet-200 hover:bg-violet-100',
+                    )}
+                  >
+                    <TicketIcon className="w-3.5 h-3.5" />
+                    <span className="tabular-nums">{ticketKpi.uploaded}/{ticketKpi.total}</span> tickets uploaded
+                    {ticketsWaitingOnly && <X className="w-3 h-3" />}
+                  </button>
+                )}
                 <ClipboardList className="w-3.5 h-3.5" />
                 {loading ? 'Loading…' : `${displayedRows.length} row${displayedRows.length !== 1 ? 's' : ''}`}
                 {isFiltered && (
@@ -2839,6 +2970,11 @@ export default function MCReportPage() {
                       {showMealPrefCol && <th className="text-left px-3 py-2.5 font-semibold text-slate-500 uppercase tracking-wide text-[10px] whitespace-nowrap">Meal Pref</th>}
                       {showMeetTimeCol && <SortTh field="meetingTime" label="Meet Time" sort={sort} onSort={handleSort} />}
                       {showServiceCol  && <SortTh field="serviceType" label="Service"   sort={sort} onSort={handleSort} />}
+                      {showTicketsCol && (
+                        <th className="text-left px-3 py-2.5 font-semibold text-slate-500 uppercase tracking-wide text-[10px] whitespace-nowrap" title="Ticket files uploaded / tickets placed on the movement">
+                          Tickets
+                        </th>
+                      )}
                       {showGuideCol && (
                         <th className="text-left px-3 py-2.5 font-semibold text-slate-500 uppercase tracking-wide text-[10px] whitespace-nowrap">
                           {PARTNER_CONFIG.guide.label}
@@ -3186,6 +3322,13 @@ export default function MCReportPage() {
                                 )}
                               </div>
                             </td>
+                            )}
+
+                            {/* Tickets — uploaded / total; opens the movement's tickets drawer */}
+                            {showTicketsCol && (
+                              <td className="px-3 py-2.5 whitespace-nowrap">
+                                <MovementTicketsCell row={row} onOpen={openTicketsDrawer} />
+                              </td>
                             )}
 
                             {/* Guide — assignable straight from the chart */}
@@ -3637,6 +3780,8 @@ export default function MCReportPage() {
           onClose={() => setSupplierRow(null)}
         />
       )}
+
+      <MovementTicketsDrawer movement={ticketsDrawer} onClose={closeTicketsDrawer} onStatsChange={applyTicketStats} />
 
       {assignRow && (
         <AssignMovementModal
