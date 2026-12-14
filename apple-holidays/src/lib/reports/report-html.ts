@@ -16,7 +16,7 @@
  * inline.
  */
 import {
-  formatReportDate, PERIOD_LABEL, type ReportWindow,
+  formatReportDate, PERIOD_LABEL, shiftDate, type ReportWindow,
 } from './report-window'
 import {
   bar, C, compact, HERO, csvBlock, emptyNote, esc, FONT, kpiRow, money, moreNote, num,
@@ -2083,6 +2083,8 @@ interface RibbonTile {
    * B2B and B2C cards tell apart at a glance with short labels.
    */
   channel?: 'B2B' | 'B2C'
+  /** Small dim line under the sub — what the tile counts, or its time range. */
+  note?: string
 }
 
 const CHANNEL_EDGE = { B2B: C.b2b, B2C: C.b2c } as const
@@ -2109,6 +2111,7 @@ function ribbonTile(t: RibbonTile, width: number): string {
         <div style="font:800 24px/1.15 ${FONT};color:#ffffff;padding-top:5px;letter-spacing:-.02em;white-space:nowrap;">${t.value}</div>
         ${bar}
         <div style="font:400 11px/1.45 ${FONT};color:${HERO.soft};padding-top:5px;">${esc(t.sub)}</div>
+        ${t.note ? `<div style="font:400 10px/1.4 ${FONT};color:${HERO.dim};padding-top:3px;">${esc(t.note)}</div>` : ''}
       </td></tr>
     </table>
   </td>`
@@ -2118,7 +2121,6 @@ function summaryStrip(d: ReportData): string {
   const sp = d.split
   const ratio = (done: number, of: number) => `${num(done)}<span style="font:700 14px/1 ${FONT};color:${HERO.dim};"> / ${num(of)}</span>`
   const d3 = d.readiness.drivers
-  const d10 = d.readiness.drivers10
 
   // Two rows of four. Seven-plus tiles in one row squeezed every label onto
   // three lines on a 680px mail; two rows read as "what came in" and "what is
@@ -2170,8 +2172,20 @@ function summaryStrip(d: ReportData): string {
   // (they need accounts approval), and what accounts approved in it.
   const cf = d.cancellationFlow?.available ? d.cancellationFlow : null
   const ground: RibbonTile[] = [
-    { label: 'On ground', value: num(d.onGround.total), sub: `${num(d.onGround.pax)} guests travelling` },
-    { label: 'Upcoming', value: num(d.upcoming.total), sub: `${num(d.upcoming.next7)} arriving in 7 days` },
+    // Each says what it counts: tours, not guests, and which dates — "Upcoming"
+    // alone read like a week's arrivals when it is every future file.
+    {
+      label: 'On ground',
+      value: num(d.onGround.total),
+      sub: `${num(d.onGround.pax)} guests travelling`,
+      note: `Tours in-country on ${formatReportDate(d.onGround.date)} · cancelled left out`,
+    },
+    {
+      label: 'Upcoming',
+      value: num(d.upcoming.total),
+      sub: `${num(d.upcoming.next7)} arriving in 7 days`,
+      note: `All arrivals from ${formatReportDate(shiftDate(d.window.today, 1))} on · ${num(d.upcoming.pax)} guests · cancelled left out`,
+    },
     {
       // Moved to cancel pending in the period — each needs accounts approval.
       label: 'Cancel requested',
@@ -2190,6 +2204,15 @@ function summaryStrip(d: ReportData): string {
       tone: cf && cf.awaitingAll ? 'warn' : cf ? 'good' : undefined,
     },
   ]
+  const ac = d.reconfirm.agendaConfirm
+  const w = d.window
+  // The window the complaints were raised in — one day on a daily mail.
+  const complaintRange = w.fromDate === w.toDate
+    ? `Raised ${formatReportDate(w.fromDate)}, 00:00 – 23:59`
+    : `Raised ${formatReportDate(w.fromDate)} → ${formatReportDate(w.toDate)}`
+  // D-10 drivers and the D-10 "Reconfirmed" tile left the ribbon (Dec 2026):
+  // the look-ahead's D-7 reconfirmation tile is the one the desk works to, and
+  // the D-10 driver horizon still has its own section below.
   const ready: RibbonTile[] = [
     {
       label: `D-${d3.days} drivers`,
@@ -2198,24 +2221,27 @@ function summaryStrip(d: ReportData): string {
       tone: ratioTone(d3.allocated, d3.tours),
       ratio: { done: d3.allocated, of: d3.tours },
     },
-    {
-      label: `D-${d10.days} drivers`,
-      value: ratio(d10.allocated, d10.tours),
-      sub: d10.partial + d10.pending ? `${num(d10.partial + d10.pending)} need a driver` : 'all allocated',
-      tone: ratioTone(d10.allocated, d10.tours),
-      ratio: { done: d10.allocated, of: d10.tours },
-    },
-    {
-      label: 'Reconfirmed',
-      value: ratio(d.reconfirm.status.completed, d.reconfirm.total),
-      sub: `${num(d.reconfirm.status.pending)} pending · ${num(d.reconfirm.status.overdue)} late`,
-      tone: d.reconfirm.status.overdue ? 'bad' : ratioTone(d.reconfirm.status.completed, d.reconfirm.total),
-      ratio: { done: d.reconfirm.status.completed, of: d.reconfirm.total },
-    },
+    ac
+      ? {
+          label: 'Agenda confirms',
+          value: ratio(ac.confirmed, ac.total),
+          sub: ac.pending
+            ? [
+                `${num(ac.pending)} pending`,
+                ac.released ? `${num(ac.released)} unlocked` : '',
+                ac.noAgenda ? `${num(ac.noAgenda)} no agenda` : '',
+              ].filter(Boolean).join(' · ')
+            : 'all confirmed',
+          note: `TE seal · arrivals ${formatReportDate(ac.fromDate)} → ${formatReportDate(ac.toDate)}`,
+          tone: ratioTone(ac.confirmed, ac.total),
+          ratio: { done: ac.confirmed, of: ac.total },
+        }
+      : { label: 'Agenda confirms', value: '—', sub: 'not in this data' },
     {
       label: 'Complaints',
       value: num(d.complaints.total),
-      sub: `${num(d.complaints.open)} open`,
+      sub: `${num(d.complaints.open)} open${d.complaints.carriedOpen.length ? ` · ${num(d.complaints.carriedOpen.length)} older still open` : ''}`,
+      note: complaintRange,
       tone: d.complaints.open ? 'bad' : 'good',
     },
   ]
@@ -2241,7 +2267,7 @@ function summaryStrip(d: ReportData): string {
  *  - **D-10 arrivals**: how many files land tomorrow through D-10, with a mini
  *    column chart of the ten days so a heavy day stands out before anyone
  *    opens a section.
- *  - **D-6 reconfirmation**: of the tours landing tomorrow through D-6, how
+ *  - **D-7 reconfirmed**: of the tours landing tomorrow through D-7, how
  *    many guests have been reconfirmed — the check-point that still leaves
  *    time to reach a guest before the D-3 crunch.
  *
@@ -2296,7 +2322,7 @@ function lookAheadRow(d: ReportData): string {
       <tr><td style="padding:11px 12px 10px 12px;">
         <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0"><tr>
           <td valign="top">
-            <div style="font:700 10px/1.3 ${FONT};color:${HERO.eyebrow};text-transform:uppercase;letter-spacing:.08em;">D-${r.days} reconfirmation</div>
+            <div style="font:700 10px/1.3 ${FONT};color:${HERO.eyebrow};text-transform:uppercase;letter-spacing:.08em;">D-${r.days} reconfirmed</div>
             <div style="font:800 24px/1.15 ${FONT};color:#ffffff;padding-top:5px;letter-spacing:-.02em;">${num(r.completed)}<span style="font:700 14px/1 ${FONT};color:${HERO.dim};"> / ${num(r.total)}</span></div>
           </td>
           <td valign="top" align="right">

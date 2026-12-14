@@ -124,6 +124,8 @@ interface OpsPreviewData {
   reconfirm: {
     total: number; breached: number; explained: number; unexplained: number
     status: { completed: number; pending: number; overdue: number }
+    d6?: { days: number; total: number; completed: number; pending: number }
+    agendaConfirm?: { days: number; total: number; confirmed: number; pending: number }
   }
   complaints: { total: number; open: number; available: boolean }
   upcoming: { total: number; next7: number }
@@ -221,19 +223,18 @@ function opsStats(d: OpsPreviewData): StatTile[] {
       value: d.readiness.drivers.allocated,
       sub: `of ${d.readiness.drivers.tours} allocated · ${d.readiness.drivers.partial + d.readiness.drivers.pending} need a driver`,
     },
-    ...(d.readiness.drivers10 ? [{
-      label: 'D-10 drivers',
-      value: d.readiness.drivers10.allocated,
-      sub: `of ${d.readiness.drivers10.tours} allocated · ${d.readiness.drivers10.partial + d.readiness.drivers10.pending} need a driver`,
+    // D-10 drivers and the D-10 Reconfirmed tile left the mail ribbon (Dec
+    // 2026); the preview follows: D-7 reconfirmed and agenda confirms instead.
+    ...(d.reconfirm.d6 ? [{
+      label: `D-${d.reconfirm.d6.days} reconfirmed`,
+      value: d.reconfirm.d6.completed,
+      sub: `of ${d.reconfirm.d6.total} · ${d.reconfirm.d6.pending} to reconfirm`,
     }] : []),
-    {
-      label: 'Reconfirmed',
-      value: d.reconfirm.status.completed,
-      // Pending is the work; overdue is the part of it that has already missed D-10.
-      sub: d.reconfirm.status.pending
-        ? `${d.reconfirm.status.pending} pending · ${d.reconfirm.status.overdue} past D-10`
-        : 'none pending',
-    },
+    ...(d.reconfirm.agendaConfirm ? [{
+      label: 'Agenda confirms',
+      value: d.reconfirm.agendaConfirm.confirmed,
+      sub: `of ${d.reconfirm.agendaConfirm.total} · ${d.reconfirm.agendaConfirm.pending} pending (D-${d.reconfirm.agendaConfirm.days})`,
+    }] : []),
     { label: 'Complaints', value: d.complaints.total, sub: d.complaints.available ? `${d.complaints.open} open` : 'unavailable' },
     { label: 'Upcoming', value: d.upcoming.total, sub: `${d.upcoming.next7} in 7 days` },
   ]

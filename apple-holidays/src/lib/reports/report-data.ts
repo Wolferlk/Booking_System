@@ -23,11 +23,12 @@
 import { prisma } from '@/lib/prisma'
 import type { BookingSource } from '@/lib/booking-source'
 import {
-  BOOKING_SELECT, DEAD_STATUSES, UNASSIGNED, channelSplit, daysBetween,
+  BOOKING_SELECT, CANCELLED_STATUSES, UNASSIGNED, channelSplit, daysBetween,
   inSelectedCountries, isCancelledStatus, isoDate, labelFor, resolveCountry, rollUpByCountry, sumByCurrency, toLine,
   type BookingLine, type ChannelSplit, type CountryRow, type MoneyByCurrency,
 } from './booking-lines'
 import { computeReadiness, type BookingReadiness } from '@/lib/booking-readiness'
+import { readAgendaSeals } from '@/lib/agenda-confirm'
 import { HOTEL_ONLY_VEHICLE, resolveIsHotelOnly } from '@/lib/driver-requirement'
 import {
   RECONFIRM_DUE_DAYS, REASON_META, classifyReconfirm, loadReconfirmDelays,
@@ -526,6 +527,20 @@ export interface ReconfirmSection {
    * `status`, counted on the uncapped list.
    */
   d6: { days: number; fromDate: string; toDate: string; total: number; completed: number; pending: number }
+  /**
+   * TE agenda confirmation (the Movement Chart "slide to confirm" seal) over the
+   * same tours as `d6` — tomorrow through D-7, cancelled and Hotel / Flight Only
+   * left out, as the Ops Board's Agenda Confirm column. Optional: stored data
+   * from before Dec 2026 has none.
+   */
+  agendaConfirm?: {
+    days: number; fromDate: string; toDate: string
+    total: number; confirmed: number; pending: number
+    /** Confirmed once, then slid back — needs confirming again. */
+    released: number
+    /** No agenda built yet, so nothing to confirm. */
+    noAgenda: number
+  }
   /** Past the deadline with the guest still unreconfirmed. */
   breached: number
   /** Breaches with a recorded reason. */
@@ -744,8 +759,11 @@ const DEFAULT_MAX_ROWS = 30
 const READINESS_DAYS = 3
 /** The longer driver-allocation horizon — the D-10 reconfirmation window. */
 const DRIVER_HORIZON_DAYS = RECONFIRM_DUE_DAYS
-/** The tighter reconfirmation check-point shown on the ribbon. */
-const RECONFIRM_D6_DAYS = 6
+/**
+ * The tighter reconfirmation check-point shown on the ribbon — D-7 (was D-6
+ * until Dec 2026). The field is still called `d6` so stored report data reads.
+ */
+const RECONFIRM_D6_DAYS = 7
 
 const SEVERITY_ORDER: Record<string, number> = { high: 0, medium: 1, low: 2 }
 
@@ -1011,7 +1029,8 @@ async function collectOnGround(w: ReportWindow, countries: string[], maxRows: nu
     where: {
       arrivalDate: { lt: dayEnd },
       departureDate: { gte: dayStart },
-      status: { notIn: [...DEAD_STATUSES] },
+      // Cancelled and cancel-pending both mean the guest is not travelling.
+      status: { notIn: [...CANCELLED_STATUSES] },
       ...(scope ?? {}),
     },
     select: { ...BOOKING_SELECT, passengers: { where: { isLead: true }, select: { name: true }, take: 1 } },
@@ -1358,6 +1377,8 @@ async function collectReconfirm(w: ReportWindow, countries: string[], maxRows: n
       ...BOOKING_SELECT,
       qcPassedAt: true,
       passengers: { where: { isLead: true }, select: { name: true }, take: 1 },
+      // Only "is there an agenda at all" — for the agenda-confirm tile.
+      tourAgenda: { select: { items: { select: { id: true }, take: 1 } } },
     },
     orderBy: { arrivalDate: 'asc' },
   })
@@ -1495,12 +1516,36 @@ async function collectReconfirm(w: ReportWindow, countries: string[], maxRows: n
     pending: d6Lines.length - d6Done,
   }
 
+  // Agenda confirmation over the same D-7 tours. Seals are read in one query;
+  // an unreadable seal table reads as "nothing confirmed", never as done.
+  const d6Refs = new Set(d6Lines.map(l => l.bookingRef))
+  const d6Raw = inScope.filter(x => d6Refs.has(x.line.bookingRef)).map(x => x.raw)
+  const seals = await readAgendaSeals(d6Raw.map(r => r.bookingRef))
+  let confirmed = 0, released = 0, noAgenda = 0
+  for (const r of d6Raw) {
+    const seal = seals.get(r.bookingRef.trim().toUpperCase())
+    if (seal?.sealed) { confirmed++; continue }
+    if (seal?.history.some(h => h.action === 'released')) released++
+    else if (!(r.tourAgenda?.items.length)) noAgenda++
+  }
+  const agendaConfirm = {
+    days: RECONFIRM_D6_DAYS,
+    fromDate: d6.fromDate,
+    toDate: d6.toDate,
+    total: d6Raw.length,
+    confirmed,
+    pending: d6Raw.length - confirmed,
+    released,
+    noAgenda,
+  }
+
   return {
     fromDate,
     toDate,
     total: statusLines.length,
     status,
     d6,
+    agendaConfirm,
     breached: lines.length,
     explained: lines.filter(l => l.delay).length,
     unexplained: lines.filter(l => !l.delay).length,
@@ -1744,7 +1789,8 @@ async function collectUpcoming(w: ReportWindow, countries: string[], maxRows: nu
   const rows = await prisma.booking.findMany({
     where: {
       arrivalDate: { gte: tomorrow },
-      status: { notIn: [...DEAD_STATUSES] },
+      // Cancelled and cancel-pending both mean the guest is not travelling.
+      status: { notIn: [...CANCELLED_STATUSES] },
       ...(scope ?? {}),
     },
     select: BOOKING_SELECT,
