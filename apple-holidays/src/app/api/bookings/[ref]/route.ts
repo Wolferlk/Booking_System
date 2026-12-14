@@ -9,6 +9,7 @@ import { hasPermission, canSeeAllCountries } from '@/lib/rbac'
 import { isClientPortalUnlocked } from '@/lib/utils'
 import { logActivity, ACTION } from '@/lib/activity'
 import { getAsExtras } from '@/lib/as-booking-extras'
+import { partiesNeedRefresh, refreshBlankPartiesFromFlow } from '@/lib/flow-parties-refresh'
 import { requireVerification, bookingTarget, VERIFY_ACTION } from '@/lib/action-verification'
 import { detectCountryFromBookingIdentifiers, isInCountryScope } from '@/lib/country-detection'
 import {
@@ -169,6 +170,32 @@ export async function GET(
     responseData.notePendingConflicts = notePendingConflicts
     // AppleSystem agent id / sales person / day routes (no columns for them).
     responseData.asExtras = asExtras
+
+    // Agent ID / Sales Person / Guest still blank (n8n Small & Medium quotes
+    // get them typed on the AI Quotation side after OPS imported the booking)
+    // → ask Flow again. Blanks only, throttled, never fails the page; a slow
+    // answer finishes in the background and shows on the next load.
+    if (!responseData.isB2c) {
+      const lead = booking.passengers.find((p) => p.isLead) ?? null
+      const refreshInput = {
+        bookingRef: params.ref,
+        cntlNumber: booking.cntlNumber,
+        extras: asExtras,
+        lead: lead ? { id: lead.id, name: lead.name } : null,
+      }
+      if (partiesNeedRefresh(refreshInput)) {
+        const refreshed = await Promise.race([
+          refreshBlankPartiesFromFlow(refreshInput),
+          new Promise<null>((resolve) => setTimeout(() => resolve(null), 2500)),
+        ])
+        if (refreshed?.extras) responseData.asExtras = refreshed.extras
+        if (refreshed?.leadName && lead) {
+          responseData.passengers = booking.passengers.map((p) =>
+            p.id === lead.id ? { ...p, name: refreshed.leadName } : p,
+          )
+        }
+      }
+    }
   }
 
   return buildApiSuccess(responseData)

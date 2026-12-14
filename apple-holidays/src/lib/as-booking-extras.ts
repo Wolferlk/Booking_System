@@ -94,6 +94,40 @@ export async function saveAsExtras(bookingRef: string, mapped: MappedBookingInpu
 }
 
 /**
+ * Fill Agent ID / Sales Person ONLY where the stored value is blank — the
+ * day routes and any value already on file are kept exactly as they are.
+ * Returns the extras as stored afterwards, or null when nothing was written.
+ * One row by key (`as_extras:<ref>`). Never throws.
+ */
+export async function fillAsExtrasBlanks(
+  bookingRef: string,
+  fill: { agentId?: string | null; salesPerson?: string | null },
+): Promise<AsBookingExtras | null> {
+  try {
+    const prev = await getAsExtras(bookingRef)
+    const agentId = prev?.agentId || fill.agentId || null
+    const salesPerson = prev?.salesPerson || fill.salesPerson || null
+    if (agentId === (prev?.agentId ?? null) && salesPerson === (prev?.salesPerson ?? null)) return null
+    const next: AsBookingExtras = {
+      agentId,
+      salesPerson,
+      dayRoutes: prev?.dayRoutes ?? [],
+      updatedAt: new Date().toISOString(),
+    }
+    const value = JSON.stringify(next)
+    await prisma.systemSetting.upsert({
+      where: { key: keyOf(bookingRef) },
+      create: { key: keyOf(bookingRef), value },
+      update: { value },
+    })
+    return next
+  } catch (err) {
+    console.error('[as-extras] fill failed:', err)
+    return null
+  }
+}
+
+/**
  * The AppleSystem `quotation_no` behind a stored CNTL number. AS imports now
  * store `reference_numbers.control` ("499592CNTL"), and TC emails carry the same
  * shape ("471416CNTL" / "CNTL459773"), but the AS API itself wants the bare
