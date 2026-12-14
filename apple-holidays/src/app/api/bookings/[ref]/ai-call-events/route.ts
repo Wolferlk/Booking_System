@@ -19,6 +19,7 @@ import { isInCountryScope } from '@/lib/country-detection'
 import { whatsappInboxCountry } from '@/lib/whatsapp'
 import { classifyFeedback, type FeedbackClass } from '@/lib/te/feedback-class'
 import { isTeExtraRef, teRefsOf } from '@/lib/guest-extra-numbers'
+import { failureDetailsFor, unloggedSendsTo } from '@/lib/whatsapp-shared-inbox-sync'
 import type { OperationCountry, UserRole } from '@prisma/client'
 
 export const dynamic = 'force-dynamic'
@@ -27,11 +28,14 @@ const ALLOWED: UserRole[] = ['BT_USER', 'GT_USER', 'GT_VN_USER', 'TE_USER', 'GT_
 
 // 'inbound' = the guest rang the AI line themselves (tbl_te_inbound_call, written
 // by the AI-call server). No schedule row; always shown as answered.
-type Kind = 'on_tour' | 'reconfirm' | 'post_tour' | 'inbound'
+// 'permission' = an "Allow WhatsApp calls" request the voice service sent. It
+// logs none of them; they are rebuilt from Meta's receipts (unloggedSendsTo).
+type Kind = 'on_tour' | 'reconfirm' | 'post_tour' | 'inbound' | 'permission'
 // 'blocked' = never dialled: the guest hasn't allowed WhatsApp calls yet, or
 // there's no number. The voice service files those as missed/failed, but they
 // aren't missed calls and the chat shows them as a slim note, not a card.
-type State = 'answered' | 'missed' | 'retrying' | 'calling' | 'blocked'
+// 'request' = a permission request (kind 'permission'); see `delivery`.
+type State = 'answered' | 'missed' | 'retrying' | 'calling' | 'blocked' | 'request'
 const BLOCKED_ERR = /awaiting call approval|no phone/i
 
 export interface AiCallEvent {
@@ -61,6 +65,12 @@ export interface AiCallEvent {
   requestedChange?: string | null
   /** Inbound only: the AI promised the guest a call back from the team. */
   callbackNeeded?: boolean
+  /** Permission only: Meta's latest status for the request (`at` = when it was reported). */
+  delivery?: 'sent' | 'delivered' | 'read' | 'failed'
+  /** Permission only: Meta's failure code (131049 = held back, per-guest marketing limit). */
+  errorCode?: number | null
+  /** Permission only: digits of the number the request went to. */
+  toPhone?: string | null
 }
 
 const CONNECTED = new Set(['answered', 'done', 'completed'])
@@ -96,7 +106,7 @@ export async function GET(_req: NextRequest, { params }: { params: { ref: string
   // The main registration plus one per extra guest WhatsApp number (<REF>~<slot>).
   const refs = await teRefsOf(ref)
   const [services, schedule, onTour, reconfirm, postTour, inbound] = await Promise.all([
-    prisma.tbl_te_service.findMany({ where: { booking_ref: { in: refs } }, select: { booking_ref: true, call_phone: true, customer_phone: true } }),
+    prisma.tbl_te_service.findMany({ where: { booking_ref: { in: refs } }, select: { booking_ref: true, call_phone: true, customer_phone: true, created_at: true } }),
     prisma.tbl_te_call_schedule.findMany({
       where: { booking_ref: { in: refs } },
       select: {
@@ -129,7 +139,7 @@ export async function GET(_req: NextRequest, { params }: { params: { ref: string
   type Rec = Pick<AiCallEvent, 'kind' | 'sentiment' | 'outcome' | 'rating' | 'summary' | 'issues' | 'transcript' | 'transcriptTurns' | 'verdict' | 'verdictReason'> & {
     uid: string; scheduleId: string | null; conversationId: string | null; at: Date; dayNo: number | null; extraNumber: string | null
   }
-  const verdict = (kind: Exclude<Kind, 'inbound'>, r: { sentiment: string | null; outcome: string | null; rating: number | null; raw: unknown; transcript: unknown }, detail: Record<string, unknown>) => {
+  const verdict = (kind: Exclude<Kind, 'inbound' | 'permission'>, r: { sentiment: string | null; outcome: string | null; rating: number | null; raw: unknown; transcript: unknown }, detail: Record<string, unknown>) => {
     try {
       const v = classifyFeedback({ kind, sentiment: r.sentiment, outcome: r.outcome, rating: r.rating, detail, raw: r.raw, transcriptTurns: turns(r.transcript), alerts: [] })
       return { verdict: v.cls, verdictReason: v.reason }
@@ -255,6 +265,38 @@ export async function GET(_req: NextRequest, { params }: { params: { ref: string
       requestedChange: change,
       callbackNeeded: callback,
     })
+  }
+
+  // "Allow WhatsApp calls" requests. The voice service sends them (on Send Allow
+  // request, and before each call the guest hasn't allowed) and logs none, so
+  // the chat only had the guest's answer. Meta's receipts to this booking's call
+  // numbers that no system logged are those requests. Only from 2 days before
+  // registration, so older sends to the same number from other Aahaas systems
+  // aren't shown as call requests.
+  if (services.length) {
+    const digits = (s: string | null | undefined) => String(s ?? '').replace(/\D/g, '')
+    const numberRef = new Map<string, string>()
+    for (const s of services) {
+      for (const p of [digits(s.call_phone), digits(s.customer_phone)]) {
+        if (p && !numberRef.has(p)) numberRef.set(p, s.booking_ref)
+      }
+    }
+    const firstReg = Math.min(...services.map(s => s.created_at.getTime()))
+    const since = new Date(Math.max(firstReg - 2 * 86_400_000, Date.now() - 180 * 86_400_000))
+    const sends = await unloggedSendsTo(Array.from(numberRef.keys()), since)
+    const reasons = await failureDetailsFor(sends.filter(s => s.status === 'failed').map(s => s.wamid))
+    for (const s of sends) {
+      if (!s.statusAt) continue
+      const sentRef = numberRef.get(s.phone)
+      events.push({
+        uid: `perm-${s.wamid}`, kind: 'permission', dayNo: null, state: 'request', at: s.statusAt.toISOString(),
+        attempts: 1, nextAttemptAt: null,
+        error: s.status === 'failed' ? (reasons.get(s.wamid)?.reason ?? `Meta ${s.errorCode ?? ''}`.trim()) : null,
+        conversationId: null, ...empty,
+        extraNumber: sentRef && isTeExtraRef(sentRef) ? s.phone : null,
+        delivery: s.status, errorCode: s.errorCode, toPhone: s.phone,
+      })
+    }
   }
 
   events.sort((a, b) => a.at.localeCompare(b.at))

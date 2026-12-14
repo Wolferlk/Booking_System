@@ -29,12 +29,13 @@ import { FEEDBACK_CLASS_META, type FeedbackClass } from '@/lib/te/feedback-class
 
 // ── types + feed ─────────────────────────────────────────────────────────────
 
-export type AiCallKind = 'on_tour' | 'reconfirm' | 'post_tour' | 'inbound'
+export type AiCallKind = 'on_tour' | 'reconfirm' | 'post_tour' | 'inbound' | 'permission'
 export interface AiCallEvent {
   uid: string
   kind: AiCallKind
   dayNo: number | null
-  state: 'answered' | 'missed' | 'retrying' | 'calling' | 'blocked'
+  /** 'request' = an "Allow WhatsApp calls" request (kind 'permission'). */
+  state: 'answered' | 'missed' | 'retrying' | 'calling' | 'blocked' | 'request'
   at: string
   attempts: number
   nextAttemptAt: string | null
@@ -57,6 +58,12 @@ export interface AiCallEvent {
   requestedChange?: string | null
   /** Inbound only: the AI promised a call back from the team. */
   callbackNeeded?: boolean
+  /** Permission only: Meta's latest status for the request. */
+  delivery?: 'sent' | 'delivered' | 'read' | 'failed'
+  /** Permission only: Meta's failure code. */
+  errorCode?: number | null
+  /** Permission only: digits of the number it went to. */
+  toPhone?: string | null
 }
 export interface AiCallFeed {
   phone: string | null
@@ -91,7 +98,7 @@ export function useAiCallFeed(bookingRef: string | null | undefined, enabled: bo
         const json = await res.json()
         if (!json.success || stopped) return
         const data = json.data as AiCallFeed
-        const fp = data.events.map(e => `${e.uid}:${e.state}:${e.attempts}:${e.transcriptTurns}:${e.summary?.length ?? 0}:${e.requestedChange?.length ?? 0}`).join('|') + `|${data.next?.at ?? ''}`
+        const fp = data.events.map(e => `${e.uid}:${e.state}:${e.delivery ?? ''}:${e.attempts}:${e.transcriptTurns}:${e.summary?.length ?? 0}:${e.requestedChange?.length ?? 0}`).join('|') + `|${data.next?.at ?? ''}`
         live = data.events.some(e => e.state === 'calling' || e.state === 'retrying')
         if (fp !== printRef.current) { printRef.current = fp; setFeed(data) }
       } catch { /* offline — keep what we have */ }
@@ -126,6 +133,7 @@ const KIND: Record<AiCallKind, { label: string; icon: typeof Phone }> = {
   reconfirm: { label: 'Reconfirmation', icon: ClipboardCheck },
   post_tour: { label: 'Post-tour feedback', icon: Award },
   inbound:   { label: 'Guest called the AI line', icon: PhoneIncoming },
+  permission: { label: 'Call permission request', icon: PhoneCall },
 }
 
 const MOOD: Record<string, { emoji: string; label: string; tone: 'pos' | 'neu' | 'neg' }> = {
@@ -163,7 +171,58 @@ function title(ev: AiCallEvent) {
  *  the extra guest number it rang, else the booking's call number. */
 export function callNumberOf(ev: AiCallEvent, feedPhone: string | null): string | null {
   if (ev.kind === 'inbound') return ev.callerPhone || feedPhone || null
+  if (ev.kind === 'permission') return ev.toPhone || ev.extraNumber || feedPhone || null
   return ev.extraNumber || feedPhone || null
+}
+
+const DELIVERY: Record<NonNullable<AiCallEvent['delivery']>, { ticks: string; label: string; tone: string }> = {
+  sent:      { ticks: '✓',  label: 'Sent',      tone: 'text-slate-400' },
+  delivered: { ticks: '✓✓', label: 'Delivered', tone: 'text-slate-400' },
+  read:      { ticks: '✓✓', label: 'Read',      tone: 'text-sky-500' },
+  failed:    { ticks: '!',  label: 'Not delivered', tone: 'text-rose-500' },
+}
+
+/**
+ * The automatic "Allow WhatsApp calls" message, sent by the AI-call system
+ * (Send Allow request, or before a call the guest hasn't allowed). Its text
+ * isn't stored anywhere, only Meta's receipt, so this shows what is known:
+ * that it went, and whether it arrived. The time is when Meta last reported it.
+ */
+function PermissionRequestNote({ ev, className }: { ev: AiCallEvent; className?: string }) {
+  const [open, setOpen] = useState(false)
+  const d = DELIVERY[ev.delivery ?? 'sent']
+  const failed = ev.delivery === 'failed'
+  const heldBack = ev.errorCode === 131049
+  return (
+    <div className={cn('my-2 flex flex-col items-end', className)}>
+      <button
+        type="button"
+        onClick={() => failed && setOpen(v => !v)}
+        title={ev.error ?? 'Automatic WhatsApp from the AI call system asking the guest to tap “Allow” so the AI can call them.'}
+        className={cn(
+          'inline-flex max-w-[92%] items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-left text-[11px] shadow-sm',
+          failed
+            ? 'border-rose-200 bg-rose-50/90 text-rose-700 [html.bk-dark_&]:border-rose-500/30 [html.bk-dark_&]:bg-rose-500/10 [html.bk-dark_&]:text-rose-200'
+            : 'border-emerald-200 bg-[#d9fdd3] text-slate-700 [html.bk-dark_&]:border-emerald-700/40 [html.bk-dark_&]:bg-[#005c4b] [html.bk-dark_&]:text-slate-100',
+          failed ? 'cursor-pointer' : 'cursor-default',
+        )}
+      >
+        <Bot className="h-3.5 w-3.5 shrink-0 opacity-70" />
+        <span className="min-w-0">
+          <b className="font-semibold">📞 Call permission request</b>
+          <span className="opacity-75"> · auto{ev.extraNumber ? ` · +${ev.extraNumber}` : ''}</span>
+          {failed && <span className="font-semibold"> · {heldBack ? 'held back by Meta' : 'not delivered'}</span>}
+        </span>
+        <span className="ml-1 shrink-0 text-[10px] opacity-70">{time(ev.at)}</span>
+        <span className={cn('shrink-0 text-[11px] font-bold', d.tone)} aria-label={d.label}>{d.ticks}</span>
+      </button>
+      {failed && open && ev.error && (
+        <p className="mt-1 max-w-[92%] rounded-md bg-rose-50 px-2 py-1 text-[10.5px] leading-snug text-rose-700 [html.bk-dark_&]:bg-rose-500/10 [html.bk-dark_&]:text-rose-200">
+          {ev.error}
+        </p>
+      )}
+    </div>
+  )
 }
 
 // ── card ─────────────────────────────────────────────────────────────────────
@@ -173,6 +232,8 @@ export function AiCallCard({ ev, className }: { ev: AiCallEvent; className?: str
   const [moreSummary, setMoreSummary] = useState(false)
   const mood = ev.sentiment ? MOOD[ev.sentiment.toLowerCase()] : undefined
   const KindIcon = KIND[ev.kind].icon
+
+  if (ev.kind === 'permission') return <PermissionRequestNote ev={ev} className={className} />
 
   // Never dialled — a quiet one-liner, not a "missed call" card.
   if (ev.state === 'blocked') {
@@ -220,7 +281,7 @@ export function AiCallCard({ ev, className }: { ev: AiCallEvent; className?: str
       label: 'Calling the guest…',
       sub: 'The AI agent is on the line',
     },
-  }[ev.state]
+  }[ev.state as 'answered' | 'missed' | 'retrying' | 'calling']
 
   return (
     <div className={cn('my-3 flex justify-center', className)}>

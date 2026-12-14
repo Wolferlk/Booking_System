@@ -825,6 +825,70 @@ export async function failureDetailsFor(wamids: string[]): Promise<Map<string, F
   return out
 }
 
+/** A message Meta has a receipt for that no system wrote into a chat log. */
+export interface UnloggedSend {
+  wamid: string
+  phone: string
+  status: 'sent' | 'delivered' | 'read' | 'failed'
+  errorCode: number | null
+  /** When Meta reported the CURRENT status (receipts are updated in place, so a
+   *  read message carries its read time, not its send time). */
+  statusAt: Date | null
+}
+
+/**
+ * Messages sent to these numbers that neither OPS (`whatsapp_messages`) nor
+ * n8n (`tbl_whatsapp_messages`) logged. Meta still sends their receipts to
+ * n8n's webhook, so they appear only in `tbl_whatsapp_status_receipts`.
+ *
+ * For a guest registered for AI calls these are the voice service's "Allow
+ * WhatsApp calls" requests. It sends one when staff press Send Allow request,
+ * and on its own before every scheduled call the guest hasn't allowed yet, and
+ * logs neither (checked 2026-12-14: VN43598's reconfirm calls at 10:44:38 and
+ * 10:44:40 ↔ two unlogged sends, both Meta 131049). SELECT only. Never throws.
+ */
+export async function unloggedSendsTo(phones: string[], since: Date): Promise<UnloggedSend[]> {
+  const db = getPool()
+  const ids = Array.from(new Set(phones.map(p => String(p ?? '').replace(/\D/g, '')).filter(p => p.length >= 8))).slice(0, 20)
+  if (!db || ids.length === 0) return []
+  try {
+    const [rows] = await db.query<mysql.RowDataPacket[]>(
+      `SELECT r.wa_message_id, r.recipient_id, r.status, r.error_code, r.status_at
+       FROM tbl_whatsapp_status_receipts r
+       WHERE r.recipient_id IN (${ids.map(() => '?').join(',')})
+         AND r.status_at >= ?
+         AND NOT EXISTS (SELECT 1 FROM tbl_whatsapp_messages m WHERE m.wa_message_id = r.wa_message_id)
+       ORDER BY r.status_at ASC
+       LIMIT 300`,
+      [...ids, since],
+    )
+    const found = (rows as unknown as (SharedReceipt & { recipient_id: string | null })[])
+      .filter(r => r.wa_message_id && r.recipient_id)
+    if (found.length === 0) return []
+    // Our own sends carry their wamid on the chat row (and driver documents never go to a guest).
+    const ours = new Set((await prisma.whatsAppMessage.findMany({
+      where:  { waMessageId: { in: found.map(r => r.wa_message_id) } },
+      select: { waMessageId: true },
+    })).map(m => m.waMessageId))
+    const STATUSES = new Set(['sent', 'delivered', 'read', 'failed'])
+    return found
+      .filter(r => !ours.has(r.wa_message_id) && STATUSES.has(String(r.status).toLowerCase()))
+      .map(r => ({
+        wamid:     r.wa_message_id,
+        phone:     String(r.recipient_id),
+        status:    String(r.status).toLowerCase() as UnloggedSend['status'],
+        errorCode: r.error_code != null ? Number(r.error_code) : null,
+        statusAt:  r.status_at ? new Date(r.status_at) : null,
+      }))
+  } catch (err) {
+    const code = (err as { code?: string })?.code
+    if (code !== 'ER_NO_SUCH_TABLE') {
+      console.error('[WA SharedSync] unlogged send lookup failed:', err instanceof Error ? err.message : err)
+    }
+    return []
+  }
+}
+
 /** Why each failed message failed, by wamid, as a sentence. Never throws. */
 export async function failureReasonsFor(wamids: string[]): Promise<Map<string, string>> {
   const details = await failureDetailsFor(wamids.slice(0, 500))
