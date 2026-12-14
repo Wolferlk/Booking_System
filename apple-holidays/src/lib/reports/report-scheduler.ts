@@ -17,8 +17,26 @@ import { runDueSchedules } from './report-runner'
 
 let task: ScheduledTask | null = null
 let running = false
+let missingDetailsRunning = false
+
+/**
+ * Tour Missing Details (Settings → Tour Missing Details, OFF by default): the
+ * daily D-10 round and the AI reply sweep. A round can take minutes (mail +
+ * WhatsApp + AI per booking), so it runs beside the tick under its own guard
+ * instead of holding every other report back.
+ */
+function kickMissingDetails(reason: string): void {
+  if (missingDetailsRunning) return
+  missingDetailsRunning = true
+  import('@/lib/missing-details/runner')
+    .then(m => m.runDueMissingDetails())
+    .then(note => { if (note) console.log(`[ReportScheduler] ${reason} — tour missing details: ${note}`) })
+    .catch(err => console.error('[ReportScheduler] tour missing details error:', err instanceof Error ? err.message : err))
+    .finally(() => { missingDetailsRunning = false })
+}
 
 async function tick(reason: string): Promise<void> {
+  kickMissingDetails(reason)
   // A slow report must not stack ticks on top of itself.
   if (running) return
   running = true

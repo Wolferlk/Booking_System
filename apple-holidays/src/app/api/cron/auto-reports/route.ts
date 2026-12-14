@@ -71,11 +71,19 @@ export async function GET(req: NextRequest) {
       return null
     })
 
+  // Tour Missing Details — D-10 round + AI reply sweep; OFF until enabled in Settings.
+  const missingDetails = await import('@/lib/missing-details/runner')
+    .then(m => m.runDueMissingDetails())
+    .catch(err => {
+      console.error('[AutoReportCron] tour missing details failed:', err instanceof Error ? err.message : err)
+      return null
+    })
+
   try {
     const result = await runDueSchedules()
 
     if (result.masterSwitchOff) {
-      return NextResponse.json({ ok: true, skipped: true, reason: 'auto reports paused', callReport, complaintsDigest, mcAutomations, teamPerformance, arrivalReport })
+      return NextResponse.json({ ok: true, skipped: true, reason: 'auto reports paused', callReport, complaintsDigest, mcAutomations, teamPerformance, arrivalReport, missingDetails })
     }
 
     if (result.fired.length) {
@@ -91,6 +99,7 @@ export async function GET(req: NextRequest) {
       mcAutomations,
       teamPerformance,
       arrivalReport,
+      missingDetails,
     })
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err)

@@ -41,6 +41,8 @@ export interface TrackedSendOptions {
   attachments?: TrackedAttachment[]
   /** Set on the outgoing message so an agent's client threads the reply to us. */
   replyTo?: string
+  /** Who reads it, for the white-label switch. Default 'agent' (Mail Box). */
+  audience?: 'guest' | 'agent'
 }
 
 export interface TrackedSendResult {
@@ -83,7 +85,7 @@ export async function sendTrackedMail(opts: TrackedSendOptions): Promise<Tracked
   const token = await getGraphToken()
   const base  = `https://graph.microsoft.com/v1.0/users/${encodeURIComponent(SENDER_EMAIL)}`
   // Mail Box writes to agents: rewritten only when "also hide from agents" is on.
-  const guard = await brandGuard('email', 'agent')
+  const guard = await brandGuard('email', opts.audience ?? 'agent')
 
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const draft: Record<string, any> = {
@@ -159,6 +161,8 @@ export interface ThreadReplyOptions {
   cc?: string[]
   /** Our new message. The quoted history Outlook adds is kept underneath. */
   bodyHtml: string
+  /** Who reads it, for the white-label switch. Default 'agent' (Mail Box). */
+  audience?: 'guest' | 'agent'
 }
 
 /**
@@ -183,7 +187,7 @@ export async function replyInConversation(opts: ThreadReplyOptions): Promise<Tra
   const token = await getGraphToken()
   const base = `https://graph.microsoft.com/v1.0/users/${encodeURIComponent(mailboxUser)}`
   const auth = { Authorization: `Bearer ${token}` }
-  const guard = await brandGuard('email', 'agent')
+  const guard = await brandGuard('email', opts.audience ?? 'agent')
 
   // 1. newest message in the conversation (no $orderby — Graph refuses it with this filter)
   const literal = opts.conversationId.replace(/'/g, "''")

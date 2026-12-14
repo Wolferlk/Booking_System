@@ -10,7 +10,7 @@ import {
   MapPin, Ticket, Car, Phone, Bell, CreditCard, BarChart2, BarChart3, TrendingUp,
   Users, Shield, Settings, Globe, LogOut, ChevronRight, ChevronLeft, History,
   Truck, Home, Download, Mail, ShieldAlert, Table2, Lock, Radio,
-  HardDrive, FolderOpen, X, XCircle, Bot, Navigation2, Trash2, Cloud, MessageCircle, FileCheck2, PackagePlus, CalendarClock,
+  HardDrive, FolderOpen, X, XCircle, Bot, Navigation2, Trash2, Cloud, MessageCircle, FileCheck2, PackagePlus, CalendarClock, FileWarning,
   PlaneTakeoff, Search, CornerDownLeft, SearchX, ShoppingBag, MailCheck, MailPlus, Inbox,
   ChevronDown, Zap, BellRing, Sparkles, Store, BedDouble, MessagesSquare, CalendarDays, Wallet, Banknote,
   Gauge, ReceiptText, FileMinus2, FileSpreadsheet, Building2, CalendarCheck2, ThumbsUp, Compass,
@@ -39,7 +39,7 @@ const ICON_MAP: Record<string, React.ComponentType<{ className?: string }>> = {
   MapPin, Ticket, Car, Phone, Bell, CreditCard, BarChart2, BarChart3, TrendingUp,
   Users, Shield, Settings, Globe, Truck, Home, Download, Mail,
   ShieldAlert, Table2, Radio, HardDrive, FolderOpen, Bot, Navigation2, Trash2, Cloud, MessageCircle, FileCheck2,
-  XCircle, PackagePlus, CalendarClock, PlaneTakeoff, ShoppingBag, MailCheck, MailPlus, Inbox,
+  XCircle, PackagePlus, CalendarClock, FileWarning, PlaneTakeoff, ShoppingBag, MailCheck, MailPlus, Inbox,
   Sparkles, Store, BedDouble, MessagesSquare, CalendarDays, Wallet, Banknote,
   Gauge, ReceiptText, FileMinus2, FileSpreadsheet, Building2, CalendarCheck2, ThumbsUp, Compass,
   Database, ListChecks, Zap, Smartphone, BellRing, History, MessageSquareText, StickyNote, Siren, PhoneCall, Route,
@@ -82,6 +82,8 @@ const RECONFIRM_NAV_ITEM = { label: 'Reconfirmation', href: '/dashboard/te/recon
 // Agenda Confirmation desk — D-10 queue, review + slide-to-confirm, guest messages/calls.
 // Same desks as Reconfirmation (the API uses lib/reconfirmation/session.ts).
 const AGENDA_CONFIRM_NAV_ITEM = { label: 'Agenda Confirmation', href: '/dashboard/agenda-confirmation', icon: 'CalendarClock' }
+/** Tour Missing Details — D-11 flights / own-hotel names / guest contacts. Same desks as Agenda Confirmation. */
+const MISSING_DETAILS_NAV_ITEM = { label: 'Tour Missing Details', href: '/dashboard/tour-missing-details', icon: 'FileWarning' }
 /** Trip Journey board — every staff desk (CLIENT never reaches the sidebar list). */
 const JOURNEY_NAV_ITEM = { label: 'Trip Journey', href: '/dashboard/journey', icon: 'Route' }
 
@@ -695,7 +697,7 @@ export default function Sidebar() {
     if (!role || role === 'CLIENT') return items
     const withMessages = AI_MESSAGES_ROLES.includes(role) ? [...items, AI_MESSAGES_NAV_ITEM] : items
     const withComplaints = COMPLAINTS_ROLES.includes(role) ? [...withMessages, COMPLAINTS_NAV_ITEM] : withMessages
-    const withReconfirm = COMPLAINTS_ROLES.includes(role) ? [...withComplaints, RECONFIRM_NAV_ITEM, AGENDA_CONFIRM_NAV_ITEM] : withComplaints
+    const withReconfirm = COMPLAINTS_ROLES.includes(role) ? [...withComplaints, RECONFIRM_NAV_ITEM, AGENDA_CONFIRM_NAV_ITEM, MISSING_DETAILS_NAV_ITEM] : withComplaints
     const base = [...withReconfirm, JOURNEY_NAV_ITEM]
     // Mail Box settings, likewise appended rather than repeated across the role
     // arrays — the desks that maintain templates and the agent directory are
