@@ -62,6 +62,8 @@ export interface ReportSections {
    */
   reconfirm: boolean
   complaints: boolean
+  /** WhatsApp messages, AI calls and mails sent in the window. Daily mail only. */
+  aiComms: boolean
   upcoming: boolean
 
   // ── Reconciliation report ──
@@ -109,7 +111,7 @@ export function sectionKeysFor(type: ReportType): (keyof ReportSections)[] {
   if (type === 'SALES') return [...SALES_SECTION_KEYS]
   return type === 'RECONCILIATION'
     ? ['countCheck', 'detail', 'asStatus', 'opsIntake', 'accountsOutput', 'b2c']
-    : ['created', 'onGround', 'readiness', 'reconfirm', 'complaints', 'upcoming']
+    : ['created', 'onGround', 'readiness', 'reconfirm', 'complaints', 'aiComms', 'upcoming']
 }
 
 /** Every sales section flag, from a partial bag — absent means on. */
@@ -277,6 +279,8 @@ export function normalizeSchedule(
     // about why is the half of the story that generates the follow-up email.
     reconfirm: bool(sectionsIn.reconfirm, prevSections?.reconfirm ?? true),
     complaints: bool(sectionsIn.complaints, prevSections?.complaints ?? true),
+    // Existing schedules gain it switched on, as readiness and D-10 did.
+    aiComms: bool(sectionsIn.aiComms, prevSections?.aiComms ?? true),
     upcoming: bool(sectionsIn.upcoming, prevSections?.upcoming ?? true),
     ...salesSectionsFrom(sectionsIn, prevSections),
   }
@@ -368,6 +372,7 @@ function withSectionDefaults(s: ReportSchedule): ReportSchedule {
       readiness: sections.readiness ?? true,
       reconfirm: sections.reconfirm ?? true,
       complaints: sections.complaints ?? true,
+      aiComms: sections.aiComms ?? true,
       upcoming: sections.upcoming ?? true,
       asStatus: sections.asStatus ?? true,
       opsIntake: sections.opsIntake ?? true,

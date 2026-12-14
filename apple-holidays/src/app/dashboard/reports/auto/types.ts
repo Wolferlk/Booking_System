@@ -11,6 +11,7 @@ export interface ScheduleSections {
   readiness: boolean
   reconfirm: boolean
   complaints: boolean
+  aiComms: boolean
   upcoming: boolean
   // Reconciliation report
   asStatus: boolean
@@ -166,6 +167,7 @@ export const OPS_SECTION_OPTIONS: SectionOption[] = [
   { key: 'readiness', label: 'Arriving next 3 days', hint: 'Tomorrow + 2 days: client confirmation, drivers, tickets, QC' },
   { key: 'reconfirm', label: 'Guest reconfirmation (D-10)', hint: 'Bookings past the ten-days-before-travel deadline, with the reason recorded for each' },
   { key: 'complaints', label: 'Complaints', hint: 'Every issue in detail, resolved and unresolved' },
+  { key: 'aiComms', label: 'AI messages · calls · mails', hint: 'Daily mail: WhatsApp sent / delivered / seen / replied / failed, AI calls answered / missed, mails out / replies / needs reply' },
   { key: 'upcoming', label: 'Upcoming tours', hint: 'Forward book by country and month' },
 ]
 
@@ -210,7 +212,7 @@ export const TIMEZONE_OPTIONS = [
 ]
 
 export const ALL_SECTIONS_ON: ScheduleSections = {
-  created: true, onGround: true, readiness: true, reconfirm: true, complaints: true, upcoming: true,
+  created: true, onGround: true, readiness: true, reconfirm: true, complaints: true, aiComms: true, upcoming: true,
   asStatus: true, opsIntake: true, accountsOutput: true, countCheck: true, detail: true, b2c: true,
   salesHighlights: true, salesBookings: true, salesRevenue: true, salesPipeline: true, salesCalls: true,
   salesSignups: true, salesAdoption: true, salesStaff: true, salesActivity: true,

@@ -53,6 +53,7 @@ import type { Prisma } from '@prisma/client'
 import { loadTestBookings, testBookingKey, testBookingReference, testBookingRefs } from '@/lib/test-bookings'
 import { reportScope } from './report-scope'
 import { collectGuestVoice, EMPTY_GUEST_VOICE, type GuestVoiceSection } from './guest-voice'
+import { collectAiComms, type AiCommsSection } from './ai-comms'
 import { collectBookingHistory, type HistoryPoint, type PeriodAdvice } from './period-outlook'
 
 // ─── Types ────────────────────────────────────────────────────────────────────
@@ -680,6 +681,12 @@ export interface ReportData {
   b2cDay?: B2cDaySection | null
   /** Cancel requests and accounts approvals in the period. Optional: stored / built-elsewhere data has none. */
   cancellationFlow?: CancellationFlowSection | null
+  /**
+   * WhatsApp messages, AI calls and mails the system sent in the window — the
+   * AI Messages / AI Call Report / AI Mails pages, summed for the day. Daily
+   * reports only; absent on weekly / monthly and on stored data. See `ai-comms.ts`.
+   */
+  aiComms?: AiCommsSection | null
   /** Test bookings the weekly / monthly review left out, listed. See TestBookingsSection. */
   testBookings: TestBookingsSection
   /** AI-call results, guest feedback forms and desk feedback. Weekly / monthly only. */
@@ -2092,7 +2099,7 @@ async function collectActivitySplitSection(
   const periodic = window.period !== 'DAILY'
   const cohort = await collectAppleCohort(window, { excludeTests: periodic })
 
-  const [created, split, parity, countCheck, onGround, readiness, reconfirm, complaints, upcoming, opsBoard, b2cDay, cancellationFlow] = await Promise.all([
+  const [created, split, parity, countCheck, onGround, readiness, reconfirm, complaints, upcoming, opsBoard, b2cDay, cancellationFlow, aiComms] = await Promise.all([
     // The two figures this mail now leads with, read from the accounts ledger
     // so all three daily mails describe the day with one set of numbers.
     // `cohort.total` is the Apple System count they are checked against.
@@ -2120,6 +2127,8 @@ async function collectActivitySplitSection(
     countries.length ? Promise.resolve(null) : collectB2cDay(window),
     // Cancel requests and accounts approvals — the summary strip's two cards.
     collectCancellationFlow(window, countries),
+    // WhatsApp messages, AI calls and mails for the day. Daily only; never throws.
+    window.period === 'DAILY' ? collectAiComms(window, countries) : Promise.resolve(null),
   ])
 
   // Only the periodic mails carry analytics, and only they pay for the extra
@@ -2172,6 +2181,7 @@ async function collectActivitySplitSection(
     opsBoard,
     b2cDay,
     cancellationFlow,
+    aiComms,
     insights,
     testBookings,
     guestVoice,

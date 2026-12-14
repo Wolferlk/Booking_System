@@ -34,6 +34,10 @@ import { B2C_INVOICED_SINCE } from './ops-board-digest'
 import type { ReadinessCheck, ReadinessState } from '@/lib/booking-readiness'
 import { driverBriefState, qcRoundState, ticketsSentState } from './ops-board-states'
 import { RECONFIRM_DUE_DAYS } from '@/lib/reconfirm-delay-shared'
+import type { AiCallsBlock, AiMailsBlock, AiMessagesBlock } from './ai-comms'
+
+/** Mirrors `PHASE_LABEL` in te/call-report-data (kept local: that module reads the database). */
+const AI_CALL_PHASE: Record<string, string> = { pre_tour: 'Pre-tour', on_tour: 'On-tour', post_tour: 'Post-tour' }
 
 const SEVERITY_PILL: Record<string, string> = {
   high: pill('HIGH', '#ffffff', C.bad),
@@ -1550,6 +1554,135 @@ function complaintsSection(d: ReportData): string {
   )
 }
 
+// ─── AI messages · AI calls · AI mails ────────────────────────────────────────
+
+/** Rows printed per list in the mail. */
+const AI_LIST_CAP = 8
+
+function aiSubHead(title: string, note: string): string {
+  return `<div class="h3" style="padding-top:6px;">${esc(title)}${note ? ` <span style="font-weight:400;color:${C.muted};text-transform:none;letter-spacing:0;">· ${note}</span>` : ''}</div>`
+}
+
+function aiMessagesBlock(m: AiMessagesBlock): string {
+  if (!m.available) return aiSubHead('💬 WhatsApp messages', '') + emptyNote(m.error ?? 'WhatsApp messages are not available on this environment.')
+  if (!m.total) return aiSubHead('💬 WhatsApp messages', '') + emptyNote('No WhatsApp messages were sent in this period.')
+
+  const head = aiSubHead('💬 WhatsApp messages',
+    `${num(m.chats)} chats · ${num(m.bookings)} bookings · ${num(m.automatic)} automatic · ${num(m.desk)} by the desk${m.tests ? ` · ${num(m.tests)} test` : ''}`)
+
+  const kpis = kpiRow([
+    { label: 'Sent', value: num(m.total), note: `${m.deliveryRate}% delivered`, color: C.ink },
+    { label: 'Delivered', value: num(m.delivered), note: 'seen included', color: C.good },
+    { label: 'Seen', value: num(m.seen), note: `${m.seenRate}% of delivered`, color: C.b2b },
+    { label: 'Replied', value: num(m.replied), note: `${m.replyRate}% reply rate`, color: C.b2c },
+    { label: 'Failed', value: num(m.failed), note: m.retried ? `${num(m.retried)} retried` : m.scheduled ? `${num(m.scheduled)} scheduled` : undefined, color: m.failed ? C.bad : C.ink },
+  ])
+
+  const cats = tableOpen([
+    { text: 'Message type' }, { text: 'Sent', align: 'right', width: '55' },
+    { text: 'Delivered', align: 'right', width: '75' }, { text: 'Failed', align: 'right', width: '55' }, { text: '', width: '120' },
+  ]) + m.byCategory.map(c => `<tr>
+      ${td(`${c.emoji} ${esc(c.label)}`, { bold: true, color: C.ink, nowrap: true })}
+      ${td(num(c.total), { align: 'right', bold: true, color: C.ink })}
+      ${td(`${c.deliveryRate}%`, { align: 'right', color: c.deliveryRate >= 90 ? C.good : c.deliveryRate >= 70 ? C.warn : C.bad, bold: true })}
+      ${td(c.failed ? num(c.failed) : '—', { align: 'right', bold: c.failed > 0, color: c.failed ? C.bad : C.faint })}
+      ${td(bar(c.total, m.byCategory[0]?.total ?? 0, C.brand))}
+    </tr>`).join('') + TABLE_CLOSE
+
+  const fails = m.failReasons.length
+    ? `<div style="padding-top:14px;"><div class="h3">Why messages failed</div>` +
+      tableOpen([{ text: 'Reason' }, { text: 'Code', width: '60' }, { text: 'Count', align: 'right', width: '55' }]) +
+      m.failReasons.slice(0, AI_LIST_CAP).map(f => `<tr>
+        ${td(esc(truncate(f.reason, 120)))}
+        ${td(f.code != null ? esc(f.code) : '—', { color: C.muted, nowrap: true })}
+        ${td(num(f.count), { align: 'right', bold: true, color: C.bad })}
+      </tr>`).join('') + TABLE_CLOSE + '</div>'
+    : ''
+
+  const capped = m.truncated ? `<div class="more">The day sent more messages than one board loads — figures cover the newest ones; open AI Messages for the rest.</div>` : ''
+  return head + kpis + cats + fails + capped
+}
+
+function aiCallsBlock(c: AiCallsBlock): string {
+  if (!c.available) return aiSubHead('📞 AI calls', '') + emptyNote(c.error ?? 'AI calls are not available on this environment.')
+  if (!c.assigned && !c.done) return aiSubHead('📞 AI calls', '') + emptyNote('No AI calls were due in this period.')
+
+  const head = aiSubHead('📞 AI calls', `${num(c.bookings)} bookings · ${c.completionRate}% answered`)
+
+  const kpis = kpiRow([
+    { label: 'Calls due', value: num(c.assigned), color: C.ink },
+    { label: 'Answered', value: num(c.done), note: `${c.completionRate}% of due`, color: C.good },
+    { label: 'Missed', value: num(c.missed), color: c.missed ? C.bad : C.ink },
+    { label: 'Pending', value: num(c.pending), note: c.skipped ? `${num(c.skipped)} skipped` : undefined, color: c.pending ? C.warn : C.ink },
+    { label: 'Bad calls', value: num(c.verdicts.bad), note: `${num(c.verdicts.good)} good · ${num(c.verdicts.warning)} warn${c.openAlerts ? ` · ${num(c.openAlerts)} open alerts` : ''}`, color: c.verdicts.bad ? C.bad : C.ink },
+  ])
+
+  const phases = tableOpen([
+    { text: 'Call' }, { text: 'Due', align: 'right', width: '55' }, { text: 'Answered', align: 'right', width: '75' },
+    { text: 'Missed', align: 'right', width: '60' }, { text: 'Pending', align: 'right', width: '60' },
+  ]) + c.byPhase.filter(p => p.assigned || p.done).map(p => `<tr>
+      ${td(esc(p.label), { bold: true, color: C.ink, nowrap: true })}
+      ${td(num(p.assigned), { align: 'right', bold: true, color: C.ink })}
+      ${td(num(p.done), { align: 'right', color: C.good, bold: true })}
+      ${td(p.missed ? num(p.missed) : '—', { align: 'right', color: p.missed ? C.bad : C.faint, bold: p.missed > 0 })}
+      ${td(p.pending ? num(p.pending) : '—', { align: 'right', color: p.pending ? C.warn : C.faint })}
+    </tr>`).join('') + TABLE_CLOSE
+
+  const issues = c.issues.length
+    ? `<div style="padding-top:14px;"><div class="h3">Calls to look at — worst first</div>` +
+      tableOpen([{ text: 'Ref' }, { text: 'Call', width: '70' }, { text: 'Level', width: '60' }, { text: 'What happened' }]) +
+      c.issues.slice(0, AI_LIST_CAP).map(i => `<tr>
+        ${td(refCell(i.bookingRef, i.customerName), { nowrap: true })}
+        ${td(esc(AI_CALL_PHASE[i.phase] ?? i.phase), { color: C.muted, nowrap: true })}
+        ${td(i.level === 'bad' ? pill('BAD', '#ffffff', C.bad) : pill('WARN', '#ffffff', C.warn), { nowrap: true })}
+        ${td(esc(truncate(i.detail ? `${i.reason} — ${i.detail}` : i.reason, 160)))}
+      </tr>`).join('') + TABLE_CLOSE + moreNote(Math.min(AI_LIST_CAP, c.issues.length), c.issues.length, 'calls') + '</div>'
+    : ''
+
+  const partial = c.warnings.length ? `<div class="more">${esc(c.warnings[0])}</div>` : ''
+  return head + kpis + phases + issues + partial
+}
+
+function aiMailsBlock(x: AiMailsBlock): string {
+  if (!x.available) return aiSubHead('✉️ Mails', '') + emptyNote(x.error ?? 'Mail threads are not available on this environment.')
+  if (!x.conversations) return aiSubHead('✉️ Mails', '') + emptyNote('No mail conversations had activity in this period.')
+
+  const head = aiSubHead('✉️ Mails', `${num(x.conversations)} conversations · ${num(x.newThreads)} new`)
+
+  const kpis = kpiRow([
+    { label: 'Mails sent', value: num(x.sentOut), color: C.ink },
+    { label: 'Replies in', value: num(x.repliesIn), color: C.b2c },
+    { label: 'Needs reply', value: num(x.needsReply), note: x.unread ? `${num(x.unread)} unread` : undefined, color: x.needsReply ? C.bad : C.ink },
+    { label: 'Failed', value: num(x.failed), color: x.failed ? C.bad : C.ink },
+  ])
+
+  const sources = tableOpen([
+    { text: 'Sent from' }, { text: 'Threads', align: 'right', width: '60' }, { text: 'Sent', align: 'right', width: '55' },
+    { text: 'Replies', align: 'right', width: '60' }, { text: 'Waiting', align: 'right', width: '60' },
+  ]) + x.bySource.map(s => `<tr>
+      ${td(esc(s.label), { bold: true, color: C.ink, nowrap: true })}
+      ${td(num(s.threads), { align: 'right', bold: true, color: C.ink })}
+      ${td(num(s.sentOut), { align: 'right' })}
+      ${td(num(s.repliesIn), { align: 'right' })}
+      ${td(s.needsReply ? num(s.needsReply) : '—', { align: 'right', bold: s.needsReply > 0, color: s.needsReply ? C.bad : C.faint })}
+    </tr>`).join('') + TABLE_CLOSE
+
+  const capped = x.truncated ? `<div class="more">More threads than one read covers — open AI Mails for the full list.</div>` : ''
+  return head + kpis + sources + capped
+}
+
+function aiCommsSection(d: ReportData): string {
+  const a = d.aiComms
+  if (!a) return ''
+  const gap = '<div style="height:18px;line-height:18px;font-size:0;">&nbsp;</div>'
+  return section(
+    'AI messages · calls · mails',
+    `${d.window.label} · what the system sent guests, drivers and agents`,
+    C.brand,
+    aiMessagesBlock(a.messages) + gap + aiCallsBlock(a.calls) + gap + aiMailsBlock(a.mails),
+  )
+}
+
 function upcomingSection(d: ReportData): string {
   const u = d.upcoming
 
@@ -1847,7 +1980,7 @@ function opsBoardSection(d: ReportData): string {
 
 export interface RenderOptions {
   /** Which sections to include, in the order they appear. */
-  sections?: { created?: boolean; parity?: boolean; onGround?: boolean; drivers?: boolean; readiness?: boolean; reconfirm?: boolean; complaints?: boolean; upcoming?: boolean }
+  sections?: { created?: boolean; parity?: boolean; onGround?: boolean; drivers?: boolean; readiness?: boolean; reconfirm?: boolean; complaints?: boolean; aiComms?: boolean; upcoming?: boolean }
   /** Optional AI-written paragraph placed above the sections. */
   narrative?: string | null
   /** Absolute dashboard URL for the footer link. */
@@ -2199,6 +2332,7 @@ export function renderReportEmail(d: ReportData, opts: RenderOptions = {}): stri
     readiness: opts.sections?.readiness !== false,
     reconfirm: opts.sections?.reconfirm !== false,
     complaints: opts.sections?.complaints !== false,
+    aiComms: opts.sections?.aiComms !== false,
     upcoming: opts.sections?.upcoming !== false,
   }
 
@@ -2253,6 +2387,8 @@ export function renderReportEmail(d: ReportData, opts: RenderOptions = {}): stri
     // shares: both are the week of slack before a gap becomes a D-3 emergency.
     want.drivers ? driverAllocationSection(d, 'D10', { d3Shown: want.drivers }) : '',
     want.complaints ? complaintsSection(d) : '',
+    // What the system told guests, drivers and agents: WhatsApp, AI calls, mails.
+    want.aiComms ? aiCommsSection(d) : '',
     want.upcoming ? upcomingSection(d) : '',
   ].join('')
 
@@ -2447,6 +2583,32 @@ export function renderReportCsv(d: ReportData): string {
     if (d.parity.cancellations.length) {
       block('Cancelled — withdrawn in AppleSystem', ['Ref', 'Previous status', 'Upstream status', 'Cancelled at'],
         d.parity.cancellations.map(c => [c.ref, c.prevStatus, c.upstreamStatus, c.at]))
+    }
+  }
+
+  // WhatsApp / AI calls / mails, as the daily mail's AI section prints them.
+  if (d.aiComms) {
+    const { messages: m, calls: c, mails: x } = d.aiComms
+    if (m.available) {
+      block('WhatsApp messages', ['Message type', 'Sent', 'Delivered', 'Delivery %', 'Failed'],
+        [
+          ['All', m.total, m.delivered, m.deliveryRate, m.failed].map(String),
+          ...m.byCategory.map(k => [k.label, k.total, k.delivered, k.deliveryRate, k.failed].map(String)),
+        ])
+    }
+    if (c.available) {
+      block('AI calls', ['Call', 'Due', 'Answered', 'Missed', 'Pending'],
+        [
+          ['All', c.assigned, c.done, c.missed, c.pending].map(String),
+          ...c.byPhase.map(p => [p.label, p.assigned, p.done, p.missed, p.pending].map(String)),
+        ])
+    }
+    if (x.available) {
+      block('Mails', ['Sent from', 'Threads', 'Sent', 'Replies', 'Waiting'],
+        [
+          ['All', x.conversations, x.sentOut, x.repliesIn, x.needsReply + x.unread].map(String),
+          ...x.bySource.map(s => [s.label, s.threads, s.sentOut, s.repliesIn, s.needsReply].map(String)),
+        ])
     }
   }
 
