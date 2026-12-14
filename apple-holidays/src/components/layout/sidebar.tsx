@@ -18,7 +18,7 @@ import {
 } from 'lucide-react'
 import { cn, getInitials } from '@/lib/utils'
 import { ROLE_LABELS } from '@/lib/rbac'
-import { canManageMailbox } from '@/lib/mailbox/access'
+import { canManageMailbox, canUseMailbox } from '@/lib/mailbox/access'
 import { useCountryFilter, type CountryFilter } from '@/hooks/use-country-filter'
 import { useSidebar } from '@/hooks/use-sidebar'
 import type { UserRole } from '@prisma/client'
@@ -70,6 +70,10 @@ const AI_MESSAGES_NAV_ITEM = { label: 'AI Messages', href: '/dashboard/ai-messag
 const AI_MESSAGES_ROLES: readonly string[] = [
   'BT_USER', 'GT_USER', 'GT_VN_USER', 'TE_USER', 'GT_TE_USER', 'AC_USER', 'SUPER_ADMIN', 'ULTRA_SUPER_ADMIN',
 ]
+
+// AI Mails — every tracked mail thread, AI summary + AI-assisted reply-all.
+// Same desks as Mail Box sending (lib/mailbox/access.ts MAILBOX_SEND_ROLES).
+const AI_MAILS_NAV_ITEM = { label: 'AI Mails', href: '/dashboard/ai-mails', icon: 'MailCheck' }
 
 // Complaints hub — AI-call, feedback-form and WhatsApp complaints on one board.
 // The WhatsApp desks minus GT_VN_USER (its middleware allowlist is deliberately short).
@@ -470,6 +474,7 @@ const QUICK_ACCESS_HREFS = [
   '/dashboard/te/reconfirmation',
   '/dashboard/agenda-confirmation',
   '/dashboard/ai-messages',
+  '/dashboard/ai-mails',
   '/dashboard/complaints',
   '/dashboard/srilanka/driver-allocation',
   '/dashboard/ground/drivers',
@@ -695,7 +700,8 @@ export default function Sidebar() {
     // A role that cannot be messaged is a role nobody can ask a question of.
     // CLIENT is the one exception — external users get the portal, not staff chat.
     if (!role || role === 'CLIENT') return items
-    const withMessages = AI_MESSAGES_ROLES.includes(role) ? [...items, AI_MESSAGES_NAV_ITEM] : items
+    const withChats = AI_MESSAGES_ROLES.includes(role) ? [...items, AI_MESSAGES_NAV_ITEM] : items
+    const withMessages = canUseMailbox(role) ? [...withChats, AI_MAILS_NAV_ITEM] : withChats
     const withComplaints = COMPLAINTS_ROLES.includes(role) ? [...withMessages, COMPLAINTS_NAV_ITEM] : withMessages
     const withReconfirm = COMPLAINTS_ROLES.includes(role) ? [...withComplaints, RECONFIRM_NAV_ITEM, AGENDA_CONFIRM_NAV_ITEM, MISSING_DETAILS_NAV_ITEM] : withComplaints
     const base = [...withReconfirm, JOURNEY_NAV_ITEM]

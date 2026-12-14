@@ -7,6 +7,8 @@ const config: Config = {
     './src/app/**/*.{js,ts,jsx,tsx,mdx}',
     // Staff Notes keeps its colour/priority class maps here (shared client + server).
     './src/lib/notes/**/*.{js,ts,jsx,tsx}',
+    // AI Mails keeps its state/source chip + avatar gradient class maps here.
+    './src/lib/ai-mails/**/*.{js,ts,jsx,tsx}',
   ],
   theme: {
     extend: {
