@@ -33,6 +33,7 @@ import { cityForDate, isTripCity, loadDestinationPlan } from '@/lib/b2c-destinat
 import { EMPTY_PRODUCT_DESCRIPTIONS, productDescriptionFor, withProductDescriptions } from '@/lib/b2c-product-description'
 import { loadB2cProductDescriptions } from '@/lib/b2c-product-description-server'
 import { fixSameDayTimes } from '@/lib/agenda-same-day-times'
+import { airportCoveredSources } from '@/lib/agenda-airport-coverage'
 
 export const dynamic = 'force-dynamic'
 const CONDITIONS_PATH = path.join(process.cwd(), 'public', 'Generating_Agenda_conditions.md')
@@ -688,7 +689,7 @@ ${tqDocumentText
   for (const s of sources) twinCount.set(twinKey(s), (twinCount.get(twinKey(s)) ?? 0) + 1)
 
   const usedByGroup = new Map<string, Set<number>>()
-  const missing = sources.filter(s => {
+  const textMissing = sources.map(s => {
     const tokens = tokensOf(s.key)
     const group = twinKey(s)
     if ((twinCount.get(group) ?? 0) < 2) return !covered.some(h => covers(h, s.key, tokens))
@@ -715,7 +716,19 @@ ${tqDocumentText
     if (best < 0) return true
     used.add(best)
     return false
-  }).map(s => s.src)
+  })
+  // An airport line the model wrote in its own words ("Hotel → SGN Airport" for
+  // "… -> Drop Off to Tan Son Nhat International Airport") is still on the chart:
+  // a same-day airport row going the same way stands for it (VN43915 had two
+  // departure drops). See lib/agenda-airport-coverage.ts.
+  const airportCovered = airportCoveredSources(
+    sources.map((s, i) => ({ date: s.src.date, title: String(s.src.title), textCovered: !textMissing[i] })),
+    sourceAware,
+  )
+  if (airportCovered.size) {
+    console.log(`[agenda/generate] ${ref}: ${airportCovered.size} airport line(s) already on the chart as the model's own airport row, not re-added`)
+  }
+  const missing = sources.filter((s, i) => textMissing[i] && !airportCovered.has(i)).map(s => s.src)
 
   // Every one-way leg needs its own row going its own direction.
   const legsWithRow = new Set(Array.from(legOfRow.values()))

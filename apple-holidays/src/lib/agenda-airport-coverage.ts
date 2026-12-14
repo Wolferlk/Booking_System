@@ -1,0 +1,118 @@
+/**
+ * Airport transfers in the agenda builders' "coverage safety net".
+ *
+ * The safety net puts back any confirmed itinerary line the AI seems to have
+ * dropped, judged by how many of the line's title words appear on some row.
+ * Airport transfers fail that test even when the AI made the row: the model
+ * writes "Alagon City Hotel → SGN Airport" for the confirmed line
+ * "Ho Chi Minh City (Saigon) -> Drop Off to Tan Son Nhat International Airport"
+ * (4 of 7 words), so the line was added a second time and the last day had two
+ * departure drops (VN43915, QA "one extra day is added").
+ *
+ * Here an airport line counts as present when the chart has an airport row on
+ * the same date going the same way (arrival / departure). Each row stands for
+ * one line only, and a row whose words already matched another airport line
+ * that day is used up, so a real second transfer on one day is still put back.
+ *
+ * Pure: no database, no network.
+ */
+
+export type AirportDirection = 'arrival' | 'departure'
+
+const AIRPORT_RE = /\bairports?\b/i
+const ROUTE_RE = /^(.+?)\s+(?:to|→|->)\s+(.+)$/i
+const DEPARTURE_WORDS_RE = /\b(departure|departing|home\s*bound|drop[\s-]*off\s+(?:at|to)\b[^.]*\bairport|to\s+(?:the\s+)?[^.]*\bairport)\b/i
+const ARRIVAL_WORDS_RE = /\b(arrival|arriving|meet\s*(?:and|&)\s*greet|pick[\s-]*up\s+(?:at|from)\b[^.]*\bairport|airport\s+(?:to|→|->))\b/i
+
+function dayOf(value: unknown): string {
+  if (value instanceof Date) return Number.isNaN(value.getTime()) ? '' : value.toISOString().slice(0, 10)
+  return String(value ?? '').slice(0, 10)
+}
+
+/** Which way a confirmed itinerary title goes, or null when it is not an airport road transfer. */
+export function airportDirectionOfTitle(title: string): AirportDirection | null {
+  const text = String(title ?? '').trim()
+  if (!AIRPORT_RE.test(text)) return null
+  // A flight sector ("Flight HAN to SGN") is not a road transfer.
+  if (/\bflight\b/i.test(text) && !/\b(transfer|drop|pick)/i.test(text)) return null
+
+  // Drop a trailing service qualifier first: " – Private Transfer", " | SIC".
+  const core = text.replace(/\s*[–—|-]\s*(private|sic|shared|seat[\s-]*in[\s-]*coach)\b.*$/i, '').trim()
+  const route = ROUTE_RE.exec(core)
+  if (route) {
+    const fromAirport = AIRPORT_RE.test(route[1])
+    const toAirport = AIRPORT_RE.test(route[2])
+    if (toAirport && !fromAirport) return 'departure'
+    if (fromAirport && !toAirport) return 'arrival'
+    if (fromAirport && toAirport) return null
+  }
+  const dep = DEPARTURE_WORDS_RE.test(text)
+  const arr = ARRIVAL_WORDS_RE.test(text)
+  if (dep && !arr) return 'departure'
+  if (arr && !dep) return 'arrival'
+  return null
+}
+
+export type AirportRowLike = {
+  date?: unknown
+  fromPoint?: string | null
+  toPoint?: string | null
+  serviceType?: string | null
+}
+
+/** Which way an agenda row drives, or null when it is not an airport road transfer. */
+export function airportDirectionOfRow(row: AirportRowLike): AirportDirection | null {
+  if (String(row.serviceType ?? '').toUpperCase() === 'FLIGHT') return null
+  const fromAirport = AIRPORT_RE.test(String(row.fromPoint ?? ''))
+  const toAirport = AIRPORT_RE.test(String(row.toPoint ?? ''))
+  if (toAirport && !fromAirport) return 'departure'
+  if (fromAirport && !toAirport) return 'arrival'
+  return null
+}
+
+export type CoverageSource = {
+  date?: unknown
+  title: string
+  /** true when the word check already found this line on some row. */
+  textCovered: boolean
+}
+
+/**
+ * Indexes of `sources` that the word check missed but that an airport row on
+ * the same date and in the same direction stands for.
+ */
+export function airportCoveredSources(sources: CoverageSource[], rows: AirportRowLike[]): Set<number> {
+  const keyOf = (date: unknown, dir: AirportDirection) => `${dayOf(date)}|${dir}`
+
+  const rowCount = new Map<string, number>()
+  for (const row of rows) {
+    const dir = airportDirectionOfRow(row)
+    const day = dayOf(row.date)
+    if (!dir || !day) continue
+    const k = keyOf(row.date, dir)
+    rowCount.set(k, (rowCount.get(k) ?? 0) + 1)
+  }
+
+  // Rows already claimed by airport lines the word check found.
+  const claimed = new Map<string, number>()
+  const candidates: { idx: number; key: string }[] = []
+  sources.forEach((s, idx) => {
+    const dir = airportDirectionOfTitle(s.title)
+    const day = dayOf(s.date)
+    if (!dir || !day) return
+    const k = keyOf(s.date, dir)
+    if (s.textCovered) claimed.set(k, (claimed.get(k) ?? 0) + 1)
+    else candidates.push({ idx, key: k })
+  })
+
+  const out = new Set<number>()
+  const free = new Map<string, number>()
+  for (const c of candidates) {
+    if (!free.has(c.key)) free.set(c.key, Math.max(0, (rowCount.get(c.key) ?? 0) - (claimed.get(c.key) ?? 0)))
+    const left = free.get(c.key) ?? 0
+    if (left <= 0) continue
+    free.set(c.key, left - 1)
+    out.add(c.idx)
+  }
+  return out
+}

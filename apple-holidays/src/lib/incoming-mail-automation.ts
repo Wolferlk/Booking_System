@@ -20,6 +20,7 @@ import fs from 'fs'
 import path from 'path'
 import { autoLeisureFlag, leisureAutoEnabled } from '@/lib/leisure-auto'
 import { fixSameDayTimes } from '@/lib/agenda-same-day-times'
+import { airportCoveredSources } from '@/lib/agenda-airport-coverage'
 
 // ── Terminal logging helpers ──────────────────────────────────────────────────
 
@@ -332,18 +333,29 @@ Return JSON { "items": [{"date":"YYYY-MM-DD","location":"string","fromPoint":"st
     const haystacks = aiItems.map(it => norm(`${it.location} ${it.toPoint ?? ''} ${it.details ?? ''}`))
 
     const appended: any[] = []
-    for (const it of data.itineraryItems ?? []) {
-      const title = String(it.title ?? '').trim()
-      if (!title || !it.date) continue
-      const key    = norm(title)
-      const tokens = key.split(' ').filter(t => t.length > 3)
-      const covered = haystacks.some(h => {
-        if (key && h.includes(key)) return true
-        if (!tokens.length) return false
-        const hits = tokens.filter(t => h.includes(t)).length
-        return hits / tokens.length >= 0.6
+    const checked = (data.itineraryItems ?? [])
+      .map(it => ({ it, title: String(it.title ?? '').trim() }))
+      .filter(c => c.title && c.it.date)
+      .map(c => {
+        const key    = norm(c.title)
+        const tokens = key.split(' ').filter(t => t.length > 3)
+        const covered = haystacks.some(h => {
+          if (key && h.includes(key)) return true
+          if (!tokens.length) return false
+          const hits = tokens.filter(t => h.includes(t)).length
+          return hits / tokens.length >= 0.6
+        })
+        return { ...c, covered }
       })
-      if (covered) continue
+    // An airport line the AI wrote in its own words is still on the chart when a
+    // same-day airport row goes the same way (VN43915: two departure drops).
+    const airportCovered = airportCoveredSources(
+      checked.map(c => ({ date: c.it.date, title: c.title, textCovered: c.covered })),
+      aiItems,
+    )
+    for (let idx = 0; idx < checked.length; idx++) {
+      const { it, title, covered } = checked[idx]
+      if (covered || airportCovered.has(idx)) continue
 
       const sic = SHARED_SERVICE_RE.test(title) && !PRIVATE_SERVICE_RE.test(title)
       // A title naming a transfer is a driven movement even when it also says
