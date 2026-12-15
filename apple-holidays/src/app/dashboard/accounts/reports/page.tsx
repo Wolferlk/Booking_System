@@ -42,6 +42,7 @@ import {
   APPROVAL_LABEL, countFacets, matchesFacets, type ReconfirmFacet,
 } from '@/lib/reports/reconfirm-filters'
 import { RECONFIRM_DUE_DAYS } from '@/lib/reconfirm-delay-shared'
+import { deskDetailText } from '@/lib/reconfirmation/desk-done-shared'
 import { bookingSourceOf, type BookingSource } from '@/lib/booking-source'
 import OpsDrilldown from './ops-drilldown'
 import {
@@ -649,7 +650,7 @@ export default function OperationsBoardPage() {
     const headers = [
       'Booking Ref', 'Booking Type', 'Channel', 'Test File', 'Lead Passenger', 'Agent', 'File Handler', 'Country', 'Destination',
       'Status', 'Arrival', 'Departure', 'Day', 'Pax',
-      'On Board Date', 'Client Confirmed', 'Pre-Tour Call', 'Call Outcome',
+      'On Board Date', 'Client Confirmed', 'Pre-Tour Call', 'Call Outcome', 'Reconfirmed By (Desk)', 'Desk Reconfirmed On',
       'Agenda Confirm', 'Agenda Confirmed By',
       'WhatsApp Call Request', 'Request Sent', 'Accepted On', 'Call Scheduled', 'Call Schedule Status',
       'Driver / Vendor Allocation', 'Tickets',
@@ -671,6 +672,8 @@ export default function OperationsBoardPage() {
       r.hotelOnly ? (r.flightOnly ? 'N/A — Flight Only' : 'N/A — Hotel Only') : r.clientConfirmed ? 'Yes' : 'No',
       r.preTourCall ? `Yes (${r.preTourCall.at})` : 'No',
       r.preTourCall?.outcome ?? '',
+      r.deskReconfirm ? `${r.deskReconfirm.label}${r.deskReconfirm.reached.length ? ` — ${r.deskReconfirm.reached.join(' + ')}` : ''}` : r.deskProgress?.text ?? '',
+      r.deskReconfirm?.at?.slice(0, 10) ?? '',
       r.agendaConfirm.state === 'DONE' ? 'Done' : r.agendaConfirm.state === 'NA' ? 'N/A' : 'Pending',
       r.agendaConfirm.state === 'DONE' ? `${r.agendaConfirm.by ?? ''}${r.agendaConfirm.at ? ` (${r.agendaConfirm.at.slice(0, 10)})` : ''}` : '',
       APPROVAL_LABEL[r.call.approval],
@@ -1991,6 +1994,32 @@ export default function OperationsBoardPage() {
                                       <div className="space-y-2">
                                         <h4 className="text-[10px] font-bold uppercase tracking-wide text-slate-400">Reconfirmation</h4>
                                         <div className="text-xs text-slate-600 space-y-1.5">
+                                          {/* The Reconfirmation desk's verdict — an AI call, or the final
+                                              agenda by WhatsApp / email when the calls could not work. */}
+                                          <div className="flex items-center gap-2">
+                                            <span className={cn('w-2 h-2 rounded-full', r.deskReconfirm ? 'bg-emerald-500' : r.deskProgress ? 'bg-amber-400' : 'bg-slate-300')} />
+                                            Reconfirmation desk — {r.deskReconfirm
+                                              ? <span className="font-semibold text-emerald-700">{r.deskReconfirm.emoji} {r.deskReconfirm.label.replace(/^Reconfirmed /, '')}</span>
+                                              : r.deskProgress ? r.deskProgress.text.replace(/^Desk: /, '') : 'not on the desk yet'}
+                                            <a
+                                              href={`/dashboard/te/reconfirmation?ref=${encodeURIComponent(r.bookingRef)}`}
+                                              className="ml-auto text-[10px] font-semibold text-violet-600 hover:underline"
+                                              onClick={e => e.stopPropagation()}
+                                            >
+                                              Open desk →
+                                            </a>
+                                          </div>
+                                          {r.deskReconfirm && (
+                                            <div className="pl-4 text-[11px] text-slate-500 space-y-0.5">
+                                              <div>{deskDetailText(r.deskReconfirm, formatDate)}</div>
+                                              {r.deskReconfirm.waStatus && r.deskReconfirm.waStatus !== 'failed' && (
+                                                <div className={cn('inline-flex items-center gap-1 font-semibold',
+                                                  r.deskReconfirm.waStatus === 'read' ? 'text-sky-600' : 'text-slate-500')}>
+                                                  {r.deskReconfirm.waStatus === 'sent' ? '✓' : '✓✓'} WhatsApp {r.deskReconfirm.waStatus}
+                                                </div>
+                                              )}
+                                            </div>
+                                          )}
                                           <div className="flex items-center gap-2">
                                             <span className={cn('w-2 h-2 rounded-full', r.clientConfirmed ? 'bg-emerald-500' : 'bg-rose-500')} />
                                             Client confirm — {r.clientConfirmed ? 'done' : 'outstanding'}

@@ -257,7 +257,7 @@ async function b2cInvoiceFilter(rows: OpsDayRow[]): Promise<{ drop: Set<string>;
 
 /** The board's own labels and hints, so the mail reads like the screen. */
 export const BOARD_CHECKS: { key: BoardCheckKey; label: string; hint: string; pick: (r: BoardRow) => ReadinessState }[] = [
-  { key: 'reconfirm', label: 'Reconfirmation', hint: 'Client confirm or pre-tour call', pick: r => r.reconfirmState },
+  { key: 'reconfirm', label: 'Reconfirmation', hint: 'Reconfirmation desk (AI call / WhatsApp / email), or client confirm + pre-tour call', pick: r => r.reconfirmState },
   { key: 'calls', label: 'Call Requests', hint: 'WhatsApp permission to call the guest', pick: r => r.callState },
   { key: 'driver', label: 'Driver / Vendor', hint: 'A driver or vendor on the movement chart', pick: r => r.driver.state },
   { key: 'tickets', label: 'Tickets Issued', hint: 'Every active ticket purchased or paid', pick: r => r.tickets.state },

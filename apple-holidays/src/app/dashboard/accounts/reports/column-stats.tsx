@@ -243,10 +243,21 @@ function buildCard(col: StatColumn, all: OpsDayRow[]): ColumnCard {
         sections: [
           { title: 'Status', donut: true, items },
           { title: 'Signals', base: live.length, items: [
+            { label: 'Reconfirmation desk done', count: live.filter(r => r.deskReconfirm).length, tone: 'violet' },
+            { label: '…by WhatsApp / email', count: live.filter(r => r.deskReconfirm?.channel === 'message').length, tone: 'teal' },
             { label: 'Client confirmed', count: live.filter(r => r.clientConfirmed).length, tone: 'emerald' },
             { label: 'Pre-tour call logged', count: live.filter(r => r.preTourCall).length, tone: 'sky' },
             { label: 'D-10 deadline missed', count: live.filter(r => r.reconfirmBreached).length, tone: 'rose' },
           ] },
+          // How the desk reconfirmed: AI call vs the final agenda by WhatsApp /
+          // email after the calls could not work (call request not allowed, no
+          // WhatsApp number, no answer).
+          ...(live.some(r => r.deskReconfirm) ? [
+            { title: 'How it was reconfirmed', items: ranked(by(live.filter(r => r.deskReconfirm), r => `${r.deskReconfirm!.emoji} ${r.deskReconfirm!.short}`), 6) },
+          ] : []),
+          ...(live.some(r => r.deskReconfirm?.reasonText) ? [
+            { title: 'Why the final agenda went in writing', items: ranked(by(live.filter(r => r.deskReconfirm?.reasonText), r => r.deskReconfirm!.reasonText), 5) },
+          ] : []),
         ],
         note: cancelledNote,
       }

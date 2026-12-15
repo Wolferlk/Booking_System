@@ -24,6 +24,7 @@ import { FLIGHT_ONLY_LABEL } from '@/lib/flight-only'
 const markLabel = (r: { flightOnly?: boolean }) => (r.flightOnly ? FLIGHT_ONLY_LABEL : HOTEL_ONLY_LABEL)
 import { reconfirmState, callState, qcRoundState } from '@/lib/reports/ops-board-states'
 import { RECONFIRM_DUE_DAYS, delaySummary } from '@/lib/reconfirm-delay-shared'
+import { deskDetailText, deskShortText } from '@/lib/reconfirmation/desk-done-shared'
 
 // ─── Shared vocabulary ────────────────────────────────────────────────────────
 
@@ -227,7 +228,7 @@ export const FOCUS_META: Record<FocusKey, {
   /** Movement views describe *who* is on the board; checks describe *readiness*. */
   kind: 'check' | 'movement'
 }> = {
-  reconfirm:  { label: 'Reconfirmation',    hint: 'Client confirm or pre-tour call',        icon: PhoneCall,    kind: 'check' },
+  reconfirm:  { label: 'Reconfirmation',    hint: 'Reconfirmation desk (AI call / WhatsApp / email), or client confirm + pre-tour call', icon: PhoneCall,    kind: 'check' },
   calls:      { label: 'Call Requests',     hint: 'WhatsApp permission to call the guest',  icon: MessageCircle, kind: 'check' },
   driver:     { label: 'Driver / Vendor', hint: 'Every transfer has a driver or vendor',  icon: Car,          kind: 'check' },
   tickets:    { label: 'Tickets Issued',    hint: 'Every active ticket purchased or paid',  icon: Ticket,       kind: 'check' },
@@ -252,6 +253,8 @@ export { reconfirmState, callState }
 
 export function reconfirmText(r: OpsDayRow): string {
   if (r.hotelOnly) return markLabel(r)
+  // The desk's verdict first, with how: "💬 WhatsApp · read", "🤖 AI call"…
+  if (r.deskReconfirm) return deskShortText(r.deskReconfirm)
   if (r.clientConfirmed && r.preTourCall) return 'Confirmed + called'
   if (r.clientConfirmed) return 'Client confirmed'
   if (r.preTourCall) return 'Pre-tour call'
@@ -261,6 +264,8 @@ export function reconfirmText(r: OpsDayRow): string {
     const late = `${Math.abs(r.reconfirmStanding.daysToDue)}d late`
     return r.reconfirmDelay ? `${late} · ${r.reconfirmDelay.reasonLabel}` : `${late} · no reason`
   }
+  // Say what the desk is doing rather than a bare "Not reconfirmed".
+  if (r.deskProgress) return r.deskProgress.text.replace(/^Desk: /, '')
   return 'Not reconfirmed'
 }
 
@@ -271,6 +276,7 @@ export function reconfirmDetail(r: OpsDayRow): string {
       + 'The hotel itself is still reconfirmed on the Pre-checking queue.'
   }
   return [
+    ...(r.deskReconfirm ? [deskDetailText(r.deskReconfirm, formatDate)] : r.deskProgress ? [r.deskProgress.text] : []),
     r.clientConfirmed ? 'Client has confirmed the booking' : 'Client confirmation outstanding',
     r.preTourCall
       ? `Pre-tour call logged ${formatDate(r.preTourCall.at)}${r.preTourCall.outcome ? ` — ${r.preTourCall.outcome}` : ''}`
@@ -404,7 +410,7 @@ export function inFocus(focus: FocusKey, r: OpsDayRow): boolean {
 const GROUP_LABEL: Record<FacetGroup, string> = {
   scope: 'Booking type',
   client: 'Client confirm',
-  call: 'Reconfirm call',
+  call: 'Reconfirmed',
   approval: 'WhatsApp call request',
   delay: `D-${RECONFIRM_DUE_DAYS} deadline`,
 }

@@ -15,10 +15,14 @@ import type { OpsDayRow } from './ops-day-data'
  * completed pre-tour call reconfirms a booking whose status has not caught up.
  * Both signals in is the only fully-green state.
  */
-export function reconfirmState(r: Pick<OpsDayRow, 'hotelOnly' | 'clientConfirmed' | 'preTourCall'>): ReadinessState {
+export function reconfirmState(r: Pick<OpsDayRow, 'hotelOnly' | 'clientConfirmed' | 'preTourCall'> & Partial<Pick<OpsDayRow, 'deskReconfirm'>>): ReadinessState {
   // Hotel Only has no tour to run the guest through, so neither signal is ever
   // coming. N/A, not pending — the desk must not be sent chasing it.
   if (r.hotelOnly) return 'NA'
+  // The Reconfirmation desk's verdict is final: it closed the case only after
+  // the guest (or agent) was reached by AI call, or by the final agenda on
+  // WhatsApp / email when the calls could not work.
+  if (r.deskReconfirm) return 'DONE'
   if (r.clientConfirmed && r.preTourCall) return 'DONE'
   if (r.clientConfirmed || r.preTourCall) return 'PARTIAL'
   return 'PENDING'

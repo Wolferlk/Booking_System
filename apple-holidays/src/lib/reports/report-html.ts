@@ -1324,7 +1324,12 @@ function reconfirmSection(d: ReportData): string {
   const kpis = kpiRow([
     {
       label: 'Completed', value: num(st.completed), color: C.good,
-      note: [st.viaBoth && `${num(st.viaBoth)} client + call`, st.viaClient && `${num(st.viaClient)} client only`, st.viaCall && `${num(st.viaCall)} call only`].filter(Boolean).join(' · ') || '&nbsp;',
+      // The desk's split first: how many the AI calls reconfirmed, and how many
+      // the final agenda by WhatsApp / email did when the calls could not work.
+      note: [
+        st.viaDesk && `${num(st.viaDesk)} by the desk${st.viaMessage ? ` (${num(st.viaMessage)} WhatsApp / email)` : ''}`,
+        st.viaBoth && `${num(st.viaBoth)} client + call`, st.viaClient && `${num(st.viaClient)} client only`, st.viaCall && `${num(st.viaCall)} call only`,
+      ].filter(Boolean).join(' · ') || '&nbsp;',
     },
     { label: 'Pending', value: num(st.pending), color: st.pending ? C.warn : C.good, note: st.pending ? `${num(st.dueToday)} due today · ${num(st.upcoming)} not yet due` : 'nothing outstanding' },
     { label: `Past D-${RECONFIRM_DUE_DAYS}`, value: num(st.overdue), color: st.overdue ? C.bad : C.good, note: st.overdue ? `${num(r.unexplained)} with no reason` : 'none late' },
@@ -1350,7 +1355,7 @@ function reconfirmSection(d: ReportData): string {
       [l.clientConfirmed ? 'client confirmed' : 'client not confirmed',
         l.preTourCalled ? 'pre-tour call logged' : 'no pre-tour call'].join(' · '),
     )}</div>`
-    if (l.stage !== 'OVERDUE') return `<span style="color:${C.body};">Awaiting client confirmation or pre-tour call</span>${missing}`
+    if (l.stage !== 'OVERDUE') return `<span style="color:${C.body};">Awaiting the Reconfirmation desk (AI call, then WhatsApp / email), client confirmation or a pre-tour call</span>${missing}`
     if (!l.delay) return `<strong style="color:${C.bad};">No reason recorded</strong>${missing}`
     return `<div><strong style="color:${C.ink};">${esc(l.delay.reasonLabel)}</strong>
         ${l.delay.stale ? `<span class="pill bd" style="margin-left:6px;">${esc(`${l.delay.ageDays}d old`)}</span>` : ''}</div>
@@ -1378,8 +1383,13 @@ function reconfirmSection(d: ReportData): string {
     : `<div class="note" style="background:#ecfdf5;color:#065f46;">Every tour travelling in the next ${RECONFIRM_DUE_DAYS} days is reconfirmed.</div>`
 
   const how = (l: ReconfirmStatusLine) =>
-    [l.clientConfirmed ? '<span class="pill ok">Client ✓</span>' : '', l.preTourCalled ? '<span class="pill ok">Call ✓</span>' : '']
-      .filter(Boolean).join(' ')
+    [
+      // Teal for the final agenda by WhatsApp / email, so a reader sees at a
+      // glance which tours were reconfirmed in writing rather than on a call.
+      l.deskMethod ? `<span class="pill ok"${l.deskByMessage ? ' style="background:#ccfbf1;color:#115e59;"' : ''}>${esc(l.deskMethod)} ✓</span>` : '',
+      l.clientConfirmed ? '<span class="pill ok">Client ✓</span>' : '',
+      l.preTourCalled ? '<span class="pill ok">Call ✓</span>' : '',
+    ].filter(Boolean).join(' ')
 
   const completedTable = st.completedLines.length
     ? `<div style="padding-top:18px;"><div class="h3"><span class="pill ok">COMPLETED</span> &nbsp;${num(st.completed)} tour${st.completed === 1 ? '' : 's'} reconfirmed</div>` +
@@ -2707,12 +2717,12 @@ export function renderReportCsv(d: ReportData): string {
   // Reconfirmation status — Completed and Pending, cancelled and Hotel Only excluded.
   block(`Reconfirmation status ${d.reconfirm.fromDate} to ${d.reconfirm.toDate} (cancelled, draft and hotel-only excluded)`,
     ['Ref', 'Source', 'Country', 'Lead guest', 'Arrival', 'Pax', 'Status', 'Reconfirmation', 'D-10 due', 'D-10 standing',
-      'Client confirmed', 'Pre-tour call', 'Reason'],
+      'Client confirmed', 'Pre-tour call', 'Reconfirmed by (desk)', 'Reason'],
     [...d.reconfirm.status.pendingLines, ...d.reconfirm.status.completedLines].map(l => [
       l.bookingRef, l.source, l.countryLabel, l.leadPassenger ?? '', l.arrivalDate, l.pax, l.status,
       l.completed ? 'Completed' : 'Pending', l.dueAt,
       l.completed ? '' : l.stage === 'OVERDUE' ? `${Math.abs(l.daysToDue)}d overdue` : l.stage === 'DUE_TODAY' ? 'Due today' : `Due in ${l.daysToDue}d`,
-      l.clientConfirmed ? 'Yes' : 'No', l.preTourCalled ? 'Yes' : 'No',
+      l.clientConfirmed ? 'Yes' : 'No', l.preTourCalled ? 'Yes' : 'No', l.deskMethod ?? '',
       l.delay ? `${l.delay.reasonLabel}${l.delay.note ? ` — ${l.delay.note}` : ''}` : '',
     ].map(String)))
 

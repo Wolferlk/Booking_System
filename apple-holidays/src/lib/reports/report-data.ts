@@ -35,6 +35,8 @@ import {
   RECONFIRM_DUE_DAYS, REASON_META, classifyReconfirm, loadReconfirmDelays,
   type ReconfirmDelay,
 } from '@/lib/reconfirm-delay'
+import { loadDeskReconfirms } from '@/lib/reconfirmation/desk-done'
+import type { DeskReconfirm } from '@/lib/reconfirmation/desk-done-shared'
 import { listByCreateDate } from '@/lib/applesystem'
 import { normalizeIsNumber } from '@/lib/as-booking-map'
 import { getReconcileDays, type ReconcileDay } from '@/lib/as-reconcile'
@@ -461,6 +463,14 @@ export interface ReconfirmStatusLine extends BookingLine {
   daysToDue: number
   clientConfirmed: boolean
   preTourCalled: boolean
+  /**
+   * The Reconfirmation desk closed it — "WhatsApp", "Email", "AI call"… (the
+   * method's short label). Null / missing when the desk has not reconfirmed it;
+   * optional because stored reports from before 15 Dec 2026 have none.
+   */
+  deskMethod?: string | null
+  /** True when that was the final agenda by WhatsApp / email (calls could not work). */
+  deskByMessage?: boolean
   completed: boolean
   /** Only meaningful while pending. */
   stage: ReconfirmStage
@@ -471,8 +481,10 @@ export interface ReconfirmStatusLine extends BookingLine {
  * Reconfirmation status — **Completed** or **Pending** — for every tour
  * travelling inside the D-10 window.
  *
- * Completed means the client has confirmed or the pre-tour call has been logged,
- * the same rule as the ops board. Cancelled files (including those waiting on a
+ * Completed means the client has confirmed, the pre-tour call has been logged,
+ * or the Reconfirmation desk closed the case (AI call, or the final agenda by
+ * WhatsApp / email when the calls could not work) — the same rule as the ops
+ * board. Cancelled files (including those waiting on a
  * cancellation approval) and Hotel Only files are removed before counting, so
  * `completed + pending` is exactly the set of guests who still need to hear
  * from us.
@@ -490,6 +502,12 @@ export interface ReconfirmStatus {
   viaClient: number
   viaCall: number
   viaBoth: number
+  /**
+   * Completed by the Reconfirmation desk — any method, and of those by the final
+   * agenda on WhatsApp / email. Optional: older stored data has neither.
+   */
+  viaDesk?: number
+  viaMessage?: number
   /** Share completed, 0–100, one decimal. Null when nothing is in scope. */
   completedPct: number | null
   /** `draft` is optional: stored data from before 15 Dec 2026 has none. */
@@ -1420,8 +1438,9 @@ async function collectReconfirm(w: ReportWindow, countries: string[], maxRows: n
   const inScope = countryScoped.filter(x => !isCancelledStatus(x.raw.status) && !isDraft(x) && !x.raw.hotelOnly && !x.raw.flightOnly)
   const refs = inScope.map(x => x.line.bookingRef)
 
-  // Which of these have a written-up pre-tour call, and which carry a reason.
-  const [calledRefs, delays] = await Promise.all([
+  // Which of these have a written-up pre-tour call, which the Reconfirmation
+  // desk closed (WhatsApp / email final agenda counts), and which carry a reason.
+  const [calledRefs, delays, deskDone] = await Promise.all([
     refs.length
       ? prisma.tbl_te_reconfirmation
           .findMany({ where: { booking_ref: { in: refs } }, select: { booking_ref: true } })
@@ -1429,6 +1448,7 @@ async function collectReconfirm(w: ReportWindow, countries: string[], maxRows: n
           .catch(() => new Set<string>())
       : Promise.resolve(new Set<string>()),
     loadReconfirmDelays(refs),
+    loadDeskReconfirms(refs).catch(() => new Map<string, DeskReconfirm>()),
   ])
 
   const lines: ReconfirmLine[] = []
@@ -1440,11 +1460,13 @@ async function collectReconfirm(w: ReportWindow, countries: string[], maxRows: n
       hotelOnly: r.hotelOnly,
     }).client.state === 'DONE'
     const preTourCalled = calledRefs.has(r.bookingRef)
+    const desk = deskDone.get(r.bookingRef.trim().toUpperCase()) ?? null
     const standing = classifyReconfirm({
       arrivalDate: line.arrivalDate,
       today: w.today,
       clientConfirmed,
       preTourCalled,
+      deskReconfirmed: !!desk,
       hotelOnly: r.hotelOnly,
     })
     const completed = standing.state === 'DONE'
@@ -1456,6 +1478,8 @@ async function collectReconfirm(w: ReportWindow, countries: string[], maxRows: n
       daysToDue: standing.daysToDue,
       clientConfirmed,
       preTourCalled,
+      deskMethod: desk?.short ?? null,
+      deskByMessage: desk?.channel === 'message',
       completed,
       stage: standing.daysToDue < 0 ? 'OVERDUE' : standing.daysToDue === 0 ? 'DUE_TODAY' : 'UPCOMING',
       delay: completed ? null : delays.get(r.bookingRef) ?? null,
@@ -1518,6 +1542,8 @@ async function collectReconfirm(w: ReportWindow, countries: string[], maxRows: n
     viaClient: completedLines.filter(l => l.clientConfirmed && !l.preTourCalled).length,
     viaCall: completedLines.filter(l => !l.clientConfirmed && l.preTourCalled).length,
     viaBoth: completedLines.filter(l => l.clientConfirmed && l.preTourCalled).length,
+    viaDesk: completedLines.filter(l => l.deskMethod).length,
+    viaMessage: completedLines.filter(l => l.deskByMessage).length,
     completedPct: statusLines.length ? Math.round((done / statusLines.length) * 1000) / 10 : null,
     excluded: { cancelled: cancelledCount, hotelOnly: hotelOnlyCount, draft: draftCount },
     pendingLines: pendingLines.slice(0, maxRows),

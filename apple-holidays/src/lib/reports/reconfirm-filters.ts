@@ -9,8 +9,10 @@
  *   • **Client confirmation** — has the booking status reached "Client
  *     Confirmed"? `CLIENT_CONFIRMED` / `CLIENT_UNCONFIRMED`.
  *   • **Reconfirmation call** — has the pre-tour reconfirmation call actually
- *     happened and been written up? `RECONFIRM_PENDING` selects the ones where
- *     it has not.
+ *     happened and been written up, or has the Reconfirmation desk closed the
+ *     case? `RECONFIRM_PENDING` selects the ones where neither is true;
+ *     `RECONFIRM_BY_MESSAGE` the ones the desk reconfirmed with the final agenda
+ *     on WhatsApp / email because the calls could not work.
  *   • **WhatsApp call request** — the customer must accept a WhatsApp message
  *     before the bot is allowed to place automated calls at all.
  *     `CALL_ACCEPTED` / `CALL_NOT_ACCEPTED`.
@@ -54,6 +56,7 @@ export type ReconfirmFacet =
   | 'CLIENT_CONFIRMED'
   | 'CLIENT_UNCONFIRMED'
   | 'RECONFIRM_PENDING'
+  | 'RECONFIRM_BY_MESSAGE'
   | 'CALL_ACCEPTED'
   | 'CALL_NOT_ACCEPTED'
   | 'HOTEL_ONLY'
@@ -83,6 +86,12 @@ export interface ReconfirmFacts {
   clientConfirmed: boolean
   /** Null when no reconfirmation call has been logged. */
   preTourCall: unknown | null
+  /**
+   * The Reconfirmation desk's verdict (`lib/reconfirmation/desk-done.ts`).
+   * `channel: 'message'` = the final agenda by WhatsApp / email reconfirmed it
+   * after the AI calls could not work. Optional for older rows.
+   */
+  deskReconfirm?: { channel: string } | null
   call: { approval: CallApprovalState }
   /** Accommodation-only file — see `src/lib/hotel-only.ts`. */
   hotelOnly?: boolean
@@ -133,9 +142,18 @@ export const RECONFIRM_FACETS: FacetMeta[] = [
     group: 'call',
     label: 'Reconfirmation pending',
     short: 'Not called',
-    hint: 'No pre-tour reconfirmation call has been logged for this booking yet',
+    hint: 'Not reconfirmed yet: no pre-tour call logged and the Reconfirmation desk has not closed it (by AI call, WhatsApp or email)',
     chip: 'bg-amber-50 text-amber-700 border-amber-300',
     dot: 'bg-amber-500',
+  },
+  {
+    key: 'RECONFIRM_BY_MESSAGE',
+    group: 'call',
+    label: 'Reconfirmed by WA / email',
+    short: 'By message',
+    hint: 'The AI calls could not work (call request not allowed, no WhatsApp number, no answer), so the Reconfirmation desk sent the final agenda by WhatsApp / email and that reconfirmed the tour',
+    chip: 'bg-teal-50 text-teal-700 border-teal-300',
+    dot: 'bg-teal-500',
   },
   {
     key: 'CALL_ACCEPTED',
@@ -201,7 +219,8 @@ export function matchesFacet(facet: ReconfirmFacet, r: ReconfirmFacts): boolean 
   switch (facet) {
     case 'CLIENT_CONFIRMED':   return r.clientConfirmed
     case 'CLIENT_UNCONFIRMED': return !r.clientConfirmed
-    case 'RECONFIRM_PENDING':  return !r.preTourCall
+    case 'RECONFIRM_PENDING':  return !r.preTourCall && !r.deskReconfirm
+    case 'RECONFIRM_BY_MESSAGE': return r.deskReconfirm?.channel === 'message'
     case 'CALL_ACCEPTED':      return r.call.approval === 'approved'
     // "Unknown" is withheld deliberately: an unreadable ledger must not be
     // reported to ops as a customer who refused.
@@ -238,7 +257,7 @@ export function matchesFacets(selected: ReadonlySet<ReconfirmFacet>, r: Reconfir
 /** Facet head-counts over a set of rows, for chip badges and summary tiles. */
 export function countFacets<T extends ReconfirmFacts>(rows: T[]): Record<ReconfirmFacet, number> {
   const out = {
-    CLIENT_CONFIRMED: 0, CLIENT_UNCONFIRMED: 0, RECONFIRM_PENDING: 0,
+    CLIENT_CONFIRMED: 0, CLIENT_UNCONFIRMED: 0, RECONFIRM_PENDING: 0, RECONFIRM_BY_MESSAGE: 0,
     CALL_ACCEPTED: 0, CALL_NOT_ACCEPTED: 0,
     HOTEL_ONLY: 0, FULL_SERVICE: 0,
     DELAY_EXPLAINED: 0, DELAY_UNEXPLAINED: 0,

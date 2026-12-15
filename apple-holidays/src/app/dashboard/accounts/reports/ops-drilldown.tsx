@@ -283,7 +283,7 @@ export default function OpsDrilldown({
       'Booking Ref', 'Booking Type', 'Lead Passenger', 'Agent', 'File Handler', 'Country', 'Destination',
       'Status', 'Arrival', 'Departure', 'Days', 'Pax',
       `${meta.label} — State`, `${meta.label} — Detail`,
-      'Client Confirmed', 'Pre-Tour Call', 'Call Outcome',
+      'Client Confirmed', 'Pre-Tour Call', 'Call Outcome', 'Reconfirmed By (Desk)', 'Desk Reconfirmed On',
       'WhatsApp Call Request', 'Request Sent', 'Accepted On', 'Call Scheduled', 'Call Schedule Status',
       'Driver / Vendor Allocation', 'Tickets', 'QC1', 'QC2', 'Outstanding',
     ]
@@ -297,6 +297,8 @@ export default function OpsDrilldown({
       r.clientConfirmed ? 'Yes' : 'No',
       r.preTourCall ? `Yes (${r.preTourCall.at})` : 'No',
       r.preTourCall?.outcome ?? '',
+      r.deskReconfirm ? `${r.deskReconfirm.label}${r.deskReconfirm.reached.length ? ` — ${r.deskReconfirm.reached.join(' + ')}` : ''}` : r.deskProgress?.text ?? '',
+      r.deskReconfirm?.at?.slice(0, 10) ?? '',
       APPROVAL_LABEL[r.call.approval],
       r.call.approvalRequestedAt?.slice(0, 10) ?? '',
       r.call.approvedAt?.slice(0, 10) ?? '',

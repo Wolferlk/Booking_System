@@ -76,6 +76,13 @@ async function tick(): Promise<void> {
         console.error('[CustomerWhatsAppScheduler] ticket-sends error:', err instanceof Error ? err.message : err))
     await runGroupAutomations().catch(err =>
       console.error('[CustomerWhatsAppScheduler] group automation error:', err instanceof Error ? err.message : err))
+    // B2B guests whose WhatsApp came in with the booking (no staff save, so the
+    // journey never started): ask them to allow calls + register AI calls as
+    // arrival nears (guest-automation.ts runArrivalEngageSweep).
+    await import('./guest-automation')
+      .then(m => m.runArrivalEngageSweep())
+      .catch(err =>
+        console.error('[CustomerWhatsAppScheduler] arrival-engage sweep error:', err instanceof Error ? err.message : err))
     // Guests who have not tapped Allow on the call-permission request: up to
     // two reminders, 24 h apart (guest-automation.ts).
     await import('./guest-automation')

@@ -30,6 +30,12 @@
  *     stuck on permission is a different job from one waiting on a dial.
  *     Resolved from the approval ledger (`te_call_approvals`) plus evidence
  *     from the call schedule, and equally defensive.
+ *   • **Reconfirmation desk** — the desk closed the case as reconfirmed
+ *     (`reconfirm_case:<REF>` stage DONE): by AI call, or by the final agenda on
+ *     WhatsApp / email when the calls could not work (call request not allowed,
+ *     no WhatsApp number, no answer). Counts exactly like a logged call
+ *     (15 Dec 2026 — VN41779 read "Not reconfirmed" here after the desk had
+ *     reconfirmed it on WhatsApp).
  *
  * **Hotel Only** bookings (`src/lib/hotel-only.ts`) sit on the board like any
  * other file — the guest is on the ground and ops needs to see them — but every
@@ -61,6 +67,8 @@ import type { BookingStatus, Prisma } from '@prisma/client'
 import { loadTicketSendStatus, type TicketSendStatus } from '@/lib/ticket-sends'
 import { loadGuestComms, type DriverBrief, type GuestCalls } from './ops-guest-comms'
 import { testBookingRefs } from '@/lib/test-bookings'
+import { loadDeskSignals } from '@/lib/reconfirmation/desk-done'
+import type { DeskProgress, DeskReconfirm } from '@/lib/reconfirmation/desk-done-shared'
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -204,6 +212,14 @@ export interface OpsDayRow {
   /** WhatsApp permission and the pre-tour call schedule behind it. */
   call: ReconfirmCallInfo
   /**
+   * How the Reconfirmation desk closed the case — AI call, final agenda by
+   * WhatsApp / email, or a staff mark. Null while it is not reconfirmed there.
+   * Optional so rows stored before 15 Dec 2026 still read.
+   */
+  deskReconfirm?: DeskReconfirm | null
+  /** What the desk is doing for a booking it has not reconfirmed yet. */
+  deskProgress?: DeskProgress | null
+  /**
    * Where the booking sits against its D-10 reconfirmation deadline — ten days
    * before the guest travels. See `src/lib/reconfirm-delay-shared.ts`.
    */
@@ -293,7 +309,13 @@ export interface OpsDaySummary {
   /** Per-check rollup, in the order ops asks the questions. */
   checks: OpsCountRow[]
   /** Head-count of each reconfirmation signal across the on-ground set. */
-  reconfirm: { clientConfirmed: number; preTourCalled: number; neither: number }
+  reconfirm: {
+    clientConfirmed: number; preTourCalled: number; neither: number
+    /** Reconfirmed on the desk, any method. Optional: older stored summaries have none. */
+    byDesk?: number
+    /** …of which by the final agenda on WhatsApp / email (calls could not work). */
+    byMessage?: number
+  }
   /**
    * The D-10 deadline, counted three ways: how many bookings blew it, how many
    * of those carry a recorded reason, and how many are late and silent. The last
@@ -783,6 +805,9 @@ export async function collectOpsDay(opts: OpsDayOptions = {}): Promise<OpsDayBoa
   const delays = await loadReconfirmDelays(refs)
   // TE agenda confirmation seals — one system_settings read; never throws.
   const seals = await readAgendaSeals(refs)
+  // Reconfirmation desk verdicts (WhatsApp / email final agenda counts) plus
+  // the WhatsApp read ticks. One system_settings read; never throws.
+  const desk = await loadDeskSignals(refs).catch(() => null)
 
   // Test bookings on the shared register (All Bookings / MC Report hide the same
   // ones). A file can be marked there without "test" in any note — VN43472 was —
@@ -830,6 +855,7 @@ export async function collectOpsDay(opts: OpsDayOptions = {}): Promise<OpsDayBoa
     const arrivalDate = isoDate(b.arrivalDate)
     const departureDate = isoDate(b.departureDate)
     const preTourCall = calls.get(b.bookingRef) ?? null
+    const deskReconfirm = desk?.done.get(b.bookingRef.trim().toUpperCase()) ?? null
     const country = (b.operationCountry as string | null) ?? 'UNASSIGNED'
 
     // A reconfirmation is outstanding when neither signal is in: the client has
@@ -848,6 +874,7 @@ export async function collectOpsDay(opts: OpsDayOptions = {}): Promise<OpsDayBoa
       || cancelled
       || readiness.client.state === 'DONE'
       || !!preTourCall
+      || !!deskReconfirm
     const outstanding = cancelled ? [] : [
       reconfirmed ? null : 'reconfirmation',
       ...readiness.outstanding.filter(o => o !== 'client confirmation'),
@@ -861,6 +888,7 @@ export async function collectOpsDay(opts: OpsDayOptions = {}): Promise<OpsDayBoa
       today,
       clientConfirmed: readiness.client.state === 'DONE',
       preTourCalled: !!preTourCall,
+      deskReconfirmed: !!deskReconfirm,
       // A cancelled booking has no D-10 deadline left to breach — treated the
       // same way an accommodation-only file is, so it never reads as "late".
       hotelOnly: b.hotelOnly || b.flightOnly || cancelled,
@@ -912,6 +940,8 @@ export async function collectOpsDay(opts: OpsDayOptions = {}): Promise<OpsDayBoa
       clientConfirmed: readiness.client.state === 'DONE',
       preTourCall,
       call: callState.get(b.bookingRef) ?? NO_CALL,
+      deskReconfirm,
+      deskProgress: deskReconfirm ? null : desk?.progress.get(b.bookingRef.trim().toUpperCase()) ?? null,
       reconfirmStanding,
       // A reason recorded on a booking that has since been reconfirmed is
       // history, not an outstanding excuse, so it is only carried onto the board
@@ -996,7 +1026,9 @@ export async function collectOpsDay(opts: OpsDayOptions = {}): Promise<OpsDayBoa
       preTourCalled: liveRows.filter(r => !!r.preTourCall).length,
       // Hotel Only rows are excluded: they are not waiting on either signal, and
       // counting them as "neither" would inflate the number ops chases.
-      neither: liveRows.filter(r => !r.hotelOnly && !r.clientConfirmed && !r.preTourCall).length,
+      neither: liveRows.filter(r => !r.hotelOnly && !r.clientConfirmed && !r.preTourCall && !r.deskReconfirm).length,
+      byDesk: liveRows.filter(r => !r.hotelOnly && r.deskReconfirm).length,
+      byMessage: liveRows.filter(r => !r.hotelOnly && r.deskReconfirm?.channel === 'message').length,
     },
     reconfirmDelay: {
       breached: liveRows.filter(r => r.reconfirmBreached).length,

@@ -10,7 +10,7 @@ import {
   Sparkles, Store, UserPlus, Phone, XCircle, Ban, ExternalLink,
   PlaneLanding, PlaneTakeoff, Plane, Car, Gauge, Wallet, MessageSquareText, Utensils,
   Columns3, Check, CheckCircle2, Circle, Undo2, Building2, Eye, Send, MessageCircle, AlertTriangle, FlaskConical, Copy,
-  Ticket as TicketIcon, Plus, Footprints, ShieldCheck,
+  Ticket as TicketIcon, Plus, Footprints, ShieldCheck, PhoneCall,
 } from 'lucide-react'
 import { checkPhone } from '@/lib/phone-intl'
 import Header from '@/components/layout/header'
@@ -37,6 +37,7 @@ import {
   EMPTY_FILTERS, activeFilterCount, applyAdvancedFilters, facetCounts, filtersFromParams, filtersToParams,
   movementFlow, driverState, tripStages, type AdvancedFilters, type UnchartedTour,
 } from '@/lib/mc-report-filters'
+import { RECONFIRM_MARK_META, isReconfirmed, type ReconfirmMarkState } from '@/lib/reconfirmation/desk-done-shared'
 import type { McSheetRow } from '@/lib/mc-report-workbook'
 import ReportStudio, { downloadMcPdf, type SavedTemplate } from '@/components/mc-report/report-studio'
 import TestSendStudio, { type TestSendRow } from '@/components/mc-report/test-send-studio'
@@ -130,6 +131,9 @@ type MCRow = {
   done?:          { at: string; by: string | null } | null
   /** The Accounts supplier (Suppliers Manage) this movement is paid to — src/lib/mc-supplier.ts. */
   supplier?:      (PickedSupplier & { by: string | null; at: string }) | null
+  /** Guest reconfirmation (Reconfirmation desk verdict / logged call) — lib/reconfirmation/desk-done-shared.ts. */
+  reconfirm?:     ReconfirmMarkState
+  reconfirmHow?:  string | null
   /** Lead passenger's name — the file's lead, else its first passenger. */
   leadGuest:      string | null
   /** Lead passenger contact, falling back to the booking's guest phone. */
@@ -2628,6 +2632,22 @@ export default function MCReportPage() {
                   color: advCounts.agenda.pending === 0 ? 'text-emerald-700' : 'text-teal-700',
                   bg: advCounts.agenda.pending === 0 ? 'bg-emerald-50' : 'bg-teal-50' },
               ] : []),
+              // Guest reconfirmation over the same tours starting — the
+              // Reconfirmation desk's verdict: AI call, or the final agenda by
+              // WhatsApp / email when the calls could not work (call request
+              // not allowed, no WhatsApp number, no answer).
+              ...(advCounts.reconfirm.total > 0 ? [
+                { icon: <PhoneCall className="w-4 h-4" />, label: 'Guest Reconfirmed',
+                  value: `${advCounts.reconfirm.done} / ${advCounts.reconfirm.total}`,
+                  sub: [
+                    advCounts.reconfirm.call && `🤖 ${advCounts.reconfirm.call} call`,
+                    advCounts.reconfirm.message && `💬 ${advCounts.reconfirm.message} WA / email`,
+                    advCounts.reconfirm.manual && `🤝 ${advCounts.reconfirm.manual} staff`,
+                    `${advCounts.reconfirm.pending} pending`,
+                  ].filter(Boolean).join(' · '),
+                  color: advCounts.reconfirm.pending === 0 ? 'text-emerald-700' : 'text-violet-700',
+                  bg: advCounts.reconfirm.pending === 0 ? 'bg-emerald-50' : 'bg-violet-50' },
+              ] : []),
               ...(mcStats.kmRows > 0 || mcStats.budgetKm > 0 || mcStats.actualKm > 0
                 ? [{
                     icon: <Gauge className="w-4 h-4" />, label: 'KM Actual / Budget',
@@ -3183,6 +3203,17 @@ export default function MCReportPage() {
                               {row.agentBookingId && (
                                 <span className="inline-flex items-center mt-0.5 ml-1 text-[10px] font-semibold font-mono text-purple-700 bg-purple-50 border border-purple-200 px-1.5 py-0.5 rounded whitespace-nowrap">
                                   {q ? <Highlight text={row.agentBookingId} query={deepSearch} /> : row.agentBookingId}
+                                </span>
+                              )}
+                              {/* Guest reconfirmed — by AI call, or by the final agenda on
+                                  WhatsApp / email when the calls could not work. Only the
+                                  done ones: the tile above carries the pending count. */}
+                              {isReconfirmed(row.reconfirm) && (
+                                <span
+                                  className={cn('flex w-fit items-center gap-0.5 mt-0.5 text-[9px] font-bold border px-1.5 py-0.5 rounded whitespace-nowrap', RECONFIRM_MARK_META[row.reconfirm!].chip)}
+                                  title={`${RECONFIRM_MARK_META[row.reconfirm!].label}${row.reconfirmHow ? ` (${row.reconfirmHow})` : ''}`}
+                                >
+                                  Reconfirmed · {row.reconfirmHow ?? '✓'}
                                 </span>
                               )}
                             </td>

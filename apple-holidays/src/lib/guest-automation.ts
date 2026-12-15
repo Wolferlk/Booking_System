@@ -32,7 +32,7 @@ import { callsGoToAgent, pickCallDigits } from '@/lib/guest-route'
 import { isTestBookingForGuestMessages } from '@/lib/test-bookings'
 import { FLIGHT_ONLY_SKIP, isB2bFlightOnly } from '@/lib/b2b-flight-only'
 import {
-  SETTING_ENGAGE_ON_ASSIGN, getGuestAutoSwitches, writeGuestAutoSwitches, getEngageJourney,
+  SETTING_ENGAGE_ON_ASSIGN, ENGAGE_PREFIX, getGuestAutoSwitches, writeGuestAutoSwitches, getEngageJourney,
   writeEngageJourney, openEngageJourneys,
   type GuestAutoKind, type GuestAutoSwitches, type GuestEngageJourney, type ApprovalStage,
 } from '@/lib/guest-auto-switches'
@@ -97,18 +97,21 @@ async function askPermission(phone: string, name: string | null, bookingRef: str
 export async function autoEngageGuest(p: {
   bookingRef: string
   actor: string
-  trigger: 'number-assigned' | 'manual' | 'calls-turned-on'
+  trigger: 'number-assigned' | 'manual' | 'calls-turned-on' | 'arrival-sweep'
   force?: boolean
 }): Promise<EngageOutcome> {
   const skip = (reason: string): EngageOutcome => ({ status: 'skipped', reason })
+  // Automatic starts (number saved, or the arrival catch-up sweep) obey the
+  // global switch and the flight-only rule; staff-pressed starts do not.
+  const automatic = p.trigger === 'number-assigned' || p.trigger === 'arrival-sweep'
 
-  if (p.trigger === 'number-assigned' && !(await engageOnAssignEnabled())) return skip('auto-engage on assign is switched off globally')
+  if (automatic && !(await engageOnAssignEnabled())) return skip('auto-engage on assign is switched off globally')
   const switches = await getGuestAutoSwitches(p.bookingRef)
   if (!switches.calls) return skip('AI calls are turned off for this booking')
   if (await isTestBookingForGuestMessages(p.bookingRef)) return skip('test booking — no WhatsApp to the guest')
   // Special B2B flight-only booking: never engaged automatically. Staff can
   // still start it by hand (Send Allow request / turning AI calls back on).
-  if (p.trigger === 'number-assigned' && await isB2bFlightOnly(p.bookingRef)) return skip(FLIGHT_ONLY_SKIP)
+  if (automatic && await isB2bFlightOnly(p.bookingRef)) return skip(FLIGHT_ONLY_SKIP)
 
   const b = await prisma.booking.findUnique({
     where: { bookingRef: p.bookingRef },
@@ -183,6 +186,105 @@ export async function autoEngageGuest(p: {
   }
 
   return { status: 'started', approval: approval.stage, registration: registration.state }
+}
+
+// ─── Arrival catch-up ────────────────────────────────────────────────────────
+
+/**
+ * The journey above only starts when staff SAVE a new number on the booking
+ * page. A B2B booking whose guest WhatsApp came in with the booking itself
+ * (Apple System / OneDrive / TC extraction) never had that save, so it was
+ * never asked to allow calls nor registered for AI calls (VN41606, Dec 2026:
+ * ~45 B2B arrivals in the next 14 days were in that state).
+ *
+ * This sweep starts the same journey for them as arrival nears:
+ *   · B2B only — B2C orders have their own engage step (b2c-guest-engage.ts)
+ *     that checks the number against the store, and is not bypassed here
+ *   · trip starts today or within ENGAGE_LEAD_DAYS (not yet underway), not cancelled
+ *   · the guest's own WhatsApp is on file
+ *   · not yet known to the AI-call service at all (any tbl_te_service row,
+ *     whatever its status, is staff's or TE's to manage) and no journey yet
+ *   · guest-local daytime only, at most MAX_SWEEP_STARTS per run
+ *   · every autoEngageGuest guard still applies (global switch, per-booking
+ *     calls switch, test booking, flight-only, valid number with country code)
+ *   · off with `auto_guest_engage_sweep_enabled = false`
+ */
+export const SETTING_ENGAGE_SWEEP = 'auto_guest_engage_sweep_enabled'
+const ENGAGE_LEAD_DAYS = 10
+const MAX_SWEEP_STARTS = 8
+/** Bookings that skip (no valid number, calls off, test…) are re-checked each run; this bounds the work. */
+const MAX_SWEEP_TRIES = 25
+const SWEEP_HOURS = { from: 9, to: 20 }   // guest-local, [from, to)
+const CANCELLED_STATUSES = ['CANCELLED', 'PENDING_CANCELLATION']
+const B2C_AGENT_NAME = 'Aahaas B2C'
+
+/** Minutes east of UTC for the guest's country (same rule as the reconfirmation desk). */
+function guestOffsetMin(country: string | null, ref: string): number {
+  if (country === 'VIETNAM' || /^VN/i.test(ref)) return 7 * 60
+  if (country === 'SINGAPORE' || country === 'MALAYSIA' || country === 'SINGAPORE_MALAYSIA' || /^(SG|MY)/i.test(ref)) return 8 * 60
+  return 330
+}
+
+export interface EngageSweepResult {
+  candidates: number
+  started: { bookingRef: string; approval?: ApprovalStage; registration?: string }[]
+  skipped: { bookingRef: string; reason: string }[]
+  waitingForDaytime: number
+}
+
+export async function runArrivalEngageSweep(opts: { dryRun?: boolean } = {}): Promise<EngageSweepResult> {
+  const out: EngageSweepResult = { candidates: 0, started: [], skipped: [], waitingForDaytime: 0 }
+  const sweepRow = await prisma.systemSetting.findUnique({ where: { key: SETTING_ENGAGE_SWEEP } })
+  if (sweepRow?.value === 'false' || !(await engageOnAssignEnabled())) return out
+
+  const now = new Date()
+  const todayUtc = new Date(`${today()}T00:00:00.000Z`)
+  const horizon = new Date(todayUtc.getTime() + (ENGAGE_LEAD_DAYS + 1) * DAY_MS)
+  const due = await prisma.booking.findMany({
+    where: {
+      // Trips not started yet: a guest already mid-tour is left to staff.
+      arrivalDate: { gte: todayUtc, lt: horizon },
+      status: { notIn: CANCELLED_STATUSES as never[] },
+      cancelledAt: null,
+      // `agent <> X` alone would drop NULL agents (B2B bookings with no agent name).
+      OR: [{ agent: null }, { agent: { not: B2C_AGENT_NAME } }],
+      // The guest's own WhatsApp. Calls routed to the agent start when staff
+      // set that route (guest-route-sync.ts), not here.
+      AND: [{ contactWhatsapp: { not: null } }, { NOT: { contactWhatsapp: '' } }],
+    },
+    select: { bookingRef: true, operationCountry: true },
+    orderBy: { arrivalDate: 'asc' },
+  })
+  if (due.length === 0) return out
+
+  const refs = due.map(b => b.bookingRef)
+  const [services, journeys] = await Promise.all([
+    prisma.tbl_te_service.findMany({ where: { booking_ref: { in: refs } }, select: { booking_ref: true } }),
+    prisma.systemSetting.findMany({ where: { key: { in: refs.map(r => ENGAGE_PREFIX + r.trim().toUpperCase()) } }, select: { key: true } }),
+  ])
+  const known = new Set([
+    ...services.map(s => s.booking_ref.toUpperCase()),
+    ...journeys.map(j => j.key.slice(ENGAGE_PREFIX.length)),
+  ])
+
+  let tries = 0
+  for (const b of due) {
+    if (known.has(b.bookingRef.trim().toUpperCase())) continue
+    out.candidates++
+    const local = new Date(now.getTime() + guestOffsetMin(b.operationCountry, b.bookingRef) * 60_000).getUTCHours()
+    if (local < SWEEP_HOURS.from || local >= SWEEP_HOURS.to) { out.waitingForDaytime++; continue }
+    if (opts.dryRun || out.started.length >= MAX_SWEEP_STARTS || tries >= MAX_SWEEP_TRIES) continue
+    tries++
+
+    const r = await autoEngageGuest({ bookingRef: b.bookingRef, actor: 'auto (arrival catch-up)', trigger: 'arrival-sweep' })
+      .catch((err): EngageOutcome => ({ status: 'skipped', reason: err instanceof Error ? err.message : String(err) }))
+    if (r.status === 'started') out.started.push({ bookingRef: b.bookingRef, approval: r.approval, registration: r.registration })
+    else if (r.status === 'skipped') out.skipped.push({ bookingRef: b.bookingRef, reason: r.reason ?? 'skipped' })
+  }
+  if (out.started.length) {
+    console.log(`[GuestEngageSweep] started ${out.started.length}: ${out.started.map(s => `${s.bookingRef}(${s.approval}/${s.registration})`).join(', ')}`)
+  }
+  return out
 }
 
 // ─── Reminders ───────────────────────────────────────────────────────────────

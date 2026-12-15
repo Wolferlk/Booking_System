@@ -21,6 +21,7 @@
 
 import type { McFlight } from '@/lib/mc-report-fields'
 import { bookingSourceOf, type BookingSource } from '@/lib/booking-source'
+import { isReconfirmed, type ReconfirmMarkState } from '@/lib/reconfirmation/desk-done-shared'
 
 // ─── Row shape this module reads ─────────────────────────────────────────────
 
@@ -32,6 +33,8 @@ import { bookingSourceOf, type BookingSource } from '@/lib/booking-source'
  * report, the Agenda Confirmation desk and the Ops Board count by.
  */
 export type McAgendaConfirm = 'confirmed' | 'pending' | 'na'
+/** Guest reconfirmation mark — see `lib/reconfirmation/desk-done-shared.ts`. */
+export type McReconfirm = ReconfirmMarkState
 
 export interface McFilterRow {
   id:          string
@@ -61,6 +64,10 @@ export interface McFilterRow {
   /** "test" in the lead guest or a booking note — same rule as the Ops Board. */
   testFile?:     boolean
   agendaConfirm?: McAgendaConfirm
+  /** Guest reconfirmation: AI call / WhatsApp-email final agenda / staff, pending or n/a. */
+  reconfirm?:    McReconfirm
+  /** "💬 WhatsApp", "🤖 AI call"… for the badge. */
+  reconfirmHow?: string | null
   flights?:      McFlight[]
   arrivalDate?:  string | null
   departureDate?: string | null
@@ -219,6 +226,8 @@ export interface UnchartedTour {
   /** Whether the booking has any agenda at all - "no agenda yet" vs "nothing on that day". */
   hasAgenda:     boolean
   agendaConfirm?: McAgendaConfirm
+  reconfirm?:    McReconfirm
+  reconfirmHow?: string | null
 }
 
 function classify(row: McFilterRow): MovementFlow {
@@ -528,6 +537,12 @@ export interface FacetCounts {
    * daily report's "Agenda confirms" tile.
    */
   agenda:       { total: number; confirmed: number; pending: number }
+  /**
+   * Guest reconfirmation over the same Arrivals (Tour Start) tours, split by how
+   * it happened — the AI call, or the final agenda by WhatsApp / email when the
+   * calls could not work (Reconfirmation desk), or a staff / agent mark.
+   */
+  reconfirm:    { total: number; done: number; call: number; message: number; manual: number; pending: number }
 }
 
 /** Row-level facets an uncharted tour cannot be judged on - any of them on hides it. */
@@ -582,11 +597,12 @@ export function facetCounts(rows: McFilterRow[], f: AdvancedFilters, uncharted: 
   }
   // Agenda confirmation per tour starting in the window (booking ref → mark).
   const agendaBy = new Map<string, McAgendaConfirm>()
+  const reconfirmBy = new Map<string, McReconfirm>()
   for (const r of flowRows) {
     const m = movementFlow(r)
     const pax = isCancelled(r) ? 0 : r.paxAdults + r.paxChildren
     tourSets.all.add(r.vnCode)
-    if (m.arrival)   { flow.arrivals   += 1; arrivalPaxBy.set(r.vnCode, pax);   tourSets.arrivals.add(r.vnCode); agendaBy.set(r.vnCode, r.agendaConfirm ?? 'na') }
+    if (m.arrival)   { flow.arrivals   += 1; arrivalPaxBy.set(r.vnCode, pax);   tourSets.arrivals.add(r.vnCode); agendaBy.set(r.vnCode, r.agendaConfirm ?? 'na'); reconfirmBy.set(r.vnCode, r.reconfirm ?? 'na') }
     if (m.departure) { flow.departures += 1; departurePaxBy.set(r.vnCode, pax); tourSets.departures.add(r.vnCode) }
     if (m.arrival || m.departure) { flow.airport += 1; tourSets.airport.add(r.vnCode) }
     else { flow.touring += 1; tourSets.touring.add(r.vnCode) }
@@ -600,6 +616,7 @@ export function facetCounts(rows: McFilterRow[], f: AdvancedFilters, uncharted: 
       unchartedShown.arrivals.push(t); arrivalPaxBy.set(t.vnCode, pax)
       tourSets.arrivals.add(t.vnCode); tourSets.airport.add(t.vnCode)
       agendaBy.set(t.vnCode, t.agendaConfirm ?? 'na')
+      reconfirmBy.set(t.vnCode, t.reconfirm ?? 'na')
     }
     if (t.ends && !tourSets.departures.has(t.vnCode)) {
       unchartedShown.departures.push(t); departurePaxBy.set(t.vnCode, pax)
@@ -616,6 +633,13 @@ export function facetCounts(rows: McFilterRow[], f: AdvancedFilters, uncharted: 
   const agendaMarks = Array.from(agendaBy.values()).filter(v => v !== 'na')
   const agendaConfirmed = agendaMarks.filter(v => v === 'confirmed').length
   const agenda = { total: agendaMarks.length, confirmed: agendaConfirmed, pending: agendaMarks.length - agendaConfirmed }
+  const rcMarks = Array.from(reconfirmBy.values()).filter(v => v !== 'na')
+  const rcCount = (s: McReconfirm) => rcMarks.filter(v => v === s).length
+  const reconfirm = {
+    total: rcMarks.length,
+    done: rcMarks.filter(isReconfirmed).length,
+    call: rcCount('call'), message: rcCount('message'), manual: rcCount('manual'), pending: rcCount('pending'),
+  }
 
   const flagRows = without('flags')
   return {
@@ -631,7 +655,7 @@ export function facetCounts(rows: McFilterRow[], f: AdvancedFilters, uncharted: 
     sources:   tally(SOURCES.map(s => s.key), without('sources'), rowSource),
     cancelled: without('cancelled').filter(isCancelled).length,
     tests:     without('tests').filter(r => r.testFile).length,
-    arrivalPax, departurePax, tours, uncharted: unchartedShown, agenda,
+    arrivalPax, departurePax, tours, uncharted: unchartedShown, agenda, reconfirm,
   }
 }
 

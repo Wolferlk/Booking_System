@@ -16,6 +16,8 @@
 import { prisma } from '@/lib/prisma'
 import { computeReadiness } from '@/lib/booking-readiness'
 import { DEFAULT_REPORT_TZ, dateInTz } from '@/lib/reports/report-window'
+import { loadDeskSignals } from '@/lib/reconfirmation/desk-done'
+import type { DeskReconfirm } from '@/lib/reconfirmation/desk-done-shared'
 import {
   REASON_STALE_DAYS, classifyReconfirm, isReconfirmReason, reasonLabel,
   type ReconfirmDelay, type ReconfirmDelayReason, type ReconfirmStanding,
@@ -160,6 +162,11 @@ export interface BookingReconfirmView {
   clientConfirmed: boolean
   /** `yyyy-mm-dd` a TE pre-tour call was logged, when one was. */
   preTourCalledAt: string | null
+  /**
+   * How the Reconfirmation desk closed it — AI call, final agenda by WhatsApp /
+   * email, or a staff mark. Null while the desk has not reconfirmed it.
+   */
+  desk: DeskReconfirm | null
   delay: ReconfirmDelay | null
   /** Operations-local date the standing was computed against. */
   today: string
@@ -198,6 +205,8 @@ export async function loadBookingReconfirm(
       select: { created_at: true },
     })
     .catch(() => null)
+  // The desk's own verdict (WhatsApp / email final agenda counts). Never throws.
+  const desk = (await loadDeskSignals([bookingRef]).catch(() => null))?.done.get(bookingRef.trim().toUpperCase()) ?? null
 
   const arrivalDate = booking.arrivalDate.toISOString().slice(0, 10)
   const clientConfirmed =
@@ -211,11 +220,13 @@ export async function loadBookingReconfirm(
       today,
       clientConfirmed,
       preTourCalled: !!call,
+      deskReconfirmed: !!desk,
       // Flight Only waives guest reconfirmation exactly as Hotel Only does.
       hotelOnly: booking.hotelOnly || booking.flightOnly,
     }),
     clientConfirmed,
     preTourCalledAt: call ? call.created_at.toISOString().slice(0, 10) : null,
+    desk,
     delay: await getReconfirmDelay(bookingRef, now),
     today,
     timezone,

@@ -35,7 +35,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import {
   AlertTriangle, CalendarClock, CheckCircle2, ClipboardCheck, Clock, Loader2,
-  PhoneCall, RefreshCw, Trash2, UserCheck,
+  MessageCircle, PhoneCall, RefreshCw, Trash2, UserCheck,
 } from 'lucide-react'
 import { toast } from 'sonner'
 import { Card, CardHeader, CardBody } from '@/components/ui/card'
@@ -45,6 +45,7 @@ import {
   RECONFIRM_DUE_DAYS, RECONFIRM_REASONS, REASON_META, canRecordReason,
   type ReconfirmDelay, type ReconfirmDelayReason, type ReconfirmStanding,
 } from '@/lib/reconfirm-delay-shared'
+import { deskDetailText, type DeskReconfirm } from '@/lib/reconfirmation/desk-done-shared'
 
 interface ReconfirmView {
   bookingRef: string
@@ -52,6 +53,8 @@ interface ReconfirmView {
   standing: ReconfirmStanding
   clientConfirmed: boolean
   preTourCalledAt: string | null
+  /** Reconfirmation desk verdict — optional for older API responses. */
+  desk?: DeskReconfirm | null
   delay: ReconfirmDelay | null
   today: string
   timezone: string
@@ -204,7 +207,7 @@ export default function ReconfirmDelayPanel({
           {view && s && !loading && !error && (
             <>
               {/* ── Where the file stands ─────────────────────────────────── */}
-              <div className="grid gap-2 sm:grid-cols-3">
+              <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
                 <Fact
                   icon={CalendarClock}
                   label={`D-${RECONFIRM_DUE_DAYS} deadline`}
@@ -235,6 +238,18 @@ export default function ReconfirmDelayPanel({
                     : 'No reconfirmation call written up'}
                   tone={view.preTourCalledAt ? 'emerald' : 'slate'}
                 />
+                {/* The Reconfirmation desk's verdict. When the AI calls could not
+                    work (call request not allowed, no WhatsApp number, no answer)
+                    the final agenda by WhatsApp / email reconfirms the tour. */}
+                <Fact
+                  icon={MessageCircle}
+                  label="Reconfirmation desk"
+                  value={view.desk ? `${view.desk.emoji} ${view.desk.short}` : 'Not yet'}
+                  note={view.desk
+                    ? deskDetailText(view.desk, prettyDate)
+                    : 'Not reconfirmed by AI call, WhatsApp or email yet'}
+                  tone={view.desk ? 'emerald' : 'slate'}
+                />
               </div>
 
               {/* Either signal reconfirms the guest, so say so — an operator
@@ -246,9 +261,12 @@ export default function ReconfirmDelayPanel({
                   <div>
                     <div className="font-semibold">Reconfirmed — nothing to explain</div>
                     <div className="text-emerald-700">
-                      Either signal is enough: a guest who has confirmed in writing does not also
-                      need a call, and a completed pre-tour call reconfirms a booking whose status
-                      has not caught up.
+                      {view.desk && !view.preTourCalledAt
+                        ? `${view.desk.label}${view.desk.reasonText ? ` — ${view.desk.reasonText.toLowerCase()}, so the final agenda went in writing` : ''}. This counts as reconfirmed on the Ops Board, the MC Report and the daily report.`
+                        : `Any one signal is enough: a guest who has confirmed in writing does not also
+                      need a call, a completed pre-tour call reconfirms a booking whose status
+                      has not caught up, and the desk's final agenda by WhatsApp / email
+                      reconfirms a guest the AI calls could not reach.`}
                     </div>
                   </div>
                 </div>

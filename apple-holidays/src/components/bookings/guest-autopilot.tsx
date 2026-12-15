@@ -284,7 +284,7 @@ function Journey({ snap, hasWhatsapp, canEdit, busy, onStart }: {
         <Hourglass className="w-3.5 h-3.5 text-slate-400" />
         <p className="flex-1 text-[11px] text-slate-500">
           {allowed ? 'Guest already allows WhatsApp calls ✓'
-            : hasWhatsapp ? 'Allow request not sent yet for this number.'
+            : hasWhatsapp ? 'Allow request not sent yet. It goes out automatically from 10 days before arrival (09:00–20:00 guest time), or send it now.'
             : 'Assign the guest WhatsApp and the Allow request + AI-call registration go out automatically.'}
         </p>
         {hasWhatsapp && canEdit && !allowed && (

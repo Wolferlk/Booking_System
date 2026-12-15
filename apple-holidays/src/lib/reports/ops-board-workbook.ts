@@ -81,6 +81,7 @@ function fileCols(): Col<OpsDayRow>[] {
     { header: 'Client confirmed', width: 10, kind: 'yes', value: r => (r.hotelOnly || r.cancelled ? '' : yes(r.clientConfirmed)) },
     { header: 'Pre-tour call', width: 10, kind: 'yes', value: r => (r.hotelOnly || r.cancelled ? '' : yes(!!r.preTourCall)) },
     { header: 'Call outcome', width: 13, value: r => r.preTourCall?.outcome ?? '' },
+    { header: 'Reconfirmed by (desk)', width: 18, value: r => (r.deskReconfirm ? `${r.deskReconfirm.short}${r.deskReconfirm.waStatus === 'read' ? ' · read' : ''}` : '') },
     { header: 'Agenda confirm', width: 12, kind: 'state', value: r => st(r, r.agendaConfirm?.state ?? 'PENDING') },
     { header: 'Agenda confirmed by', width: 18, value: r => (r.agendaConfirm?.state === 'DONE' ? `${r.agendaConfirm.by ?? ''}${r.agendaConfirm.at ? ` · ${r.agendaConfirm.at.slice(0, 10)}` : ''}` : '') },
     { header: 'WhatsApp call request', width: 12, kind: 'flag', value: r => (r.hotelOnly || r.cancelled ? '' : APPROVAL_LABEL[r.call.approval]) },
@@ -223,7 +224,7 @@ export function buildOpsBoardWorkbook({ board, view, viewLabel, today }: OpsBoar
     name: 'Reconfirmation', tab: P.amber,
     title: `Reconfirmation & D-${RECONFIRM_DUE_DAYS} — ${board.label}`,
     description: `Every live tour with both reconfirmation signals, where it stands against D-${RECONFIRM_DUE_DAYS}, and the reason recorded for a miss. Overdue first. A blank reason on an overdue file is the finding.`,
-    totals: `${s.reconfirm.clientConfirmed} client confirmed · ${s.reconfirm.preTourCalled} pre-tour called · ${s.reconfirm.neither} neither · ${s.reconfirmDelay.breached} past D-${RECONFIRM_DUE_DAYS} (${s.reconfirmDelay.unexplained} unexplained)`,
+    totals: `${s.reconfirm.byDesk ?? 0} reconfirmed on the desk (${s.reconfirm.byMessage ?? 0} by WhatsApp / email) · ${s.reconfirm.clientConfirmed} client confirmed · ${s.reconfirm.preTourCalled} pre-tour called · ${s.reconfirm.neither} none yet · ${s.reconfirmDelay.breached} past D-${RECONFIRM_DUE_DAYS} (${s.reconfirmDelay.unexplained} unexplained)`,
     what: `Both reconfirmation signals and D-${RECONFIRM_DUE_DAYS} standing for every live tour`,
     cols: [
       { header: 'Booking ref', width: 13, value: r => r.bookingRef },
@@ -236,6 +237,11 @@ export function buildOpsBoardWorkbook({ board, view, viewLabel, today }: OpsBoar
       { header: 'Reconfirmation', width: 13, kind: 'state', value: r => STATE_WORD[reconfirmState(r)] },
       { header: 'Client confirmed', width: 10, kind: 'yes', value: r => yes(r.clientConfirmed) },
       { header: 'Pre-tour call', width: 10, kind: 'yes', value: r => yes(!!r.preTourCall) },
+      { header: 'Desk reconfirmed', width: 18, value: r => r.deskReconfirm?.label.replace(/^Reconfirmed /, '') ?? r.deskProgress?.text.replace(/^Desk: /, '') ?? '' },
+      { header: 'Desk on', width: 12, kind: 'date', value: r => r.deskReconfirm?.at.slice(0, 10) ?? null },
+      { header: 'Reached', width: 18, value: r => r.deskReconfirm?.reached.join(' + ') ?? '' },
+      { header: 'WhatsApp', width: 10, value: r => r.deskReconfirm?.waStatus ?? '' },
+      { header: 'Why in writing', width: 26, wrap: true, value: r => r.deskReconfirm?.reasonText ?? '' },
       { header: 'Call on', width: 12, kind: 'date', value: r => r.preTourCall?.at ?? null },
       { header: 'Call outcome', width: 13, value: r => r.preTourCall?.outcome ?? '' },
       { header: 'Dates OK', width: 8, value: r => r.preTourCall?.datesOk ?? '' },
@@ -457,9 +463,11 @@ export function buildOpsBoardWorkbook({ board, view, viewLabel, today }: OpsBoar
 
   c.title('Reconfirmation & WhatsApp')
   c.header(['Signal', 'Files'], [undefined, P.brand])
+  c.line(['Reconfirmed on the desk', s.reconfirm.byDesk ?? 0], { color: P.okInk })
+  c.line(['…by WhatsApp / email final agenda', s.reconfirm.byMessage ?? 0])
   c.line(['Client confirmed', s.reconfirm.clientConfirmed])
   c.line(['Pre-tour call logged', s.reconfirm.preTourCalled])
-  c.line(['Neither signal yet', s.reconfirm.neither], { alarmCols: [2] })
+  c.line(['No signal yet', s.reconfirm.neither], { alarmCols: [2] })
   c.line(['WhatsApp request accepted', s.callApproval.approved ?? 0], { color: P.okInk })
   c.line(['WhatsApp request sent, waiting', s.callApproval.pending ?? 0])
   c.line(['WhatsApp request not sent', s.callApproval.not_requested ?? 0], { alarmCols: [2] })

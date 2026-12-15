@@ -75,6 +75,7 @@ function boardCols(single: boolean): Col<BoardRow>[] {
     { header: 'Reconfirmation', width: 13, kind: 'state', value: r => st(r, r.reconfirmState) },
     { header: 'Client confirmed', width: 10, kind: 'yes', value: r => (r.hotelOnly || r.cancelled ? '' : yes(r.clientConfirmed)) },
     { header: 'Pre-tour call', width: 10, kind: 'yes', value: r => (r.hotelOnly || r.cancelled ? '' : yes(!!r.preTourCall)) },
+    { header: 'Reconfirmed by (desk)', width: 18, value: r => (r.deskReconfirm ? r.deskReconfirm.short : '') },
     { header: 'Call request', width: 12, kind: 'state', value: r => st(r, r.callState) },
     { header: 'Driver / Vendor', width: 12, kind: 'state', value: r => st(r, r.driver.state) },
     { header: 'Transfers covered', width: 11, value: r => (r.driver.required ? `${r.driver.done}/${r.driver.required}` : '') },
@@ -651,7 +652,7 @@ export async function renderDailyWorkbook(d: ReportData): Promise<{ buffer: Buff
   plan.table<RcLine>({
     name: 'Reconfirmation', tab: P.green,
     title: `Reconfirmation status — arrivals ${formatReportDate(rc.fromDate)} to ${formatReportDate(rc.toDate)}`,
-    description: `Cancelled and Hotel Only excluded. A booking is reconfirmed once the client confirms or a pre-tour call is logged; D-${RECONFIRM_DUE_DAYS} is the deadline.`,
+    description: `Cancelled and Hotel Only excluded. A booking is reconfirmed once the Reconfirmation desk closes it (AI call, or the final agenda by WhatsApp / email), the client confirms, or a pre-tour call is logged; D-${RECONFIRM_DUE_DAYS} is the deadline.`,
     totals: `${rc.status.completed} completed · ${rc.status.pending} pending · ${rc.status.overdue} late`,
     what: `Reconfirmation status and D-${RECONFIRM_DUE_DAYS} standing for upcoming arrivals`,
     cols: [
@@ -667,6 +668,7 @@ export async function renderDailyWorkbook(d: ReportData): Promise<{ buffer: Buff
       { header: 'Days to due', width: 9, kind: 'int', value: l => (l.completed ? null : l.daysToDue), tone: l => (!l.completed && l.daysToDue < 0 ? 'bad' : null) },
       { header: 'Client confirmed', width: 10, kind: 'yes', value: l => yes(l.clientConfirmed) },
       { header: 'Pre-tour call', width: 10, kind: 'yes', value: l => yes(l.preTourCalled) },
+      { header: 'Reconfirmed by (desk)', width: 16, value: l => l.deskMethod ?? '' },
       { header: 'Reason', width: 36, wrap: true, value: l => (l.delay ? `${l.delay.reasonLabel}${l.delay.note ? ` — ${l.delay.note}` : ''}` : '') },
     ],
     rows: [...rc.status.pendingLines, ...rc.status.completedLines],

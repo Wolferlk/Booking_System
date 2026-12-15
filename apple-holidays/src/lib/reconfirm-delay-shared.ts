@@ -236,6 +236,12 @@ export interface ReconfirmStandingInput {
   clientConfirmed: boolean
   /** A TE pre-tour reconfirmation call has been logged. */
   preTourCalled: boolean
+  /**
+   * The Reconfirmation desk closed the case as reconfirmed: AI call, the final
+   * agenda by WhatsApp / email after the calls could not work, or a staff mark
+   * (`lib/reconfirmation/desk-done.ts`). Optional so older callers keep working.
+   */
+  deskReconfirmed?: boolean
   /** Accommodation-only file — see `hotel-only.ts`. */
   hotelOnly?: boolean
 }
@@ -274,7 +280,7 @@ export function classifyReconfirm(input: ReconfirmStandingInput): ReconfirmStand
   if (input.hotelOnly) {
     return { ...base, state: 'NA', breached: false, needsReason: false }
   }
-  if (input.clientConfirmed || input.preTourCalled) {
+  if (input.clientConfirmed || input.preTourCalled || input.deskReconfirmed) {
     return { ...base, state: 'DONE', breached: false, needsReason: false }
   }
   // The guest has already travelled. Nothing anyone does now reconfirms a tour

@@ -17,7 +17,9 @@ import { loadMcDetails, loadBookingContext, type McBookingContext } from '@/lib/
 import { loadMcDone } from '@/lib/mc-done'
 import { loadMcSuppliers } from '@/lib/mc-supplier'
 import { testBookingWhere } from '@/lib/test-bookings'
-import { markTourEdges, type McAgendaConfirm, type McFilterRow, type UnchartedTour } from '@/lib/mc-report-filters'
+import { markTourEdges, type McAgendaConfirm, type McFilterRow, type McReconfirm, type UnchartedTour } from '@/lib/mc-report-filters'
+import { loadReconfirmMarks } from '@/lib/reconfirmation/desk-done'
+import type { ReconfirmMark } from '@/lib/reconfirmation/desk-done-shared'
 import { readAgendaSeals } from '@/lib/agenda-confirm'
 import { needsAgendaConfirm } from '@/lib/agenda-confirmation/shared'
 import type { Prisma } from '@prisma/client'
@@ -133,6 +135,21 @@ function agendaMark(
 ): McAgendaConfirm {
   if (!needsAgendaConfirm(b)) return 'na'
   return seals.get(b.bookingRef.trim().toUpperCase())?.sealed ? 'confirmed' : 'pending'
+}
+
+/**
+ * Guest reconfirmation for one booking — the Reconfirmation desk's verdict (AI
+ * call, or the final agenda by WhatsApp / email when the calls could not work),
+ * else a written-up TE call. Same scope as the agenda mark: Draft, cancelled,
+ * Hotel / Flight Only need none.
+ */
+function reconfirmMark(
+  b: { bookingRef: string; status: string; cancelledAt?: Date | null; hotelOnly?: boolean | null; flightOnly?: boolean | null },
+  marks: Map<string, ReconfirmMark>,
+): { reconfirm: McReconfirm; reconfirmHow: string | null } {
+  if (!needsAgendaConfirm(b)) return { reconfirm: 'na', reconfirmHow: null }
+  const m = marks.get(b.bookingRef.trim().toUpperCase())
+  return { reconfirm: m?.state ?? 'pending', reconfirmHow: m?.how ?? null }
 }
 
 // Merges optional search + country + test-booking conditions into a single booking WHERE clause
@@ -393,7 +410,7 @@ export async function loadMcRows(q: McRowsQuery): Promise<McRowsResult> {
 
   // Tickets Control (a Vietnam-only note per movement), the MC Report desk
   // figures (every country) and the booking-level context — independent reads.
-  const [ticketsControl, mcDetails, doneMarks, suppliers, context, ticketStats, seals] = await Promise.all([
+  const [ticketsControl, mcDetails, doneMarks, suppliers, context, ticketStats, seals, reconfirmMarks] = await Promise.all([
     loadTicketsControl(
       items.filter(i => i.agenda.booking.operationCountry === 'VIETNAM').map(i => i.id),
     ),
@@ -410,6 +427,8 @@ export async function loadMcRows(q: McRowsQuery): Promise<McRowsResult> {
     ),
     // TE agenda seals — one system_settings read; never throws.
     readAgendaSeals(Array.from(new Set(items.map(i => i.agenda.booking.bookingRef)))),
+    // Guest reconfirmation (desk verdict / logged call) — never throws.
+    loadReconfirmMarks(Array.from(new Set(items.map(i => i.agenda.booking.bookingRef)))).catch(() => new Map<string, ReconfirmMark>()),
   ])
 
   const data: Record<string, unknown>[] = items.map(item => ({
@@ -490,6 +509,7 @@ export async function loadMcRows(q: McRowsQuery): Promise<McRowsResult> {
     agent:          item.agenda.booking.agent    ?? null,
     bookingStatus:  item.agenda.booking.status,
     agendaConfirm:  agendaMark({ ...item.agenda.booking, hotelOnly: false }, seals),
+    ...reconfirmMark({ ...item.agenda.booking, hotelOnly: false }, reconfirmMarks),
     ...cancellationFields(item.agenda.booking),
     isHotelOnlyBooking: false,
     checkOut:       null,
@@ -550,7 +570,10 @@ async function unchartedTours(
     take: 2000,
   })
 
-  const seals = await readAgendaSeals(bookings.map(b => b.bookingRef))
+  const [seals, reconfirmMarks] = await Promise.all([
+    readAgendaSeals(bookings.map(b => b.bookingRef)),
+    loadReconfirmMarks(bookings.map(b => b.bookingRef)).catch(() => new Map<string, ReconfirmMark>()),
+  ])
   const charted = new Set(rows.map(r => `${r.vnCode}|${String(r.date).slice(0, 10)}`))
   const inWindow = (d: Date) =>
     (!dateFilter.gte || d >= dateFilter.gte) && (!dateFilter.lte || d <= dateFilter.lte)
@@ -577,6 +600,7 @@ async function unchartedTours(
       ends,
       hasAgenda:     (b.tourAgenda?._count.items ?? 0) > 0,
       agendaConfirm: agendaMark(b, seals),
+      ...reconfirmMark(b, reconfirmMarks),
     })
   }
   return out.sort((a, b) => a.vnCode.localeCompare(b.vnCode))
