@@ -91,7 +91,7 @@ export async function loadDeskSignals(refs: string[], opts: { waTicks?: boolean 
     // Meta accepted the send, so the desk closed the case — but the delivery
     // receipt came back "failed" and no email reached anyone either. The guest
     // never got the final agenda, so no other screen may call it reconfirmed
-    // (12 such cases on 15 Dec 2026). The desk's Retry re-sends it.
+    // (8 such cases on 15 Dec 2026, e.g. VN43642 arriving 17 Dec). The desk Retry re-sends it.
     for (const [ref, d] of Array.from(done.entries())) {
       if (d.waStatus !== 'failed' || d.reached.some(r => /email$/i.test(r))) continue
       if (d.method !== 'WHATSAPP' && d.method !== 'EMAIL_WHATSAPP') continue
