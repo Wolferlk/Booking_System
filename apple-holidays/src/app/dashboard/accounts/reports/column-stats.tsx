@@ -240,7 +240,7 @@ function buildCard(col: StatColumn, all: OpsDayRow[]): ColumnCard {
       // accounts is left out too — no guest to reconfirm (QA #8).
       const rc = live.filter(r => !r.cancelPending)
       const cancelling = live.length - rc.length
-      const items = stateItems(rc, reconfirmState, { DONE: 'Reconfirmed', PARTIAL: 'Partly', PENDING: 'Not reconfirmed' })
+      const items = stateItems(rc, reconfirmState, { DONE: 'Reconfirmed', PARTIAL: 'Partly / reason recorded', PENDING: 'Not reconfirmed' })
       const inScope = rc.filter(r => reconfirmState(r) !== 'NA').length
       const reconfirmed = rc.filter(r => reconfirmState(r) === 'DONE').length
       return {
@@ -253,7 +253,8 @@ function buildCard(col: StatColumn, all: OpsDayRow[]): ColumnCard {
             { label: '…by WhatsApp / email', count: rc.filter(r => r.deskReconfirm?.channel === 'message').length, tone: 'teal' },
             { label: 'Client confirmed', count: rc.filter(r => r.clientConfirmed).length, tone: 'emerald' },
             { label: 'Pre-tour call logged', count: rc.filter(r => r.preTourCall).length, tone: 'sky' },
-            { label: 'D-10 deadline missed', count: rc.filter(r => r.reconfirmBreached).length, tone: 'rose' },
+            { label: 'D-10 missed · reason recorded', count: rc.filter(r => r.reconfirmBreached && r.reconfirmDelay).length, tone: 'amber' },
+            { label: 'D-10 missed · no reason', count: rc.filter(r => r.reconfirmBreached && !r.reconfirmDelay).length, tone: 'rose' },
           ] },
           // How the desk reconfirmed: AI call vs the final agenda by WhatsApp /
           // email after the calls could not work (call request not allowed, no

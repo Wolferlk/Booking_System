@@ -15,7 +15,7 @@ import type { OpsDayRow } from './ops-day-data'
  * completed pre-tour call reconfirms a booking whose status has not caught up.
  * Both signals in is the only fully-green state.
  */
-export function reconfirmState(r: Pick<OpsDayRow, 'hotelOnly' | 'clientConfirmed' | 'preTourCall'> & Partial<Pick<OpsDayRow, 'deskReconfirm' | 'cancelled' | 'cancelPending'>>): ReadinessState {
+export function reconfirmState(r: Pick<OpsDayRow, 'hotelOnly' | 'clientConfirmed' | 'preTourCall'> & Partial<Pick<OpsDayRow, 'deskReconfirm' | 'cancelled' | 'cancelPending' | 'reconfirmBreached' | 'reconfirmDelay'>>): ReadinessState {
   // Hotel Only has no tour to run the guest through, so neither signal is ever
   // coming. N/A, not pending — the desk must not be sent chasing it.
   if (r.hotelOnly) return 'NA'
@@ -29,6 +29,11 @@ export function reconfirmState(r: Pick<OpsDayRow, 'hotelOnly' | 'clientConfirmed
   if (r.deskReconfirm) return 'DONE'
   if (r.clientConfirmed && r.preTourCall) return 'DONE'
   if (r.clientConfirmed || r.preTourCall) return 'PARTIAL'
+  // Past D-10 but the desk has recorded why ("Waiting for client confirmation",
+  // "Flights not issued"…): amber, not "Not reconfirmed" red. The file is being
+  // handled, the reason is the status. Only a breach with no reason stays red
+  // (user, 15 Dec 2026).
+  if (r.reconfirmBreached && r.reconfirmDelay) return 'PARTIAL'
   return 'PENDING'
 }
 

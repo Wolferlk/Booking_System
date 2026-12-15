@@ -264,7 +264,9 @@ export function reconfirmText(r: OpsDayRow): string {
   // it — "Not reconfirmed" alone is the cell that made this feature necessary.
   if (r.reconfirmBreached) {
     const late = `${Math.abs(r.reconfirmStanding.daysToDue)}d late`
-    return r.reconfirmDelay ? `${late} · ${r.reconfirmDelay.reasonLabel}` : `${late} · no reason`
+    // With a reason recorded the reason *is* the status (amber, see
+    // reconfirmState); without one it stays the red "no reason" alarm.
+    return r.reconfirmDelay ? `${r.reconfirmDelay.reasonLabel} · ${late}` : `${late} · no reason`
   }
   // Say what the desk is doing rather than a bare "Not reconfirmed".
   if (r.deskProgress) return r.deskProgress.text.replace(/^Desk: /, '')

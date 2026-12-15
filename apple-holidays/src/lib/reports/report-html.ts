@@ -1307,17 +1307,23 @@ function reconfirmSection(d: ReportData): string {
       emptyNote(`No tour needing a guest reconfirmation travels in the next ${RECONFIRM_DUE_DAYS} days.`) + leftOut)
   }
 
+  // Past D-10 splits in two: a reason on file is amber (being handled, the
+  // reason is the status), only a silent breach is red (user, 15 Dec 2026).
+  const lateSilent = r.unexplained
+  const lateExplained = st.overdueExplained ?? Math.max(0, st.overdue - lateSilent)
+
   const hero = heroMeter({
     label: 'Reconfirmation completed',
     value: st.completed,
     of: r.total,
     unit: r.total === 1 ? 'tour' : 'tours',
-    color: st.pending ? (st.overdue ? C.bad : C.warn) : C.good,
+    color: st.pending ? (lateSilent ? C.bad : C.warn) : C.good,
     side: { label: 'Completion', value: st.completedPct == null ? '—' : `${st.completedPct}%`, color: st.pending ? C.ink : C.good },
     parts: [
       { value: st.completed, color: C.good, label: 'Completed' },
       { value: st.upcoming + st.dueToday, color: C.warn, label: 'Pending — on time' },
-      { value: st.overdue, color: C.bad, label: `Pending — past D-${RECONFIRM_DUE_DAYS}` },
+      { value: lateExplained, color: C.warn, label: `Past D-${RECONFIRM_DUE_DAYS} — reason recorded` },
+      { value: lateSilent, color: C.bad, label: `Past D-${RECONFIRM_DUE_DAYS} — no reason` },
     ],
   })
 
@@ -1332,7 +1338,7 @@ function reconfirmSection(d: ReportData): string {
       ].filter(Boolean).join(' · ') || '&nbsp;',
     },
     { label: 'Pending', value: num(st.pending), color: st.pending ? C.warn : C.good, note: st.pending ? `${num(st.dueToday)} due today · ${num(st.upcoming)} not yet due` : 'nothing outstanding' },
-    { label: `Past D-${RECONFIRM_DUE_DAYS}`, value: num(st.overdue), color: st.overdue ? C.bad : C.good, note: st.overdue ? `${num(r.unexplained)} with no reason` : 'none late' },
+    { label: `Past D-${RECONFIRM_DUE_DAYS}`, value: num(st.overdue), color: lateSilent ? C.bad : st.overdue ? C.warn : C.good, note: st.overdue ? `${num(lateExplained)} reason recorded · ${num(lateSilent)} no reason` : 'none late' },
   ])
 
   const banner = r.unexplained
@@ -1344,7 +1350,8 @@ function reconfirmSection(d: ReportData): string {
 
   const stagePill = (l: ReconfirmStatusLine) =>
     l.stage === 'OVERDUE'
-      ? `<span class="pill bd">${esc(`${Math.abs(l.daysToDue)}d overdue`)}</span>`
+      // Amber once a reason is on file; red only while nobody has said why.
+      ? `<span class="pill ${l.delay ? 'wn' : 'bd'}">${esc(`${Math.abs(l.daysToDue)}d overdue`)}</span>`
       : l.stage === 'DUE_TODAY'
         ? '<span class="pill wn">Due today</span>'
         : `<span class="pill" style="background:#eff6ff;color:#1e40af;">${esc(`Due in ${l.daysToDue}d`)}</span>`
@@ -1357,7 +1364,7 @@ function reconfirmSection(d: ReportData): string {
     )}</div>`
     if (l.stage !== 'OVERDUE') return `<span style="color:${C.body};">Awaiting the Reconfirmation desk (AI call, then WhatsApp / email), client confirmation or a pre-tour call</span>${missing}`
     if (!l.delay) return `<strong style="color:${C.bad};">No reason recorded</strong>${missing}`
-    return `<div><strong style="color:${C.ink};">${esc(l.delay.reasonLabel)}</strong>
+    return `<div><strong style="color:${C.warn};">${esc(l.delay.reasonLabel)}</strong>
         ${l.delay.stale ? `<span class="pill bd" style="margin-left:6px;">${esc(`${l.delay.ageDays}d old`)}</span>` : ''}</div>
       ${l.delay.note ? `<div style="color:${C.body};padding-top:2px;">${truncate(l.delay.note, 150)}</div>` : ''}
       <div style="color:${C.faint};font-size:11px;padding-top:2px;">recorded ${esc(formatReportDate(l.delay.recordedAt.slice(0, 10)))}${l.delay.recordedBy ? ` by ${esc(l.delay.recordedBy)}` : ''}</div>`
@@ -1435,8 +1442,8 @@ function reconfirmSection(d: ReportData): string {
 
   return section(
     'Reconfirmation Status',
-    `${window} · ${num(st.completed)} completed, ${num(st.pending)} pending${st.overdue ? ` (${num(st.overdue)} past D-${RECONFIRM_DUE_DAYS})` : ''} · cancelled files not included`,
-    st.overdue ? C.bad : st.pending ? C.warn : C.good,
+    `${window} · ${num(st.completed)} completed, ${num(st.pending)} pending${st.overdue ? ` (${num(st.overdue)} past D-${RECONFIRM_DUE_DAYS}: ${num(lateExplained)} with reason, ${num(lateSilent)} no reason)` : ''} · cancelled files not included`,
+    lateSilent ? C.bad : st.pending ? C.warn : C.good,
     banner + hero + kpis + pendingTable + completedTable + reasonTable +
       `<div class="more">Completed means the client has confirmed <em>or</em> the pre-tour call has been logged — either is enough. Every guest is due to be reconfirmed ${RECONFIRM_DUE_DAYS} days before travel (D-${RECONFIRM_DUE_DAYS}).</div>` +
       leftOut +

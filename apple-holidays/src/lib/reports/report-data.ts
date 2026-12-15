@@ -522,6 +522,11 @@ export interface ReconfirmStatus {
   pending: number
   /** Pending and already past D-10. Equal to `ReconfirmSection.breached`. */
   overdue: number
+  /**
+   * Of `overdue`, the ones with a reason recorded — shown amber, not as "not
+   * reconfirmed" red (user, 15 Dec 2026). Optional: older stored data has none.
+   */
+  overdueExplained?: number
   /** Pending with the D-10 deadline today. */
   dueToday: number
   /** Pending with time still left before D-10. */
@@ -1565,6 +1570,7 @@ async function collectReconfirm(w: ReportWindow, countries: string[], maxRows: n
     completed: done,
     pending: pendingLines.length,
     overdue: pendingLines.filter(l => l.stage === 'OVERDUE').length,
+    overdueExplained: pendingLines.filter(l => l.stage === 'OVERDUE' && l.delay).length,
     dueToday: pendingLines.filter(l => l.stage === 'DUE_TODAY').length,
     upcoming: pendingLines.filter(l => l.stage === 'UPCOMING').length,
     viaClient: completedLines.filter(l => l.clientConfirmed && !l.preTourCalled).length,
