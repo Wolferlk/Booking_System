@@ -96,6 +96,12 @@ export interface ReconfirmFacts {
   /** Accommodation-only file — see `src/lib/hotel-only.ts`. */
   hotelOnly?: boolean
   /**
+   * Cancelled, or a cancellation waiting on accounts. Such a file has no guest
+   * to reconfirm, so no reconfirmation chip claims it (QA #8, 15 Dec 2026).
+   */
+  cancelled?: boolean
+  cancelPending?: boolean
+  /**
    * Past the D-10 reconfirmation deadline with the guest still unreconfirmed —
    * see `src/lib/reconfirm-delay-shared.ts`.
    */
@@ -216,6 +222,9 @@ export const FACET_META: Record<ReconfirmFacet, FacetMeta> =
 
 /** Does a single row answer this one question with "yes"? */
 export function matchesFacet(facet: ReconfirmFacet, r: ReconfirmFacts): boolean {
+  // Only the booking-type chips speak for a cancelled file; every
+  // reconfirmation question is moot for it.
+  if ((r.cancelled || r.cancelPending) && facet !== 'HOTEL_ONLY' && facet !== 'FULL_SERVICE') return false
   switch (facet) {
     case 'CLIENT_CONFIRMED':   return r.clientConfirmed
     case 'CLIENT_UNCONFIRMED': return !r.clientConfirmed

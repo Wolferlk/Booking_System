@@ -90,7 +90,7 @@ function todayIn(tz: string): string {
 const WORD: Record<string, string> = { DONE: 'Done', PARTIAL: 'Part', PENDING: 'Open', NA: '–' }
 // Same rule as the board (`reconfirmState`): the Reconfirmation desk's verdict
 // (AI call / WhatsApp / email) is DONE on its own.
-const recon = (r: OpsDayRow) => (r.hotelOnly || r.cancelled ? 'NA' : r.deskReconfirm ? 'DONE' : r.clientConfirmed && r.preTourCall ? 'DONE' : r.clientConfirmed || r.preTourCall ? 'PARTIAL' : 'PENDING')
+const recon = (r: OpsDayRow) => (r.hotelOnly || r.cancelled || r.cancelPending ? 'NA' : r.deskReconfirm ? 'DONE' : r.clientConfirmed && r.preTourCall ? 'DONE' : r.clientConfirmed || r.preTourCall ? 'PARTIAL' : 'PENDING')
 
 /** A4 landscape table: summary on top, one line per file, the outstanding work last. */
 function opsBoardPdf(board: OpsDayBoard, view: OpsDayRow[], viewLabel: string): Promise<Buffer> {

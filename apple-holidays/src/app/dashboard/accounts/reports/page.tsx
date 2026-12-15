@@ -45,6 +45,7 @@ import { RECONFIRM_DUE_DAYS } from '@/lib/reconfirm-delay-shared'
 import { deskDetailText } from '@/lib/reconfirmation/desk-done-shared'
 import { bookingSourceOf, type BookingSource } from '@/lib/booking-source'
 import OpsDrilldown from './ops-drilldown'
+import { BulkCallRequestBar } from './bulk-call-requests'
 import {
   TicketSentCell, DriverBriefCell, CallsCell, GuestCommsStrip, GuestCommsPanel,
   useNow, useTicketSendsConfig,
@@ -486,7 +487,8 @@ export default function OperationsBoardPage() {
 
   const outstandingCheck = useCallback((r: OpsDayRow): boolean => {
     switch (checkFilter) {
-      case 'reconfirm': return reconfirmState(r) !== 'DONE'
+      // NA = hotel/flight only, cancelled or cancellation pending: nothing to reconfirm (QA #8).
+      case 'reconfirm': return reconfirmState(r) !== 'DONE' && reconfirmState(r) !== 'NA'
       case 'calls':     return callState(r) !== 'DONE' && callState(r) !== 'NA'
       case 'driver':    return r.driver.state !== 'DONE' && r.driver.state !== 'NA'
       case 'tickets':   return r.tickets.state !== 'DONE' && r.tickets.state !== 'NA'
@@ -1683,6 +1685,11 @@ export default function OperationsBoardPage() {
         {/* ── The list ────────────────────────────────────────────────────── */}
         {board && (
           <GuestCommsStrip cfg={sendsCfg} onCfg={setSendsCfg} rows={visible} now={nowTick} />
+        )}
+
+        {/* Bookings whose WhatsApp call request never went out → bulk send */}
+        {board && board.approvalDataAvailable && (
+          <BulkCallRequestBar rows={visible} onDone={() => { void load({ silent: true }) }} />
         )}
 
         <Card className="overflow-hidden">

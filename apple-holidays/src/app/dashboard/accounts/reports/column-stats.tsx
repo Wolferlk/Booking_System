@@ -236,30 +236,36 @@ function buildCard(col: StatColumn, all: OpsDayRow[]): ColumnCard {
     }
 
     case 'Reconfirm': {
-      const items = stateItems(live, reconfirmState, { DONE: 'Reconfirmed', PARTIAL: 'Partly', PENDING: 'Not reconfirmed' })
+      // Cancelled files are already out of `live`; a cancellation waiting on
+      // accounts is left out too — no guest to reconfirm (QA #8).
+      const rc = live.filter(r => !r.cancelPending)
+      const cancelling = live.length - rc.length
+      const items = stateItems(rc, reconfirmState, { DONE: 'Reconfirmed', PARTIAL: 'Partly', PENDING: 'Not reconfirmed' })
+      const inScope = rc.filter(r => reconfirmState(r) !== 'NA').length
+      const reconfirmed = rc.filter(r => reconfirmState(r) === 'DONE').length
       return {
         icon: PhoneCall, title: 'Reconfirmation',
-        hero: { value: `${pct(items[0].count, live.length)}%`, label: `reconfirmed · ${items[0].count} of ${live.length}` },
+        hero: { value: `${pct(reconfirmed, inScope)}%`, label: `reconfirmed · ${reconfirmed} of ${inScope}` },
         sections: [
           { title: 'Status', donut: true, items },
-          { title: 'Signals', base: live.length, items: [
-            { label: 'Reconfirmation desk done', count: live.filter(r => r.deskReconfirm).length, tone: 'violet' },
-            { label: '…by WhatsApp / email', count: live.filter(r => r.deskReconfirm?.channel === 'message').length, tone: 'teal' },
-            { label: 'Client confirmed', count: live.filter(r => r.clientConfirmed).length, tone: 'emerald' },
-            { label: 'Pre-tour call logged', count: live.filter(r => r.preTourCall).length, tone: 'sky' },
-            { label: 'D-10 deadline missed', count: live.filter(r => r.reconfirmBreached).length, tone: 'rose' },
+          { title: 'Signals', base: inScope, items: [
+            { label: 'Reconfirmation desk done', count: rc.filter(r => r.deskReconfirm).length, tone: 'violet' },
+            { label: '…by WhatsApp / email', count: rc.filter(r => r.deskReconfirm?.channel === 'message').length, tone: 'teal' },
+            { label: 'Client confirmed', count: rc.filter(r => r.clientConfirmed).length, tone: 'emerald' },
+            { label: 'Pre-tour call logged', count: rc.filter(r => r.preTourCall).length, tone: 'sky' },
+            { label: 'D-10 deadline missed', count: rc.filter(r => r.reconfirmBreached).length, tone: 'rose' },
           ] },
           // How the desk reconfirmed: AI call vs the final agenda by WhatsApp /
           // email after the calls could not work (call request not allowed, no
           // WhatsApp number, no answer).
-          ...(live.some(r => r.deskReconfirm) ? [
-            { title: 'How it was reconfirmed', items: ranked(by(live.filter(r => r.deskReconfirm), r => `${r.deskReconfirm!.emoji} ${r.deskReconfirm!.short}`), 6) },
+          ...(rc.some(r => r.deskReconfirm) ? [
+            { title: 'How it was reconfirmed', items: ranked(by(rc.filter(r => r.deskReconfirm), r => `${r.deskReconfirm!.emoji} ${r.deskReconfirm!.short}`), 6) },
           ] : []),
-          ...(live.some(r => r.deskReconfirm?.reasonText) ? [
-            { title: 'Why the final agenda went in writing', items: ranked(by(live.filter(r => r.deskReconfirm?.reasonText), r => r.deskReconfirm!.reasonText), 5) },
+          ...(rc.some(r => r.deskReconfirm?.reasonText) ? [
+            { title: 'Why the final agenda went in writing', items: ranked(by(rc.filter(r => r.deskReconfirm?.reasonText), r => r.deskReconfirm!.reasonText), 5) },
           ] : []),
         ],
-        note: cancelledNote,
+        note: [cancelledNote, cancelling ? `${cancelling} awaiting cancellation not counted` : null].filter(Boolean).join(' · ') || undefined,
       }
     }
 

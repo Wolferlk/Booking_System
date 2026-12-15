@@ -6,10 +6,8 @@
 import { bookingTarget } from '@/lib/action-verification'
 import type { GuestAutoKind } from '@/lib/guest-auto-switches'
 
-/** Same desks that run the guest WhatsApp panel and AI calls. */
-export const GUEST_AUTOMATION_ROLES: string[] = [
-  'BT_USER', 'GT_USER', 'GT_VN_USER', 'TE_USER', 'GT_TE_USER', 'SUPER_ADMIN', 'ULTRA_SUPER_ADMIN',
-]
+/** Same desks that run the guest WhatsApp panel and AI calls (client-safe list). */
+export { GUEST_AUTOMATION_ROLES } from '@/lib/guest-automation-roles'
 
 export function guestAutomationKinds(raw: unknown): GuestAutoKind[] {
   const list = Array.isArray(raw) ? raw : [raw]

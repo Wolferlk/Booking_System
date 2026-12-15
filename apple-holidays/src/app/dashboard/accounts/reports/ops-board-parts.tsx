@@ -253,6 +253,8 @@ export { reconfirmState, callState }
 
 export function reconfirmText(r: OpsDayRow): string {
   if (r.hotelOnly) return markLabel(r)
+  if (r.cancelled) return 'Cancelled'
+  if (r.cancelPending) return 'Cancelling'
   // The desk's verdict first, with how: "💬 WhatsApp · read", "🤖 AI call"…
   if (r.deskReconfirm) return deskShortText(r.deskReconfirm)
   if (r.clientConfirmed && r.preTourCall) return 'Confirmed + called'
@@ -270,6 +272,8 @@ export function reconfirmText(r: OpsDayRow): string {
 }
 
 export function reconfirmDetail(r: OpsDayRow): string {
+  if (r.cancelled) return 'Cancelled booking — no guest to reconfirm, left out of the reconfirmation count.'
+  if (r.cancelPending) return 'Cancellation requested (awaiting accounts) — no reconfirmation needed, left out of the reconfirmation count.'
   if (r.flightOnly) return 'Flight Only booking — air tickets only, no tour to reconfirm with the guest.'
   if (r.hotelOnly) {
     return 'Hotel Only booking — no tour to reconfirm with the guest. '

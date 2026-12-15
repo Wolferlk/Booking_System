@@ -928,9 +928,13 @@ export async function collectOpsDay(opts: OpsDayOptions = {}): Promise<OpsDayBoa
     //
     // A cancelled file is reconfirmed by the same argument, only harder: there is
     // no guest coming, so nothing is outstanding and nobody should be chased.
+    // A cancellation waiting on accounts counts the same way: the guest is not
+    // to be reconfirmed while the file may be called off (QA #8).
+    const cancelPending = b.status === 'PENDING_CANCELLATION'
     const reconfirmed = b.hotelOnly
       || b.flightOnly
       || cancelled
+      || cancelPending
       || readiness.client.state === 'DONE'
       || !!preTourCall
       || !!deskReconfirm
@@ -950,7 +954,7 @@ export async function collectOpsDay(opts: OpsDayOptions = {}): Promise<OpsDayBoa
       deskReconfirmed: !!deskReconfirm,
       // A cancelled booking has no D-10 deadline left to breach — treated the
       // same way an accommodation-only file is, so it never reads as "late".
-      hotelOnly: b.hotelOnly || b.flightOnly || cancelled,
+      hotelOnly: b.hotelOnly || b.flightOnly || cancelled || cancelPending,
     })
 
     return {
@@ -1081,14 +1085,16 @@ export async function collectOpsDay(opts: OpsDayOptions = {}): Promise<OpsDayBoa
       countStates(liveRows, 'tickets', 'Tickets issued', r => r.tickets),
       countStates(liveRows, 'qc', 'QC1 / QC2', r => r.qc),
     ],
+    // Over the files that need reconfirming: cancellations waiting on accounts
+    // are left out like the cancelled ones (QA #8).
     reconfirm: {
-      clientConfirmed: liveRows.filter(r => r.clientConfirmed).length,
-      preTourCalled: liveRows.filter(r => !!r.preTourCall).length,
+      clientConfirmed: liveRows.filter(r => !r.cancelPending && r.clientConfirmed).length,
+      preTourCalled: liveRows.filter(r => !r.cancelPending && !!r.preTourCall).length,
       // Hotel Only rows are excluded: they are not waiting on either signal, and
       // counting them as "neither" would inflate the number ops chases.
-      neither: liveRows.filter(r => !r.hotelOnly && !r.clientConfirmed && !r.preTourCall && !r.deskReconfirm).length,
-      byDesk: liveRows.filter(r => !r.hotelOnly && r.deskReconfirm).length,
-      byMessage: liveRows.filter(r => !r.hotelOnly && r.deskReconfirm?.channel === 'message').length,
+      neither: liveRows.filter(r => !r.hotelOnly && !r.cancelPending && !r.clientConfirmed && !r.preTourCall && !r.deskReconfirm).length,
+      byDesk: liveRows.filter(r => !r.hotelOnly && !r.cancelPending && r.deskReconfirm).length,
+      byMessage: liveRows.filter(r => !r.hotelOnly && !r.cancelPending && r.deskReconfirm?.channel === 'message').length,
     },
     reconfirmDelay: {
       breached: liveRows.filter(r => r.reconfirmBreached).length,
