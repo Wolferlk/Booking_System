@@ -83,6 +83,7 @@ function fileCols(): Col<OpsDayRow>[] {
     { header: 'Call outcome', width: 13, value: r => r.preTourCall?.outcome ?? '' },
     { header: 'Reconfirmed by (desk)', width: 18, value: r => (r.deskReconfirm ? `${r.deskReconfirm.short}${r.deskReconfirm.waStatus === 'read' ? ' · read' : ''}` : '') },
     { header: 'Agenda confirm', width: 12, kind: 'state', value: r => st(r, r.agendaConfirm?.state ?? 'PENDING') },
+    { header: 'Amended after confirm', width: 16, value: r => (!r.amended ? '' : r.amended.open ? `To review (${r.amended.open})` : 'Reviewed') },
     { header: 'Agenda confirmed by', width: 18, value: r => (r.agendaConfirm?.state === 'DONE' ? `${r.agendaConfirm.by ?? ''}${r.agendaConfirm.at ? ` · ${r.agendaConfirm.at.slice(0, 10)}` : ''}` : '') },
     { header: 'WhatsApp call request', width: 12, kind: 'flag', value: r => (r.hotelOnly || r.cancelled ? '' : APPROVAL_LABEL[r.call.approval]) },
     { header: 'Call request', width: 11, kind: 'state', value: r => st(r, callState(r)) },

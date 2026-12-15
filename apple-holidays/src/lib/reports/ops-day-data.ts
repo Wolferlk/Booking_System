@@ -50,7 +50,7 @@
 import { prisma } from '@/lib/prisma'
 import { countryLabel, countryScope, type OperationCountry } from '@/lib/country-detection'
 import { computeReadiness, type ReadinessCheck, type ReadinessState, type QcStage } from '@/lib/booking-readiness'
-import { readAgendaSeals } from '@/lib/agenda-confirm'
+import { readAgendaSeals, type AgendaSeal } from '@/lib/agenda-confirm'
 import { needsAgendaConfirm } from '@/lib/agenda-confirmation/shared'
 import { STATUS_LABELS } from '@/lib/state-machine'
 import { checkLivePermissions, getApprovalLedger, resolveApprovalState, type ApprovalEntry } from '@/lib/te/call-approvals'
@@ -242,6 +242,13 @@ export interface OpsDayRow {
     /** confirmed · waiting (agenda built, not confirmed) · released (slid back) · no_agenda · na */
     reason: 'confirmed' | 'waiting' | 'released' | 'no_agenda' | 'na'
   }
+  /**
+   * The booking changed after TE confirmed its agenda (Apple System amendment,
+   * store re-version, staff edit of dates / pax / flights / hotels, cancel) —
+   * `amendments[]` on the seal row, see `src/lib/agenda-amendment-alert.ts`.
+   * Null when it never was. Optional so rows stored before 15 Dec 2026 read.
+   */
+  amended?: OpsAmended | null
   /** True when driver, tickets, QC2 and both reconfirmation signals are clear. */
   ready: boolean
   outstanding: string[]
@@ -256,6 +263,58 @@ export interface OpsDayRow {
    * so the report can count "WhatsApp missing" without carrying the number.
    */
   contact: { whatsapp: boolean; phone: boolean; email: boolean }
+}
+
+/** "Amended after the agenda was confirmed" — one booking's alerts, summarised. */
+export interface OpsAmended {
+  /**
+   * Alerts nobody has reviewed yet while the agenda is still locked — the ones
+   * the desk still owes a look. Same rule as the booking-page alert and the
+   * Agenda Confirmation desk (`openAmendmentCounts`): once TE slides the agenda
+   * back to edit it, nothing is left "to review".
+   */
+  open: number
+  /** TE unlocked (slid back) the agenda after the change — being re-edited. */
+  unlocked: boolean
+  total: number
+  /** ISO time of the latest change. */
+  lastAt: string
+  lastSummary: string
+  /** Where it came from: "Apple System", "Booking edit", "Store order"… */
+  lastSource: string
+  /** Who changed the booking, when a person did. */
+  lastBy: string | null
+  /** Fields the changes touched, e.g. ["Arrival", "Pax"] (max 6). */
+  fields: string[]
+  /** Who had confirmed the agenda. */
+  confirmedBy: string | null
+  /** Last review, once every alert is reviewed. */
+  reviewedBy: string | null
+  reviewedAt: string | null
+}
+
+function amendedCell(seal: AgendaSeal | undefined): OpsAmended | null {
+  const list = seal?.amendments ?? []
+  if (!list.length) return null
+  const sorted = list.slice().sort((a, b) => (b.lastAt || b.at).localeCompare(a.lastAt || a.at))
+  const last = sorted[0]
+  const unlocked = !seal?.sealed
+  const open = unlocked ? [] : list.filter(a => !a.reviewedAt)
+  const reviewed = open.length ? null : list.slice().sort((a, b) => (b.reviewedAt ?? '').localeCompare(a.reviewedAt ?? ''))[0]
+  const fields = Array.from(new Set(sorted.flatMap(a => (a.changes ?? []).map(c => c.field)).filter(Boolean))).slice(0, 6)
+  return {
+    open: open.length,
+    unlocked,
+    total: list.length,
+    lastAt: last.lastAt || last.at,
+    lastSummary: last.summary,
+    lastSource: last.source,
+    lastBy: last.by ?? null,
+    fields,
+    confirmedBy: seal?.by?.name ?? null,
+    reviewedBy: reviewed?.reviewedBy?.name ?? null,
+    reviewedAt: reviewed?.reviewedAt ?? null,
+  }
 }
 
 /** Board cell for the TE agenda confirmation seal. */
@@ -956,6 +1015,7 @@ export async function collectOpsDay(opts: OpsDayOptions = {}): Promise<OpsDayBoa
         !needsAgendaConfirm(b) || registerTests.has(b.bookingRef.trim().toUpperCase()),
         (b.tourAgenda?.items.length ?? 0) > 0,
       ),
+      amended: amendedCell(seals.get(b.bookingRef.trim().toUpperCase())),
       ready: outstanding.length === 0,
       outstanding,
       ticketSends: ticketSends.get(b.bookingRef)

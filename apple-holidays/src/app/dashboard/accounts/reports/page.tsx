@@ -22,7 +22,7 @@ import {
   Loader2, Download, Search, RefreshCw, CalendarDays, ChevronLeft, ChevronRight,
   PlaneLanding, PlaneTakeoff, Users, ChevronDown, MapPin, CircleAlert,
   Sparkles, Info, Maximize2, Hotel, Plane, XCircle, Ban, Clock, ExternalLink,
-  Briefcase, ShoppingBag, FlaskConical, Eye, EyeOff, Globe, BarChart3,
+  Briefcase, ShoppingBag, FlaskConical, Eye, EyeOff, Globe, BarChart3, PenLine,
 } from 'lucide-react'
 import { ColumnStatsPopover, STAT_COLUMNS, type StatColumn } from './column-stats'
 import { toast } from 'sonner'
@@ -278,6 +278,96 @@ const GAUGE_ACCENT: Partial<Record<FocusKey, { chip: string }>> = {
   agenda:    { chip: 'bg-teal-50 text-teal-600' },
 }
 
+// ─── Amended after agenda confirmation ────────────────────────────────────────
+// The booking changed (Apple System amendment, store re-version, staff edit of
+// dates / pax / flights / hotels, cancellation) after Travel Experience had
+// confirmed and locked its agenda — `amendments[]` on the seal, see
+// src/lib/agenda-amendment-alert.ts. "To review" = nobody has looked yet.
+
+type AmendFilter = 'ALL' | 'ANY' | 'OPEN' | 'REVIEWED'
+
+function matchesAmend(r: OpsDayRow, f: AmendFilter): boolean {
+  if (f === 'ALL') return true
+  if (!r.amended) return false
+  if (f === 'OPEN') return r.amended.open > 0
+  if (f === 'REVIEWED') return r.amended.open === 0
+  return true
+}
+
+function amendedDetail(r: OpsDayRow): string {
+  const a = r.amended
+  if (!a) return ''
+  return [
+    `Amended after the agenda was confirmed${a.confirmedBy ? ` by ${a.confirmedBy}` : ''}`,
+    `${a.total} change${a.total === 1 ? '' : 's'}, latest ${formatDate(a.lastAt.slice(0, 10))} — ${a.lastSource}: ${a.lastSummary}${a.lastBy ? ` (by ${a.lastBy})` : ''}`,
+    ...(a.fields.length ? [`Changed: ${a.fields.join(', ')}`] : []),
+    a.open
+      ? `${a.open} not reviewed — check the Movement Chart, then "Mark reviewed" or re-confirm the agenda`
+      : a.unlocked && !a.reviewedBy
+        ? 'Agenda unlocked since — TE is re-editing it'
+        : `Reviewed${a.reviewedBy ? ` by ${a.reviewedBy}` : ''}${a.reviewedAt ? ` on ${formatDate(a.reviewedAt.slice(0, 10))}` : ''}`,
+  ].join(' · ')
+}
+
+/** "✎ Amended N" — click for every amended file, then narrow to To review / Reviewed. */
+function AmendFilterControl({
+  value, counts, onChange,
+}: {
+  value: AmendFilter
+  counts: { ANY: number; OPEN: number; REVIEWED: number }
+  onChange: (v: AmendFilter) => void
+}) {
+  const on = value !== 'ALL'
+  const sub: { key: AmendFilter; label: string; n: number; tone: string }[] = [
+    { key: 'OPEN', label: 'To review', n: counts.OPEN, tone: 'bg-amber-600 text-white' },
+    { key: 'REVIEWED', label: 'Reviewed / unlocked', n: counts.REVIEWED, tone: 'bg-slate-700 text-white' },
+  ]
+  return (
+    <div
+      className={cn(
+        'inline-flex items-center rounded-lg border text-xs transition-colors',
+        on ? 'border-amber-300 bg-amber-50' : 'border-slate-200 bg-white',
+      )}
+    >
+      <button
+        type="button"
+        onClick={() => onChange(on ? 'ALL' : 'ANY')}
+        disabled={!on && counts.ANY === 0}
+        title={counts.ANY
+          ? 'Bookings that changed after Travel Experience confirmed (locked) the agenda — click to show only these'
+          : 'No booking in view changed after its agenda was confirmed'}
+        className={cn(
+          'inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 font-semibold disabled:opacity-40',
+          on ? 'text-amber-900' : 'text-slate-600 hover:text-slate-900',
+        )}
+      >
+        <PenLine className={cn('w-3.5 h-3.5', counts.OPEN > 0 ? 'text-amber-600' : 'text-slate-400')} />
+        Amended
+        <span className={cn('tabular-nums rounded px-1 text-[10px]', counts.OPEN > 0 ? 'bg-amber-100 text-amber-800' : 'text-slate-400')}>
+          {counts.ANY}
+        </span>
+      </button>
+      {on && (
+        <span className="flex items-center gap-0.5 pr-1">
+          {sub.map(o => (
+            <button
+              key={o.key}
+              type="button"
+              onClick={() => onChange(value === o.key ? 'ANY' : o.key)}
+              className={cn(
+                'rounded-md px-1.5 py-0.5 text-[10.5px] font-semibold transition-colors',
+                value === o.key ? o.tone : 'text-slate-600 hover:bg-white',
+              )}
+            >
+              {o.label} <span className="tabular-nums opacity-80">{o.n}</span>
+            </button>
+          ))}
+        </span>
+      )}
+    </div>
+  )
+}
+
 export default function OperationsBoardPage() {
   const { countryFilter: sidebarCountry, canFilter: canPickCountry } = useCountryFilter()
   // Board-only country pick, remembered per browser. "All" defers to the
@@ -322,6 +412,8 @@ export default function OperationsBoardPage() {
   const [includeTest, setIncludeTest] = usePersistedFlag('ops-board:include-test', true)
   /** Narrow the whole board to files whose cancellation accounts has not decided. */
   const [cancelOnly, setCancelOnly] = useState(false)
+  // Amended after the agenda was confirmed: any / still to review / reviewed.
+  const [amendFilter, setAmendFilter] = useState<AmendFilter>('ALL')
   const [expanded, setExpanded] = useState<string | null>(null)
   /** Which card the drill-down is open on; null when it is closed. */
   const [focus, setFocus] = useState<FocusKey | null>(null)
@@ -414,11 +506,25 @@ export default function OperationsBoardPage() {
     if (segment === 'DEPARTURES' && !r.isDeparture) return false
     if (onlyOutstanding && r.ready) return false
     if (cancelOnly && !r.cancelPending) return false
+    if (!matchesAmend(r, amendFilter)) return false
     if (statusFilter !== 'ALL' && r.status !== statusFilter) return false
     if (countryRowFilter !== 'ALL' && r.country !== countryRowFilter) return false
     if (channel !== 'ALL' && bookingSourceOf(r.agent) !== channel) return false
     return outstandingCheck(r)
-  }), [board, segment, onlyOutstanding, cancelOnly, statusFilter, countryRowFilter, channel, outstandingCheck])
+  }), [board, segment, onlyOutstanding, cancelOnly, amendFilter, statusFilter, countryRowFilter, channel, outstandingCheck])
+
+  /** Amended-after-confirmation counts for the filter, over the current tab. */
+  const amendCounts = useMemo(() => {
+    const c = { ANY: 0, OPEN: 0, REVIEWED: 0 }
+    for (const r of board?.rows ?? []) {
+      if (segment === 'ARRIVALS' && !r.isArrival) continue
+      if (segment === 'DEPARTURES' && !r.isDeparture) continue
+      if (!r.amended) continue
+      c.ANY++
+      if (r.amended.open > 0) c.OPEN++; else c.REVIEWED++
+    }
+    return c
+  }, [board, segment])
 
   /** Per-channel counts for the toggle, over the current tab only — so the
    *  numbers match what clicking each option would actually show. */
@@ -441,12 +547,13 @@ export default function OperationsBoardPage() {
   )
 
   const filtersActive =
-    onlyOutstanding || cancelOnly || checkFilter !== 'ALL' || statusFilter !== 'ALL'
+    onlyOutstanding || cancelOnly || amendFilter !== 'ALL' || checkFilter !== 'ALL' || statusFilter !== 'ALL'
     || countryRowFilter !== 'ALL' || channel !== 'ALL' || search.trim().length > 0 || facets.size > 0
 
   function clearFilters() {
     setOnlyOutstanding(false)
     setCancelOnly(false)
+    setAmendFilter('ALL')
     setCheckFilter('ALL')
     setStatusFilter('ALL')
     setCountryRowFilter('ALL')
@@ -651,7 +758,7 @@ export default function OperationsBoardPage() {
       'Booking Ref', 'Booking Type', 'Channel', 'Test File', 'Lead Passenger', 'Agent', 'File Handler', 'Country', 'Destination',
       'Status', 'Arrival', 'Departure', 'Day', 'Pax',
       'On Board Date', 'Client Confirmed', 'Pre-Tour Call', 'Call Outcome', 'Reconfirmed By (Desk)', 'Desk Reconfirmed On',
-      'Agenda Confirm', 'Agenda Confirmed By',
+      'Agenda Confirm', 'Agenda Confirmed By', 'Amended After Confirm', 'Amendment Detail',
       'WhatsApp Call Request', 'Request Sent', 'Accepted On', 'Call Scheduled', 'Call Schedule Status',
       'Driver / Vendor Allocation', 'Tickets',
       'Tickets Sent', 'Driver Details', 'Driver Details At', 'CS Call D1', 'CS Call D2', 'CS Call D3',
@@ -676,6 +783,8 @@ export default function OperationsBoardPage() {
       r.deskReconfirm?.at?.slice(0, 10) ?? '',
       r.agendaConfirm.state === 'DONE' ? 'Done' : r.agendaConfirm.state === 'NA' ? 'N/A' : 'Pending',
       r.agendaConfirm.state === 'DONE' ? `${r.agendaConfirm.by ?? ''}${r.agendaConfirm.at ? ` (${r.agendaConfirm.at.slice(0, 10)})` : ''}` : '',
+      !r.amended ? '' : r.amended.open ? `Yes — ${r.amended.open} to review` : 'Yes — reviewed',
+      r.amended ? amendedDetail(r) : '',
       APPROVAL_LABEL[r.call.approval],
       r.call.approvalRequestedAt?.slice(0, 10) ?? '',
       r.call.approvedAt?.slice(0, 10) ?? '',
@@ -1468,6 +1577,22 @@ export default function OperationsBoardPage() {
           {/* Pending cancellations *are* counted in the percentage — they are
               live files until accounts decides — so the strip says how much of
               the day's readiness is being spent on work that may be called off. */}
+          {amendCounts.OPEN > 0 && (
+            <button
+              type="button"
+              onClick={() => setAmendFilter(amendFilter === 'OPEN' ? 'ALL' : 'OPEN')}
+              className={cn(
+                'inline-flex items-center gap-1.5 px-2 py-1 rounded-lg border text-[11px] font-semibold transition-colors',
+                amendFilter === 'OPEN'
+                  ? 'bg-amber-600 text-white border-amber-600'
+                  : 'bg-amber-50 text-amber-800 border-amber-300 hover:bg-amber-100',
+              )}
+              title={`${amendCounts.OPEN} booking(s) changed after Travel Experience confirmed the agenda, and nobody has reviewed the change yet. Click to see only those.`}
+            >
+              <PenLine className="w-3 h-3" />
+              {amendCounts.OPEN} amended after confirm · review
+            </button>
+          )}
           {cancelQueue.length > 0 && (
             <button
               type="button"
@@ -1623,6 +1748,10 @@ export default function OperationsBoardPage() {
                   />
                   Outstanding only
                 </label>
+
+                {/* Amended after the agenda was confirmed — the booking moved
+                    under a locked chart, so someone has to look at it. */}
+                <AmendFilterControl value={amendFilter} counts={amendCounts} onChange={setAmendFilter} />
 
                 <select
                   className="form-input py-1.5 text-xs w-40"
@@ -1847,6 +1976,22 @@ export default function OperationsBoardPage() {
                                     AppleSystem
                                   </span>
                                 )}
+                                {r.amended && (
+                                  <button
+                                    type="button"
+                                    onClick={e => { e.stopPropagation(); setAmendFilter(amendFilter === 'ALL' ? (r.amended!.open ? 'OPEN' : 'REVIEWED') : 'ALL') }}
+                                    className={cn(
+                                      'inline-flex items-center gap-0.5 px-1.5 py-px rounded-full border text-[9px] font-bold uppercase tracking-wide',
+                                      r.amended.open
+                                        ? 'bg-amber-100 text-amber-800 border-amber-300 animate-[pulse_2.5s_ease-in-out_infinite]'
+                                        : 'bg-slate-100 text-slate-500 border-slate-200',
+                                    )}
+                                    title={amendedDetail(r)}
+                                  >
+                                    <PenLine className="w-2.5 h-2.5" />
+                                    {r.amended.open ? `Amended${r.amended.total > 1 ? ` ×${r.amended.total}` : ''}` : r.amended.unlocked && !r.amended.reviewedBy ? 'Amended · unlocked' : 'Amended · reviewed'}
+                                  </button>
+                                )}
                                 {r.testFile && (
                                   <span
                                     className="inline-flex items-center gap-0.5 px-1.5 py-px rounded-full bg-indigo-50 text-indigo-700 border border-indigo-200 text-[9px] font-bold uppercase tracking-wide"
@@ -2067,6 +2212,41 @@ export default function OperationsBoardPage() {
                                           <div className={cn('font-semibold', r.ready ? 'text-emerald-600' : 'text-rose-600')}>
                                             {r.ready ? 'Nothing outstanding' : `Outstanding: ${r.outstanding.join(', ')}`}
                                           </div>
+                                          {r.amended && (
+                                            <div className={cn('mt-2 rounded-lg border p-2 text-[11px]',
+                                              r.amended.open ? 'border-amber-300 bg-amber-50 text-amber-900' : 'border-slate-200 bg-slate-50 text-slate-600')}>
+                                              <div className="flex items-center gap-1.5 font-bold">
+                                                <PenLine className="w-3 h-3" />
+                                                Amended after agenda confirm{r.amended.total > 1 ? ` · ${r.amended.total} changes` : ''}
+                                                <a
+                                                  href={`/dashboard/bookings/${encodeURIComponent(r.bookingRef)}/agenda`}
+                                                  target="_blank" rel="noreferrer"
+                                                  onClick={e => e.stopPropagation()}
+                                                  className="ml-auto font-semibold text-violet-700 hover:underline"
+                                                >
+                                                  {r.amended.open ? 'Review chart →' : 'Open chart →'}
+                                                </a>
+                                              </div>
+                                              <div className="mt-0.5">
+                                                {formatDate(r.amended.lastAt.slice(0, 10))} · {r.amended.lastSource}: {r.amended.lastSummary}
+                                                {r.amended.lastBy ? ` — by ${r.amended.lastBy}` : ''}
+                                              </div>
+                                              {r.amended.fields.length > 0 && (
+                                                <div className="mt-1 flex flex-wrap gap-1">
+                                                  {r.amended.fields.map(f => (
+                                                    <span key={f} className="rounded border border-current/20 bg-white/70 px-1 py-px text-[10px] font-semibold">{f}</span>
+                                                  ))}
+                                                </div>
+                                              )}
+                                              <div className="mt-1 opacity-80">
+                                                {r.amended.open
+                                                  ? `${r.amended.open} not reviewed${r.amended.confirmedBy ? ` — ${r.amended.confirmedBy} confirmed the agenda and was emailed` : ''}`
+                                                  : r.amended.unlocked && !r.amended.reviewedBy
+                                                    ? 'Agenda unlocked since — TE is re-editing it'
+                                                    : `Reviewed${r.amended.reviewedBy ? ` by ${r.amended.reviewedBy}` : ''}${r.amended.reviewedAt ? ` on ${formatDate(r.amended.reviewedAt.slice(0, 10))}` : ''}`}
+                                              </div>
+                                            </div>
+                                          )}
                                         </div>
                                       </div>
 
