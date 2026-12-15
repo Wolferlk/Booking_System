@@ -67,6 +67,7 @@ import type { BookingStatus, Prisma } from '@prisma/client'
 import { loadTicketSendStatus, type TicketSendStatus } from '@/lib/ticket-sends'
 import { loadGuestComms, type DriverBrief, type GuestCalls } from './ops-guest-comms'
 import { testBookingRefs } from '@/lib/test-bookings'
+import { TEST_REGISTER_FIELD } from './ops-board-states'
 import { loadDeskSignals } from '@/lib/reconfirmation/desk-done'
 import type { DeskProgress, DeskReconfirm } from '@/lib/reconfirmation/desk-done-shared'
 
@@ -987,7 +988,7 @@ export async function collectOpsDay(opts: OpsDayOptions = {}): Promise<OpsDayBoa
       cancelled,
       cancelPending: b.status === 'PENDING_CANCELLATION',
       testFile: registerTests.has(b.bookingRef.trim().toUpperCase())
-        ? { field: 'Test register', snippet: 'Marked as a test booking' }
+        ? { field: TEST_REGISTER_FIELD, snippet: 'Marked as a test booking' }
         : detectTestFile([
         ['Lead guest', b.passengers[0]?.name],
         ['Cancellation reason', b.cancellationReason],

@@ -1292,6 +1292,97 @@ function readinessSectionLegacy(d: ReportData): string {
  * recorded reason verbatim and attributed — or says plainly that there is none,
  * because an unexplained breach is the one the desk most needs to see.
  */
+/** Most tours the next-7-days reconfirmation detail lists in the mail body. */
+const RECONFIRM_DETAIL_CAP = 60
+
+/**
+ * The Ops Board's Reconfirmation pop-up, in the mail: status counts, the
+ * filter-chip counts and every arrival D+1 → D+7 not yet reconfirmed, read from
+ * the same board rows (`d.opsBoard.week`) so the mail and the board agree.
+ * Empty string when the board digest is unavailable or holds no breakdown.
+ */
+function reconfirmBoardBlock(d: ReportData): string {
+  const v = d.opsBoard?.available ? d.opsBoard.week : null
+  const rc = v?.reconfirm
+  if (!v || !rc) return ''
+  const scope = rc.done + rc.partial + rc.pending
+  const f = rc.facets
+  const pct = scope ? Math.round((rc.done / scope) * 100) : null
+
+  const chip = (label: string, n: number, bg: string, fg: string) =>
+    `<span class="nw" style="display:inline-block;background:${bg};color:${fg};border-radius:999px;padding:3px 10px;margin:0 6px 6px 0;font:600 12px/1.5 ${FONT};">${esc(label)} <b>${num(n)}</b></span>`
+  const GREEN = ['#ecfdf5', '#065f46'], AMBER = ['#fffbeb', '#92400e'], RED = ['#fef2f2', '#991b1b'],
+    GREY = ['#f1f5f9', '#475569'], TEAL = ['#ccfbf1', '#115e59'], VIOLET = ['#f5f3ff', '#5b21b6']
+  const c = (label: string, n: number, tone: string[]) => chip(label, n, tone[0], tone[1])
+
+  const strip = `<div style="padding:2px 0 8px 0;">
+      ${c('Done', rc.done, GREEN)}${c('Partial', rc.partial, AMBER)}${c('Pending', rc.pending, RED)}${c('N/A', rc.na, GREY)}
+    </div>`
+
+  const groups: [string, string][] = [
+    ['Booking type', c('Full tours', f.FULL_SERVICE, GREY) + c('Hotel / Flight Only', f.HOTEL_ONLY, GREY)],
+    ['Client confirm', c('Client confirmed', f.CLIENT_CONFIRMED, GREEN) + c('Client not confirmed', f.CLIENT_UNCONFIRMED, AMBER)],
+    ['Reconfirmed', c('By AI call', rc.how.aiCall, GREEN) + c('By WhatsApp / email', rc.how.message, TEAL)
+      + (rc.how.staff ? c('By staff', rc.how.staff, GREEN) : '') + c('Client + pre-tour call', rc.how.clientAndCall, GREEN)
+      + c('Reconfirmation pending', f.RECONFIRM_PENDING, RED)],
+    ['WhatsApp call request', c('Accepted', rc.approval.accepted, GREEN) + c('Sent, not accepted', rc.approval.sent, VIOLET)
+      + c('Not sent', rc.approval.notSent, RED) + (rc.approval.unknown ? c('Unknown', rc.approval.unknown, GREY) : '')],
+    [`D-${RECONFIRM_DUE_DAYS} deadline`, c('Missed, no reason', f.DELAY_UNEXPLAINED, RED) + c('Missed, reason on file', f.DELAY_EXPLAINED, AMBER)],
+  ]
+  const facetTable = `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="border:1px solid ${C.line};border-radius:10px;margin:4px 0 12px 0;">
+      ${groups.map(([g, chips]) => `<tr>
+        <td valign="top" width="150" style="padding:9px 10px 3px 12px;font:700 11px/1.6 ${FONT};color:${C.muted};text-transform:uppercase;letter-spacing:.04em;">${esc(g)}</td>
+        <td style="padding:7px 8px 1px 0;">${chips}</td>
+      </tr>`).join('')}
+    </table>`
+
+  // Not reconfirmed yet: red first (no signal at all), then amber, soonest arrival first.
+  const open = v.rows
+    .filter(r => r.isArrival && !r.cancelled && (r.reconfirmState === 'PENDING' || r.reconfirmState === 'PARTIAL'))
+    .sort((a, b) => Number(a.reconfirmState === 'PARTIAL') - Number(b.reconfirmState === 'PARTIAL')
+      || a.arrivalDate.localeCompare(b.arrivalDate) || a.bookingRef.localeCompare(b.bookingRef))
+  const shown = open.slice(0, RECONFIRM_DETAIL_CAP)
+  const APPROVAL: Record<string, string> = { approved: 'Accepted', pending: 'Sent', not_requested: 'Not sent', unknown: 'Unknown' }
+  const statePill = (r: BoardRow) => r.reconfirmState === 'PARTIAL'
+    ? `<span class="pill wn">${esc(r.reconfirmDelay ? 'Reason on file' : 'Partial')}</span>`
+    : '<span class="pill bd">Not reconfirmed</span>'
+  const why = (r: BoardRow) => {
+    const bits = [
+      r.clientConfirmed ? 'client confirmed' : 'client not confirmed',
+      r.preTourCall ? 'pre-tour call logged' : 'no pre-tour call',
+      r.reconfirmBreached ? `past D-${RECONFIRM_DUE_DAYS}` : '',
+    ].filter(Boolean).join(' · ')
+    const reason = r.reconfirmDelay ? `<div><strong style="color:${C.warn};">${esc(r.reconfirmDelay.reasonLabel)}</strong></div>` : ''
+    return `${reason}<div style="color:${C.faint};font-size:11px;">${esc(bits)}</div>`
+  }
+  const detail = shown.length
+    ? `<div class="h3">${num(open.length)} arriving tour${open.length === 1 ? '' : 's'} not reconfirmed yet</div>` +
+      tableOpen([
+        { text: 'Ref' }, { text: 'Channel', width: '56' }, { text: 'Arrives' }, { text: 'Country' },
+        { text: 'Pax', align: 'right', width: '36' }, { text: 'Status' }, { text: 'Call request' }, { text: 'Details' },
+      ]) + shown.map(r => `<tr>
+        ${td(refCell(r.bookingRef, r.leadPassenger ?? r.destination), { nowrap: true })}
+        ${td(sourcePill(r.source))}
+        ${td(esc(formatReportDate(r.arrivalDate, { weekday: true })), { nowrap: true })}
+        ${td(esc(r.countryLabel), { nowrap: true })}
+        ${td(num(r.pax), { align: 'right' })}
+        ${td(statePill(r), { nowrap: true })}
+        ${td(esc(APPROVAL[r.call.approval] ?? r.call.approval), { nowrap: true, color: r.call.approval === 'approved' ? C.good : C.muted })}
+        ${td(why(r))}
+      </tr>`).join('') + TABLE_CLOSE +
+      (open.length > shown.length ? `<div class="more">… and ${num(open.length - shown.length)} more — full list on the ops board workbook attached.</div>` : '')
+    : `<div class="note" style="background:#ecfdf5;color:#065f46;">Every tour arriving in the next 7 days is reconfirmed.</div>`
+
+  return `<div style="padding:6px 0 18px 0;">
+    <div class="h3">Next 7 days — ${esc(v.label)} · arrivals</div>
+    <div style="font:400 12px/1.6 ${FONT};color:${C.body};padding-bottom:6px;">
+      <b style="color:${C.ink};">${num(rc.done)} of ${num(scope)}</b> reconfirmed${pct === null ? '' : ` (${pct}%)`} ·
+      ${num(rc.arrivals)} arriving tours, ${num(rc.na)} n/a (Hotel / Flight Only, DRAFT${rc.draft ? ` ${num(rc.draft)}` : ''}, cancellation pending, test). Same rows and chips as the Ops Board Reconfirmation view.
+    </div>
+    ${strip}${facetTable}${detail}
+  </div>`
+}
+
 function reconfirmSection(d: ReportData): string {
   const r = d.reconfirm
   const st = r.status
@@ -1300,6 +1391,7 @@ function reconfirmSection(d: ReportData): string {
     { n: st.excluded.cancelled, what: 'cancelled' },
     { n: st.excluded.hotelOnly, what: 'hotel only' },
     { n: st.excluded.draft ?? 0, what: 'draft' },
+    { n: st.excluded.test ?? 0, what: 'test' },
   ])
 
   if (!r.total) {
@@ -1444,7 +1536,7 @@ function reconfirmSection(d: ReportData): string {
     'Reconfirmation Status',
     `${window} · ${num(st.completed)} completed, ${num(st.pending)} pending${st.overdue ? ` (${num(st.overdue)} past D-${RECONFIRM_DUE_DAYS}: ${num(lateExplained)} with reason, ${num(lateSilent)} no reason)` : ''} · cancelled files not included`,
     lateSilent ? C.bad : st.pending ? C.warn : C.good,
-    banner + hero + kpis + pendingTable + completedTable + reasonTable +
+    banner + hero + kpis + reconfirmBoardBlock(d) + pendingTable + completedTable + reasonTable +
       `<div class="more">Completed means the client has confirmed <em>or</em> the pre-tour call has been logged — either is enough. Every guest is due to be reconfirmed ${RECONFIRM_DUE_DAYS} days before travel (D-${RECONFIRM_DUE_DAYS}).</div>` +
       leftOut +
       (r.byCountry.length ? `<div style="padding-top:18px;"><div class="h3">Country-wise — past D-${RECONFIRM_DUE_DAYS}</div>${countryTable(r.byCountry)}</div>` : ''),

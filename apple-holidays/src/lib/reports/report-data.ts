@@ -544,7 +544,7 @@ export interface ReconfirmStatus {
   /** Share completed, 0–100, one decimal. Null when nothing is in scope. */
   completedPct: number | null
   /** `draft` is optional: stored data from before 15 Dec 2026 has none. */
-  excluded: { cancelled: number; hotelOnly: number; draft?: number }
+  excluded: { cancelled: number; hotelOnly: number; draft?: number; test?: number }
   pendingLines: ReconfirmStatusLine[]
   completedLines: ReconfirmStatusLine[]
 }
@@ -1468,7 +1468,16 @@ async function collectReconfirm(w: ReportWindow, countries: string[], maxRows: n
   const draftCount = countryScoped.filter(x => isDraft(x) && !x.raw.hotelOnly && !x.raw.flightOnly).length
   // Flight Only files waive it the same way and are counted with them.
   const hotelOnlyCount = countryScoped.filter(x => !isCancelledStatus(x.raw.status) && (x.raw.hotelOnly || x.raw.flightOnly)).length
-  const inScope = countryScoped.filter(x => !isCancelledStatus(x.raw.status) && !isDraft(x) && !x.raw.hotelOnly && !x.raw.flightOnly)
+  // Register test files are not real guests: the Reconfirmation desk, the
+  // Agenda Confirmation desk and the Ops Board leave them out, so this section
+  // does too. An unreadable register leaves nothing out.
+  const testRefs = new Set(
+    (await testBookingRefs().catch(() => ({ refs: [] as string[] }))).refs.map(t => t.trim().toUpperCase()),
+  )
+  const isTestFile = (x: { raw: { bookingRef: string } }) => testRefs.has(x.raw.bookingRef.trim().toUpperCase())
+  const live = countryScoped.filter(x => !isCancelledStatus(x.raw.status) && !isDraft(x) && !x.raw.hotelOnly && !x.raw.flightOnly)
+  const testCount = live.filter(isTestFile).length
+  const inScope = live.filter(x => !isTestFile(x))
   const refs = inScope.map(x => x.line.bookingRef)
 
   // Which of these have a written-up pre-tour call, which the Reconfirmation
@@ -1579,7 +1588,7 @@ async function collectReconfirm(w: ReportWindow, countries: string[], maxRows: n
     viaDesk: completedLines.filter(l => l.deskMethod).length,
     viaMessage: completedLines.filter(l => l.deskByMessage).length,
     completedPct: statusLines.length ? Math.round((done / statusLines.length) * 1000) / 10 : null,
-    excluded: { cancelled: cancelledCount, hotelOnly: hotelOnlyCount, draft: draftCount },
+    excluded: { cancelled: cancelledCount, hotelOnly: hotelOnlyCount, draft: draftCount, test: testCount },
     pendingLines: pendingLines.slice(0, maxRows),
     completedLines: completedLines.slice(0, maxRows),
   }
@@ -1607,7 +1616,7 @@ async function collectReconfirm(w: ReportWindow, countries: string[], maxRows: n
   const agendaFrom = shiftDate(w.today, 1)
   const agendaTo = shiftDate(w.today, AGENDA_CONFIRM_AHEAD_DAYS)
   const d6Raw = countryScoped
-    .filter(x => x.line.arrivalDate >= agendaFrom && x.line.arrivalDate <= agendaTo && needsAgendaConfirm(x.raw))
+    .filter(x => x.line.arrivalDate >= agendaFrom && x.line.arrivalDate <= agendaTo && needsAgendaConfirm(x.raw) && !isTestFile(x))
     .map(x => x.raw)
   const seals = await readAgendaSeals(d6Raw.map(r => r.bookingRef))
   let confirmed = 0, released = 0, noAgenda = 0

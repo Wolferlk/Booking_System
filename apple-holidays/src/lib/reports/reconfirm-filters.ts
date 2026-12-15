@@ -102,6 +102,12 @@ export interface ReconfirmFacts {
   cancelled?: boolean
   cancelPending?: boolean
   /**
+   * DRAFT files and register test files have no reconfirmation either — the
+   * same rule as `reconfirmState` (15 Dec 2026). Optional for lighter rows.
+   */
+  status?: string
+  testFile?: { field: string } | null
+  /**
    * Past the D-10 reconfirmation deadline with the guest still unreconfirmed —
    * see `src/lib/reconfirm-delay-shared.ts`.
    */
@@ -224,7 +230,8 @@ export const FACET_META: Record<ReconfirmFacet, FacetMeta> =
 export function matchesFacet(facet: ReconfirmFacet, r: ReconfirmFacts): boolean {
   // Only the booking-type chips speak for a cancelled file; every
   // reconfirmation question is moot for it.
-  if ((r.cancelled || r.cancelPending) && facet !== 'HOTEL_ONLY' && facet !== 'FULL_SERVICE') return false
+  const outOfScope = r.cancelled || r.cancelPending || r.status === 'DRAFT' || r.testFile?.field === 'Test register'
+  if (outOfScope && facet !== 'HOTEL_ONLY' && facet !== 'FULL_SERVICE') return false
   switch (facet) {
     case 'CLIENT_CONFIRMED':   return r.clientConfirmed
     case 'CLIENT_UNCONFIRMED': return !r.clientConfirmed

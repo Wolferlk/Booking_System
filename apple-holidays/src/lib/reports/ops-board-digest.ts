@@ -41,6 +41,7 @@ import { fetchOrderChainFacts } from '@/lib/b2c-order-chain'
 import { inSelectedCountries } from './booking-lines'
 import { collectOpsDay, type OpsDayRow } from './ops-day-data'
 import { callState, reconfirmState } from './ops-board-states'
+import { countFacets, type ReconfirmFacet } from './reconfirm-filters'
 import { formatReportDate, shiftDate, type ReportWindow } from './report-window'
 
 // ─── Types ────────────────────────────────────────────────────────────────────
@@ -62,6 +63,27 @@ export interface BoardCheck {
   /** The same pair, per channel. */
   b2b: { covered: number; scope: number; pending: number }
   b2c: { covered: number; scope: number; pending: number }
+}
+
+/**
+ * The board's Reconfirmation pop-up, in numbers. `done` / `partial` /
+ * `pending` / `na` are `reconfirmState` over live arrivals; `facets` are the
+ * pop-up's filter chips (`countFacets`) over the same rows.
+ */
+export interface BoardReconfirm {
+  arrivals: number
+  done: number
+  partial: number
+  pending: number
+  /** Hotel / Flight Only, DRAFT, cancellation pending, test register. */
+  na: number
+  /** DRAFT files left out — the desk does not work them yet. */
+  draft: number
+  facets: Record<ReconfirmFacet, number>
+  /** How the done ones were reconfirmed. */
+  how: { aiCall: number; message: number; staff: number; clientAndCall: number }
+  /** WhatsApp call request, over the in-scope tours. */
+  approval: { accepted: number; sent: number; notSent: number; unknown: number }
 }
 
 /** One line of the channel / Hotel Only / Cancelled breakdown. */
@@ -141,6 +163,12 @@ export interface BoardView {
   d10: { breached: number; unexplained: number }
   segments: BoardSegment[]
   checks: BoardCheck[]
+  /**
+   * Reconfirmation over the tours *arriving* in the view — the Ops Board
+   * Reconfirmation pop-up's numbers and chips. Optional: stored data from
+   * before 15 Dec 2026 has none.
+   */
+  reconfirm?: BoardReconfirm
   byCountry: BoardCountry[]
   /** Every row in the view, cancelled included, arrival order. */
   rows: BoardRow[]
@@ -369,10 +397,41 @@ function buildView(
       segment('CANCEL_PENDING', 'of which cancellation pending', true, live.filter(r => r.cancelPending), isArr, isDep),
       segment('CANCELLED', 'Cancelled — not counted', true, cancelled, isArr, isDep),
     ],
-    checks: BOARD_CHECKS.map(def => tallyCheck(live, def)),
+    // Reconfirmation is a before-arrival check: counted over the tours arriving
+    // in the view, like the board's gauge and the D-7 ribbon tile. A long stay
+    // that landed weeks ago is not "still to reconfirm".
+    checks: BOARD_CHECKS.map(def => tallyCheck(def.key === 'reconfirm' ? live.filter(isArr) : live, def)),
+    reconfirm: reconfirmBlock(live.filter(isArr)),
     byCountry: Array.from(countries.values())
       .sort((a, b) => b.files - a.files || a.label.localeCompare(b.label)),
     rows,
+  }
+}
+
+function reconfirmBlock(arrivals: BoardRow[]): BoardReconfirm {
+  const by = (st: ReadinessState) => arrivals.filter(r => r.reconfirmState === st)
+  const inScope = arrivals.filter(r => r.reconfirmState !== 'NA')
+  const done = by('DONE')
+  return {
+    arrivals: arrivals.length,
+    done: done.length,
+    partial: by('PARTIAL').length,
+    pending: by('PENDING').length,
+    na: by('NA').length,
+    draft: arrivals.filter(r => r.status === 'DRAFT' && !r.hotelOnly).length,
+    facets: countFacets(arrivals),
+    how: {
+      aiCall: done.filter(r => r.deskReconfirm?.channel === 'call').length,
+      message: done.filter(r => r.deskReconfirm?.channel === 'message').length,
+      staff: done.filter(r => r.deskReconfirm?.channel === 'manual').length,
+      clientAndCall: done.filter(r => !r.deskReconfirm).length,
+    },
+    approval: {
+      accepted: inScope.filter(r => r.call.approval === 'approved').length,
+      sent: inScope.filter(r => r.call.approval === 'pending').length,
+      notSent: inScope.filter(r => r.call.approval === 'not_requested').length,
+      unknown: inScope.filter(r => r.call.approval === 'unknown').length,
+    },
   }
 }
 

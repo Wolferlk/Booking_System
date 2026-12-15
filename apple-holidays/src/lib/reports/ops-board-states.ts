@@ -9,16 +9,25 @@
 import type { ReadinessState } from '@/lib/booking-readiness'
 import type { OpsDayRow } from './ops-day-data'
 
+/** `OpsDayRow.testFile.field` for a file on the test-booking register. */
+export const TEST_REGISTER_FIELD = 'Test register'
+
 /**
  * Reconfirmation is two independent signals and the board treats either one as
  * enough — a guest who has confirmed in writing does not also need a call, and a
  * completed pre-tour call reconfirms a booking whose status has not caught up.
  * Both signals in is the only fully-green state.
  */
-export function reconfirmState(r: Pick<OpsDayRow, 'hotelOnly' | 'clientConfirmed' | 'preTourCall'> & Partial<Pick<OpsDayRow, 'deskReconfirm' | 'cancelled' | 'cancelPending' | 'reconfirmBreached' | 'reconfirmDelay'>>): ReadinessState {
-  // Hotel Only has no tour to run the guest through, so neither signal is ever
-  // coming. N/A, not pending — the desk must not be sent chasing it.
+export function reconfirmState(r: Pick<OpsDayRow, 'hotelOnly' | 'clientConfirmed' | 'preTourCall'> & Partial<Pick<OpsDayRow, 'deskReconfirm' | 'cancelled' | 'cancelPending' | 'reconfirmBreached' | 'reconfirmDelay' | 'status' | 'testFile'>>): ReadinessState {
+  // Hotel Only (the row's flag also covers Flight Only) has no tour to run the
+  // guest through, so neither signal is ever coming. N/A, not pending — the
+  // desk must not be sent chasing it.
   if (r.hotelOnly) return 'NA'
+  // DRAFT files are not live yet and register test files are not real guests:
+  // the Reconfirmation desk and the daily report both leave them out, so the
+  // board does too (they put the SL gauge at 104 vs 35 arrivals, 15 Dec 2026).
+  if (r.status === 'DRAFT') return 'NA'
+  if (r.testFile?.field === TEST_REGISTER_FIELD) return 'NA'
   // Cancelled, or a cancellation waiting on accounts: there is no guest to
   // reconfirm, so the file is out of every reconfirmation count — the same
   // rule as the daily report and the Reconfirmation desk (QA #8, 15 Dec 2026).

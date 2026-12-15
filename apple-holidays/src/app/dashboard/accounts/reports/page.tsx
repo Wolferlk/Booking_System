@@ -500,7 +500,8 @@ export default function OperationsBoardPage() {
   const outstandingCheck = useCallback((r: OpsDayRow): boolean => {
     switch (checkFilter) {
       // NA = hotel/flight only, cancelled or cancellation pending: nothing to reconfirm (QA #8).
-      case 'reconfirm': return reconfirmState(r) !== 'DONE' && reconfirmState(r) !== 'NA'
+      // Arrivals only — the same rows the Reconfirmation gauge counts.
+      case 'reconfirm': return r.isArrival && reconfirmState(r) !== 'DONE' && reconfirmState(r) !== 'NA'
       case 'calls':     return callState(r) !== 'DONE' && callState(r) !== 'NA'
       case 'driver':    return r.driver.state !== 'DONE' && r.driver.state !== 'NA'
       case 'tickets':   return r.tickets.state !== 'DONE' && r.tickets.state !== 'NA'
@@ -691,7 +692,7 @@ export default function OperationsBoardPage() {
       // not every tour on the ground: that is how the Agenda Confirmation desk
       // and the daily report's "Agenda confirms" tile count it, so the D-7
       // preset here reads the same X / Y as both.
-      .map(([key, pick]) => ({ key, ...FOCUS_META[key], ...tally(pick, key === 'agenda' ? agendaRows : liveVisible) }))
+      .map(([key, pick]) => ({ key, ...FOCUS_META[key], ...tally(pick, key === 'agenda' || key === 'reconfirm' ? agendaRows : liveVisible) }))
   }, [liveVisible, agendaRows])
 
   /**

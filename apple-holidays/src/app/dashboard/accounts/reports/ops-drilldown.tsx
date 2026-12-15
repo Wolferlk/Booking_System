@@ -394,7 +394,8 @@ export default function OpsDrilldown({
                   <span className="text-white/80">
                     <CountUp value={counts.pax} className="font-bold" /> pax
                   </span>
-                  {counts.PARTIAL > 0 && <span className="text-amber-300 font-semibold">{counts.PARTIAL} Done</span>}
+                  {counts.DONE > 0 && <span className="text-emerald-300 font-semibold">{counts.DONE} done</span>}
+                  {counts.PARTIAL > 0 && <span className="text-amber-300 font-semibold">{counts.PARTIAL} partial</span>}
                   {counts.PENDING > 0 && <span className="text-rose-300 font-semibold">{counts.PENDING} pending</span>}
                   {counts.NA > 0 && <span className="text-white/40">{counts.NA} n/a</span>}
                   <span className="text-white/40">·</span>

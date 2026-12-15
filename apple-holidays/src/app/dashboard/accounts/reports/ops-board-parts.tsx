@@ -408,6 +408,11 @@ export function inFocus(focus: FocusKey, r: OpsDayRow): boolean {
   // Agenda confirmation counts tours starting in the window — same as the
   // board's gauge, the Agenda Confirmation desk and the daily report tile.
   if (focus === 'agenda') return r.isArrival
+  // Reconfirmation is a before-arrival check (D-10 / D-7): a tour already on
+  // the ground cannot be reconfirmed, so counting it put long stays that landed
+  // weeks ago on the gauge as "Not reconfirmed" (112 SL tours vs 35 arriving,
+  // 15 Dec 2026). Arrivals only — the same rows as the daily report tile.
+  if (focus === 'reconfirm') return r.isArrival
   return true
 }
 
