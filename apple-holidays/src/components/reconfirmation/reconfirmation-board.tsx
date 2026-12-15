@@ -4,6 +4,8 @@
  * Reconfirmation desk — the control room.
  *
  *   hero      engine pulse, reconfirmed-% ring, today's call numbers
+ *   flow      "How reconfirmation works" — the 4 steps + green exits as a
+ *             live map (counts, click to filter, Play walkthrough)
  *   today     D-7 today · pending · tomorrow's planned calls (times) ·
  *             reconfirmed yesterday — the board opens on "D-7 today + pending"
  *   fix-it    bookings that cannot be reconfirmed on their own (no agenda,
@@ -34,6 +36,7 @@ import { AttemptDots, DPill, MethodPill, Ring, StagePill, TONE, ago, api, fmtDay
 import CaseDrawer from './case-drawer'
 import SettingsModal from './settings-modal'
 import TodayStrip, { inTodayScope, type Scope } from './today-strip'
+import FlowMap from './flow-map'
 
 const REFRESH_S = 60
 const PIPELINE: BoardStage[] = ['NOT_DUE', 'QUEUED', 'CALLING', 'FALLBACK_PENDING', 'DONE']
@@ -161,6 +164,9 @@ export default function ReconfirmationBoard() {
     } catch (e) { toast.error(e instanceof Error ? e.message : 'Failed') } finally { setBusyRef(null) }
   }
 
+  // The flow map's steps filter the board — bring it into view.
+  const jumpToBoard = () => setTimeout(() => document.getElementById('reconfirm-board')?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 60)
+
   const openRow = rows.find(r => r.ref === openRef) ?? null
   const engineFresh = !!data?.engine.lastTickAt && Date.now() - Date.parse(data.engine.lastTickAt) < 6 * 60_000
   const anyFilter = !!(q || country !== 'ALL' || channel !== 'ALL' || stageF || methodF || dayF || needsAction || missingF || d7Only)
@@ -247,6 +253,12 @@ export default function ReconfirmationBoard() {
         </div>
       </section>
 
+      <FlowMap rows={rows} byMethod={st.byMethod} focus={data.focus} lead={lead}
+        callTimes={data.settings.callTimes} attemptsToday={st.attemptsToday} answeredToday={st.answeredToday}
+        enabled={data.settings.enabled} stageF={stageF} methodF={methodF} onOpen={openCase}
+        onStage={s => { setStageF(stageF === s ? null : s); setMethodF(null); setDayF(null); setMissingF(null); jumpToBoard() }}
+        onMethod={m => { setMethodF(methodF === m ? null : m); setStageF(null); setDayF(null); setMissingF(null); jumpToBoard() }} />
+
       <TodayStrip rows={rows} focus={data.focus} lead={lead} today={data.today} scope={scope} enabled={data.settings.enabled}
         matches={matches} onOpen={openCase}
         onScope={(s, only) => { setScope(s); setD7Only(!!only); setStageF(null); setDayF(null); setMethodF(null); setMissingF(null) }} />
@@ -314,7 +326,7 @@ export default function ReconfirmationBoard() {
       </section>
 
       {/* ── filters ── */}
-      <section className="sticky top-0 z-20 -mx-1 flex flex-wrap items-center gap-2 rounded-2xl border border-slate-200 bg-white/90 p-2 px-3 shadow-sm backdrop-blur">
+      <section id="reconfirm-board" className="sticky top-0 z-20 -mx-1 flex flex-wrap items-center gap-2 rounded-2xl border border-slate-200 bg-white/90 p-2 px-3 shadow-sm backdrop-blur">
         <div className="relative">
           <Search className="pointer-events-none absolute left-2.5 top-2 h-4 w-4 text-slate-400" />
           <input ref={searchRef} value={q} onChange={e => setQ(e.target.value)} placeholder="Search ref, guest, agent…  ( / )"
