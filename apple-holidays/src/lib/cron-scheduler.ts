@@ -554,6 +554,13 @@ export function startCronJobs() {
     .then(m => m.startReconfirmScheduler())
     .catch(err => console.error('[Scheduler] reconfirmation engine error:', err instanceof Error ? err.message : err))
 
+  // DoubleTick booking groups: every minute copy the guest's automatic WhatsApp
+  // messages (pre / on / post tour) into the booking's DoubleTick group. Idle
+  // until DOUBLETICK_API_KEY, its tables and the desk switch are all in place.
+  void import('./doubletick/scheduler')
+    .then(m => m.startDoubleTickScheduler())
+    .catch(err => console.error('[Scheduler] DoubleTick mirror error:', err instanceof Error ? err.message : err))
+
   // Auto mail reading and the OneDrive auto-poll are hard-disabled in code
   // (see automation-switches.ts) — don't even schedule their ticks, so no
   // repeating "disabled" noise ends up in the logs.

@@ -1002,6 +1002,17 @@ function WhatsAppInboxInner() {
               <QrCode className="h-4 w-4" />
               <span className="absolute -bottom-1.5 left-1/2 -translate-x-1/2 rounded bg-slate-900 px-1 text-[7.5px] font-extrabold leading-[11px] tracking-wide text-white">TEMP</span>
             </Link>
+            {/* DoubleTick: booking groups that get every automatic guest message in parallel. */}
+            <Link
+              href="/dashboard/whatsapp/doubletick"
+              title="DoubleTick: WhatsApp groups for bookings — pre, on and post tour messages copied in automatically"
+              className="relative grid h-9 w-9 shrink-0 place-items-center rounded-xl bg-gradient-to-br from-emerald-700 to-[#04261a] text-emerald-300 shadow-md shadow-emerald-900/30 ring-1 ring-emerald-400/30 transition hover:brightness-110"
+            >
+              <svg viewBox="0 0 32 20" className="h-3.5 w-5" fill="none" stroke="currentColor" strokeWidth={3.4} strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+                <path d="M2 11l5.5 5.5L19 4" /><path d="M13 16.5L25.5 4" />
+              </svg>
+              <span className="absolute -bottom-1.5 left-1/2 -translate-x-1/2 rounded bg-emerald-600 px-1 text-[7.5px] font-extrabold leading-[11px] tracking-wide text-white">DT</span>
+            </Link>
             <SoundSettingsButton variant="inbox" />
             <IconBtn title="Message templates" onClick={() => setTemplatesOpen(true)}>
               <LayoutTemplate className="h-4 w-4" />
