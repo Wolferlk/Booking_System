@@ -1457,7 +1457,7 @@ function complaintCard(c: ComplaintLine): string {
   // The recurrence trail, in place of the repeated cards this used to print.
   const recurrence = repeated
     ? `<div class="cmp-rep">
-         <strong>Raised ${num(c.occurrences)} times</strong> on separate calls — first ${esc(stamp(c.createdAt))}, last ${esc(stamp(c.lastRaisedAt))}.
+         <strong>Raised ${num(c.occurrences)} times</strong> — first ${esc(stamp(c.createdAt))}, last ${esc(stamp(c.lastRaisedAt))}.
          ${resolved ? '' : ' The guest has brought this up again after it was logged.'}
        </div>`
     : ''
@@ -1475,7 +1475,7 @@ function complaintCard(c: ComplaintLine): string {
     <tr><td style="padding:12px 14px;">
       <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0"><tr>
         <td class="cmp-t">${truncate(c.title ?? c.category, 90)}</td>
-        <td align="right" style="white-space:nowrap;">${repeated ? pill(`${c.occurrences}\u00d7`, '#ffffff', '#ea580c') + ' ' : ''}${SEVERITY_PILL[c.severity] ?? SEVERITY_PILL.medium} ${resolved ? pill('RESOLVED', '#ffffff', C.good) : pill('OPEN', '#ffffff', C.bad)}</td>
+        <td align="right" style="white-space:nowrap;">${repeated ? pill(`${c.occurrences}\u00d7`, '#ffffff', '#ea580c') + ' ' : ''}${SEVERITY_PILL[c.severity] ?? SEVERITY_PILL.medium} ${resolved ? pill('RESOLVED', '#ffffff', C.good) : c.status === 'acknowledged' ? pill('IN PROGRESS', '#ffffff', C.warn) : pill('OPEN', '#ffffff', C.bad)}</td>
       </tr></table>
       <div class="cmp-m">${meta}</div>
       ${c.details ? `<div class="cmp-d">${truncate(c.details, 420)}</div>` : ''}
@@ -1486,11 +1486,30 @@ function complaintCard(c: ComplaintLine): string {
   </table>`
 }
 
+/**
+ * The Complaints tile's line, in the page's words: Open = nobody has picked it
+ * up, In progress = acknowledged, not resolved. `open` on the section counts
+ * both, so the two are split here rather than changing what `open` means.
+ */
+function complaintTileSub(x: ReportData['complaints']): string {
+  const inProgress = x.inProgress ?? 0
+  const waiting = Math.max(0, x.open - inProgress)
+  return [
+    `${num(waiting)} open`,
+    inProgress ? `${num(inProgress)} in progress` : '',
+    x.resolved ? `${num(x.resolved)} resolved` : '',
+    x.carriedOpen.length ? `${num(x.carriedOpen.length)} older still open` : '',
+  ].filter(Boolean).join(' · ')
+}
+
+/** Carried-over cards printed in the mail; the workbook keeps every one. */
+const CARRIED_CARD_CAP = 25
+
 function complaintsSection(d: ReportData): string {
   const x = d.complaints
 
   if (!x.available) {
-    return section('Complaints', 'Guest issues raised on TE calls', C.bad,
+    return section('Complaints', 'AI calls · feedback forms · WhatsApp chats', C.bad,
       emptyNote('Complaint tracking is not available on this environment.'))
   }
 
@@ -1542,13 +1561,19 @@ function complaintsSection(d: ReportData): string {
     ? `<div style="padding-top:18px;"><div class="h3">Every issue, in full — most urgent first</div>${x.items.map(complaintCard).join('')}${moreNote(x.items.length, x.total, 'issues')}${mergeNote}</div>`
     : emptyNote('No complaints were raised in this period. 🎉')
 
+  // Oldest first, capped: the hub carries hundreds of open complaints, and a
+  // card each would bury the day's own issues. The attachment lists them all.
+  const carriedShown = x.carriedOpen.slice(0, CARRIED_CARD_CAP)
   const carried = x.carriedOpen.length
-    ? `<div style="padding-top:14px;"><div class="h3">Carried over — opened earlier, still unresolved (${num(x.carriedOpen.length)})</div>${x.carriedOpen.map(complaintCard).join('')}</div>`
+    ? `<div style="padding-top:14px;"><div class="h3">Carried over — opened earlier, still unresolved (${num(x.carriedOpen.length)})</div>${carriedShown.map(complaintCard).join('')}${
+        x.carriedOpen.length > carriedShown.length
+          ? `<div class="more">Showing the ${num(carriedShown.length)} oldest of ${num(x.carriedOpen.length)}; the rest are in the attached workbook and on the Complaints page.</div>`
+          : ''}</div>`
     : ''
 
   return section(
     'Complaints',
-    `${d.window.label} · one card per issue, repeats merged`,
+    `${d.window.label} · ${x.source === 'hub' ? 'same count as the Complaints page' : 'one card per issue, repeats merged'}`,
     C.bad,
     banner + kpis + breakdown + countries + detail + carried,
   )
@@ -2240,7 +2265,7 @@ function summaryStrip(d: ReportData): string {
     {
       label: 'Complaints',
       value: num(d.complaints.total),
-      sub: `${num(d.complaints.open)} open${d.complaints.carriedOpen.length ? ` · ${num(d.complaints.carriedOpen.length)} older still open` : ''}`,
+      sub: complaintTileSub(d.complaints),
       note: complaintRange,
       tone: d.complaints.open ? 'bad' : 'good',
     },

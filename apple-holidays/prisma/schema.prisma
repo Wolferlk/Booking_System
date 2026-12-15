@@ -4799,3 +4799,59 @@ model tbl_te_inbound_call {
   @@index([booking_ref], map: "idx_ref")
   @@index([created_at], map: "idx_created")
 }
+
+/// DoubleTick WhatsApp group of a booking. Created by prisma/sql/2026-12-15-doubletick-groups.sql.
+model DoubleTickGroup {
+  id            String    @id @db.VarChar(191)
+  bookingRef    String    @db.VarChar(191)
+  groupId       String    @db.VarChar(64)
+  wabaNumber    String    @db.VarChar(32)
+  subject       String    @db.VarChar(191)
+  status        String    @default("PENDING") @db.VarChar(16)
+  inviteLink    String?   @db.Text
+  participants  Int       @default(0)
+  streams       String    @default("{\"pre\":true,\"on\":true,\"post\":true,\"chat\":false}") @db.VarChar(255)
+  paused        Boolean   @default(false)
+  pinDaily      Boolean   @default(true)
+  mirrorFrom    DateTime  @default(now()) @db.DateTime(3)
+  origin        String    @default("created") @db.VarChar(16)
+  createdByName String?   @db.VarChar(191)
+  lastError     String?   @db.Text
+  lastSyncAt    DateTime? @db.DateTime(3)
+  archivedAt    DateTime? @db.DateTime(3)
+  createdAt     DateTime  @default(now()) @db.DateTime(3)
+  updatedAt     DateTime  @default(now()) @updatedAt @db.DateTime(3)
+
+  @@index([bookingRef], map: "doubletick_groups_ref_idx")
+  @@index([groupId], map: "doubletick_groups_group_idx")
+  @@index([archivedAt, paused], map: "doubletick_groups_active_idx")
+  @@map("doubletick_groups")
+}
+
+/// One message the OPS posted into a DoubleTick group (a copy of a guest message, or a desk send).
+model DoubleTickGroupSend {
+  id          String   @id @db.VarChar(191)
+  linkId      String   @db.VarChar(191)
+  bookingRef  String   @db.VarChar(191)
+  groupId     String   @db.VarChar(64)
+  sourceId    String?  @db.VarChar(191)
+  dedupeKey   String   @db.VarChar(64)
+  stage       String   @db.VarChar(8)
+  kind        String   @db.VarChar(24)
+  trigger     String   @db.VarChar(8)
+  body        String?  @db.Text
+  mediaUrl    String?  @db.Text
+  mediaType   String?  @db.VarChar(16)
+  status      String   @db.VarChar(16)
+  dtMessageId String?  @db.VarChar(64)
+  detail      String?  @db.Text
+  pinned      Boolean  @default(false)
+  sentByName  String?  @db.VarChar(191)
+  createdAt   DateTime @default(now()) @db.DateTime(3)
+  updatedAt   DateTime @default(now()) @updatedAt @db.DateTime(3)
+
+  @@unique([linkId, dedupeKey], map: "doubletick_group_sends_dedupe")
+  @@index([linkId, createdAt], map: "doubletick_group_sends_link_idx")
+  @@index([status, createdAt], map: "doubletick_group_sends_status_idx")
+  @@map("doubletick_group_sends")
+}

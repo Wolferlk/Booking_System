@@ -43,6 +43,8 @@ import { resolveBookingOriginChannels, type OriginChannel } from '@/lib/booking-
 import { collectAppleCohort, cohortKey, type AppleCohort } from './apple-cohort'
 import { groupByAgent } from './agent-names'
 import { dedupeComplaints, type ComplaintOccurrence } from './complaint-dedupe'
+import { isMissingComplaintsTable, listCarriedOpen, listComplaints, NOT_ALLOWED_TITLE_PREFIX } from '@/lib/complaints/store'
+import type { Complaint } from '@/lib/complaints/types'
 import {
   buildReportWindow, previousWindow, zonedDayStart, shiftDate, dateInTz, formatReportDate,
   type ReportPeriod, type ReportWindow,
@@ -274,6 +276,17 @@ export interface ComplaintsSection {
   allItems: ComplaintLine[]
   /** Complaints raised before the window that are still open — carried debt. */
   carriedOpen: ComplaintLine[]
+  /**
+   * Of `open`, how many somebody has acknowledged but not resolved yet — the
+   * Complaints page's "In progress". Absent on reports stored before Dec 2026.
+   */
+  inProgress?: number
+  /**
+   * Where the figures come from: `hub` = ops_complaints, the same rows the
+   * /dashboard/complaints page counts (AI calls · forms · WhatsApp); `alerts` =
+   * the call bot's tbl_te_important_alerts, only where the hub is not installed.
+   */
+  source?: 'hub' | 'alerts'
 }
 
 export interface UpcomingSection {
@@ -1564,6 +1577,83 @@ async function collectReconfirm(w: ReportWindow, countries: string[], maxRows: n
  * joining `booking_ref` back to Booking in one batched lookup rather than N+1.
  */
 async function collectComplaints(w: Pick<ReportWindow, 'start' | 'end'>, countries: string[], maxRows: number): Promise<ComplaintsSection> {
+  // The Complaints hub is the number staff work from, so the mail counts the
+  // same rows: before Dec 2026 this read the call bot's alerts table, which on
+  // 14 Dec held 43 rows, every one a "Guest has not allowed AI calls" notice the
+  // bot had already marked resolved. The mail said "43 · 0 open"; the page,
+  // correctly, said 33 complaints, 32 open.
+  const hub = await collectHubComplaints(w, countries, maxRows)
+  if (hub) return hub
+  return collectAlertComplaints(w, countries, maxRows)
+}
+
+/** ops_complaints → the report's complaint lines. null when the hub tables are not on this database. */
+async function collectHubComplaints(w: Pick<ReportWindow, 'start' | 'end'>, countries: string[], maxRows: number): Promise<ComplaintsSection | null> {
+  let rows: Complaint[]
+  let carriedRows: Complaint[]
+  try {
+    ;[rows, carriedRows] = await Promise.all([
+      listComplaints({ start: w.start, end: w.end }, 5000),
+      listCarriedOpen({ start: w.start, end: w.end }, 5000),
+    ])
+  } catch (err) {
+    if (!isMissingComplaintsTable(err)) {
+      console.warn('[Reports] complaints hub unavailable, falling back to TE alerts:', err instanceof Error ? err.message : err)
+    }
+    return null
+  }
+
+  // The hub stores operation countries (and the old combined SG/MY value); a
+  // complaint with no country is unscoped — every-country reports only.
+  const SG_MY = ['SINGAPORE', 'MALAYSIA', 'SINGAPORE_MALAYSIA']
+  const inScope = (country: string | null) => {
+    if (!countries.length) return true
+    if (!country) return false
+    if (inSelectedCountries(country, countries)) return true
+    return country === 'SINGAPORE_MALAYSIA' && countries.some(c => SG_MY.includes(c))
+  }
+
+  const map = (c: Complaint): ComplaintLine => {
+    const country = c.country || UNASSIGNED
+    const status = c.status.toLowerCase()
+    const resolvedAt = c.resolvedAt
+    const raised = Date.parse(c.raisedAt)
+    return {
+      id: c.id,
+      bookingRef: c.bookingRef,
+      customerName: c.guestName,
+      country,
+      countryLabel: labelFor(country),
+      category: c.category || 'general',
+      severity: c.severity,
+      status,
+      title: c.title,
+      details: c.details,
+      customerQuote: c.quote,
+      sentiment: null,
+      resolutionNote: c.resolutionNote,
+      resolvedAt,
+      createdAt: c.raisedAt,
+      resolutionHours: resolvedAt
+        ? Math.max(0, Math.round(((Date.parse(resolvedAt) - raised) / 3_600_000) * 10) / 10)
+        : null,
+      // The hub folds a repeat into the open complaint (bumpRepeat) instead of
+      // filing a new row, so the count is already de-duplicated — no second merge
+      // here, or the mail would stop matching the page.
+      occurrences: Math.max(1, c.repeatCount),
+      lastRaisedAt: c.raisedAt,
+      trail: [{ id: c.id, createdAt: c.raisedAt, status, severity: c.severity, category: c.category || 'general' }],
+      categories: [c.category || 'general'],
+    }
+  }
+
+  const items = rows.filter(c => inScope(c.country)).map(map)
+  const carriedOpen = carriedRows.filter(c => inScope(c.country)).map(map)
+  return summariseComplaints(items, carriedOpen, items.length, 0, maxRows, 'hub')
+}
+
+/** Fallback: the call bot's alerts table, as the report read it before the hub existed. */
+async function collectAlertComplaints(w: Pick<ReportWindow, 'start' | 'end'>, countries: string[], maxRows: number): Promise<ComplaintsSection> {
   const empty: ComplaintsSection = {
     available: false, total: 0, rawTotal: 0, duplicatesMerged: 0, resolved: 0, open: 0,
     highSeverityOpen: 0, recurringOpen: 0,
@@ -1576,11 +1666,11 @@ async function collectComplaints(w: Pick<ReportWindow, 'start' | 'end'>, countri
   try {
     ;[raw, carriedRaw] = await Promise.all([
       prisma.tbl_te_important_alerts.findMany({
-        where: { created_at: { gte: w.start, lt: w.end } },
+        where: { created_at: { gte: w.start, lt: w.end }, OR: [{ title: null }, { NOT: { title: { startsWith: NOT_ALLOWED_TITLE_PREFIX } } }] },
         orderBy: { created_at: 'desc' },
       }),
       prisma.tbl_te_important_alerts.findMany({
-        where: { created_at: { lt: w.start }, status: { not: 'resolved' } },
+        where: { created_at: { lt: w.start }, status: { not: 'resolved' }, OR: [{ title: null }, { NOT: { title: { startsWith: NOT_ALLOWED_TITLE_PREFIX } } }] },
         orderBy: { created_at: 'asc' },
         take: 25,
       }),
@@ -1653,6 +1743,19 @@ async function collectComplaints(w: Pick<ReportWindow, 'start' | 'end'>, countri
   const items = merged.filter(raisedInWindow)
   const carriedOpen = merged.filter(c => !raisedInWindow(c))
 
+  const rawInWindow = raw.map(map).filter(inScope).length
+  return summariseComplaints(items, carriedOpen, rawInWindow, Math.max(0, scoped.length - merged.length), maxRows, 'alerts')
+}
+
+/** The counts, groupings and ranked list every complaint source ends in. */
+function summariseComplaints(
+  items: ComplaintLine[],
+  carriedOpen: ComplaintLine[],
+  rawTotal: number,
+  duplicatesMerged: number,
+  maxRows: number,
+  source: 'hub' | 'alerts',
+): ComplaintsSection {
   const resolvedItems = items.filter(c => c.status === 'resolved')
   const openItems = items.filter(c => c.status !== 'resolved')
 
@@ -1670,8 +1773,6 @@ async function collectComplaints(w: Pick<ReportWindow, 'start' | 'end'>, countri
 
   const withHours = resolvedItems.filter(c => c.resolutionHours !== null)
 
-  const rawInWindow = raw.map(map).filter(inScope).length
-
   // The action list, in the order someone should work it: unresolved first,
   // then most severe, then whatever has been raised most times — an issue the
   // guest brought up on three calls outranks a one-off of equal severity —
@@ -1686,10 +1787,12 @@ async function collectComplaints(w: Pick<ReportWindow, 'start' | 'end'>, countri
   return {
     available: true,
     total: items.length,
-    rawTotal: rawInWindow,
-    duplicatesMerged: Math.max(0, scoped.length - merged.length),
+    rawTotal,
+    duplicatesMerged,
     resolved: resolvedItems.length,
     open: openItems.length,
+    inProgress: openItems.filter(c => c.status === 'acknowledged').length,
+    source,
     highSeverityOpen: openItems.filter(c => c.severity === 'high').length,
     recurringOpen: items.concat(carriedOpen)
       .filter(c => c.status !== 'resolved' && c.occurrences > 1).length,
