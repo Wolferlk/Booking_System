@@ -1,0 +1,99 @@
+/**
+ * All Bookings — telling the two kinds of Aahaas store order apart.
+ *
+ * The importer files every store order under the agent "Aahaas B2C", but two
+ * different desks sell through that store:
+ *
+ *   · B2C          a customer's own order (hotel, tour, transfer, flight)
+ *   · B2C_PORTAL   a flight an AGENT bought on the B2B flight portal
+ *                  (`users.user_role = 'b2buser'` on the store)
+ *
+ * The daily ops report and the accounts B2C reports count only the first kind
+ * (see reports/b2c-day.ts), so the list must show them apart or its "B2C"
+ * figure never agrees with theirs. Same rule here as there.
+ *
+ * Read-only and never throws. When the store cannot be read, the last list read
+ * is used, together with the `b2b_flight_only:` marks the importer writes on
+ * each portal flight (those also cover orders newer than the cached list).
+ */
+import type { RowDataPacket } from 'mysql2/promise'
+import { prisma } from '@/lib/prisma'
+import { b2cQuery } from '@/lib/b2c-db'
+import { getFlightOnlyMarks } from '@/lib/b2b-flight-only'
+import { B2C_AGENT_NAME, bookingSourceWhere } from '@/lib/booking-source'
+
+const STORE_TTL_MS = 10 * 60_000
+const STORE_RETRY_MS = 60_000
+/** The list never waits longer than this for the store. */
+const STORE_WAIT_MS = 3_000
+const REFS_TTL_MS = 30_000
+
+let storeIds = new Set<string>()
+let storeNextReadAt = 0
+let storeInflight: Promise<void> | null = null
+
+/** Order ids placed by agent-portal users, as strings ("16804"). */
+async function portalOrderIds(): Promise<Set<string>> {
+  if (Date.now() >= storeNextReadAt && !storeInflight) {
+    storeInflight = b2cQuery<RowDataPacket & { id: number }>(
+      `SELECT c.id FROM users u JOIN tbl_checkout_ids c ON c.user_id = u.id WHERE u.user_role = 'b2buser'`,
+    )
+      .then(rows => {
+        storeIds = new Set(rows.map(r => String(r.id)))
+        storeNextReadAt = Date.now() + STORE_TTL_MS
+      })
+      .catch(err => {
+        storeNextReadAt = Date.now() + STORE_RETRY_MS
+        console.warn('[flight-portal] store unreadable, using the last list and the import marks:', err instanceof Error ? err.message : err)
+      })
+      .finally(() => { storeInflight = null })
+  }
+  if (storeInflight) {
+    let timer: ReturnType<typeof setTimeout> | undefined
+    await Promise.race([
+      storeInflight,
+      new Promise<void>(resolve => { timer = setTimeout(resolve, STORE_WAIT_MS) }),
+    ])
+    clearTimeout(timer)
+  }
+  return storeIds
+}
+
+let refsCache: { at: number; refs: string[] } | null = null
+
+/** OPS booking refs that are flight-portal orders. */
+export async function flightPortalRefs(): Promise<string[]> {
+  if (refsCache && Date.now() - refsCache.at < REFS_TTL_MS) return refsCache.refs
+  try {
+    const [ids, marks, files] = await Promise.all([
+      portalOrderIds(),
+      getFlightOnlyMarks(),
+      prisma.booking.findMany({ where: { agent: B2C_AGENT_NAME }, select: { bookingRef: true } }),
+    ])
+    const refs = files
+      .map(f => f.bookingRef)
+      .filter(ref => {
+        const key = ref.trim().toUpperCase()
+        return ids.has(key) || marks.get(key)?.flightOnly === true
+      })
+    refsCache = { at: Date.now(), refs }
+    return refs
+  } catch (err) {
+    console.warn('[flight-portal] refs unavailable:', err instanceof Error ? err.message : err)
+    return refsCache?.refs ?? []
+  }
+}
+
+/**
+ * The All Bookings source filter: B2B, B2C (customer orders only) or
+ * B2C_PORTAL. Null when no filter applies.
+ */
+export async function bookingListSourceWhere(source: string | null | undefined): Promise<Record<string, unknown> | null> {
+  if (source === 'B2C_PORTAL') {
+    return { AND: [{ agent: B2C_AGENT_NAME }, { bookingRef: { in: await flightPortalRefs() } }] }
+  }
+  if (source === 'B2C') {
+    return { AND: [{ agent: B2C_AGENT_NAME }, { bookingRef: { notIn: await flightPortalRefs() } }] }
+  }
+  return bookingSourceWhere(source)
+}

@@ -127,6 +127,8 @@ interface Booking {
    * unpaid booking.
    */
   invoicePayment?: InvoicePaymentSummary | null
+  /** An agent's flight from the Aahaas flight portal, not a customer order. */
+  flightPortal?: boolean
   /**
    * Aahaas B2C store versions (b2c-version-links). `superseded` = an older
    * version replaced by `activeRef`; it only shows when searched for.
@@ -278,6 +280,14 @@ const COUNTRY_BADGE: Record<string, { label: string; color: string }> = {
 const SOURCE_BADGE: Record<string, { label: string; color: string }> = {
   B2B: { label: 'B2B', color: 'bg-slate-500/10 text-slate-400 border-slate-500/20' },
   B2C: { label: 'Aahaas B2C', color: 'bg-fuchsia-500/10 text-fuchsia-400 border-fuchsia-500/20' },
+  B2C_PORTAL: { label: 'B2C Flight Portal', color: 'bg-indigo-50 text-indigo-600 border-indigo-200' },
+}
+
+/** The source filter's options, also used for its "active filter" pill. */
+const SOURCE_FILTER_LABELS: Record<string, string> = {
+  B2B: 'B2B — Agents',
+  B2C: 'B2C — Aahaas',
+  B2C_PORTAL: 'B2C — Flight Portal',
 }
 
 function SortIcon({ field, sortBy, sortDir }: { field: SortField; sortBy: SortField; sortDir: SortDir }) {
@@ -824,7 +834,7 @@ function BookingsPageInner({ seed }: { seed: URLSearchParams }) {
     ...(status
       ? [{ key: 'status', label: `Status: ${STATUSES.find(s => s.value === status)?.label ?? status}`, onClear: () => { setStatus(''); setPage(1) } }] : []),
     ...(source
-      ? [{ key: 'source', label: source === 'B2C' ? 'B2C — Aahaas' : 'B2B — Agents', onClear: () => { setSource(''); setPage(1) } }] : []),
+      ? [{ key: 'source', label: SOURCE_FILTER_LABELS[source] ?? source, onClear: () => { setSource(''); setPage(1) } }] : []),
     ...agents.map(a => ({ key: `agent-${a}`, label: `Agent: ${a}`, onClear: () => { setAgents(agents.filter(x => x !== a)); setPage(1) } })),
     ...(asUpdated
       ? [{ key: 'as', label: AS_UPDATED_LABELS[asUpdated] ?? asUpdated, onClear: () => { setAsUpdated(''); setPage(1) } }] : []),
@@ -1153,8 +1163,9 @@ function BookingsPageInner({ seed }: { seed: URLSearchParams }) {
               title="Filter by sales channel"
             >
               <option value="">All sources</option>
-              <option value="B2B">B2B — Agents</option>
-              <option value="B2C">B2C — Aahaas</option>
+              {Object.entries(SOURCE_FILTER_LABELS).map(([value, label]) => (
+                <option key={value} value={value}>{label}</option>
+              ))}
             </select>
             {/* Updated from AppleSystem — fed by every API refresh path (daily
                 upcoming check, pre-arrival, parity check, manual Fetch). */}
@@ -1870,10 +1881,12 @@ function BookingsPageInner({ seed }: { seed: URLSearchParams }) {
                             {/* Only B2C is badged — B2B is the unremarkable default. */}
                             {isB2cBooking(b.agent) && (
                               <span
-                                className={`inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded text-[10px] font-semibold border ${SOURCE_BADGE.B2C.color}`}
-                                title="Imported from the Aahaas B2C storefront"
+                                className={`inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded text-[10px] font-semibold border ${(b.flightPortal ? SOURCE_BADGE.B2C_PORTAL : SOURCE_BADGE.B2C).color}`}
+                                title={b.flightPortal
+                                  ? 'Flight an agent bought on the Aahaas flight portal — not a customer order'
+                                  : 'Imported from the Aahaas B2C storefront'}
                               >
-                                {SOURCE_BADGE.B2C.label}
+                                {(b.flightPortal ? SOURCE_BADGE.B2C_PORTAL : SOURCE_BADGE.B2C).label}
                               </span>
                             )}
                             {/* Sold inside D-4. Sits next to the cancelled flag

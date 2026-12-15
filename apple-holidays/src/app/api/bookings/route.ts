@@ -7,7 +7,7 @@ import { buildApiError, buildApiSuccess, getCancellationDeadline } from '@/lib/u
 import { hasPermission, canSeeAllCountries } from '@/lib/rbac'
 import { detectCountryFromBookingIdentifiers, countryScope, userCountryScope, isInCountryScope } from '@/lib/country-detection'
 import { isTripState, tripStateWhere } from '@/lib/trip-state'
-import { bookingSourceWhere } from '@/lib/booking-source'
+import { bookingListSourceWhere, flightPortalRefs } from '@/lib/b2c-flight-portal'
 import { isQuickFilter, quickFilterWhere } from '@/lib/booking-quick-filters'
 import { explicitDateRange, isBookingDateFilter, periodDateRange } from '@/lib/booking-date-window'
 import { fetchDetailedPnlAvailability, normaliseRef } from '@/lib/detailed-pnl'
@@ -182,7 +182,8 @@ export async function GET(req: NextRequest) {
   const page  = parseInt(searchParams.get('page')  ?? '1')
   const limit = Math.min(parseInt(searchParams.get('limit') ?? '50'), 200)
   const dateFilter = searchParams.get('dateFilter') ?? ''
-  // Sales channel filter: B2B (agent bookings) vs B2C (Aahaas store orders).
+  // Sales channel filter: B2B (agent bookings), B2C (customer store orders) or
+  // B2C_PORTAL (flights agents bought on the store's flight portal).
   const source = searchParams.get('source')
   // Which date column the period pills AND the explicit range apply to (arrival vs created)
   const dateField = searchParams.get('dateField') === 'createdAt' ? 'createdAt' : 'arrivalDate'
@@ -222,7 +223,7 @@ export async function GET(req: NextRequest) {
   // result bar measures the filtered count against.
   const scopeClauses = [...andClauses]
 
-  const sourceClause = bookingSourceWhere(source)
+  const sourceClause = await bookingListSourceWhere(source)
   if (sourceClause) andClauses.push(sourceClause)
 
   // Agent filter — repeatable (?agent=A&agent=B). Exact name; MySQL collation
@@ -608,11 +609,12 @@ export async function GET(req: NextRequest) {
         const baseAnd: Record<string, unknown>[] = [...scopeClauses]
         if (versionCtx.supersededRefs.length > 0) baseAnd.push({ bookingRef: { notIn: versionCtx.supersededRefs } })
         if (testMode === 'exclude' && tests.clause) baseAnd.push(tests.clause)
-        const [scopeTotal, byStatus, byCountry, b2c, hotelOnly, flightOnly, activityOnly] = await Promise.all([
+        const [scopeTotal, byStatus, byCountry, b2c, b2cPortal, hotelOnly, flightOnly, activityOnly] = await Promise.all([
           prisma.booking.count({ where: baseAnd.length ? { AND: baseAnd } : {} }),
           prisma.booking.groupBy({ by: ['status'], where: where as never, _count: { _all: true } }),
           prisma.booking.groupBy({ by: ['operationCountry'], where: where as never, _count: { _all: true } }),
-          prisma.booking.count({ where: { AND: [where, bookingSourceWhere('B2C')!] } }),
+          bookingListSourceWhere('B2C').then(c => prisma.booking.count({ where: { AND: [where, c!] } })),
+          bookingListSourceWhere('B2C_PORTAL').then(c => prisma.booking.count({ where: { AND: [where, c!] } })),
           prisma.booking.count({ where: { AND: [where, { hotelOnly: true }] } }),
           prisma.booking.count({ where: { AND: [where, { flightOnly: true }] } }),
           prisma.booking.count({ where: { AND: [where, { activityOnly: true }] } }),
@@ -622,7 +624,8 @@ export async function GET(req: NextRequest) {
           byStatus: byStatus.map(g => ({ key: g.status as string, count: g._count._all })),
           byCountry: byCountry.map(g => ({ key: (g.operationCountry as string | null) ?? 'UNASSIGNED', count: g._count._all })),
           b2c,
-          b2b: total - b2c,
+          b2cPortal,
+          b2b: total - b2c - b2cPortal,
           hotelOnly,
           flightOnly,
           activityOnly,
@@ -692,6 +695,8 @@ export async function GET(req: NextRequest) {
   const agendaSeals = session.user.role === 'CLIENT'
     ? new Map<string, AgendaSeal>()
     : await readAgendaSeals(pageRefs)
+  // Which rows are flight-portal orders, so they are not badged as customer B2C.
+  const portalRefs = new Set(await flightPortalRefs())
   const today = dateInTz()
   const yesterday = shiftDay(today, -1)
 
@@ -718,6 +723,8 @@ export async function GET(req: NextRequest) {
       phoneHits: phoneHitsFor(b as Parameters<typeof phoneHitsFor>[0], deepPhoneKey, extraByRef.get(b.bookingRef.trim().toUpperCase()) ?? [])
         .filter(h => !phoneSide || h.side === phoneSide),
     }),
+    /** An agent's flight from the store's flight portal, not a customer order. */
+    flightPortal: portalRefs.has(b.bookingRef),
     /** Aahaas B2C store version: replaced → points at the active booking. */
     versionLink: l
       ? {

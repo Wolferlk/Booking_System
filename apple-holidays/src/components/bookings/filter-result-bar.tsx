@@ -18,7 +18,10 @@ export interface FilterBreakdown {
   byStatus: { key: string; count: number }[]
   byCountry: { key: string; count: number }[]
   b2b: number
+  /** Customer store orders — the figure the B2C reports count from. */
   b2c: number
+  /** Flights agents bought on the store's flight portal. Older API responses omit it. */
+  b2cPortal?: number
   hotelOnly: number
   /** Older API responses omit it. */
   flightOnly?: number
@@ -187,7 +190,9 @@ export default function FilterResultBar({
             </Group>
             <Group title="Channel">
               <Stat dot="bg-sky-500" label="B2B" count={breakdown.b2b} title="Agent bookings — email, OneDrive, AppleSystem" />
-              <Stat dot="bg-emerald-500" label="B2C" count={breakdown.b2c} title="Aahaas storefront orders" />
+              <Stat dot="bg-emerald-500" label="B2C" count={breakdown.b2c} title="Aahaas storefront orders placed by customers" />
+              <Stat icon={<Plane className="h-3 w-3 text-indigo-500" />} label="B2C Flight Portal" count={breakdown.b2cPortal ?? 0}
+                title="Flights agents bought on the Aahaas flight portal — not counted in the B2C reports" />
             </Group>
             <Group title="Also">
               <Stat icon={<Layers className="h-3 w-3 text-slate-400" />} label="Active" count={total - cancelled} title="Matches that are not cancelled" />

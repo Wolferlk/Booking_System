@@ -5,7 +5,7 @@ import { prisma } from '@/lib/prisma'
 import { buildApiError, buildApiSuccess } from '@/lib/utils'
 import { canSeeAllCountries } from '@/lib/rbac'
 import { countryScope, userCountryScope } from '@/lib/country-detection'
-import { bookingSourceWhere } from '@/lib/booking-source'
+import { bookingListSourceWhere } from '@/lib/b2c-flight-portal'
 import { QUICK_FILTERS, quickFilterWhere, type CardQuickFilter } from '@/lib/booking-quick-filters'
 import { calendarDayStart, opsToday } from '@/lib/booking-date-window'
 import { shiftDate } from '@/lib/reports/report-window'
@@ -51,7 +51,7 @@ export async function GET(req: NextRequest) {
     }
   }
 
-  const sourceClause = bookingSourceWhere(searchParams.get('source'))
+  const sourceClause = await bookingListSourceWhere(searchParams.get('source'))
   if (sourceClause) andClauses.push(sourceClause as Prisma.BookingWhereInput)
 
   // Test bookings never count towards the operational cards.
