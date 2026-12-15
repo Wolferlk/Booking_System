@@ -8,7 +8,7 @@ import { isPlaceholderFileHandler } from '@/lib/file-handler-placeholder'
 import {
   Users, Plane, Hotel, MapPin, FileText, CreditCard,
   AlertCircle, Clock, Loader2, Save,
-  ChevronRight, Calendar, ArrowLeft, TrendingUp, Ticket,
+  ChevronRight, Calendar, TrendingUp, Ticket,
   Phone, Shield, Edit2, UserCheck, MessageCircle, Send, Plus, Trash2, Mail, Copy,
   FlaskConical, Globe, Sparkles, PlaneLanding,
   History, ChevronDown, RotateCcw, Wand2, ShieldCheck, Headphones, ListChecks,
@@ -646,7 +646,7 @@ export default function BookingDetailPage() {
   if (!booking) return (
     <div className="flex flex-col items-center justify-center h-screen">
       <p className="text-slate-500">Booking not found</p>
-      <button onClick={() => router.back()} className="mt-4 text-brand-600 hover:underline text-sm">Go back</button>
+      <button onClick={() => router.push('/dashboard/bookings')} className="mt-4 text-brand-600 hover:underline text-sm">Go to All Bookings</button>
     </div>
   )
 
@@ -1638,9 +1638,6 @@ Wishing you a wonderful trip! ✈️
           <div className="flex items-center gap-2">
             <ThemeSwitch theme={theme} onToggle={toggleTheme} />
             <RaiseIssueButton bookingRef={ref} />
-            <button onClick={() => router.back()} className="btn-ghost btn text-sm">
-              <ArrowLeft className="w-4 h-4" /> Back
-            </button>
           </div>
         }
       />

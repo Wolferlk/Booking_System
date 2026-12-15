@@ -681,10 +681,12 @@ export async function renderDailyWorkbook(d: ReportData): Promise<{ buffer: Buff
     name: 'Complaints', tab: P.red,
     title: 'Complaints',
     description: 'One row per issue — repeats of one issue count once; "Times raised" keeps the underlying alerts visible.',
-    totals: `${d.complaints.total} in period · ${d.complaints.open} open`,
+    totals: `${d.complaints.total} in period · ${d.complaints.resolved} resolved · ${d.complaints.open} open${
+      d.complaints.byChannel?.length ? ' · ' + d.complaints.byChannel.map(c => `${c.label} ${c.total} (${c.resolved} resolved)`).join(' · ') : ''}`,
     what: 'Complaints raised in the period and still-open earlier ones',
     cols: [
       { header: 'First raised', width: 17, kind: 'stamp', value: x => x.createdAt },
+      { header: 'Raised through', width: 14, value: x => x.channel ? ({ AI_CALL: 'AI call', WHATSAPP: 'WhatsApp', FORM: 'Feedback form' } as Record<string, string>)[x.channel] ?? x.channel : '' },
       { header: 'Booking ref', width: 13, value: x => x.bookingRef ?? '' },
       { header: 'Customer', width: 22, value: x => x.customerName ?? '' },
       { header: 'Country', width: 12, value: x => x.countryLabel },

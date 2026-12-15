@@ -47,7 +47,7 @@ import { collectAppleCohort, cohortKey, type AppleCohort } from './apple-cohort'
 import { groupByAgent } from './agent-names'
 import { dedupeComplaints, type ComplaintOccurrence } from './complaint-dedupe'
 import { isMissingComplaintsTable, listCarriedOpen, listComplaints, NOT_ALLOWED_TITLE_PREFIX } from '@/lib/complaints/store'
-import type { Complaint } from '@/lib/complaints/types'
+import { COMPLAINT_COUNTRY_PICKS, countryPickOf, type Complaint, type ComplaintCountryPick } from '@/lib/complaints/types'
 import {
   buildReportWindow, previousWindow, zonedDayStart, shiftDate, dateInTz, formatReportDate,
   type ReportPeriod, type ReportWindow,
@@ -102,6 +102,25 @@ export interface ComplaintLine {
   trail: ComplaintOccurrence[]
   /** Categories the agent filed it under, when successive calls disagreed. */
   categories: string[]
+  /**
+   * Where the guest raised it: an AI call, a WhatsApp message or a feedback
+   * form. Absent on reports stored before Dec 2026 (and the alerts fallback,
+   * which is AI calls only).
+   */
+  channel?: ComplaintChannelKey
+}
+
+export type ComplaintChannelKey = 'AI_CALL' | 'WHATSAPP' | 'FORM'
+
+/** One channel's complaints in the window, split by country, with how many are resolved. */
+export interface ComplaintChannelRow {
+  channel: ComplaintChannelKey
+  label: string
+  total: number
+  resolved: number
+  open: number
+  /** Same country groups as the Complaints page: Vietnam · Sri Lanka · SG / MY · No country. */
+  byCountry: { country: ComplaintCountryPick; label: string; total: number; resolved: number }[]
 }
 
 /**
@@ -290,6 +309,15 @@ export interface ComplaintsSection {
    * the call bot's tbl_te_important_alerts, only where the hub is not installed.
    */
   source?: 'hub' | 'alerts'
+  /**
+   * AI calls · WhatsApp · feedback forms, each split by country, over the
+   * window's complaints (not the carried-over ones). Always all three channels,
+   * zeros included, so the mail reads the same every day. Absent on reports
+   * stored before Dec 2026.
+   */
+  byChannel?: ComplaintChannelRow[]
+  /** Country groups (Complaints-page picks) that have any complaint in the window, in page order. */
+  channelCountries?: { country: ComplaintCountryPick; label: string; total: number; resolved: number }[]
 }
 
 export interface UpcomingSection {
@@ -1686,6 +1714,7 @@ async function collectHubComplaints(w: Pick<ReportWindow, 'start' | 'end'>, coun
       lastRaisedAt: c.raisedAt,
       trail: [{ id: c.id, createdAt: c.raisedAt, status, severity: c.severity, category: c.category || 'general' }],
       categories: [c.category || 'general'],
+      channel: c.source,
     }
   }
 
@@ -1768,6 +1797,8 @@ async function collectAlertComplaints(w: Pick<ReportWindow, 'start' | 'end'>, co
         category: r.category?.trim() || 'general',
       }],
       categories: [r.category?.trim() || 'general'],
+      // The call bot's alerts table only ever holds AI-call complaints.
+      channel: 'AI_CALL',
     }
   }
 
@@ -1852,7 +1883,35 @@ function summariseComplaints(
     allItems: ranked,
     // Oldest-first: carried debt is ranked by how long it has been ignored.
     carriedOpen: carriedOpen.slice().sort((a, b) => a.createdAt.localeCompare(b.createdAt)),
+    ...complaintChannels(items),
   }
+}
+
+/** Tile and section order: the call bot first, then chats, then forms. */
+const COMPLAINT_CHANNELS: { channel: ComplaintChannelKey; label: string }[] = [
+  { channel: 'AI_CALL', label: 'AI calls' },
+  { channel: 'WHATSAPP', label: 'WhatsApp messages' },
+  { channel: 'FORM', label: 'Feedback forms' },
+]
+
+/**
+ * The window's complaints by channel × country, resolved out of raised. Country
+ * groups are the Complaints page's (SG and MY share one team), so each cell is
+ * the number a country desk sees on that page.
+ */
+function complaintChannels(items: ComplaintLine[]): Pick<ComplaintsSection, 'byChannel' | 'channelCountries'> {
+  const pick = (c: ComplaintLine) => countryPickOf(c.country === UNASSIGNED ? null : c.country)
+  const isResolved = (c: ComplaintLine) => c.status === 'resolved'
+  const split = (list: ComplaintLine[]) => COMPLAINT_COUNTRY_PICKS.map(p => {
+    const rows = list.filter(c => pick(c) === p.id)
+    return { country: p.id, label: p.label, total: rows.length, resolved: rows.filter(isResolved).length }
+  })
+  const byChannel = COMPLAINT_CHANNELS.map(({ channel, label }) => {
+    const rows = items.filter(c => (c.channel ?? 'AI_CALL') === channel)
+    const resolved = rows.filter(isResolved).length
+    return { channel, label, total: rows.length, resolved, open: rows.length - resolved, byCountry: split(rows) }
+  })
+  return { byChannel, channelCountries: split(items).filter(c => c.total > 0) }
 }
 
 /** Every confirmed tour that has not started yet, from tomorrow onwards. */

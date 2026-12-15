@@ -16,7 +16,7 @@
  * arrivals and departures are subsets of the on-ground set for that date — so
  * switching tabs is instant and the counts can never disagree.
  */
-import { Fragment, useCallback, useEffect, useMemo, useState } from 'react'
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { motion, AnimatePresence, useReducedMotion } from 'framer-motion'
 import {
   Loader2, Download, Search, RefreshCw, CalendarDays, ChevronLeft, ChevronRight,
@@ -400,6 +400,11 @@ export default function OperationsBoardPage() {
   const nowTick = useNow()
   const [sendsCfg, setSendsCfg] = useTicketSendsConfig()
   const [loading, setLoading] = useState(true)
+  /** The Refresh button's own spinner (a silent reload keeps the table on screen). */
+  const [refreshing, setRefreshing] = useState(false)
+  const [updatedAt, setUpdatedAt] = useState<number | null>(null)
+  /** Only the newest request may write the board: a slow older reply must not overwrite it. */
+  const loadSeq = useRef(0)
   const [segment, setSegment] = useState<Segment>('ARRIVALS')
   const [onlyOutstanding, setOnlyOutstanding] = useState(false)
   const [checkFilter, setCheckFilter] = useState<CheckFilter>('ALL')
@@ -428,8 +433,10 @@ export default function OperationsBoardPage() {
     ? [date, date]
     : rangeFrom <= rangeTo ? [rangeFrom, rangeTo] : [rangeTo, rangeFrom]
 
-  const load = useCallback(async (opts: { silent?: boolean } = {}) => {
+  const load = useCallback(async (opts: { silent?: boolean; manual?: boolean } = {}) => {
+    const seq = ++loadSeq.current
     if (!opts.silent) setLoading(true)
+    if (opts.manual) setRefreshing(true)
     try {
       const params = new URLSearchParams({ from, to })
       if (search.trim()) params.set('search', search.trim())
@@ -437,14 +444,19 @@ export default function OperationsBoardPage() {
       if (!includeCancelled) params.set('cancelled', 'exclude')
       if (!includeTest) params.set('test', 'exclude')
 
-      const res = await fetch(`/api/accounts/report/ops?${params}`)
+      const res = await fetch(`/api/accounts/report/ops?${params}`, { cache: 'no-store' })
       const json = await res.json()
-      if (json.success) setBoard(json.data as OpsDayBoard)
-      else toast.error(json.error ?? 'Failed to load the board')
+      if (seq !== loadSeq.current) return   // a newer request is on its way
+      if (json.success) {
+        setBoard(json.data as OpsDayBoard)
+        setUpdatedAt(Date.now())
+        if (opts.manual) toast.success('Board refreshed')
+      } else toast.error(json.error ?? 'Failed to load the board')
     } catch {
-      toast.error('Failed to load the board')
+      if (seq === loadSeq.current) toast.error('Failed to load the board')
     } finally {
-      setLoading(false)
+      if (seq === loadSeq.current) setLoading(false)
+      if (opts.manual) setRefreshing(false)
     }
   }, [from, to, search, countryFilter, includeCancelled, includeTest])
 
@@ -881,12 +893,14 @@ export default function OperationsBoardPage() {
         actions={
           <div className="flex items-center gap-2">
             <button
-              onClick={() => load({ silent: true })}
+              onClick={() => { void load({ silent: true, manual: true }) }}
               className="btn btn-secondary btn-sm"
-              disabled={loading}
-              title="Refresh"
+              disabled={loading || refreshing}
+              title={updatedAt
+                ? `Refresh · last updated ${new Date(updatedAt).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })}`
+                : 'Refresh'}
             >
-              <RefreshCw className={cn('w-4 h-4', loading && 'animate-spin')} />
+              <RefreshCw className={cn('w-4 h-4', (loading || refreshing) && 'animate-spin')} />
               <span className="hidden sm:inline">Refresh</span>
             </button>
             <button onClick={exportCSV} className="btn btn-secondary btn-sm" title="Flat CSV of the rows on screen">

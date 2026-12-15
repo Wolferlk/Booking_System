@@ -1513,6 +1513,65 @@ function complaintTileSub(x: ReportData['complaints']): string {
   ].filter(Boolean).join(' · ')
 }
 
+/** Short country tags for the tile's one-line split. */
+const COMPLAINT_COUNTRY_TAG: Record<string, string> = { VIETNAM: 'VN', SRILANKA: 'SL', SGMY: 'SG/MY', NONE: 'No country' }
+
+/**
+ * The tile's channel rows: "AI calls  12 · 3 resolved", then the countries
+ * that raised them ("VN 7 (2✓) · SL 5 (1✓)"). Empty on reports stored before
+ * the channel split existed.
+ */
+function complaintTileRows(x: ReportData['complaints']): RibbonTile['rows'] {
+  if (!x.byChannel?.length) return undefined
+  return x.byChannel.map(ch => ({
+    label: ch.label,
+    value: ch.total ? `${num(ch.total)} · ${num(ch.resolved)} resolved` : '0',
+    tone: !ch.total ? undefined : ch.resolved === ch.total ? 'good' : 'bad',
+    detail: ch.byCountry.filter(c => c.total > 0)
+      .map(c => `${COMPLAINT_COUNTRY_TAG[c.country] ?? c.label} ${num(c.total)}${c.resolved ? ` (${num(c.resolved)}✓)` : ''}`)
+      .join(' · ') || undefined,
+  }))
+}
+
+/**
+ * Channel × country grid for the Complaints section: each cell is "raised" with
+ * the resolved count under it, plus a resolved-of-raised column and a total row.
+ */
+function complaintChannelTable(x: ReportData['complaints']): string {
+  const rows = x.byChannel
+  const countries = x.channelCountries ?? []
+  if (!rows?.length || !x.total) return ''
+  const cell = (total: number, resolved: number) => total
+    ? `<span style="font-weight:700;color:${C.ink};">${num(total)}</span><br><span style="font-size:11px;color:${resolved === total ? C.good : C.muted};">${num(resolved)} resolved</span>`
+    : `<span style="color:${C.faint};">—</span>`
+  const pct = (resolved: number, total: number) => (total ? Math.round((resolved / total) * 100) : 0)
+  const resolvedCell = (resolved: number, total: number) => total
+    ? `<span style="font-weight:700;color:${resolved === total ? C.good : resolved ? C.warn : C.bad};">${num(resolved)} / ${num(total)}</span><br><span style="font-size:11px;color:${C.muted};">${pct(resolved, total)}%</span>`
+    : `<span style="color:${C.faint};">—</span>`
+  const headers = [
+    { text: 'Raised through' },
+    ...countries.map(c => ({ text: c.label, align: 'right', width: '78' })),
+    { text: 'Total', align: 'right', width: '60' },
+    { text: 'Resolved', align: 'right', width: '80' },
+  ]
+  const body = rows.map(r => `<tr>
+    ${td(esc(r.label), { bold: true, color: C.ink, nowrap: true })}
+    ${countries.map(c => {
+      const hit = r.byCountry.find(b => b.country === c.country)
+      return td(cell(hit?.total ?? 0, hit?.resolved ?? 0), { align: 'right' })
+    }).join('')}
+    ${td(r.total ? num(r.total) : `<span style="color:${C.faint};">0</span>`, { align: 'right', bold: true })}
+    ${td(resolvedCell(r.resolved, r.total), { align: 'right' })}
+  </tr>`).join('')
+  const totals = `<tr style="background:${C.wash};">
+    ${td('All channels', { bold: true, color: C.ink })}
+    ${countries.map(c => td(cell(c.total, c.resolved), { align: 'right' })).join('')}
+    ${td(num(x.total), { align: 'right', bold: true })}
+    ${td(resolvedCell(x.resolved, x.total), { align: 'right' })}
+  </tr>`
+  return `<div class="h3">By channel and country — how many are resolved</div>` + tableOpen(headers) + body + totals + TABLE_CLOSE
+}
+
 /** Carried-over cards printed in the mail; the workbook keeps every one. */
 const CARRIED_CARD_CAP = 25
 
@@ -1586,7 +1645,7 @@ function complaintsSection(d: ReportData): string {
     'Complaints',
     `${d.window.label} · ${x.source === 'hub' ? 'same count as the Complaints page' : 'one card per issue, repeats merged'}`,
     C.bad,
-    banner + kpis + breakdown + countries + detail + carried,
+    banner + kpis + complaintChannelTable(x) + (x.byChannel?.length ? '<div style="height:16px;line-height:16px;font-size:0;">&nbsp;</div>' : '') + breakdown + countries + detail + carried,
   )
 }
 
@@ -2121,6 +2180,12 @@ interface RibbonTile {
   channel?: 'B2B' | 'B2C'
   /** Small dim line under the sub — what the tile counts, or its time range. */
   note?: string
+  /**
+   * A short breakdown under the sub: label left, figure right, and an optional
+   * dim line below (e.g. the complaint channels, each split by country).
+   * Plain text — escaped here.
+   */
+  rows?: { label: string; value: string; detail?: string; tone?: 'good' | 'warn' | 'bad' }[]
 }
 
 const CHANNEL_EDGE = { B2B: C.b2b, B2C: C.b2c } as const
@@ -2147,6 +2212,12 @@ function ribbonTile(t: RibbonTile, width: number): string {
         <div style="font:800 24px/1.15 ${FONT};color:#ffffff;padding-top:5px;letter-spacing:-.02em;white-space:nowrap;">${t.value}</div>
         ${bar}
         <div style="font:400 11px/1.45 ${FONT};color:${HERO.soft};padding-top:5px;">${esc(t.sub)}</div>
+        ${t.rows?.length ? `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="margin-top:7px;border-top:1px solid ${HERO.tileLine};">${
+          t.rows.map(r => `<tr>
+            <td style="padding:5px 0 0 0;font:600 11px/1.35 ${FONT};color:#ffffff;white-space:nowrap;">${esc(r.label)}</td>
+            <td align="right" style="padding:5px 0 0 6px;font:700 11px/1.35 ${FONT};color:${r.tone ? HERO[r.tone] : '#ffffff'};white-space:nowrap;">${esc(r.value)}</td>
+          </tr>${r.detail ? `<tr><td colspan="2" style="padding:1px 0 0 0;font:400 10px/1.35 ${FONT};color:${HERO.dim};">${esc(r.detail)}</td></tr>` : ''}`).join('')
+        }</table>` : ''}
         ${t.note ? `<div style="font:400 10px/1.4 ${FONT};color:${HERO.dim};padding-top:3px;">${esc(t.note)}</div>` : ''}
       </td></tr>
     </table>
@@ -2277,6 +2348,7 @@ function summaryStrip(d: ReportData): string {
       label: 'Complaints',
       value: num(d.complaints.total),
       sub: complaintTileSub(d.complaints),
+      rows: complaintTileRows(d.complaints),
       note: complaintRange,
       tone: d.complaints.open ? 'bad' : 'good',
     },
@@ -2750,9 +2822,10 @@ export function renderReportCsv(d: ReportData): string {
   // the underlying alert rows recoverable from the export. Uncapped: the mail
   // stops at maxRows, the attachment carries every issue the KPI counts.
   block('Complaints',
-    ['First raised at', 'Last raised at', 'Times raised', 'Raised on', 'Ref', 'Customer', 'Country', 'Category', 'Severity', 'Status', 'Title', 'Details', 'Resolution', 'Resolved at', 'Hours to resolve'],
+    ['First raised at', 'Last raised at', 'Times raised', 'Raised on', 'Raised through', 'Ref', 'Customer', 'Country', 'Category', 'Severity', 'Status', 'Title', 'Details', 'Resolution', 'Resolved at', 'Hours to resolve'],
     [...(d.complaints.allItems ?? d.complaints.items), ...d.complaints.carriedOpen].map(c => [
       c.createdAt, c.lastRaisedAt, c.occurrences, c.trail.map(t => t.createdAt).join(' | '),
+      c.channel ? ({ AI_CALL: 'AI call', WHATSAPP: 'WhatsApp', FORM: 'Feedback form' } as Record<string, string>)[c.channel] ?? c.channel : '',
       c.bookingRef ?? '', c.customerName ?? '', c.countryLabel, c.categories.join(' | '),
       c.severity, c.status, c.title ?? '', c.details ?? '', c.resolutionNote ?? '',
       c.resolvedAt ?? '', c.resolutionHours ?? '',
