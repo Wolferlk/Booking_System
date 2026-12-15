@@ -28,6 +28,8 @@ export interface FestiveTheme {
   lights: boolean
   /** Santa's sleigh flies a different route across the screen now and then. */
   santa: boolean
+  /** Stereo sleigh bells / wind / "Ho ho ho" that follow the sleigh across the speakers. */
+  santaSound: boolean
   /** Countdown chip in the header (days to Christmas / New Year). */
   countdown: boolean
   /** Only show between 1 Dec and 6 Jan, even if left switched on. */
@@ -42,6 +44,7 @@ export const DEFAULT_FESTIVE_THEME: FestiveTheme = {
   snow: 'gentle',
   lights: true,
   santa: true,
+  santaSound: true,
   countdown: true,
   seasonOnly: true,
   updatedAt: null,
@@ -71,6 +74,7 @@ export function parseFestiveTheme(raw: string | null | undefined): FestiveTheme 
       snow: typeof j.snow === 'string' && SNOW_IDS.has(j.snow) ? j.snow : d.snow,
       lights: bool(j.lights, d.lights),
       santa: bool(j.santa, d.santa),
+      santaSound: bool(j.santaSound, d.santaSound),
       countdown: bool(j.countdown, d.countdown),
       seasonOnly: bool(j.seasonOnly, d.seasonOnly),
       updatedAt: typeof j.updatedAt === 'string' ? j.updatedAt : null,

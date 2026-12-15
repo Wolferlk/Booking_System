@@ -25,6 +25,7 @@ import './festive.css'
 
 const CACHE_KEY = 'ops-festive-theme'
 const MUTE_KEY = 'ops-festive-mute'
+const SOUND_KEY = 'ops-festive-sound'
 /** Settings card → every open festive layer in this tab, instantly. */
 export const FESTIVE_UPDATE_EVENT = 'ops-festive-update'
 const POLL_MS = 5 * 60_000
@@ -42,11 +43,15 @@ interface FestiveCtx {
   letItSnow: () => void
   santaCall: number
   callSanta: () => void
+  /** This person's own Santa sound switch (on unless they turned it off). */
+  sound: boolean
+  setSound: (s: boolean) => void
 }
 
 const OFF: FestiveCtx = {
   active: false, on: false, theme: DEFAULT_FESTIVE_THEME, scene: 'pine', muted: false,
   setMuted: () => {}, flurry: 0, letItSnow: () => {}, santaCall: 0, callSanta: () => {},
+  sound: true, setSound: () => {},
 }
 
 const Ctx = createContext<FestiveCtx>(OFF)
@@ -59,6 +64,7 @@ export function FestiveProvider({ children }: { children: React.ReactNode }) {
   const [muted, setMutedState] = useState(false)
   const [flurry, setFlurry] = useState(0)
   const [santaCall, setSantaCall] = useState(0)
+  const [sound, setSoundState] = useState(true)
   const [now, setNow] = useState(() => new Date())
 
   // Last known switch first (no flash on the next page load), then the server.
@@ -67,6 +73,7 @@ export function FestiveProvider({ children }: { children: React.ReactNode }) {
       const cached = localStorage.getItem(CACHE_KEY)
       if (cached) setTheme({ ...DEFAULT_FESTIVE_THEME, ...JSON.parse(cached) })
       setMutedState(localStorage.getItem(MUTE_KEY) === '1')
+      setSoundState(localStorage.getItem(SOUND_KEY) !== '0')
     } catch { /* private mode etc. */ }
 
     let stop = false
@@ -98,6 +105,11 @@ export function FestiveProvider({ children }: { children: React.ReactNode }) {
     try { localStorage.setItem(MUTE_KEY, m ? '1' : '0') } catch { /* ignore */ }
   }, [])
 
+  const setSound = useCallback((v: boolean) => {
+    setSoundState(v)
+    try { localStorage.setItem(SOUND_KEY, v ? '1' : '0') } catch { /* ignore */ }
+  }, [])
+
   const active = festiveActive(theme, now)
   const on = active && !muted
   const scene = resolveScene(theme.scene, now)
@@ -119,7 +131,8 @@ export function FestiveProvider({ children }: { children: React.ReactNode }) {
     active, on, theme, scene, muted, setMuted,
     flurry, letItSnow: () => setFlurry(n => n + 1),
     santaCall, callSanta: () => setSantaCall(n => n + 1),
-  }), [active, on, theme, scene, muted, setMuted, flurry, santaCall])
+    sound, setSound,
+  }), [active, on, theme, scene, muted, setMuted, flurry, santaCall, sound, setSound])
 
   const snow = theme.snow !== 'off' ? SNOW_DENSITY[theme.snow] : null
 
@@ -136,7 +149,7 @@ export function FestiveProvider({ children }: { children: React.ReactNode }) {
               // Snow switched off: no steady snow, but "Let it snow" still works.
               : flurry > 0 && <Snowfall tone="light" density={1e12} max={60} flurry={flurry} />}
           </div>
-          {theme.santa && <FestiveSanta call={santaCall} />}
+          {theme.santa && <FestiveSanta call={santaCall} sound={theme.santaSound && sound} />}
         </>
       )}
     </Ctx.Provider>

@@ -8,7 +8,7 @@
  *
  * Purely visual — nothing here touches bookings, mail, WhatsApp or data.
  */
-import { Gift, Snowflake, Sparkles, CalendarRange, Lightbulb } from 'lucide-react'
+import { Gift, Snowflake, Sparkles, CalendarRange, Lightbulb, Volume2 } from 'lucide-react'
 import { Card, CardHeader, CardBody } from '@/components/ui/card'
 import {
   FESTIVE_SCENES, FESTIVE_THEME_KEY, festiveActive, isFestiveSeason, parseFestiveTheme, resolveScene,
@@ -190,6 +190,8 @@ export default function FestiveThemeCard({ settings, saving, onSave }: Props) {
             icon={<Lightbulb className="h-4 w-4" />} label="Fairy lights" blurb="A twinkling string along the bottom of every page header" />
           <Toggle on={t.santa} disabled={busy} onClick={() => void save({ santa: !t.santa })}
             icon={<Sparkles className="h-4 w-4" />} label="Santa fly-by" blurb="Every 4–7 minutes the sleigh flies a new route across the screen: loops, dives, the moon, falling gifts" />
+          <Toggle on={t.santaSound} disabled={busy || !t.santa} onClick={() => void save({ santaSound: !t.santaSound })}
+            icon={<Volume2 className="h-4 w-4" />} label="Santa sound (stereo)" blurb="Sleigh bells, wind, Jingle Bells and “Ho ho ho” that move left ↔ right with the sleigh. Anyone can mute it for themselves from the header chip" />
           <Toggle on={t.countdown} disabled={busy} onClick={() => void save({ countdown: !t.countdown })}
             icon={<Gift className="h-4 w-4" />} label="Countdown chip" blurb="“12 days to Christmas” in the header; opens Let it snow / Call Santa / Hide for me" />
           <Toggle on={t.seasonOnly} disabled={busy} onClick={() => void save({ seasonOnly: !t.seasonOnly })}

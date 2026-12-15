@@ -17,10 +17,11 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import Link from 'next/link'
 import { useSession } from 'next-auth/react'
-import { Eye, EyeOff, Gift, Settings2, Snowflake, Sparkles, Wind } from 'lucide-react'
+import { Eye, EyeOff, Gift, Settings2, Snowflake, Sparkles, Volume2, VolumeX, Wind } from 'lucide-react'
 import { SNOW_DENSITY, festiveCountdown } from '@/lib/festive-theme'
 import { useFestive } from './festive-provider'
 import Snowfall from './snowfall'
+import { santaSoundCheck } from './santa-sound'
 
 /* ── sidebar ─────────────────────────────────────────────────────────────── */
 
@@ -236,6 +237,19 @@ export function FestiveChip() {
                   <button type="button" className="ops-xmas-pop__item" onClick={() => { f.callSanta(); setOpen(false) }}>
                     <Sparkles className="h-4 w-4 text-amber-500" />
                     <span><b>Call Santa</b><small>Send the sleigh across now</small></span>
+                  </button>
+                )}
+                {f.theme.santa && f.theme.santaSound && (
+                  <button
+                    type="button"
+                    className="ops-xmas-pop__item"
+                    onClick={() => { const next = !f.sound; f.setSound(next); if (next) santaSoundCheck() }}
+                  >
+                    {f.sound ? <VolumeX className="h-4 w-4 text-slate-500" /> : <Volume2 className="h-4 w-4 text-rose-500" />}
+                    <span>
+                      <b>{f.sound ? 'Mute Santa' : 'Santa sound on'}</b>
+                      <small>{f.sound ? 'Stereo bells follow the sleigh — only on this browser' : 'Bells ring left → right with the sleigh'}</small>
+                    </span>
                   </button>
                 )}
               </>

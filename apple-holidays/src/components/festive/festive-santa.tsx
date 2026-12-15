@@ -17,12 +17,17 @@
  * Gold stardust trails every pass; sometimes a "Ho ho ho!" pops out.
  * "Call Santa" in the header chip sends the next route at once.
  *
+ * SOUND (santa-sound.ts, `sound` prop): stereo sleigh bells, wind, Doppler and
+ * a per-route signature that follow the sleigh left↔right across the speakers.
+ * Silent until the person has clicked once (browser rule) or if switched off.
+ *
  * A fixed full-screen layer under modals (z 45 < 50) with no pointer events:
  * it never blocks a click. One transformed element per frame plus short-lived
  * dust/gift elements. Reduced motion → no Santa. Hidden tab → rAF sleeps, the
  * timer just waits.
  */
 import { useEffect, useRef } from 'react'
+import { armSantaSound, santaVoice, type SantaVoice } from './santa-sound'
 
 const FIRST_MS = 25_000
 const GAP_MS: [number, number] = [4 * 60_000, 7 * 60_000]
@@ -105,10 +110,14 @@ function makeRoute(name: RouteName, W: number, H: number, sw: number, dir: 1 | -
 
 const GIFT_COLORS = ['#dc2626', '#16a34a', '#2563eb', '#db2777', '#d97706']
 
-export default function FestiveSanta({ call = 0 }: { call?: number }) {
+export default function FestiveSanta({ call = 0, sound = false }: { call?: number; sound?: boolean }) {
   const layerRef = useRef<HTMLDivElement>(null)
   const santaRef = useRef<HTMLImageElement>(null)
   const flyRef = useRef<() => void>(() => {})
+  const soundRef = useRef(sound)
+  soundRef.current = sound
+
+  useEffect(() => { if (sound) armSantaSound() }, [sound])
 
   useEffect(() => {
     const layer = layerRef.current
@@ -122,6 +131,7 @@ export default function FestiveSanta({ call = 0 }: { call?: number }) {
     let alive = true
     let deck: RouteName[] = []
     let last: RouteName | null = null
+    let voice: SantaVoice | null = null
 
     // Shuffled deck, so every route shows up before any repeats.
     const nextRoute = (): RouteName => {
@@ -147,19 +157,21 @@ export default function FestiveSanta({ call = 0 }: { call?: number }) {
       d.addEventListener('animationend', () => d.remove(), { once: true })
     }
 
-    const dropGift = (x: number, y: number, dir: number, n: number) => {
+    const dropGift = (x: number, y: number, dir: number, n: number, v: SantaVoice | null) => {
       const H = window.innerHeight
       const g = add('ops-xmas-gift', `left:0;top:0;--gift:${GIFT_COLORS[n % GIFT_COLORS.length]};`)
       const fall = H + 60 - y
       const drift = dir * rand(60, 140)
       const spin = (Math.random() < 0.5 ? -1 : 1) * rand(220, 480)
+      const ms = 1100 + Math.sqrt(Math.max(fall, 0)) * 40
+      v?.gift(x, x + drift, ms)
       const anim = g.animate(
         [
           { transform: `translate(${x}px, ${y}px) rotate(0deg) scale(.6)`, opacity: 0 },
           { transform: `translate(${x + drift * 0.15}px, ${y + 6}px) rotate(${spin * 0.1}deg) scale(1)`, opacity: 1, offset: 0.08 },
           { transform: `translate(${x + drift}px, ${y + fall}px) rotate(${spin}deg) scale(1)`, opacity: 1 },
         ],
-        { duration: 1100 + Math.sqrt(Math.max(fall, 0)) * 40, easing: 'cubic-bezier(.4,0,.85,.55)', fill: 'forwards' },
+        { duration: ms, easing: 'cubic-bezier(.4,0,.85,.55)', fill: 'forwards' },
       )
       anim.onfinish = () => g.remove()
     }
@@ -190,7 +202,8 @@ export default function FestiveSanta({ call = 0 }: { call?: number }) {
       const H = window.innerHeight
       const sw = santa.offsetWidth || 132
       const dir: 1 | -1 = Math.random() < 0.5 ? -1 : 1
-      const route = makeRoute(nextRoute(), W, H, sw, dir)
+      const name = nextRoute()
+      const route = makeRoute(name, W, H, sw, dir)
 
       // Duration from the real path length, so every route keeps its own pace.
       let len = 0
@@ -201,6 +214,7 @@ export default function FestiveSanta({ call = 0 }: { call?: number }) {
         p = q
       }
       const dur = Math.min(16_000, Math.max(3_500, len / route.speed))
+      voice = soundRef.current ? santaVoice(name, W, H, dir, { dur, moonX: route.moon?.x }) : null
 
       santa.classList.toggle('is-silhouette', !!route.silhouette)
       const hideMoon = route.moon ? showMoon(route.moon.x, route.moon.y) : null
@@ -227,6 +241,8 @@ export default function FestiveSanta({ call = 0 }: { call?: number }) {
 
         santa.style.opacity = String(pt.o ?? 1)
         santa.style.transform = `translate(${pt.x}px, ${pt.y}px) translate(-50%, -50%) rotate(${ang}rad) scale(${dir * pt.s}, ${pt.s})`
+        if (voice && !soundRef.current) { voice.end(); voice = null }
+        voice?.move(pt.x, pt.y, pt.s, pt.o ?? 1, t)
 
         // Stardust streams from the back of the sleigh.
         if (t - lastDust > (route.dustMs ?? 45)) {
@@ -236,16 +252,18 @@ export default function FestiveSanta({ call = 0 }: { call?: number }) {
         }
         while (gifts.length && u >= gifts[0]) {
           gifts.shift()
-          if (pt.x > 0 && pt.x < W) dropGift(pt.x, pt.y + 10 * pt.s, dir, Math.floor(Math.random() * 10))
+          if (pt.x > 0 && pt.x < W) dropGift(pt.x, pt.y + 10 * pt.s, dir, Math.floor(Math.random() * 10), voice)
         }
         if (!saidHo && u >= 0.5) {
           saidHo = true
-          if (pt.x > 40 && pt.x < W - 40 && pt.y > 40 && pt.y < H - 20) hoho(pt.x, pt.y - 34 * pt.s)
+          if (pt.x > 40 && pt.x < W - 40 && pt.y > 40 && pt.y < H - 20) { hoho(pt.x, pt.y - 34 * pt.s); voice?.hoho() }
         }
 
         if (u < 1 && alive) raf = requestAnimationFrame(step)
         else {
           santa.style.opacity = '0'
+          voice?.end()
+          voice = null
           hideMoon?.()
           flying = false
           schedule(GAP_MS[0] + Math.random() * (GAP_MS[1] - GAP_MS[0]))
@@ -265,7 +283,7 @@ export default function FestiveSanta({ call = 0 }: { call?: number }) {
 
     flyRef.current = () => { window.clearTimeout(timer); fly() }
     schedule(FIRST_MS)
-    return () => { alive = false; cancelAnimationFrame(raf); window.clearTimeout(timer); flyRef.current = () => {} }
+    return () => { alive = false; cancelAnimationFrame(raf); window.clearTimeout(timer); voice?.end(); flyRef.current = () => {} }
   }, [])
 
   useEffect(() => { if (call > 0) flyRef.current() }, [call])
