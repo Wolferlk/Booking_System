@@ -17,7 +17,9 @@ import { loadMcDetails, loadBookingContext, type McBookingContext } from '@/lib/
 import { loadMcDone } from '@/lib/mc-done'
 import { loadMcSuppliers } from '@/lib/mc-supplier'
 import { testBookingWhere } from '@/lib/test-bookings'
-import { markTourEdges, type McFilterRow, type UnchartedTour } from '@/lib/mc-report-filters'
+import { markTourEdges, type McAgendaConfirm, type McFilterRow, type UnchartedTour } from '@/lib/mc-report-filters'
+import { readAgendaSeals } from '@/lib/agenda-confirm'
+import { needsAgendaConfirm } from '@/lib/agenda-confirmation/shared'
 import type { Prisma } from '@prisma/client'
 
 /**
@@ -119,6 +121,18 @@ function cancellationFields(b: {
     cancelHeldAt:      b.cancelPrevStatus ?? null,
     currency:          b.currency ?? null,
   }
+}
+
+/**
+ * The TE agenda confirmation mark for one booking — same scope rule as the daily
+ * report tile, the Agenda Confirmation desk and the Ops Board gauge.
+ */
+function agendaMark(
+  b: { bookingRef: string; status: string; cancelledAt?: Date | null; hotelOnly?: boolean | null; flightOnly?: boolean | null },
+  seals: Map<string, { sealed: boolean }>,
+): McAgendaConfirm {
+  if (!needsAgendaConfirm(b)) return 'na'
+  return seals.get(b.bookingRef.trim().toUpperCase())?.sealed ? 'confirmed' : 'pending'
 }
 
 // Merges optional search + country + test-booking conditions into a single booking WHERE clause
@@ -344,6 +358,9 @@ export async function loadMcRows(q: McRowsQuery): Promise<McRowsResult> {
               contactPhone:   true,
               contactWhatsapp: true,
               status:         true,
+              // Agenda-confirm scope (see agendaMark).
+              flightOnly:     true,
+              cancelledAt:    true,
               // Decides which partner columns the chart shows for this row.
               operationCountry: true,
               ...CANCELLATION_SELECT,
@@ -376,7 +393,7 @@ export async function loadMcRows(q: McRowsQuery): Promise<McRowsResult> {
 
   // Tickets Control (a Vietnam-only note per movement), the MC Report desk
   // figures (every country) and the booking-level context — independent reads.
-  const [ticketsControl, mcDetails, doneMarks, suppliers, context, ticketStats] = await Promise.all([
+  const [ticketsControl, mcDetails, doneMarks, suppliers, context, ticketStats, seals] = await Promise.all([
     loadTicketsControl(
       items.filter(i => i.agenda.booking.operationCountry === 'VIETNAM').map(i => i.id),
     ),
@@ -391,6 +408,8 @@ export async function loadMcRows(q: McRowsQuery): Promise<McRowsResult> {
       items.map(i => i.id),
       Array.from(new Set(items.map(i => i.agenda.booking.id))),
     ),
+    // TE agenda seals — one system_settings read; never throws.
+    readAgendaSeals(Array.from(new Set(items.map(i => i.agenda.booking.bookingRef)))),
   ])
 
   const data: Record<string, unknown>[] = items.map(item => ({
@@ -470,6 +489,7 @@ export async function loadMcRows(q: McRowsQuery): Promise<McRowsResult> {
     guestWhatsapp:  item.agenda.booking.contactWhatsapp?.trim() || null,
     agent:          item.agenda.booking.agent    ?? null,
     bookingStatus:  item.agenda.booking.status,
+    agendaConfirm:  agendaMark({ ...item.agenda.booking, hotelOnly: false }, seals),
     ...cancellationFields(item.agenda.booking),
     isHotelOnlyBooking: false,
     checkOut:       null,
@@ -521,6 +541,7 @@ async function unchartedTours(
     } as Prisma.BookingWhereInput,
     select: {
       bookingRef: true, isNumber: true, agent: true, status: true,
+      hotelOnly: true, flightOnly: true, cancelledAt: true,
       arrivalDate: true, departureDate: true, paxAdults: true, paxChildren: true,
       tourAgenda: { select: { _count: { select: { items: true } } } },
       ...CANCELLATION_SELECT,
@@ -529,6 +550,7 @@ async function unchartedTours(
     take: 2000,
   })
 
+  const seals = await readAgendaSeals(bookings.map(b => b.bookingRef))
   const charted = new Set(rows.map(r => `${r.vnCode}|${String(r.date).slice(0, 10)}`))
   const inWindow = (d: Date) =>
     (!dateFilter.gte || d >= dateFilter.gte) && (!dateFilter.lte || d <= dateFilter.lte)
@@ -554,6 +576,7 @@ async function unchartedTours(
       starts,
       ends,
       hasAgenda:     (b.tourAgenda?._count.items ?? 0) > 0,
+      agendaConfirm: agendaMark(b, seals),
     })
   }
   return out.sort((a, b) => a.vnCode.localeCompare(b.vnCode))

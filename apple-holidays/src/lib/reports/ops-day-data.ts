@@ -45,6 +45,7 @@ import { prisma } from '@/lib/prisma'
 import { countryLabel, countryScope, type OperationCountry } from '@/lib/country-detection'
 import { computeReadiness, type ReadinessCheck, type ReadinessState, type QcStage } from '@/lib/booking-readiness'
 import { readAgendaSeals } from '@/lib/agenda-confirm'
+import { needsAgendaConfirm } from '@/lib/agenda-confirmation/shared'
 import { STATUS_LABELS } from '@/lib/state-machine'
 import { checkLivePermissions, getApprovalLedger, resolveApprovalState, type ApprovalEntry } from '@/lib/te/call-approvals'
 import { normalizePhone } from '@/lib/te/te-api'
@@ -247,7 +248,7 @@ function agendaConfirmCell(
   outOfScope: boolean,
   hasAgenda: boolean,
 ): OpsDayRow['agendaConfirm'] {
-  if (outOfScope) return { state: 'NA', short: '—', detail: 'Hotel Only, Flight Only or cancelled — no agenda to confirm.', by: null, at: null, reason: 'na' }
+  if (outOfScope) return { state: 'NA', short: '—', detail: 'Draft, Hotel Only, Flight Only, cancelled / cancelling or test file — no agenda to confirm.', by: null, at: null, reason: 'na' }
   if (seal?.sealed) {
     const who = seal.by?.name || 'Travel Experience'
     return {
@@ -917,9 +918,12 @@ export async function collectOpsDay(opts: OpsDayOptions = {}): Promise<OpsDayBoa
       // while the breach it explains is still live.
       reconfirmDelay: reconfirmStanding.breached ? delays.get(b.bookingRef) ?? null : null,
       reconfirmBreached: reconfirmStanding.breached,
+      // Same scope rule as the daily report tile and the Agenda Confirmation
+      // desk (needsAgendaConfirm), plus register test files, which the report
+      // and the MC Report leave out too.
       agendaConfirm: agendaConfirmCell(
         seals.get(b.bookingRef.trim().toUpperCase()),
-        b.hotelOnly || b.flightOnly || cancelled,
+        !needsAgendaConfirm(b) || registerTests.has(b.bookingRef.trim().toUpperCase()),
         (b.tourAgenda?.items.length ?? 0) > 0,
       ),
       ready: outstanding.length === 0,

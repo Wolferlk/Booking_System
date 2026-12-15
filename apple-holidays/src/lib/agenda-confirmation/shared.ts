@@ -9,6 +9,35 @@ import type { ReleaseState, Tone } from '@/lib/agenda-release/shared'
 
 /** How far ahead the queue looks by default — the D-10 window. */
 export const DEFAULT_AHEAD_DAYS = 10
+/**
+ * The look-ahead the daily report's "Agenda confirms" tile counts: arrivals
+ * tomorrow through today + 7 (today's arrivals are already landing).
+ */
+export const AGENDA_CONFIRM_AHEAD_DAYS = 7
+
+/**
+ * Statuses with no agenda to confirm: not live yet (DRAFT) or cancelled /
+ * waiting on a cancellation. The same set the D-3 release and the
+ * reconfirmation engines skip.
+ */
+export const AGENDA_CONFIRM_SKIP_STATUSES: readonly string[] = ['DRAFT', 'CANCELLED', 'PENDING_CANCELLATION']
+
+/**
+ * Whether a booking counts on any "agenda confirmed X of Y" figure — the
+ * daily report tile, this desk's header, the Ops Board gauge and the MC
+ * Report tile all use this one rule so they show the same number.
+ */
+export function needsAgendaConfirm(b: {
+  status: string
+  cancelledAt?: Date | string | null
+  hotelOnly?: boolean | null
+  flightOnly?: boolean | null
+}): boolean {
+  if (AGENDA_CONFIRM_SKIP_STATUSES.includes(b.status)) return false
+  if (b.cancelledAt) return false
+  return !b.hotelOnly && !b.flightOnly
+}
+
 /** Last-minute files created within this many hours are pulled in even outside the window. */
 export const RECENT_HOURS = 72
 /** Longest date range one request may ask for. */

@@ -473,6 +473,8 @@ export default function OperationsBoardPage() {
    * cancellations read as a day fully under control.
    */
   const liveVisible = useMemo(() => visible.filter(r => !r.cancelled), [visible])
+  /** Rows the Agenda Confirm gauge counts: tours arriving inside the window. */
+  const agendaRows = useMemo(() => liveVisible.filter(r => r.isArrival), [liveVisible])
   const cancelledCount = visible.length - liveVisible.length
 
   /**
@@ -520,9 +522,9 @@ export default function OperationsBoardPage() {
   // Computed over the *visible* rows so the rings describe exactly the list
   // underneath them; switching to Arrivals re-scopes the whole board.
   const gauges = useMemo(() => {
-    const tally = (pick: (r: OpsDayRow) => ReadinessState) => {
+    const tally = (pick: (r: OpsDayRow) => ReadinessState, over: OpsDayRow[] = liveVisible) => {
       const counts: Record<ReadinessState, number> = { DONE: 0, PARTIAL: 0, PENDING: 0, NA: 0 }
-      for (const r of liveVisible) counts[pick(r)] += 1
+      for (const r of over) counts[pick(r)] += 1
       // N/A rows are excluded from the denominator: a tour with no tickets to
       // buy should not drag the "tickets issued" gauge down.
       const scope = counts.DONE + counts.PARTIAL + counts.PENDING
@@ -563,8 +565,12 @@ export default function OperationsBoardPage() {
       // TE "slide to confirm" on the Movement Chart.
       ['agenda', (r: OpsDayRow) => r.agendaConfirm.state],
     ] as [FocusKey, (r: OpsDayRow) => ReadinessState][])
-      .map(([key, pick]) => ({ key, ...FOCUS_META[key], ...tally(pick) }))
-  }, [liveVisible])
+      // Agenda confirmation is counted over the tours *starting* in the window,
+      // not every tour on the ground: that is how the Agenda Confirmation desk
+      // and the daily report's "Agenda confirms" tile count it, so the D-7
+      // preset here reads the same X / Y as both.
+      .map(([key, pick]) => ({ key, ...FOCUS_META[key], ...tally(pick, key === 'agenda' ? agendaRows : liveVisible) }))
+  }, [liveVisible, agendaRows])
 
   /**
    * The QC hand-off between the two gauges: of the files QC applies to, how
@@ -584,16 +590,16 @@ export default function OperationsBoardPage() {
    */
   const agendaFlow = useMemo(() => {
     const today = new Date().toLocaleDateString('en-CA')
-    const n = (reason: OpsDayRow['agendaConfirm']['reason']) => liveVisible.filter(r => r.agendaConfirm.reason === reason).length
+    const n = (reason: OpsDayRow['agendaConfirm']['reason']) => agendaRows.filter(r => r.agendaConfirm.reason === reason).length
     return {
-      all: liveVisible.length,
+      all: agendaRows.length,
       waiting: n('waiting'),
       released: n('released'),
       noAgenda: n('no_agenda'),
-      confirmedToday: liveVisible.filter(r => r.agendaConfirm.state === 'DONE' && r.agendaConfirm.at
+      confirmedToday: agendaRows.filter(r => r.agendaConfirm.state === 'DONE' && r.agendaConfirm.at
         && new Date(r.agendaConfirm.at).toLocaleDateString('en-CA') === today).length,
     }
-  }, [liveVisible])
+  }, [agendaRows])
 
   const readyCount = liveVisible.filter(r => r.ready).length
   const readyPct = liveVisible.length ? Math.round((readyCount / liveVisible.length) * 100) : 0
@@ -1348,11 +1354,11 @@ export default function OperationsBoardPage() {
                       : <>{qcFlow.both} fully signed off</>}
                   </p>
                 )}
-                {/* Agenda: the whole day's count, then why the pending ones wait. */}
+                {/* Agenda: tours arriving in the window, then why the pending ones wait. */}
                 {g.key === 'agenda' && agendaFlow.all > 0 && (
                   <div className="space-y-0.5 text-[10px] font-medium">
                     <p className="text-teal-700">
-                      📋 {agendaFlow.all} file{agendaFlow.all === 1 ? '' : 's'} in view
+                      📋 {agendaFlow.all} arriving in view
                       {g.counts.NA > 0 && <span className="text-slate-400 font-normal"> · {g.scope} need an agenda</span>}
                     </p>
                     {g.counts.PENDING > 0 ? (

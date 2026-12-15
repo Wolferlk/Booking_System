@@ -10,7 +10,7 @@ import {
   Sparkles, Store, UserPlus, Phone, XCircle, Ban, ExternalLink,
   PlaneLanding, PlaneTakeoff, Plane, Car, Gauge, Wallet, MessageSquareText, Utensils,
   Columns3, Check, CheckCircle2, Circle, Undo2, Building2, Eye, Send, MessageCircle, AlertTriangle, FlaskConical, Copy,
-  Ticket as TicketIcon, Plus, Footprints,
+  Ticket as TicketIcon, Plus, Footprints, ShieldCheck,
 } from 'lucide-react'
 import { checkPhone } from '@/lib/phone-intl'
 import Header from '@/components/layout/header'
@@ -2616,6 +2616,17 @@ export default function MCReportPage() {
                   color: 'text-sky-700', bg: 'bg-sky-50',
                   active: adv.flow === 'departures',
                   onClick: () => setAdv(a => ({ ...a, flow: a.flow === 'departures' ? 'all' : 'departures' })) },
+              ] : []),
+              // TE agenda confirmation over the Arrivals (Tour Start) tours that
+              // need one — Draft, cancelled, Hotel / Flight Only left out. Same
+              // rule and dates as the Agenda Confirmation desk and the daily
+              // report's "Agenda confirms" tile; follows every filter but flow.
+              ...(advCounts.agenda.total > 0 ? [
+                { icon: <ShieldCheck className="w-4 h-4" />, label: 'Agenda Confirmed',
+                  value: `${advCounts.agenda.confirmed} / ${advCounts.agenda.total}`,
+                  sub: `${advCounts.agenda.pending} pending · tours starting`,
+                  color: advCounts.agenda.pending === 0 ? 'text-emerald-700' : 'text-teal-700',
+                  bg: advCounts.agenda.pending === 0 ? 'bg-emerald-50' : 'bg-teal-50' },
               ] : []),
               ...(mcStats.kmRows > 0 || mcStats.budgetKm > 0 || mcStats.actualKm > 0
                 ? [{

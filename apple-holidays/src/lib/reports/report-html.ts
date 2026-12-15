@@ -1299,6 +1299,7 @@ function reconfirmSection(d: ReportData): string {
   const leftOut = leftOutNote([
     { n: st.excluded.cancelled, what: 'cancelled' },
     { n: st.excluded.hotelOnly, what: 'hotel only' },
+    { n: st.excluded.draft ?? 0, what: 'draft' },
   ])
 
   if (!r.total) {
@@ -2704,7 +2705,7 @@ export function renderReportCsv(d: ReportData): string {
   }
 
   // Reconfirmation status — Completed and Pending, cancelled and Hotel Only excluded.
-  block(`Reconfirmation status ${d.reconfirm.fromDate} to ${d.reconfirm.toDate} (cancelled and hotel-only excluded)`,
+  block(`Reconfirmation status ${d.reconfirm.fromDate} to ${d.reconfirm.toDate} (cancelled, draft and hotel-only excluded)`,
     ['Ref', 'Source', 'Country', 'Lead guest', 'Arrival', 'Pax', 'Status', 'Reconfirmation', 'D-10 due', 'D-10 standing',
       'Client confirmed', 'Pre-tour call', 'Reason'],
     [...d.reconfirm.status.pendingLines, ...d.reconfirm.status.completedLines].map(l => [

@@ -39,7 +39,7 @@ export interface QueueFilters {
 
 export const DEFAULT_FILTERS: QueueFilters = {
   view: 'all', countries: [], channel: 'ALL', agents: [], text: '',
-  hideCancelled: true, hideNotNeeded: true, hideTest: false,
+  hideCancelled: true, hideNotNeeded: true, hideTest: true,
   onlyNew: false, replied: false, silent: false, sort: 'arrival',
 }
 
@@ -67,8 +67,8 @@ function matchesView(r: QueueRow, v: SmartView): boolean {
 /** Agent name as filtered on — '' stands for "no agent on the file". */
 export const agentKey = (r: QueueRow): string => (r.agent ?? '').trim()
 
-/** Everything except the smart view — the view chips count against this. */
-function baseFilter(rows: QueueRow[], f: QueueFilters): QueueRow[] {
+/** Everything except the smart view — the view chips (and the page header) count against this. */
+export function baseFilter(rows: QueueRow[], f: QueueFilters): QueueRow[] {
   const t = f.text.trim().toLowerCase()
   return rows.filter(r => {
     if (f.hideCancelled && r.cancelled) return false

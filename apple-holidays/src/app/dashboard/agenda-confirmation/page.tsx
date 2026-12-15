@@ -19,7 +19,7 @@ import {
 import { cn } from '@/lib/utils'
 import { useFollowSidebarCountry, isSgMyCountry } from '@/hooks/use-country-filter'
 import QueuePanel, {
-  DEFAULT_FILTERS, applyQueueFilters,
+  DEFAULT_FILTERS, applyQueueFilters, baseFilter,
   type QueueFilters, type WindowPreset,
 } from '@/components/agenda-confirmation/queue-panel'
 import AgendaViewer from '@/components/agenda-confirmation/agenda-viewer'
@@ -210,18 +210,30 @@ export default function AgendaConfirmationPage() {
     return () => window.removeEventListener('keydown', onKey)
   }, [selected, select])
 
-  // ── headline numbers (window, not filters) ──
+  // ── headline numbers ──
+  // "X of Y confirmed" follows the country / channel / agent / advanced
+  // filters (not the smart view or the text box) and counts only files
+  // ARRIVING inside the chosen dates — last-minute files pulled in from later
+  // dates are left out — with test files never counted. That is the same rule
+  // (needsAgendaConfirm; DRAFT is dropped by the API) the daily report's
+  // "Agenda confirms" tile, the Ops Board gauge and the MC Report tile use, so
+  // D-7 here (tomorrow → +7) reads the same number as all three.
   const stats = useMemo(() => {
-    const live = rows.filter(r => !r.cancelled && !r.hotelOnly && !r.flightOnly)
-    const confirmed = live.filter(r => stageOf(r) === 'confirmed').length
+    const base = baseFilter(rows, { ...effectiveFilters, text: '' })
+    const live = base.filter(r => !r.cancelled && !r.hotelOnly && !r.flightOnly)
+    const inWindow = (r: QueueRow) => payload?.mode !== 'window' || (r.arrival >= payload.from && r.arrival <= payload.to)
+    const counted = live.filter(r => !r.isTest && inWindow(r))
+    const confirmed = counted.filter(r => stageOf(r) === 'confirmed').length
     return {
-      total: live.length,
+      total: counted.length,
       confirmed,
       urgent: live.filter(isUrgent).length,
       lastMinute: live.filter(r => r.lastMinute && stageOf(r) !== 'confirmed').length,
-      pct: live.length ? Math.round((confirmed / live.length) * 100) : 0,
+      pct: counted.length ? Math.round((confirmed / counted.length) * 100) : 0,
+      filtered: effectiveFilters.countries.length > 0 || effectiveFilters.channel !== 'ALL' || (effectiveFilters.agents?.length ?? 0) > 0
+        || effectiveFilters.onlyNew || effectiveFilters.replied || effectiveFilters.silent,
     }
-  }, [rows])
+  }, [rows, effectiveFilters, payload])
 
   return (
     <div className="flex h-screen flex-col overflow-hidden bg-slate-50">
@@ -244,7 +256,11 @@ export default function AgendaConfirmationPage() {
         <div className="flex min-w-[220px] items-center gap-3">
           <div className="flex-1">
             <div className="flex items-baseline justify-between text-[11px]">
-              <span className="font-semibold text-slate-600"><ShieldCheck className="mr-0.5 inline h-3.5 w-3.5 text-emerald-500" />{stats.confirmed} of {stats.total} confirmed</span>
+              <span className="font-semibold text-slate-600"
+                title="Files arriving in the chosen dates that need an agenda confirm — no Draft, cancelled, Hotel / Flight Only or test files. Follows the country, channel and agent filters.">
+                <ShieldCheck className="mr-0.5 inline h-3.5 w-3.5 text-emerald-500" />{stats.confirmed} of {stats.total} confirmed
+                {stats.filtered && <span className="ml-1 font-normal text-indigo-500">· filtered</span>}
+              </span>
               <span className="font-bold text-emerald-600">{stats.pct}%</span>
             </div>
             <div className="mt-1 h-2 overflow-hidden rounded-full bg-slate-100">

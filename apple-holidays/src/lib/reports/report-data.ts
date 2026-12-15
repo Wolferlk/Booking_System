@@ -29,6 +29,7 @@ import {
 } from './booking-lines'
 import { computeReadiness, type BookingReadiness } from '@/lib/booking-readiness'
 import { readAgendaSeals } from '@/lib/agenda-confirm'
+import { AGENDA_CONFIRM_AHEAD_DAYS, needsAgendaConfirm } from '@/lib/agenda-confirmation/shared'
 import { HOTEL_ONLY_VEHICLE, resolveIsHotelOnly } from '@/lib/driver-requirement'
 import {
   RECONFIRM_DUE_DAYS, REASON_META, classifyReconfirm, loadReconfirmDelays,
@@ -491,7 +492,8 @@ export interface ReconfirmStatus {
   viaBoth: number
   /** Share completed, 0–100, one decimal. Null when nothing is in scope. */
   completedPct: number | null
-  excluded: { cancelled: number; hotelOnly: number }
+  /** `draft` is optional: stored data from before 15 Dec 2026 has none. */
+  excluded: { cancelled: number; hotelOnly: number; draft?: number }
   pendingLines: ReconfirmStatusLine[]
   completedLines: ReconfirmStatusLine[]
 }
@@ -542,8 +544,9 @@ export interface ReconfirmSection {
   d6: { days: number; fromDate: string; toDate: string; total: number; completed: number; pending: number }
   /**
    * TE agenda confirmation (the Movement Chart "slide to confirm" seal) over the
-   * same tours as `d6` — tomorrow through D-7, cancelled and Hotel / Flight Only
-   * left out, as the Ops Board's Agenda Confirm column. Optional: stored data
+   * arrivals tomorrow through D-7 that `needsAgendaConfirm` keeps (no DRAFT,
+   * cancelled, cancellation-pending, Hotel or Flight Only) — the same count as
+   * the Agenda Confirmation desk and the Ops Board gauge. Optional: stored data
    * from before Dec 2026 has none.
    */
   agendaConfirm?: {
@@ -1407,9 +1410,14 @@ async function collectReconfirm(w: ReportWindow, countries: string[], maxRows: n
   // Confirmed", so leaving it in would park it on the pending list for good.
   // Hotel Only files waive guest reconfirmation by design.
   const cancelledCount = countryScoped.filter(x => isCancelledStatus(x.raw.status)).length
+  // DRAFT files are not live yet: the Reconfirmation desk, its engine and the
+  // D-3 release all skip them, so counting them here put ~160 files on the
+  // D-7 reconfirmed tile (15 Dec 2026) that nobody is asked to reconfirm.
+  const isDraft = (x: { raw: { status: string } }) => x.raw.status === 'DRAFT'
+  const draftCount = countryScoped.filter(x => isDraft(x) && !x.raw.hotelOnly && !x.raw.flightOnly).length
   // Flight Only files waive it the same way and are counted with them.
   const hotelOnlyCount = countryScoped.filter(x => !isCancelledStatus(x.raw.status) && (x.raw.hotelOnly || x.raw.flightOnly)).length
-  const inScope = countryScoped.filter(x => !isCancelledStatus(x.raw.status) && !x.raw.hotelOnly && !x.raw.flightOnly)
+  const inScope = countryScoped.filter(x => !isCancelledStatus(x.raw.status) && !isDraft(x) && !x.raw.hotelOnly && !x.raw.flightOnly)
   const refs = inScope.map(x => x.line.bookingRef)
 
   // Which of these have a written-up pre-tour call, and which carry a reason.
@@ -1511,7 +1519,7 @@ async function collectReconfirm(w: ReportWindow, countries: string[], maxRows: n
     viaCall: completedLines.filter(l => !l.clientConfirmed && l.preTourCalled).length,
     viaBoth: completedLines.filter(l => l.clientConfirmed && l.preTourCalled).length,
     completedPct: statusLines.length ? Math.round((done / statusLines.length) * 1000) / 10 : null,
-    excluded: { cancelled: cancelledCount, hotelOnly: hotelOnlyCount },
+    excluded: { cancelled: cancelledCount, hotelOnly: hotelOnlyCount, draft: draftCount },
     pendingLines: pendingLines.slice(0, maxRows),
     completedLines: completedLines.slice(0, maxRows),
   }
@@ -1529,10 +1537,18 @@ async function collectReconfirm(w: ReportWindow, countries: string[], maxRows: n
     pending: d6Lines.length - d6Done,
   }
 
-  // Agenda confirmation over the same D-7 tours. Seals are read in one query;
-  // an unreadable seal table reads as "nothing confirmed", never as done.
-  const d6Refs = new Set(d6Lines.map(l => l.bookingRef))
-  const d6Raw = inScope.filter(x => d6Refs.has(x.line.bookingRef)).map(x => x.raw)
+  // Agenda confirmation over the D-7 arrivals (tomorrow → today + 7), counted
+  // by the shared rule in agenda-confirmation/shared.ts so this tile, the
+  // Agenda Confirmation desk, the Ops Board gauge and the MC Report tile show
+  // the same number. DRAFT files are out: they never reach the D-3 release,
+  // and counting them roughly doubled the total (325 vs the desk's 168 on
+  // 15 Dec 2026). Seals are read in one query; an unreadable seal table reads
+  // as "nothing confirmed", never as done.
+  const agendaFrom = shiftDate(w.today, 1)
+  const agendaTo = shiftDate(w.today, AGENDA_CONFIRM_AHEAD_DAYS)
+  const d6Raw = countryScoped
+    .filter(x => x.line.arrivalDate >= agendaFrom && x.line.arrivalDate <= agendaTo && needsAgendaConfirm(x.raw))
+    .map(x => x.raw)
   const seals = await readAgendaSeals(d6Raw.map(r => r.bookingRef))
   let confirmed = 0, released = 0, noAgenda = 0
   for (const r of d6Raw) {
@@ -1542,9 +1558,9 @@ async function collectReconfirm(w: ReportWindow, countries: string[], maxRows: n
     else if (!(r.tourAgenda?.items.length)) noAgenda++
   }
   const agendaConfirm = {
-    days: RECONFIRM_D6_DAYS,
-    fromDate: d6.fromDate,
-    toDate: d6.toDate,
+    days: AGENDA_CONFIRM_AHEAD_DAYS,
+    fromDate: agendaFrom,
+    toDate: agendaTo,
     total: d6Raw.length,
     confirmed,
     pending: d6Raw.length - confirmed,
