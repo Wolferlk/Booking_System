@@ -205,6 +205,7 @@ export async function deliverRelease(ref: string, trigger: ReleaseTrigger, by: s
           to: emailTo,
           cc: rcpt.email.cc,
           audience: 'guest',
+          track: { kind: 'agenda', bookingRef: booking.bookingRef, label: 'Agenda release (auto)' },
           subject: `${isUpdate ? 'Updated ' : ''}Tour Confirmation — ${refLabel}`,
           bodyHtml: buildAgendaEmailHtml(booking, isUpdate
             ? 'Your agenda has been updated. Please use this version — it replaces the one we sent earlier.'

@@ -633,7 +633,7 @@ export async function sendDigest(opts: {
           const subject = emailSubject(payload)
           const html = renderEmailHtml(payload, config, r.name, link, { fileLink: id => runFileLink(run, id) })
           const { files, failed } = await emailFiles()
-          await sendMailViaGraph({ to, cc: opts.testTo ? [] : config.ccEmails, subject, bodyHtml: html, attachments: files })
+          await sendMailViaGraph({ to, cc: opts.testTo ? [] : config.ccEmails, subject, bodyHtml: html, attachments: files, track: { kind: 'report', label: 'Agent digest' } })
           return {
             ok: true, mode: 'html', subject, body: renderWhatsApp(payload, config, r.name, link),
             error: failed.length ? `Not attached: ${failed.join(', ')}` : undefined,

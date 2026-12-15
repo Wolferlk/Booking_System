@@ -4,6 +4,7 @@ import { buildApiSuccess } from '@/lib/utils'
 import { requireMailbox } from '@/lib/mailbox/guard'
 import { syncRecentThreads } from '@/lib/mailbox/sync'
 import { canSeeAllCountries } from '@/lib/rbac'
+import { NOT_SYSTEM_THREAD } from '@/lib/mailbox/system-track'
 import type { OperationCountry, Prisma } from '@prisma/client'
 
 export const dynamic = 'force-dynamic'
@@ -32,7 +33,9 @@ export async function GET(req: NextRequest) {
 
   const where: Prisma.MailThreadWhereInput = {
     ...countryClause,
-    ...(ref ? { bookingRef: ref } : {}),
+    // The outbox lists what people sent. Automatic mails (reconfirmation, agenda,
+    // alerts …) live on AI Mails; a booking's own history (?ref=) shows them all.
+    ...(ref ? { bookingRef: ref } : { AND: [NOT_SYSTEM_THREAD] }),
     ...(status && status !== 'ALL'
       ? status === 'UNREAD' ? { unreadReplies: { gt: 0 } } : { status }
       : {}),
@@ -58,7 +61,7 @@ export async function GET(req: NextRequest) {
       },
     }),
     prisma.mailThread.count({ where }),
-    prisma.mailThread.count({ where: { unreadReplies: { gt: 0 } } }),
+    prisma.mailThread.count({ where: { unreadReplies: { gt: 0 }, AND: [NOT_SYSTEM_THREAD] } }),
   ])
 
   return buildApiSuccess({ threads, total, unreadTotal, hasMore: skip + threads.length < total })

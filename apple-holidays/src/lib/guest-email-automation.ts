@@ -164,6 +164,7 @@ export async function emailGuestCopy(p: {
         to: to[0], cc: to.slice(1), subject: p.subject,
         bodyHtml: emailHtml(p.text, p.links ?? []),
         audience: p.audience ?? 'guest',
+        track: { kind: 'guest', bookingRef: p.bookingRef, label: 'Guest auto email' },
       })
     } catch (err) {
       const error = (err instanceof Error ? err.message : String(err)).slice(0, 300)

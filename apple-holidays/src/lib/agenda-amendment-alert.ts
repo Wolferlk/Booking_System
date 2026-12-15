@@ -203,6 +203,7 @@ async function emailAlert(ref: string, alertId: string): Promise<void> {
     try {
       await sendMailViaGraph({
         audience: 'internal',
+        track: { kind: 'alert', bookingRef: ref, label: 'D-7 amendment alert' },
         to: recipients[0],
         cc: recipients.slice(1),
         subject: `[Please review] ${ref} amended after agenda confirmation — ${alert.source}`,

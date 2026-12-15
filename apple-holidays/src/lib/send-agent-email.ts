@@ -86,6 +86,7 @@ export async function sendAgentConfirmationEmail(
   await sendMailViaGraph({
     to:         toEmail,
     cc:         ccEmails.length > 0 ? ccEmails : undefined,
+    track:      { kind: 'booking', bookingRef: ref, label: 'Booking confirmed (auto)' },
     subject:    `Booking Confirmed — ${ref} (${booking.agent ?? 'Apple Holidays'})`,
     bodyHtml,
     attachment: {

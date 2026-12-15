@@ -212,7 +212,7 @@ export async function sendCallConfirmMail(
   const html = buildCallConfirmHtml(booking, rec, doneAt)
 
   if (opts.test) {
-    await sendMailViaGraph({ to: opts.test.email, cc: [], audience: 'guest', subject: `[TEST] ${subject}`, bodyHtml: html })
+    await sendMailViaGraph({ to: opts.test.email, cc: [], audience: 'guest', subject: `[TEST] ${subject}`, bodyHtml: html, track: { kind: 'reconfirm', bookingRef: c.ref, label: 'Reconfirmation · call confirmed (test)' } })
     addEvent(c, opts.by, 'test', `Test copy of the call-confirmation email → ${opts.test.email}`)
     return { ok: true, message: `Test copy sent to ${opts.test.email}` }
   }
@@ -237,7 +237,7 @@ export async function sendCallConfirmMail(
   }
 
   try {
-    await sendMailViaGraph({ to: rcpt.email.to, cc: rcpt.email.cc, audience: 'guest', subject, bodyHtml: html })
+    await sendMailViaGraph({ to: rcpt.email.to, cc: rcpt.email.cc, audience: 'guest', subject, bodyHtml: html, track: { kind: 'reconfirm', bookingRef: c.ref, label: 'Reconfirmation · call confirmed' } })
     c.confirmMail = { ...base, ok: true, to: rcpt.email.to, cc: rcpt.email.cc, source: rcpt.email.source }
     addEvent(c, opts.by, 'done', `Call-confirmation email → ${rcpt.email.to}${rec?.lines.length ? ` (with transcript, ${rec.lines.length} lines)` : ' (no transcript stored)'}`)
     return { ok: true, message: `Call-confirmation email sent to ${rcpt.email.to}` }

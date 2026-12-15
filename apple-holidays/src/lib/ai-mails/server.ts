@@ -37,7 +37,7 @@ export function threadInScope(actor: MailboxActor, operationCountry: string | nu
 type ThreadLite = {
   id: string; bookingRef: string | null; subject: string; toAddresses: string; ccAddresses: string
   status: string; error: string | null; replyCount: number; unreadReplies: number
-  createdAt: Date; lastMessageAt: Date; sentByName: string | null; operationCountry: string | null
+  createdAt: Date; lastMessageAt: Date; sentByName: string | null; sentByEmail: string | null; operationCountry: string | null
   templateId: string | null; agentId: string | null
 }
 
@@ -98,7 +98,7 @@ function toRow(
 
 const SELECT_THREAD = {
   id: true, bookingRef: true, subject: true, toAddresses: true, ccAddresses: true, status: true, error: true,
-  replyCount: true, unreadReplies: true, createdAt: true, lastMessageAt: true, sentByName: true,
+  replyCount: true, unreadReplies: true, createdAt: true, lastMessageAt: true, sentByName: true, sentByEmail: true,
   operationCountry: true, templateId: true, agentId: true,
 } as const
 

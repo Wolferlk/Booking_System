@@ -276,6 +276,7 @@ export async function sendFallbackEmail(p: {
     to: p.to,
     cc: p.cc,
     audience: 'guest',
+    track: { kind: 'reconfirm', bookingRef: p.booking.bookingRef, label: 'Reconfirmation · final agenda' },
     subject: `${p.subjectPrefix ?? ''}${fallbackSubject(p.booking)}`,
     bodyHtml: buildFallbackEmailHtml(p.booking, { reason: p.reason, attempts: p.attempts, note: p.note }),
     attachment: { name: p.pdf.filename, contentType: 'application/pdf', buffer: p.pdf.buffer },

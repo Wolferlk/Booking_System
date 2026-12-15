@@ -416,7 +416,7 @@ export async function sendToAgent(id: string, opts: SendOptions): Promise<Experi
   })
 
   try {
-    await sendMailViaGraph({ to, cc: cc.length ? cc : undefined, subject: record.subject, bodyHtml: record.bodyHtml })
+    await sendMailViaGraph({ to, cc: cc.length ? cc : undefined, subject: record.subject, bodyHtml: record.bodyHtml, track: { kind: 'booking', bookingRef: record.bookingRef, label: 'Experience report' } })
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err)
     await updateReport(id, { status: 'failed', lastError: message },
@@ -512,7 +512,7 @@ export async function sendClientMail(
   }
 
   try {
-    await sendMailViaGraph({ to, cc: cc.length ? cc : undefined, subject, bodyHtml, audience: 'guest' })
+    await sendMailViaGraph({ to, cc: cc.length ? cc : undefined, subject, bodyHtml, audience: 'guest', track: { kind: 'guest', bookingRef: record.bookingRef, label: 'Traveller letter' } })
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err)
     await saveClientMail(id, record.narrative, { ...base, error: message })
@@ -583,7 +583,7 @@ export async function escalate(
   })
 
   try {
-    await sendMailViaGraph({ to, subject: buildEscalationSubject(dossier, risk), bodyHtml: html, audience: 'internal' })
+    await sendMailViaGraph({ to, subject: buildEscalationSubject(dossier, risk), bodyHtml: html, audience: 'internal', track: { kind: 'alert', bookingRef: record.bookingRef, label: 'Experience escalation' } })
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err)
     await appendEvent(id, event('escalation_failed', opts.actor, message))

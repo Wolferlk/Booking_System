@@ -259,7 +259,7 @@ async function collectMails(w: ReportWindow, countries: string[]): Promise<AiMai
       take: MAIL_THREAD_CAP + 1,
       select: {
         id: true, bookingRef: true, subject: true, status: true, replyCount: true, unreadReplies: true,
-        createdAt: true, sentByName: true, operationCountry: true, templateId: true, agentId: true,
+        createdAt: true, sentByName: true, sentByEmail: true, operationCountry: true, templateId: true, agentId: true,
       },
     })
     const truncated = raw.length > MAIL_THREAD_CAP

@@ -338,6 +338,7 @@ export async function sendBoardLinks(opts: {
       try {
         await sendMailViaGraph({
           audience: 'internal',
+          track: { kind: 'driver', label: 'Driver-Auto · open trips' },
           to: p.email.trim(),
           subject: `${trips.length} open trip${trips.length === 1 ? '' : 's'} in ${DA_COUNTRY_META[opts.country].label} — request yours`,
           bodyHtml: boardEmailHtml(p.name, trips, opts.country, link),

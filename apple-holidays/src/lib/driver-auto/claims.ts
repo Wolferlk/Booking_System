@@ -487,6 +487,7 @@ async function notifyAssigned(trip: OpenTrip, party: ResolvedParty): Promise<str
       const settings = await readSettings()
       await sendMailViaGraph({
         audience: 'internal',
+        track: { kind: 'driver', bookingRef: trip.bookingRef, label: 'Driver-Auto · trip confirmed' },
         to: party.email,
         subject: `Trip confirmed — ${trip.fileNo}${trip.fileNo !== trip.bookingRef ? ` (${trip.bookingRef})` : ''} · ${fmtTripDay(trip.startDate, { year: true })}`,
         bodyHtml: assignedEmailHtml(trip, party, boardUrl(party.key, settings)),

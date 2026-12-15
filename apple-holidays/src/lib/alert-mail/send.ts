@@ -95,6 +95,11 @@ async function deliver(
   try {
     await sendMailViaGraph({
       audience: 'internal',
+      track: {
+        kind: type.trigger === 'reconfirm_human' ? 'reconfirm' : 'alert',
+        bookingRef: content.booking?.ref ?? null,
+        label: `Alert Auto Mail · ${type.name}`.slice(0, 190),
+      },
       to: to[0],
       cc: [...to.slice(1), ...cc],
       subject: alertMailSubject(content),

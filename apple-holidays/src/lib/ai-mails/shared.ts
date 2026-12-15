@@ -3,11 +3,28 @@
  *
  * The page reads the Mail Box thread store (mail_threads + mail_thread_messages):
  * every email conversation the system tracks — desk sends from a booking's Mail
- * Box, Tour Missing Details outreach and VN supplier requests. Nothing here
- * touches the database; see server.ts.
+ * Box, Tour Missing Details outreach, VN supplier requests, and every automatic
+ * mail that goes through send-mail.ts / report-mailer.ts (reconfirmation, agenda,
+ * guest automations, booking mails, alerts, reports). Nothing here touches the
+ * database; see server.ts.
  */
 
-export type MailSource = 'desk' | 'missing' | 'supplier' | 'other'
+/**
+ * Automatic (system) mails are stored as ordinary threads; `sentByEmail` carries
+ * `system:<kind>` so they can be told apart from a person's send without a
+ * schema change. See lib/mailbox/system-track.ts.
+ */
+export const SYSTEM_SENDER_PREFIX = 'system:'
+export const SYSTEM_KINDS = ['reconfirm', 'agenda', 'guest', 'booking', 'driver', 'alert', 'report'] as const
+export type SystemMailKind = (typeof SYSTEM_KINDS)[number]
+
+export function systemKindOf(sentByEmail: string | null | undefined): SystemMailKind | null {
+  if (!sentByEmail || !sentByEmail.startsWith(SYSTEM_SENDER_PREFIX)) return null
+  const k = sentByEmail.slice(SYSTEM_SENDER_PREFIX.length) as SystemMailKind
+  return (SYSTEM_KINDS as readonly string[]).includes(k) ? k : 'alert'
+}
+
+export type MailSource = 'desk' | 'missing' | 'supplier' | SystemMailKind | 'other'
 
 /** Where the conversation stands, derived from its messages. */
 export type MailState = 'failed' | 'unread' | 'awaiting' | 'replied' | 'sent'
@@ -16,9 +33,16 @@ export const SOURCE_META: Record<MailSource, { label: string; hint: string; chip
   desk:     { label: 'Mail Box',        hint: 'Sent by the desk from a booking (Mail Box)',          chip: 'bg-violet-50 text-violet-700 border-violet-200',   dot: 'bg-violet-500' },
   missing:  { label: 'Missing Details', hint: 'Tour Missing Details outreach to guest / agent',     chip: 'bg-amber-50 text-amber-700 border-amber-200',      dot: 'bg-amber-500' },
   supplier: { label: 'VN Supplier',     hint: 'VN supplier service requests and cancellations',     chip: 'bg-teal-50 text-teal-700 border-teal-200',         dot: 'bg-teal-500' },
+  reconfirm:{ label: 'Reconfirmation',  hint: 'Final agenda after the AI calls, call-confirmation mails and reconfirm alerts', chip: 'bg-fuchsia-50 text-fuchsia-700 border-fuchsia-200', dot: 'bg-fuchsia-500' },
+  agenda:   { label: 'Agenda',          hint: 'Agenda / tour confirmation emails (manual send and automatic release)', chip: 'bg-indigo-50 text-indigo-700 border-indigo-200', dot: 'bg-indigo-500' },
+  guest:    { label: 'Guest auto',      hint: 'Automatic guest emails — daily plan, feedback, portal links, traveller letters', chip: 'bg-sky-50 text-sky-700 border-sky-200', dot: 'bg-sky-500' },
+  booking:  { label: 'Booking mail',    hint: 'Booking confirmed, operations ready, file-handler PDFs, cancellations, AI call reports', chip: 'bg-emerald-50 text-emerald-700 border-emerald-200', dot: 'bg-emerald-500' },
+  driver:   { label: 'Driver',          hint: 'Driver-Auto trip board and trip-confirmed emails', chip: 'bg-orange-50 text-orange-700 border-orange-200', dot: 'bg-orange-500' },
+  alert:    { label: 'Alert',           hint: 'Internal alerts — Alert Auto Mail, D-7 amendments, import warnings, escalations', chip: 'bg-rose-50 text-rose-700 border-rose-200', dot: 'bg-rose-500' },
+  report:   { label: 'Report',          hint: 'Scheduled reports and digests', chip: 'bg-zinc-100 text-zinc-700 border-zinc-300', dot: 'bg-zinc-500' },
   other:    { label: 'Other',           hint: 'Sent by an automation that did not sign its name',   chip: 'bg-slate-100 text-slate-600 border-slate-300',     dot: 'bg-slate-400' },
 }
-export const SOURCE_ORDER: MailSource[] = ['desk', 'missing', 'supplier', 'other']
+export const SOURCE_ORDER: MailSource[] = ['desk', 'missing', 'supplier', 'reconfirm', 'agenda', 'guest', 'booking', 'driver', 'alert', 'report', 'other']
 
 export const STATE_META: Record<MailState, { label: string; hint: string; chip: string; dot: string; text: string }> = {
   awaiting: { label: 'Needs reply', hint: 'They wrote last — nobody has answered yet',     chip: 'bg-rose-50 text-rose-700 border-rose-200',          dot: 'bg-rose-500',    text: 'text-rose-600' },
@@ -133,7 +157,9 @@ export function uniqAddresses(list: string[], exclude: string[] = []): string[] 
   return out
 }
 
-export function classifySource(t: { templateId?: string | null; agentId?: string | null; sentByName?: string | null; subject: string; operationCountry?: string | null }): MailSource {
+export function classifySource(t: { templateId?: string | null; agentId?: string | null; sentByName?: string | null; sentByEmail?: string | null; subject: string; operationCountry?: string | null }): MailSource {
+  const system = systemKindOf(t.sentByEmail)
+  if (system) return system
   if (t.templateId || t.agentId) return 'desk'
   const by = t.sentByName ?? ''
   if (/tour missing details/i.test(by) || /missing travel details/i.test(t.subject)) return 'missing'

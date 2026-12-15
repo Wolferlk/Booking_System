@@ -21,6 +21,7 @@
  *   ticket_portal_bookings, payments, contact_logs
  */
 import { prisma } from '@/lib/prisma'
+import { NOT_SYSTEM_THREAD } from '@/lib/mailbox/system-track'
 import type { MetricKey } from './metrics'
 import { loadDirectory, type Directory } from './people'
 
@@ -208,7 +209,8 @@ async function collectRaw(start: Date, end: Date): Promise<Collected> {
 
     run('Mail threads', async () => {
       const rows = await prisma.mailThread.findMany({
-        where: { createdAt: range, OR: [{ sentByName: { not: null } }, { sentByEmail: { not: null } }] },
+        // People only — automatic mails carry sentByEmail 'system:<kind>' (lib/mailbox/system-track.ts).
+        where: { createdAt: range, OR: [{ sentByName: { not: null } }, { sentByEmail: { not: null } }], AND: [NOT_SYSTEM_THREAD] },
         take: TAKE, select: { bookingRef: true, subject: true, sentByName: true, sentByEmail: true, createdAt: true },
       })
       for (const r of rows) push({ name: r.sentByName, email: r.sentByEmail }, { at: r.createdAt, m: 'email', ref: r.bookingRef, text: `${r.bookingRef ? `${r.bookingRef} · ` : ''}Email: ${r.subject.slice(0, 80)}` })

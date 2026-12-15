@@ -231,6 +231,7 @@ export async function raiseAsImportAlert(input: RaiseAlertInput): Promise<AsImpo
       if (to.length === 0) throw new Error('No AS_ALERT_EMAIL recipient configured')
       await sendMailViaGraph({
         audience: 'internal',
+        track: { kind: 'alert', label: 'AppleSystem import alert' },
         to: to[0],
         cc: [...to.slice(1), ...splitAddresses(ALERT_CC)],
         subject: `[AppleSystem import ${input.severity === 'error' ? 'FAILED' : 'warning'}] ${input.title}`,

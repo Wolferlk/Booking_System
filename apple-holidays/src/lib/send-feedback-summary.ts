@@ -540,6 +540,7 @@ export async function sendFeedbackSummaryEmail(
     to:       toEmail,
     cc:       ccEmails.length ? ccEmails : undefined,
     subject:  `AI Call Experience Report — ${ref} · Apple Holidays`,
+    track:    { kind: 'booking', bookingRef: ref, label: 'AI call experience report' },
     bodyHtml: html,
   })
 }

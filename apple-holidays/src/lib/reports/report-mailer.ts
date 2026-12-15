@@ -8,6 +8,10 @@
  * builder against the same Graph credentials.
  */
 import { getGraphToken } from '@/lib/mail-processor'
+import {
+  GraphNotSentError, recordSystemMail, sendGraphMessageTracked, systemTrackingEnabled,
+  type GraphSendHandles, type MailTrack,
+} from '@/lib/mailbox/system-track'
 
 const SENDER_EMAIL = process.env.REPORT_SENDER_EMAIL
   || process.env.Outlookmail_USERNAME
@@ -27,6 +31,8 @@ export interface SendReportMailOptions {
   subject: string
   html: string
   attachments?: ReportAttachment[]
+  /** AI Mails tracking (default: kind 'report', booking ref guessed from the subject). */
+  track?: MailTrack | false
 }
 
 export interface SendReportMailResult {
@@ -73,18 +79,54 @@ export async function sendReportMail(opts: SendReportMailOptions): Promise<SendR
   }
 
   const token = await getGraphToken()
-  const res = await fetch(
-    `https://graph.microsoft.com/v1.0/users/${encodeURIComponent(SENDER_EMAIL)}/sendMail`,
-    {
-      method: 'POST',
-      headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ message, saveToSentItems: true }),
-    },
-  )
+  const plainSend = async () => {
+    const res = await fetch(
+      `https://graph.microsoft.com/v1.0/users/${encodeURIComponent(SENDER_EMAIL)}/sendMail`,
+      {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ message, saveToSentItems: true }),
+      },
+    )
 
-  if (!res.ok) {
-    const err = await res.text()
-    throw new Error(`Graph sendMail ${res.status}: ${err.slice(0, 400)}`)
+    if (!res.ok) {
+      const err = await res.text()
+      throw new Error(`Graph sendMail ${res.status}: ${err.slice(0, 400)}`)
+    }
+  }
+
+  const track: MailTrack | null = opts.track === false ? null : (opts.track ?? { kind: 'report' })
+  if (!track || !(await systemTrackingEnabled())) {
+    await plainSend()
+  } else {
+    // Tracked (draft + send) so the report shows on AI Mails and replies thread.
+    const record = (handles: GraphSendHandles | null, error?: string) => recordSystemMail({
+      track, sender: SENDER_EMAIL,
+      to: toRecipients.map(r => r.emailAddress.address), cc: ccRecipients.map(r => r.emailAddress.address),
+      subject: opts.subject, bodyHtml: opts.html, hasAttachments: !!opts.attachments?.length, handles, error,
+    })
+    let handles: GraphSendHandles
+    try {
+      handles = await sendGraphMessageTracked(SENDER_EMAIL, token, message)
+    } catch (err) {
+      if (err instanceof GraphNotSentError) {
+        try {
+          await plainSend()
+        } catch (plainErr) {
+          await record(null, plainErr instanceof Error ? plainErr.message : String(plainErr))
+          throw plainErr
+        }
+        await record(null)
+      } else {
+        await record(null, err instanceof Error ? err.message : String(err))
+        throw err
+      }
+      return {
+        recipients: toRecipients.length + ccRecipients.length + bccRecipients.length,
+        sender: SENDER_EMAIL,
+      }
+    }
+    await record(handles)
   }
 
   return {

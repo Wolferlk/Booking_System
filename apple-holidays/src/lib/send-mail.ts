@@ -2,6 +2,10 @@ import { getGraphToken } from '@/lib/mail-processor'
 import { matchAgentForBooking, agentAddresses } from '@/lib/mailbox/resolve'
 import { brandGuard } from '@/lib/customer-branding-server'
 import type { BrandAudience } from '@/lib/customer-branding'
+import {
+  GraphNotSentError, recordSystemMail, sendGraphMessageTracked, systemTrackingEnabled,
+  type GraphSendHandles, type MailTrack,
+} from '@/lib/mailbox/system-track'
 
 const SENDER_EMAIL = process.env.Outlookmail_USERNAME ?? 'confirm.booking@aahaas.com'
 /**
@@ -32,6 +36,17 @@ interface SendMailOptions {
    * 'guest'; staff/driver/OTP mail says 'internal' and is never rewritten.
    */
   audience?: BrandAudience
+  /**
+   * AI Mails tracking. Every mail is stored as a Mail Box thread (so replies
+   * land in the same thread and the desk can answer from AI Mails) unless this
+   * is `false` — one-time codes and passwords must say `false`. Without it the
+   * kind is guessed from the audience and the booking ref from the subject.
+   */
+  track?: MailTrack | false
+}
+
+function defaultTrack(audience: BrandAudience | undefined): MailTrack {
+  return { kind: audience === 'guest' ? 'guest' : audience === 'internal' ? 'alert' : 'booking' }
 }
 
 export async function sendMailViaGraph(opts: SendMailOptions): Promise<void> {
@@ -70,22 +85,57 @@ export async function sendMailViaGraph(opts: SendMailOptions): Promise<void> {
     }))
   }
 
-  const res = await fetch(
-    `https://graph.microsoft.com/v1.0/users/${encodeURIComponent(SENDER_EMAIL)}/sendMail`,
-    {
-      method: 'POST',
-      headers: {
-        Authorization: `Bearer ${token}`,
-        'Content-Type': 'application/json',
+  const plainSend = async () => {
+    const res = await fetch(
+      `https://graph.microsoft.com/v1.0/users/${encodeURIComponent(SENDER_EMAIL)}/sendMail`,
+      {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${token}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({ message, saveToSentItems: true }),
       },
-      body: JSON.stringify({ message, saveToSentItems: true }),
-    },
-  )
+    )
 
-  if (!res.ok) {
-    const err = await res.text()
-    throw new Error(`Graph sendMail ${res.status}: ${err.slice(0, 400)}`)
+    if (!res.ok) {
+      const err = await res.text()
+      throw new Error(`Graph sendMail ${res.status}: ${err.slice(0, 400)}`)
+    }
   }
+
+  const track = opts.track === false ? null : (opts.track ?? defaultTrack(opts.audience))
+  if (!track || !(await systemTrackingEnabled())) {
+    await plainSend()
+    return
+  }
+
+  // Tracked: draft + send keeps the conversationId, so replies can be followed.
+  const record = (handles: GraphSendHandles | null, error?: string) => recordSystemMail({
+    track, sender: SENDER_EMAIL, to: [to], cc: cleanCc,
+    subject: String(message.subject ?? opts.subject), bodyHtml: String(message.body?.content ?? opts.bodyHtml),
+    hasAttachments: files.length > 0, handles, error,
+  })
+  let handles: GraphSendHandles
+  try {
+    handles = await sendGraphMessageTracked(SENDER_EMAIL, token, message)
+  } catch (err) {
+    if (err instanceof GraphNotSentError) {
+      // Nothing left the mailbox: deliver the old way so tracking never costs a mail.
+      try {
+        await plainSend()
+      } catch (plainErr) {
+        await record(null, plainErr instanceof Error ? plainErr.message : String(plainErr))
+        throw plainErr
+      }
+      await record(null)
+      return
+    }
+    // Network failure mid-send: the outcome is unknown, so never resend.
+    await record(null, err instanceof Error ? err.message : String(err))
+    throw err
+  }
+  await record(handles)
 }
 
 const isAddress = (v: string | null | undefined): v is string => !!v && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v.trim())

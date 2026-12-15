@@ -231,6 +231,7 @@ export async function sendAgendaEmail(opts: {
   await sendMailViaGraph({
     to,
     audience: 'guest',
+    track: { kind: 'agenda', bookingRef: booking.bookingRef },
     subject:  subject?.trim() || `Tour Confirmation — ${booking.bookingRef}`,
     bodyHtml: buildAgendaEmailHtml(booking, extraMessage),
     attachment: {

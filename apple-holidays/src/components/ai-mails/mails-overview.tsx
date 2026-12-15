@@ -92,10 +92,14 @@ export default function MailsOverview() {
   const [sort, setSort] = useState<Sort>('recent')
   useFollowSidebarCountry(c => setCountry(c === 'ALL' ? '' : c))
 
-  // Deep link: /dashboard/ai-mails?id=<thread>
+  // Deep links: /dashboard/ai-mails?id=<thread> and ?q=<booking ref / text>
+  // (?q= opens on 30 days so an older reconfirmation / agenda mail still shows).
   useEffect(() => {
-    const id = new URLSearchParams(window.location.search).get('id')
+    const sp = new URLSearchParams(window.location.search)
+    const id = sp.get('id')
     if (id) setSelected(id)
+    const dq = sp.get('q')?.trim()
+    if (dq) { setQ(dq); setPreset('30d') }
   }, [])
   useEffect(() => {
     const url = new URL(window.location.href)
@@ -222,7 +226,7 @@ export default function MailsOverview() {
                   ? <>{stateCounts.awaiting + stateCounts.unread} conversation{stateCounts.awaiting + stateCounts.unread === 1 ? '' : 's'} <span className="bg-gradient-to-r from-fuchsia-300 to-amber-200 bg-clip-text text-transparent">waiting on you</span></>
                   : <>All caught up <span className="bg-gradient-to-r from-emerald-300 to-sky-300 bg-clip-text text-transparent">✓</span></>}
               </h2>
-              <p className="text-sm text-white/60 mt-0.5">Every tracked mail thread — guests, agents and suppliers — with replies pulled from the mailbox.</p>
+              <p className="text-sm text-white/60 mt-0.5">Every mail the system sends — desk, reconfirmation, agenda, guest automations, alerts — kept as threads, with replies pulled from the mailbox.</p>
             </div>
             {/* Pulse */}
             <div className="min-w-[220px] flex-1 max-w-md">

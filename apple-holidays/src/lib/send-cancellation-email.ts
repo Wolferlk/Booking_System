@@ -167,6 +167,7 @@ export async function sendCancellationEmail(i: CancellationMailInput): Promise<v
 
   await sendMailViaGraph({
     audience: 'internal',
+    track: { kind: 'booking', bookingRef: i.bookingRef, label: 'Cancellation (auto)' },
     to,
     cc: CANCELLATION_NOTIFY_LIST,
     subject: `CANCELLED — ${i.bookingRef}${i.leadPassenger ? ` (${i.leadPassenger})` : ''} · ${fmtDate(i.arrivalDate)}`,
@@ -247,6 +248,7 @@ export async function sendCancellationApprovalEmail(
 
   await sendMailViaGraph({
     audience: 'internal',
+    track: { kind: 'booking', bookingRef: i.bookingRef, label: 'Cancellation (auto)' },
     to,
     cc,
     subject: `APPROVAL REQUIRED — Cancellation of ${i.bookingRef}${i.leadPassenger ? ` (${i.leadPassenger})` : ''} · ${fmtDate(i.arrivalDate)}`,
@@ -294,6 +296,7 @@ export async function sendCancellationRejectedEmail(
 
   await sendMailViaGraph({
     audience: 'internal',
+    track: { kind: 'booking', bookingRef: i.bookingRef, label: 'Cancellation (auto)' },
     to,
     cc: CANCELLATION_NOTIFY_LIST,
     subject: `CANCELLATION REJECTED — ${i.bookingRef} returned to ${restoredStatus.replace(/_/g, ' ')}`,
@@ -350,6 +353,7 @@ export async function sendCancellationRecoveredEmail(
 
   await sendMailViaGraph({
     audience: 'internal',
+    track: { kind: 'booking', bookingRef: i.bookingRef, label: 'Cancellation (auto)' },
     to,
     cc: CANCELLATION_NOTIFY_LIST,
     subject: `BOOKING RECOVERED — ${i.bookingRef} is live again at ${i.restoredStatus.replace(/_/g, ' ')}`,

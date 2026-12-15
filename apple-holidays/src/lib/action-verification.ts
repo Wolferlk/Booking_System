@@ -285,6 +285,7 @@ export async function issueVerification(params: IssueParams): Promise<IssuedChal
     try {
       await sendMailViaGraph({
         audience: 'internal',
+        track: false, // one-time code — never stored as a mail thread
         to: email,
         subject: `${code} is your confirmation code — ${ACTION_COPY[params.action].title}`,
         bodyHtml: buildCodeEmail({

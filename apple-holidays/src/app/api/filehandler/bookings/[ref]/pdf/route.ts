@@ -87,6 +87,7 @@ export async function POST(req: NextRequest, { params }: { params: { ref: string
 
     await sendMailViaGraph({
       to,
+      track: { kind: 'booking', bookingRef: booking.bookingRef, label: `File handler PDF · ${handler.name}` },
       subject,
       bodyHtml,
       attachment: { name: filename, contentType: 'application/pdf', buffer: pdf },

@@ -198,6 +198,11 @@ export default function CaseDrawer({ row, canManage, onClose, onChanged, walk }:
             className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 px-3 py-1.5 text-sm font-medium text-slate-600 hover:bg-slate-50">
             <Download className="h-4 w-4" /> Agenda PDF
           </a>
+          <a href={`/dashboard/ai-mails?q=${encodeURIComponent(row.ref)}`} target="_blank" rel="noreferrer"
+            title="Every email on this booking — the final agenda, call-confirmation mail and any replies — as threads on AI Mails"
+            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 px-3 py-1.5 text-sm font-medium text-slate-600 hover:bg-slate-50">
+            <Mail className="h-4 w-4" /> Email threads
+          </a>
           <div className="ml-auto flex items-center gap-1">
             <IconBtn title="Read results from the call server" onClick={() => act('refresh')} busy={busy === 'refresh'} icon={RefreshCw} />
             <IconBtn title="Send a test copy to me" onClick={() => setTestOpen(true)} icon={FlaskConical} />

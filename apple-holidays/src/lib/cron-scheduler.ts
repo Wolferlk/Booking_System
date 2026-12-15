@@ -547,6 +547,13 @@ export function startCronJobs() {
     .then(m => m.startVnSupplierScheduler())
     .catch(err => console.error('[Scheduler] VN suppliers sweep error:', err instanceof Error ? err.message : err))
 
+  // AI Mails: every 5 min pull replies to every tracked mail thread (desk,
+  // reconfirmation, agenda, guest automations …) into AI Mails. Read-only on
+  // the mailbox; never sends. Settings key ai_mails_reply_sweep='false' stops it.
+  void import('./ai-mails/scheduler')
+    .then(m => m.startAiMailsReplyScheduler())
+    .catch(err => console.error('[Scheduler] AI Mails reply sweep error:', err instanceof Error ? err.message : err))
+
   // Reconfirmation desk: every 2 min read AI reconfirmation-call results back;
   // with Settings → Automatic ON (default OFF) also open D-7 cases, place up to
   // 3 AI tries and send the final agenda by email + WhatsApp when they fail.

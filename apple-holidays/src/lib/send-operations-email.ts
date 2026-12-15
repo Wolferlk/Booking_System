@@ -48,6 +48,7 @@ export async function sendOperationsReadyEmail(ref: string): Promise<void> {
   await sendMailViaGraph({
     to: agentEmail,
     cc: ccEmails.length > 0 ? ccEmails : undefined,
+    track: { kind: 'booking', bookingRef: ref, label: 'Operations ready (auto)' },
     subject: `Operations Ready — ${ref} (${booking.agent ?? 'Apple Holidays'})`,
     bodyHtml,
     attachment: {

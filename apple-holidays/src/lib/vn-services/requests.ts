@@ -817,6 +817,7 @@ async function notifyDecline(r: ReqRow, declined: { title: string; reason: strin
   const desk = `${appUrl()}/dashboard/vn-suppliers?tab=requests&status=declined`
   await sendMailViaGraph({
     to: to[0], cc: to.slice(1), audience: 'internal',
+    track: { kind: 'alert', bookingRef: r.bookingRef, label: 'VN supplier declined' },
     subject: `[VN] ${r.providerName} cannot do ${declined.length} service${declined.length === 1 ? '' : 's'} — ${r.bookingRef} — reassign needed`,
     bodyHtml: `<div style="font-family:Arial,sans-serif;font-size:14px">
       <p><b>${esc(r.providerName)}</b> declined on <b>${esc(r.bookingRef)}</b>:</p>

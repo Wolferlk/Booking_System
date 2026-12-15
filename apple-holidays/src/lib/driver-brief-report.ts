@@ -453,6 +453,7 @@ export async function runDriverBriefReport(opts: {
 
   await sendMailViaGraph({
     audience: 'internal',
+    track: { kind: 'report', label: 'Driver brief report' },
     to: to[0],
     cc: to.slice(1),
     subject,

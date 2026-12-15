@@ -135,6 +135,7 @@ async function sendEmailCode(to: string, code: string, name: string, purpose: Ot
   const title = purpose === 'RESET' ? 'Reset your password' : 'Your sign-in code'
   await sendMailViaGraph({
     audience: 'internal',
+    track: false, // one-time code — never stored as a mail thread
     to,
     subject: `${code} is your Aahaas Driver App code`,
     bodyHtml: `

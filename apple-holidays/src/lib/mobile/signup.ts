@@ -47,6 +47,7 @@ async function mailRegistrant(to: string | null | undefined, subject: string, he
   try {
     await sendMailViaGraph({
       audience: 'internal',
+      track: false, // account mail — may carry sign-in details
       to: address,
       subject,
       bodyHtml: `

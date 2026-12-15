@@ -268,6 +268,7 @@ async function handleSend(
         to: to,
         cc: ccList,
         audience: 'guest',
+        track: { kind: 'agenda', bookingRef: params.ref, label: 'Agenda email (desk)' },
         subject: emailSubject,
         bodyHtml,
         attachment: {
