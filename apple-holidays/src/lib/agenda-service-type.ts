@@ -117,6 +117,35 @@ export interface ItinerarySource {
   description?: unknown
 }
 
+/** A hotel stay, as much of it as the own-arrangement rules read. */
+export interface OwnStay {
+  checkIn: unknown
+  checkOut: unknown
+  ownArrangement?: boolean | null
+  city?: unknown
+}
+
+/** "Da Nang( City Center)" → "da nang". */
+const placeKey = (v: unknown) =>
+  String(v ?? '').replace(/\([^)]*\)?/g, ' ').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim()
+
+/**
+ * A bare day header: only the place ("Phu Quoc") or the day's route ("Phu Quoc
+ * -> Da Nang( City Center)"). AppleSystem writes one for a day on which it sold
+ * NOTHING — every sold service is its own line (`expandDay` in as-booking-map) —
+ * with a description of the city under it ("a popular base for visiting the Ba
+ * Na hills"), so only the title may be judged for service words.
+ */
+export function isPlaceHeader(title: unknown, cities: string[]): boolean {
+  const text = String(title ?? '').trim()
+  if (!text || TRANSFER_WORDING_RE.test(text) || BOOKED_SERVICE_RE.test(text)) return false
+  if (/\b(hotel|resort|airport|station|pier|port)\b/i.test(text)) return false
+  const known = new Set(cities.map(placeKey).filter(Boolean))
+  const stops = text.split(/\s*(?:->|→|⇒)\s*/).map(placeKey)
+  if (stops.length === 1) return known.has(stops[0])
+  return stops.every(s => s && s.split(' ').length <= 4) && stops.some(s => known.has(s))
+}
+
 /**
  * Dates on which every confirmed itinerary line is own arrangement or leisure
  * and none names a service we run. Nothing is driven by us on those days, so a
@@ -141,6 +170,11 @@ export function ownArrangementDates(
    *  day there is the guest's own end to end — they booked the bed themselves
    *  and we sold nothing that day. */
   ownStayDays: Set<string> = new Set(),
+  /** Days whose every hotel is the guest's own, and the trip's cities (see
+   *  `ownHeaderDays`): a bare day header there sells nothing either. VN42330's
+   *  "Phu Quoc" and "Phu Quoc -> Da Nang( City Center)" days say neither "own"
+   *  nor "leisure", so they were still charted as Private Transfers. */
+  headers: { days: Set<string>; cities: string[] } = { days: new Set(), cities: [] },
 ): Map<string, 'own' | 'leisure'> {
   const byDay = new Map<string, { ok: boolean; own: boolean }>()
   for (const it of items) {
@@ -150,9 +184,10 @@ export function ownArrangementDates(
     const own = OWN_ARRANGEMENT_RE.test(text)
     const leisure = LEISURE_TITLE_RE.test(text) || LEISURE_DAY_RE.test(text)
     const stripped = stripNegatedServices(text)
-    const booked = TRANSFER_WORDING_RE.test(stripped) || BOOKED_SERVICE_RE.test(stripped)
+    const header = headers.days.has(day) && isPlaceHeader(it.title, headers.cities)
+    const booked = TRANSFER_WORDING_RE.test(stripped) || (!header && BOOKED_SERVICE_RE.test(stripped))
     const prev = byDay.get(day) ?? { ok: true, own: false }
-    byDay.set(day, { ok: prev.ok && (own || leisure) && !booked, own: prev.own || own })
+    byDay.set(day, { ok: prev.ok && (own || leisure || header) && !booked, own: prev.own || own })
   }
   const out = new Map<string, 'own' | 'leisure'>()
   byDay.forEach((v, day) => { if (v.ok) out.set(day, v.own || ownStayDays.has(day) ? 'own' : 'leisure') })
@@ -163,10 +198,24 @@ export function ownArrangementDates(
  * Every date touched by an own-arrangement hotel stay, check-out day included
  * (the guest leaves their own hotel that morning).
  */
-export function ownHotelDays(stays: { checkIn: unknown; checkOut: unknown; ownArrangement?: boolean | null }[]): Set<string> {
+export function ownHotelDays(stays: OwnStay[]): Set<string> {
+  return stayDays(stays.filter(s => s.ownArrangement))
+}
+
+/**
+ * Days on which every hotel is the guest's own. The day they move between their
+ * own hotel and one we booked is left out: we may be running that move.
+ */
+export function ownHeaderDays(stays: OwnStay[]): { days: Set<string>; cities: string[] } {
+  const ours = stayDays(stays.filter(s => !s.ownArrangement))
+  const days = new Set<string>()
+  ownHotelDays(stays).forEach(d => { if (!ours.has(d)) days.add(d) })
+  return { days, cities: stays.map(s => String(s.city ?? '')).filter(Boolean) }
+}
+
+function stayDays(stays: OwnStay[]): Set<string> {
   const out = new Set<string>()
   for (const s of stays) {
-    if (!s.ownArrangement) continue
     const from = new Date(String(s.checkIn instanceof Date ? s.checkIn.toISOString() : s.checkIn))
     const to = new Date(String(s.checkOut instanceof Date ? s.checkOut.toISOString() : s.checkOut))
     if (Number.isNaN(from.getTime()) || Number.isNaN(to.getTime())) continue
@@ -178,6 +227,12 @@ export function ownHotelDays(stays: { checkIn: unknown; checkOut: unknown; ownAr
     }
   }
   return out
+}
+
+/** Countries whose quotes list every transfer as its own line — see `dayHeaders`. */
+const LINE_BY_LINE_COUNTRIES = new Set(['VIETNAM', 'SINGAPORE', 'MALAYSIA', 'SINGAPORE_MALAYSIA'])
+export function sellsTransfersByLine(country: unknown): boolean {
+  return LINE_BY_LINE_COUNTRIES.has(String(country ?? ''))
 }
 
 /** Service types that mean "we drive / run this". */
@@ -194,8 +249,19 @@ export function applyOwnArrangementDays<T extends {
   date?: unknown; serviceType?: string | null
   fromPoint?: string | null; toPoint?: string | null
   meetingTime?: string | null; timeFrom?: string | null; timeTo?: string | null
-}>(rows: T[], sources: ItinerarySource[], ownStayDays?: Set<string>): { items: T[]; changed: string[] } {
-  const days = ownArrangementDates(sources, ownStayDays)
+}>(
+  rows: T[],
+  sources: ItinerarySource[],
+  stays: OwnStay[] = [],
+  /**
+   * Read a bare day header on an own-hotel day as "nothing sold". ONLY where
+   * transfers are sold line by line (Vietnam, Singapore, Malaysia). In Sri Lanka
+   * one chauffeur drives the whole tour whoever books the hotels, and "Kandy ->
+   * Nuwara Eliya" is a real drive — so it is off unless the caller asks.
+   */
+  opts: { dayHeaders?: boolean } = {},
+): { items: T[]; changed: string[] } {
+  const days = ownArrangementDates(sources, ownHotelDays(stays), opts.dayHeaders ? ownHeaderDays(stays) : undefined)
   if (days.size === 0) return { items: rows, changed: [] }
   const changed: string[] = []
   const items = rows.map(row => {

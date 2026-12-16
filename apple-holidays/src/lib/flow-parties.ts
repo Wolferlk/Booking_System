@@ -13,8 +13,15 @@
  * from it before it is mailed — that is why the confirmation shows
  * "Malik" / "Miss Test Booking" while OPS showed blanks (SG40099, 508339).
  *
- * This reads that copy over the existing read-only Flow link
- * (`GET /v1/aahaas-flow/parties/{quotationNo}`, service key, GET only).
+ * Where it is read from, in order:
+ *   1. The AI Quotation database itself (`apple_quote_ai`, the read-only client
+ *      in quote-ai-db.ts) — the link File Handler Resolve already uses in
+ *      production.
+ *   2. Flow's web feed (`GET /v1/aahaas-flow/parties/{quotationNo}`, service key,
+ *      GET only), only when the database could not be read. The feed alone never
+ *      filled one Small & Medium booking on live (checked 2026-12-16: IS49748,
+ *      VN43935 blank although Flow held the values), and a missing key made it
+ *      return nothing without a word in the log.
  *
  * Rules:
  *   - Flow's value wins when it has one — it is what the voucher says, and it
@@ -24,7 +31,9 @@
  *     build without the feed (404), or nothing on file = behaviour unchanged.
  */
 
+import type { RowDataPacket } from 'mysql2/promise'
 import { flowGet, isFlowConfigured } from '@/lib/aahaas-flow-api'
+import { isQuoteAiConfigured, quoteAiQuery } from '@/lib/quote-ai-db'
 import type { MappedBookingInput } from '@/lib/as-booking-map'
 
 export interface FlowParties {
@@ -66,17 +75,178 @@ export function flowGuestDisplay(p: FlowParties | null | undefined): string | nu
   return [title, p.guestName].filter(Boolean).join(' ').slice(0, 190)
 }
 
+// ── 1. The AI Quotation database ─────────────────────────────────────────────
+
+/** One source row: a Corporate parties row, or a Small & Medium draft flattened. */
+export interface PartiesSourceRow {
+  quotationNo: string
+  lane: 'corporate' | 'sme'
+  agentName: unknown
+  agentReference: unknown
+  salesPerson: unknown
+  guestTitle: unknown
+  guestName: unknown
+}
+
+/**
+ * The parties for the first number that has any. PURE.
+ *
+ * Same precedence as the voucher and Flow's own feed: field by field, Corporate
+ * rows before Small & Medium drafts, newest first — the caller passes them in
+ * that order. The title only travels with the name it was filed beside.
+ */
+export function pickParties(numbers: string[], rows: PartiesSourceRow[]): FlowParties | null {
+  for (const no of numbers) {
+    const mine = rows.filter((r) => r.quotationNo === no)
+    const first = (get: (r: PartiesSourceRow) => unknown, max?: number): string | null => {
+      for (const r of mine) {
+        const v = clean(get(r), max)
+        if (v) return v
+      }
+      return null
+    }
+    const guestRow = mine.find((r) => clean(r.guestName))
+    const out: FlowParties = {
+      quotationNo: no,
+      agentName: first((r) => r.agentName),
+      agentReference: first((r) => r.agentReference),
+      salesPerson: first((r) => r.salesPerson),
+      guestTitle: guestRow ? clean(guestRow.guestTitle, 40) : null,
+      guestName: guestRow ? clean(guestRow.guestName) : null,
+      source: mine[0]?.lane ?? null,
+    }
+    if (out.agentReference || out.salesPerson || out.guestName || out.agentName) return out
+  }
+  return null
+}
+
+interface CorporateRow extends RowDataPacket {
+  quotation_no: string | null
+  agent_name: string | null
+  manual_agent_id: string | null
+  sales_person_name: string | null
+  client_title_label: string | null
+  client_name: string | null
+}
+interface DraftRow extends RowDataPacket {
+  quotation_no: string | null
+  agent_name: string | null
+  manual_agent_id: string | null
+  parties: unknown
+}
+
+/** `tbl_quote_draft.parties` — JSON text, or already an object. Never throws. */
+function parseParties(raw: unknown): Record<string, unknown> {
+  if (raw && typeof raw === 'object' && !Buffer.isBuffer(raw)) return raw as Record<string, unknown>
+  try {
+    const v = JSON.parse(String(raw ?? ''))
+    return v && typeof v === 'object' ? (v as Record<string, unknown>) : {}
+  } catch {
+    return {}
+  }
+}
+
+/** Read both lanes. Two small SELECTs; throws when the database cannot be read. */
+async function readPartiesFromDb(numbers: string[]): Promise<FlowParties | null> {
+  const marks = numbers.map(() => '?').join(',')
+  const [corporate, drafts] = await Promise.all([
+    quoteAiQuery<CorporateRow>(
+      `SELECT quotation_no, agent_name, manual_agent_id, sales_person_name, client_title_label, client_name
+         FROM tbl_corporate_parties
+        WHERE quotation_no IN (${marks})
+        ORDER BY updated_at DESC, thread_id DESC LIMIT 10`,
+      numbers,
+    ),
+    // A booking OPS holds is always a confirmed draft. quotation_no has no index,
+    // so this walks the confirmed drafts (~9,500 rows on 2026-12-16) — the same
+    // cost as Flow's own lookup, and callers ask at most once per booking / 10 min.
+    quoteAiQuery<DraftRow>(
+      `SELECT quotation_no, agent_name, manual_agent_id, parties
+         FROM tbl_quote_draft
+        WHERE status = 'confirmed' AND deleted_at IS NULL AND quotation_no IN (${marks})
+        ORDER BY updated_at DESC, id DESC LIMIT 10`,
+      numbers,
+    ),
+  ])
+  return pickParties(numbers, [
+    ...corporate.map((r): PartiesSourceRow => ({
+      quotationNo: String(r.quotation_no ?? '').trim(),
+      lane: 'corporate',
+      agentName: r.agent_name,
+      agentReference: r.manual_agent_id,
+      salesPerson: r.sales_person_name,
+      guestTitle: r.client_title_label,
+      guestName: r.client_name,
+    })),
+    ...drafts.map((r): PartiesSourceRow => {
+      const p = parseParties(r.parties)
+      return {
+        quotationNo: String(r.quotation_no ?? '').trim(),
+        lane: 'sme',
+        agentName: p.agent_name ?? r.agent_name,
+        // The agency's OWN reference only — never Apple's numeric agency key.
+        agentReference: r.manual_agent_id,
+        salesPerson: p.sales_person_name,
+        guestTitle: p.client_title_label,
+        guestName: p.client_name,
+      }
+    }),
+  ])
+}
+
+/** The database read capped at the feed's timeout, so an import never hangs on it. */
+async function partiesFromDb(numbers: string[]): Promise<FlowParties | null> {
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const read = readPartiesFromDb(numbers)
+  read.catch(() => { /* reported by the race below; this only stops an unhandled rejection */ })
+  try {
+    return await Promise.race([
+      read,
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new Error('AI Quotation database did not answer in time')), FEED_TIMEOUT_MS)
+      }),
+    ])
+  } finally {
+    if (timer) clearTimeout(timer)
+  }
+}
+
+let warnedNoFlowKey = false
+
+// ── 2. Both sources behind one call ──────────────────────────────────────────
+
 /**
  * What Flow holds for one quotation, or null. Never throws.
  *
  * Several numbers can name the same booking — Apple's stable `quotation_no`,
  * the revision's `reference_id`, and the CNTL digits — and Flow files under
- * the stable one. All are sent (`?also=`) and Flow answers for the first hit.
+ * the stable one. All are tried, and the first that holds anything answers.
  */
 export async function fetchFlowParties(numbers: (string | null | undefined)[]): Promise<FlowParties | null> {
   const all = Array.from(new Set(numbers.map((n) => quotationDigits(n)).filter((n): n is string => !!n)))
   const no = all[0]
-  if (!no || !isFlowConfigured()) return null
+  if (!no) return null
+
+  if (isQuoteAiConfigured()) {
+    try {
+      // An answer — including "nothing on file" — is final: the web feed reads
+      // these same two tables.
+      return await partiesFromDb(all.slice(0, 4))
+    } catch (err) {
+      console.warn(
+        `[flow-parties] AI Quotation database not read for quotation ${no}, trying the web feed:`,
+        err instanceof Error ? err.message : err,
+      )
+    }
+  }
+
+  if (!isFlowConfigured()) {
+    if (!warnedNoFlowKey) {
+      warnedNoFlowKey = true
+      console.warn('[flow-parties] AAHAAS_FLOW_SERVICE_KEY is not set on this server — Agent ID / Sales Person / Guest cannot be read from the AI Quotation web feed')
+    }
+    return null
+  }
   try {
     const also = all.slice(1, 4)
     const data = await flowGet<Record<string, unknown> | null>(

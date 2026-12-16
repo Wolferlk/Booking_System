@@ -12,7 +12,7 @@ import { loadFlightPickupRules } from '@/lib/flight-pickup-rules-server'
 import { dedupeAgendaItems } from '@/lib/agenda-dedupe'
 import { fillConfirmationDescriptions } from '@/lib/agenda-confirmation-fill'
 import { SERVICE_TYPE_VALUES } from '@/lib/service-types'
-import { hasVehicleMovement, isLeisureTitle, isSharedTitle, hasSharedSignal, SHARED_SERVICE_RE, PRIVATE_SERVICE_RE, applyOwnArrangementDays, ownHotelDays } from '@/lib/agenda-service-type'
+import { hasVehicleMovement, isLeisureTitle, isSharedTitle, hasSharedSignal, SHARED_SERVICE_RE, PRIVATE_SERVICE_RE, applyOwnArrangementDays, sellsTransfersByLine, type OwnStay } from '@/lib/agenda-service-type'
 import { recordAmendmentVersion, bumpVersionAndSnapshot, snapshotInitialVersion } from '@/lib/booking-versions'
 import { statusAfterAmendment } from '@/lib/state-machine'
 import { loadChildGuard, resyncFlights } from '@/lib/data-protection-server'
@@ -623,7 +623,8 @@ export async function upsertAgenda(
       const ownDays = applyOwnArrangementDays(
         agendaItems,
         (extracted.itineraryItems ?? []) as { date: unknown; title?: unknown; description?: unknown }[],
-        ownHotelDays((extracted.accommodations ?? []) as { checkIn: unknown; checkOut: unknown; ownArrangement?: boolean | null }[]),
+        (extracted.accommodations ?? []) as OwnStay[],
+        { dayHeaders: sellsTransfersByLine(detectCountryFromRef(bookingRef)) },
       )
       agendaItems = ownDays.items
       if (ownDays.changed.length) {
