@@ -286,12 +286,57 @@ const GAUGE_ACCENT: Partial<Record<FocusKey, { chip: string }>> = {
 // src/lib/agenda-amendment-alert.ts. "To review" = nobody has looked yet.
 
 type AmendFilter = 'ALL' | 'ANY' | 'OPEN' | 'REVIEWED'
+/** Which change: Apple System applied it automatically, or the locked agenda still owes the update. */
+type AmendKind = 'ALL' | 'AUTO' | 'PENDING'
+/** When it changed (Colombo day). */
+type AmendWhen = 'ANY' | 'TODAY' | 'YESTERDAY' | '7D' | 'CUSTOM'
+interface AmendOpts { kind: AmendKind; when: AmendWhen; from: string; to: string }
+const AMEND_OPTS_NONE: AmendOpts = { kind: 'ALL', when: 'ANY', from: '', to: '' }
 
-function matchesAmend(r: OpsDayRow, f: AmendFilter): boolean {
-  if (f === 'ALL') return true
+const AMEND_TZ = 'Asia/Colombo'
+function colomboDay(offsetDays = 0): string {
+  const d = new Date(Date.now() + offsetDays * 86_400_000)
+  return new Intl.DateTimeFormat('en-CA', { timeZone: AMEND_TZ, year: 'numeric', month: '2-digit', day: '2-digit' }).format(d)
+}
+
+/** The day window of an "Updated" choice, inclusive; null = any time. */
+function amendWindow(o: AmendOpts): [string, string] | null {
+  if (o.when === 'TODAY') return [colomboDay(), colomboDay()]
+  if (o.when === 'YESTERDAY') return [colomboDay(-1), colomboDay(-1)]
+  if (o.when === '7D') return [colomboDay(-6), colomboDay()]
+  if (o.when === 'CUSTOM') {
+    const from = o.from || '0000-00-00'
+    const to = o.to || '9999-99-99'
+    return from <= to ? [from, to] : [to, from]
+  }
+  return null
+}
+
+function amendKindOf(r: OpsDayRow, kind: AmendKind): boolean {
+  const a = r.amended
+  if (!a) return false
+  if (kind === 'AUTO') return !!a.autoAt || (a.events ?? []).some(e => e.kind === 'auto')
+  if (kind === 'PENDING') return !!a.pending
+  return true
+}
+
+function matchesAmend(r: OpsDayRow, f: AmendFilter, o: AmendOpts = AMEND_OPTS_NONE): boolean {
+  if (f === 'ALL' && o.kind === 'ALL' && o.when === 'ANY') return true
   if (!r.amended) return false
-  if (f === 'OPEN') return r.amended.open > 0
-  if (f === 'REVIEWED') return r.amended.open === 0
+  if (f === 'OPEN' && !(r.amended.open > 0)) return false
+  if (f === 'REVIEWED' && r.amended.open !== 0) return false
+  if (!amendKindOf(r, o.kind)) return false
+  const win = amendWindow(o)
+  if (win) {
+    // Dated by the changes of the chosen kind; a row stored before the
+    // events list existed falls back to its latest change.
+    // "Pending" is a state, so any of its changes dates it; "Auto" only its own.
+    const want = o.kind === 'AUTO' ? 'auto' : null
+    const days = r.amended.events?.length
+      ? r.amended.events.filter(e => (want ? e.kind === want : true)).map(e => e.day)
+      : [r.amended.lastAt.slice(0, 10)]
+    if (!days.some(d => d >= win[0] && d <= win[1])) return false
+  }
   return true
 }
 
@@ -302,6 +347,12 @@ function amendedDetail(r: OpsDayRow): string {
     `Amended after the agenda was confirmed${a.confirmedBy ? ` by ${a.confirmedBy}` : ''}`,
     `${a.total} change${a.total === 1 ? '' : 's'}, latest ${formatDate(a.lastAt.slice(0, 10))} — ${a.lastSource}: ${a.lastSummary}${a.lastBy ? ` (by ${a.lastBy})` : ''}`,
     ...(a.fields.length ? [`Changed: ${a.fields.join(', ')}`] : []),
+    ...(a.autoAt ? [`Apple System auto-updated ${formatDate(a.autoAt.slice(0, 10))}`] : []),
+    ...(a.pending
+      ? [a.asPendingAt
+        ? `Update pending — Apple System has a newer version (found ${formatDate(a.asPendingAt.slice(0, 10))}), not applied while the agenda is locked`
+        : 'Update pending — the locked agenda has not been updated yet']
+      : []),
     a.open
       ? `${a.open} not reviewed — check the Movement Chart, then "Mark reviewed" or re-confirm the agenda`
       : a.unlocked && !a.reviewedBy
@@ -312,13 +363,21 @@ function amendedDetail(r: OpsDayRow): string {
 
 /** "✎ Amended N" — click for every amended file, then narrow to To review / Reviewed. */
 function AmendFilterControl({
-  value, counts, onChange,
+  value, counts, onChange, opts, onOpts,
 }: {
   value: AmendFilter
-  counts: { ANY: number; OPEN: number; REVIEWED: number }
+  counts: { ANY: number; OPEN: number; REVIEWED: number; AUTO: number; PENDING: number }
   onChange: (v: AmendFilter) => void
+  opts: AmendOpts
+  onOpts: (o: AmendOpts) => void
 }) {
-  const on = value !== 'ALL'
+  const on = value !== 'ALL' || opts.kind !== 'ALL' || opts.when !== 'ANY'
+  const kinds: { key: AmendKind; label: string; n: number; tone: string; title: string }[] = [
+    { key: 'AUTO', label: 'Auto-updated', n: counts.AUTO, tone: 'bg-sky-600 text-white',
+      title: 'Apple System changed the booking automatically after the agenda was locked' },
+    { key: 'PENDING', label: 'Update pending', n: counts.PENDING, tone: 'bg-rose-600 text-white',
+      title: 'Agenda still locked and not updated: Apple System has a newer version not applied yet, or a change nobody has dealt with' },
+  ]
   const sub: { key: AmendFilter; label: string; n: number; tone: string }[] = [
     { key: 'OPEN', label: 'To review', n: counts.OPEN, tone: 'bg-amber-600 text-white' },
     { key: 'REVIEWED', label: 'Reviewed / unlocked', n: counts.REVIEWED, tone: 'bg-slate-700 text-white' },
@@ -332,7 +391,7 @@ function AmendFilterControl({
     >
       <button
         type="button"
-        onClick={() => onChange(on ? 'ALL' : 'ANY')}
+        onClick={() => { if (on) { onChange('ALL'); onOpts(AMEND_OPTS_NONE) } else onChange('ANY') }}
         disabled={!on && counts.ANY === 0}
         title={counts.ANY
           ? 'Bookings that changed after Travel Experience confirmed (locked) the agenda — click to show only these'
@@ -363,6 +422,54 @@ function AmendFilterControl({
               {o.label} <span className="tabular-nums opacity-80">{o.n}</span>
             </button>
           ))}
+          <span className="mx-1 h-4 w-px bg-amber-200" aria-hidden />
+          {kinds.map(k => (
+            <button
+              key={k.key}
+              type="button"
+              title={k.title}
+              onClick={() => onOpts({ ...opts, kind: opts.kind === k.key ? 'ALL' : k.key })}
+              className={cn(
+                'rounded-md px-1.5 py-0.5 text-[10.5px] font-semibold transition-colors',
+                opts.kind === k.key ? k.tone : 'text-slate-600 hover:bg-white',
+              )}
+            >
+              {k.label} <span className="tabular-nums opacity-80">{k.n}</span>
+            </button>
+          ))}
+          <span className="mx-1 h-4 w-px bg-amber-200" aria-hidden />
+          <select
+            aria-label="Updated on"
+            title="When the booking changed after the agenda was confirmed (Colombo time)"
+            value={opts.when}
+            onChange={e => onOpts({ ...opts, when: e.target.value as AmendWhen })}
+            className="rounded-md border border-amber-200 bg-white px-1 py-0.5 text-[10.5px] font-semibold text-slate-700"
+          >
+            <option value="ANY">Updated: any time</option>
+            <option value="TODAY">Updated today</option>
+            <option value="YESTERDAY">Updated yesterday</option>
+            <option value="7D">Updated last 7 days</option>
+            <option value="CUSTOM">Updated between…</option>
+          </select>
+          {opts.when === 'CUSTOM' && (
+            <span className="flex items-center gap-0.5">
+              <input
+                type="date"
+                aria-label="Updated from"
+                value={opts.from}
+                onChange={e => onOpts({ ...opts, from: e.target.value })}
+                className="rounded-md border border-amber-200 bg-white px-1 py-0.5 text-[10.5px]"
+              />
+              <span className="text-[10px] text-slate-500">–</span>
+              <input
+                type="date"
+                aria-label="Updated to"
+                value={opts.to}
+                onChange={e => onOpts({ ...opts, to: e.target.value })}
+                className="rounded-md border border-amber-200 bg-white px-1 py-0.5 text-[10.5px]"
+              />
+            </span>
+          )}
         </span>
       )}
     </div>
@@ -420,6 +527,7 @@ export default function OperationsBoardPage() {
   const [cancelOnly, setCancelOnly] = useState(false)
   // Amended after the agenda was confirmed: any / still to review / reviewed.
   const [amendFilter, setAmendFilter] = useState<AmendFilter>('ALL')
+  const [amendOpts, setAmendOpts] = useState<AmendOpts>(AMEND_OPTS_NONE)
   const [expanded, setExpanded] = useState<string | null>(null)
   /** Which card the drill-down is open on; null when it is closed. */
   const [focus, setFocus] = useState<FocusKey | null>(null)
@@ -521,25 +629,30 @@ export default function OperationsBoardPage() {
     if (segment === 'DEPARTURES' && !r.isDeparture) return false
     if (onlyOutstanding && r.ready) return false
     if (cancelOnly && !r.cancelPending) return false
-    if (!matchesAmend(r, amendFilter)) return false
+    if (!matchesAmend(r, amendFilter, amendOpts)) return false
     if (statusFilter !== 'ALL' && r.status !== statusFilter) return false
     if (countryRowFilter !== 'ALL' && r.country !== countryRowFilter) return false
     if (channel !== 'ALL' && bookingSourceOf(r.agent) !== channel) return false
     return outstandingCheck(r)
-  }), [board, segment, onlyOutstanding, cancelOnly, amendFilter, statusFilter, countryRowFilter, channel, outstandingCheck])
+  }), [board, segment, onlyOutstanding, cancelOnly, amendFilter, amendOpts, statusFilter, countryRowFilter, channel, outstandingCheck])
 
   /** Amended-after-confirmation counts for the filter, over the current tab. */
   const amendCounts = useMemo(() => {
-    const c = { ANY: 0, OPEN: 0, REVIEWED: 0 }
+    const c = { ANY: 0, OPEN: 0, REVIEWED: 0, AUTO: 0, PENDING: 0 }
     for (const r of board?.rows ?? []) {
       if (segment === 'ARRIVALS' && !r.isArrival) continue
       if (segment === 'DEPARTURES' && !r.isDeparture) continue
       if (!r.amended) continue
       c.ANY++
       if (r.amended.open > 0) c.OPEN++; else c.REVIEWED++
+      // Kind counts follow the chosen "Updated" window, so each chip says
+      // what clicking it would show.
+      const dated = { ...amendOpts, kind: 'ALL' as AmendKind }
+      if (matchesAmend(r, 'ANY', { ...dated, kind: 'AUTO' })) c.AUTO++
+      if (matchesAmend(r, 'ANY', { ...dated, kind: 'PENDING' })) c.PENDING++
     }
     return c
-  }, [board, segment])
+  }, [board, segment, amendOpts])
 
   /** Per-channel counts for the toggle, over the current tab only — so the
    *  numbers match what clicking each option would actually show. */
@@ -562,13 +675,14 @@ export default function OperationsBoardPage() {
   )
 
   const filtersActive =
-    onlyOutstanding || cancelOnly || amendFilter !== 'ALL' || checkFilter !== 'ALL' || statusFilter !== 'ALL'
+    onlyOutstanding || cancelOnly || amendFilter !== 'ALL' || amendOpts.kind !== 'ALL' || amendOpts.when !== 'ANY' || checkFilter !== 'ALL' || statusFilter !== 'ALL'
     || countryRowFilter !== 'ALL' || channel !== 'ALL' || search.trim().length > 0 || facets.size > 0
 
   function clearFilters() {
     setOnlyOutstanding(false)
     setCancelOnly(false)
     setAmendFilter('ALL')
+    setAmendOpts(AMEND_OPTS_NONE)
     setCheckFilter('ALL')
     setStatusFilter('ALL')
     setCountryRowFilter('ALL')
@@ -1773,7 +1887,7 @@ export default function OperationsBoardPage() {
 
                 {/* Amended after the agenda was confirmed — the booking moved
                     under a locked chart, so someone has to look at it. */}
-                <AmendFilterControl value={amendFilter} counts={amendCounts} onChange={setAmendFilter} />
+                <AmendFilterControl value={amendFilter} counts={amendCounts} onChange={setAmendFilter} opts={amendOpts} onOpts={setAmendOpts} />
 
                 <select
                   className="form-input py-1.5 text-xs w-40"

@@ -103,6 +103,40 @@ ${hidden > 0 ? `<div style="font-size:11px;color:#64748b;margin-top:4px">+ ${hid
 </div>`
 }
 
+/**
+ * The dark header. Bulletproof for every mail client (Gmail web/app, Outlook
+ * desktop/web, Apple Mail): one solid colour as both `bgcolor` and
+ * background-color on table cells (no gradient: Gmail/Outlook drop it and the
+ * white text landed on a light background), every line its own <td> with its
+ * own colour (Outlook ignores <div> styling), and the progress bar as table
+ * cells instead of nested divs.
+ */
+const HERO_BG = '#1e3a8a'
+const heroLine = (text: string, style: string) =>
+  `<tr><td bgcolor="${HERO_BG}" style="background-color:${HERO_BG};font-family:Segoe UI,Arial,sans-serif;${style}">${text}</td></tr>`
+
+function heroBlock(h: { scope: string; date: string; windowText: string; mood: string; pct: number; caption: string }): string {
+  const pct = Math.min(100, Math.max(0, h.pct))
+  const filled = pct ? Math.max(2, pct) : 0
+  const bar = `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" bgcolor="#3b5998" style="background-color:#3b5998;border-radius:999px"><tr>
+${filled ? `<td width="${filled}%" height="10" bgcolor="#5eead4" style="background-color:#5eead4;height:10px;font-size:0;line-height:0;border-radius:999px">&nbsp;</td>` : ''}
+${filled < 100 ? `<td height="10" bgcolor="#3b5998" style="background-color:#3b5998;height:10px;font-size:0;line-height:0">&nbsp;</td>` : ''}
+</tr></table>`
+  return `<tr><td style="padding:0 5px">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" bgcolor="${HERO_BG}" style="background-color:${HERO_BG};border-radius:20px;border-collapse:separate">
+<tr><td bgcolor="${HERO_BG}" style="background-color:${HERO_BG};border-radius:20px;padding:26px 28px">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" bgcolor="${HERO_BG}" style="background-color:${HERO_BG}">
+${heroLine(`<font color="#bfdbfe">File arrival change brief · ${esc(h.scope)}</font>`, 'font-size:11px;letter-spacing:.16em;text-transform:uppercase;color:#bfdbfe')}
+${heroLine(`<font color="#ffffff">${esc(h.date)}</font>`, 'font-size:26px;font-weight:800;padding-top:6px;color:#ffffff')}
+${heroLine(`<font color="#dbeafe">${esc(h.windowText)}</font>`, 'font-size:12px;padding-top:4px;color:#dbeafe')}
+${heroLine(`<font color="#ffffff">${esc(h.mood)}</font>`, 'font-size:15px;padding-top:12px;color:#ffffff')}
+${heroLine(bar, 'padding-top:14px;font-size:0;line-height:0')}
+${heroLine(`<font color="#dbeafe">${esc(h.caption)}</font>`, 'font-size:11px;padding-top:5px;color:#dbeafe')}
+</table>
+</td></tr></table>
+</td></tr>`
+}
+
 function mood(d: ArrivalReportData): { emoji: string; line: string } {
   const st = d.stats
   if (!st.changedFiles) return { emoji: '🌤️', line: 'A quiet night: nothing changed on the files arriving this week.' }
@@ -195,9 +229,9 @@ ${appleRows.length > MAX_APPLE_ROWS ? `<div style="padding:8px 16px;font-size:11
     const w = whenLabel(dd)
     return `<tr><td style="padding:14px 5px 0">
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="border-collapse:separate"><tr>
-<td bgcolor="#1e293b" style="background-color:#1e293b;background-image:linear-gradient(90deg,#0f172a,#334155);border-radius:12px 12px 0 0;padding:10px 16px;color:#ffffff">
-<span style="font-size:15px;font-weight:800;color:#ffffff">${esc(formatReportDate(day, { weekday: true }))}</span>
-<span style="font-size:11px;color:#cbd5e1"> &nbsp;${esc(w.text)} · ${live.length} arriving · ${ch.length} changed</span>
+<td bgcolor="#1e293b" style="background-color:#1e293b;border-radius:12px 12px 0 0;padding:10px 16px;color:#ffffff;font-family:Segoe UI,Arial,sans-serif">
+<font color="#ffffff"><span style="font-size:15px;font-weight:800;color:#ffffff">${esc(formatReportDate(day, { weekday: true }))}</span></font>
+<font color="#cbd5e1"><span style="font-size:11px;color:#cbd5e1"> &nbsp;${esc(w.text)} · ${live.length} arriving · ${ch.length} changed</span></font>
 </td></tr></table>
 <div style="background:#f8fafc;border:1px solid #e2e8f0;border-top:0;border-radius:0 0 12px 12px;padding:2px 0 8px">
 ${list.map(b => fileCard(b, tz)).join('')}
@@ -224,15 +258,14 @@ ${ch.length > list.length ? `<div style="padding:4px 16px;font-size:11px;color:#
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="padding:22px 8px"><tr><td align="center">
 <table role="presentation" width="720" cellpadding="0" cellspacing="0" style="max-width:720px">
 ${opts.test ? '<tr><td style="padding:0 5px 8px"><div style="background:#fef9c3;color:#854d0e;font-size:12px;padding:8px 14px;border-radius:10px">TEST SEND. The daily report goes to the recipients saved in Settings.</div></td></tr>' : ''}
-<tr><td style="padding:0 5px"><table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="border-collapse:separate"><tr>
-<td bgcolor="#1e3a8a" style="background-color:#1e3a8a;background-image:linear-gradient(135deg,#0b1120,#1e3a8a 55%,#0e7490);border-radius:20px;padding:26px 28px;color:#ffffff">
-  <div style="font-size:11px;letter-spacing:.16em;text-transform:uppercase;color:#bfdbfe">File arrival change brief · ${esc(scopeText)}</div>
-  <div style="font-size:26px;font-weight:800;margin-top:6px;color:#ffffff">${esc(formatReportDate(d.today, { weekday: true }))}</div>
-  <div style="font-size:12px;margin-top:4px;color:#dbeafe">${esc(windowText)}</div>
-  <div style="font-size:15px;margin-top:12px;color:#ffffff">${m.emoji} ${esc(m.line)}</div>
-  <div style="margin-top:14px;background-color:#3b5998;border-radius:999px;height:10px;font-size:0;line-height:0"><div style="width:${touchedPct ? Math.max(2, touchedPct) : 0}%;background-color:#5eead4;height:10px;border-radius:999px;font-size:0;line-height:0">&nbsp;</div></div>
-  <div style="font-size:11px;margin-top:5px;color:#dbeafe">${touchedPct}% of arriving files were touched in the last ${d.lookbackHours} h</div>
-</td></tr></table></td></tr>
+${heroBlock({
+    scope: scopeText,
+    date: formatReportDate(d.today, { weekday: true }),
+    windowText,
+    mood: `${m.emoji} ${m.line}`,
+    pct: touchedPct,
+    caption: `${touchedPct}% of arriving files were touched in the last ${d.lookbackHours} h`,
+  })}
 <tr><td style="padding-top:8px"><table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr>
 ${tile('Arriving', st.arriving, '#0f172a', `next ${Math.max(0, Math.round((Date.parse(d.arrivalTo) - Date.parse(d.arrivalFrom)) / 86_400_000))} days`)}
 ${tile('Files changed', st.changedFiles, '#4338ca')}

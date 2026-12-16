@@ -51,6 +51,7 @@ import { prisma } from '@/lib/prisma'
 import { countryLabel, countryScope, type OperationCountry } from '@/lib/country-detection'
 import { computeReadiness, type ReadinessCheck, type ReadinessState, type QcStage } from '@/lib/booking-readiness'
 import { readAgendaSeals, type AgendaSeal } from '@/lib/agenda-confirm'
+import { getPendingUpdates, type PendingUpdate } from '@/lib/as-update-log'
 import { needsAgendaConfirm } from '@/lib/agenda-confirmation/shared'
 import { STATUS_LABELS } from '@/lib/state-machine'
 import { checkLivePermissions, getApprovalLedger, resolveApprovalState, type ApprovalEntry } from '@/lib/te/call-approvals'
@@ -300,9 +301,34 @@ export interface OpsAmended {
   /** Last review, once every alert is reviewed. */
   reviewedBy: string | null
   reviewedAt: string | null
+  /**
+   * Every change, dated (Colombo day) and sorted by kind, so the board can
+   * filter "updated on / between". Optional: rows stored before 16 Dec 2026.
+   *   auto     Apple System changed the booking automatically
+   *   pending  Apple System has a newer version that was NOT applied
+   *   other    staff edit, store re-version, cancellation…
+   */
+  events?: { day: string; kind: 'auto' | 'pending' | 'other' }[]
+  /** Latest automatic Apple System update after the agenda was locked. */
+  autoAt?: string | null
+  /**
+   * The locked agenda still owes an update: Apple System holds a newer
+   * version not applied yet, or a change nobody has dealt with (open).
+   */
+  pending?: boolean
+  /** Apple System update found but not applied — when it was found. */
+  asPendingAt?: string | null
 }
 
-function amendedCell(seal: AgendaSeal | undefined): OpsAmended | null {
+/** Which kind of change an alert is, from the source noteAmendment() filed it under. */
+function amendKind(source: string): 'auto' | 'pending' | 'other' {
+  const s = (source || '').toLowerCase()
+  if (s.startsWith('apple system update')) return 'auto'
+  if (s.startsWith('apple system amendment found')) return 'pending'
+  return 'other'
+}
+
+function amendedCell(seal: AgendaSeal | undefined, asPending?: PendingUpdate | null): OpsAmended | null {
   const list = seal?.amendments ?? []
   if (!list.length) return null
   const sorted = list.slice().sort((a, b) => (b.lastAt || b.at).localeCompare(a.lastAt || a.at))
@@ -323,7 +349,35 @@ function amendedCell(seal: AgendaSeal | undefined): OpsAmended | null {
     confirmedBy: seal?.by?.name ?? null,
     reviewedBy: reviewed?.reviewedBy?.name ?? null,
     reviewedAt: reviewed?.reviewedAt ?? null,
+    events: eventsOf(list, !unlocked && asPending ? asPending.at : null),
+    autoAt: sorted.find(a => amendKind(a.source) === 'auto')?.lastAt ?? sorted.find(a => amendKind(a.source) === 'auto')?.at ?? null,
+    // Only a locked agenda can be waiting: once TE unlocks it they are re-editing.
+    pending: !unlocked && (open.length > 0 || !!asPending),
+    asPendingAt: !unlocked && asPending ? asPending.at : null,
   }
+}
+
+/** One dated entry per day an alert fired (first and latest), deduplicated. */
+function eventsOf(list: NonNullable<AgendaSeal['amendments']>, heldAt: string | null): NonNullable<OpsAmended['events']> {
+  const seen = new Set<string>()
+  const out: NonNullable<OpsAmended['events']> = []
+  const entries: { source: string; times: (string | null | undefined)[] }[] = list.map(a => ({ source: a.source, times: [a.at, a.lastAt] }))
+  // The held Apple System update itself, when it was found.
+  if (heldAt) entries.push({ source: 'Apple System amendment found', times: [heldAt] })
+  for (const a of entries) {
+    const kind = amendKind(a.source)
+    for (const iso of a.times) {
+      if (!iso) continue
+      const t = new Date(iso)
+      if (Number.isNaN(t.getTime())) continue
+      const day = dateInTz(t, DEFAULT_REPORT_TZ)
+      const k = `${day}|${kind}`
+      if (seen.has(k)) continue
+      seen.add(k)
+      out.push({ day, kind })
+    }
+  }
+  return out
 }
 
 /** Board cell for the TE agenda confirmation seal. */
@@ -873,6 +927,9 @@ export async function collectOpsDay(opts: OpsDayOptions = {}): Promise<OpsDayBoa
   const delays = await loadReconfirmDelays(refs)
   // TE agenda confirmation seals — one system_settings read; never throws.
   const seals = await readAgendaSeals(refs)
+  // Apple System updates found but held back (not applied) — exact keys for
+  // the board's refs, one read; a failure only hides the "pending" mark.
+  const asPending = await getPendingUpdates(refs).catch(() => new Map<string, PendingUpdate>())
   // Reconfirmation desk verdicts (WhatsApp / email final agenda counts) plus
   // the WhatsApp read ticks. One system_settings read; never throws.
   const desk = await loadDeskSignals(refs).catch(() => null)
@@ -1031,7 +1088,10 @@ export async function collectOpsDay(opts: OpsDayOptions = {}): Promise<OpsDayBoa
         !needsAgendaConfirm(b) || registerTests.has(b.bookingRef.trim().toUpperCase()),
         (b.tourAgenda?.items.length ?? 0) > 0,
       ),
-      amended: amendedCell(seals.get(b.bookingRef.trim().toUpperCase())),
+      amended: amendedCell(
+        seals.get(b.bookingRef.trim().toUpperCase()),
+        asPending.get(b.bookingRef) ?? asPending.get(b.bookingRef.trim().toUpperCase()) ?? null,
+      ),
       ready: outstanding.length === 0,
       outstanding,
       ticketSends: ticketSends.get(b.bookingRef)
