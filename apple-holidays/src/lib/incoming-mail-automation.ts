@@ -624,7 +624,7 @@ export async function upsertAgenda(
         agendaItems,
         (extracted.itineraryItems ?? []) as { date: unknown; title?: unknown; description?: unknown }[],
         (extracted.accommodations ?? []) as OwnStay[],
-        { dayHeaders: sellsTransfersByLine(detectCountryFromRef(bookingRef)) },
+        { dayHeaders: sellsTransfersByLine(detectCountryFromRef(bookingRef)), inclusions: extracted.packageIncludes },
       )
       agendaItems = ownDays.items
       if (ownDays.changed.length) {

@@ -140,6 +140,8 @@ export function isPlaceHeader(title: unknown, cities: string[]): boolean {
   const text = String(title ?? '').trim()
   if (!text || TRANSFER_WORDING_RE.test(text) || BOOKED_SERVICE_RE.test(text)) return false
   if (/\b(hotel|resort|airport|station|pier|port)\b/i.test(text)) return false
+  // "Phu Quoc (VinWonders + Grand World)" is an outing, not a heading.
+  if (/[+|&]/.test(text)) return false
   const known = new Set(cities.map(placeKey).filter(Boolean))
   const stops = text.split(/\s*(?:->|→|⇒)\s*/).map(placeKey)
   if (stops.length === 1) return known.has(stops[0])
@@ -170,11 +172,6 @@ export function ownArrangementDates(
    *  day there is the guest's own end to end — they booked the bed themselves
    *  and we sold nothing that day. */
   ownStayDays: Set<string> = new Set(),
-  /** Days whose every hotel is the guest's own, and the trip's cities (see
-   *  `ownHeaderDays`): a bare day header there sells nothing either. VN42330's
-   *  "Phu Quoc" and "Phu Quoc -> Da Nang( City Center)" days say neither "own"
-   *  nor "leisure", so they were still charted as Private Transfers. */
-  headers: { days: Set<string>; cities: string[] } = { days: new Set(), cities: [] },
 ): Map<string, 'own' | 'leisure'> {
   const byDay = new Map<string, { ok: boolean; own: boolean }>()
   for (const it of items) {
@@ -184,10 +181,9 @@ export function ownArrangementDates(
     const own = OWN_ARRANGEMENT_RE.test(text)
     const leisure = LEISURE_TITLE_RE.test(text) || LEISURE_DAY_RE.test(text)
     const stripped = stripNegatedServices(text)
-    const header = headers.days.has(day) && isPlaceHeader(it.title, headers.cities)
-    const booked = TRANSFER_WORDING_RE.test(stripped) || (!header && BOOKED_SERVICE_RE.test(stripped))
+    const booked = TRANSFER_WORDING_RE.test(stripped) || BOOKED_SERVICE_RE.test(stripped)
     const prev = byDay.get(day) ?? { ok: true, own: false }
-    byDay.set(day, { ok: prev.ok && (own || leisure || header) && !booked, own: prev.own || own })
+    byDay.set(day, { ok: prev.ok && (own || leisure) && !booked, own: prev.own || own })
   }
   const out = new Map<string, 'own' | 'leisure'>()
   byDay.forEach((v, day) => { if (v.ok) out.set(day, v.own || ownStayDays.has(day) ? 'own' : 'leisure') })
@@ -206,11 +202,92 @@ export function ownHotelDays(stays: OwnStay[]): Set<string> {
  * Days on which every hotel is the guest's own. The day they move between their
  * own hotel and one we booked is left out: we may be running that move.
  */
-export function ownHeaderDays(stays: OwnStay[]): { days: Set<string>; cities: string[] } {
+function allOwnDays(stays: OwnStay[]): { days: Set<string>; cities: string[] } {
   const ours = stayDays(stays.filter(s => !s.ownArrangement))
   const days = new Set<string>()
   ownHotelDays(stays).forEach(d => { if (!ours.has(d)) days.add(d) })
   return { days, cities: stays.map(s => String(s.city ?? '')).filter(Boolean) }
+}
+
+/**
+ * Heading-only days inside the guest's own hotels → that day's stops ("phu
+ * quoc", "da nang"). VN42330's "Phu Quoc" and "Phu Quoc -> Da Nang( City
+ * Center)" days say neither "own" nor "leisure", so `ownArrangementDates`
+ * leaves them alone and they were still charted as Private Transfers.
+ */
+function headingOnlyDays(items: ItinerarySource[], stays: OwnStay[]): Map<string, string[]> {
+  const { days, cities } = allOwnDays(stays)
+  const out = new Map<string, string[]>()
+  const sold = new Set<string>()
+  for (const it of items) {
+    const day = String(it.date ?? '').slice(0, 10)
+    if (!days.has(day)) continue
+    // "Phu Quoc" / "Transfer to airport for home bound flight": the day itself
+    // names a transfer, so it is not heading-only.
+    if (!isPlaceHeader(it.title, cities)
+      || TRANSFER_WORDING_RE.test(stripNegatedServices(String(it.description ?? '')))) { sold.add(day); continue }
+    out.set(day, [...(out.get(day) ?? []), ...String(it.title).split(/\s*(?:->|→|⇒)\s*/).map(placeKey)])
+  }
+  sold.forEach(d => out.delete(d))
+  return out
+}
+
+/** "Hanoi To Phu Quoc Transfers on Private basis in A/C" — AppleSystem prints one
+ *  per route change on every quote, sold or not (VN42330 has it too). */
+const ROUTE_BOILERPLATE_RE = /^.{2,60}\bto\b.{2,60}\btransfers? on private basis in a\/c\.?$/i
+/** A line that IS a transfer: "Da Nang Hotel to Da Nang Airport Transfer". */
+const TRANSFER_LINE_RE = /\b(hotel|airport|station|pier|terminal)\b.*\bto\b.*\b(hotel|airport|station|pier|terminal)\b/i
+/** A package that brings the guests back another day: "Sapa 2D1N from Hanoi". */
+const PACKAGE_RE = /\b(\d+\s*d(?:ays?)?\s*\/?\s*\d+\s*n(?:ights?)?|\d+\s*n(?:ights?)?\s*\/?\s*\d+\s*d(?:ays?)?|overnight|round[\s-]?trip|return|two[\s-]?way|2[\s-]?way|both ways)\b/i
+
+/** The file's sold lines: every itinerary title and every inclusion, boilerplate out. */
+export function soldLines(items: ItinerarySource[], inclusions: unknown): string[] {
+  const list = Array.isArray(inclusions) ? inclusions : String(inclusions ?? '').split(/\r?\n|<br\s*\/?>|•|●/)
+  return [...items.map(i => String(i.title ?? '')), ...list.map(v => String(v ?? ''))]
+    .map(s => s.replace(/^[\s\-*•●]+/, '').trim())
+    .filter(s => s && !ROUTE_BOILERPLATE_RE.test(s) && (TRANSFER_WORDING_RE.test(s) || BOOKED_SERVICE_RE.test(s)
+      || PACKAGE_RE.test(s) || AIRPORT_ROW_RE.test(s)))
+}
+
+/**
+ * Is this movement sold ANYWHERE in the file? Quotes often put the line on the
+ * wrong day ("Hanoi Hotel to Hanoi Airport" on the 8th, flown on the 9th), only
+ * in the inclusions, or inside a package ("Sapa 2D1N" covers Sa Pa -> Hanoi).
+ * Whenever in doubt the answer is yes: a transfer we sold must never disappear.
+ */
+function isSoldSomewhere(
+  row: { fromPoint?: string | null; toPoint?: string | null }, stops: string[], lines: string[],
+  /** An airport transfer is sold on this day, the day before or the day after. */
+  airportLineNearby: boolean,
+): boolean {
+  const from = String(row.fromPoint ?? ''), to = String(row.toPoint ?? '')
+  // The row names a tour or a ticket: not a bare hotel / airport / city move.
+  if (BOOKED_SERVICE_RE.test(to) || SHARED_SERVICE_RE.test(to)) return true
+  // "ho chi minh city" → "ho chi": the files write "Ho Chi Minh Hotel" too.
+  const short = (s: string) => s.split(' ').slice(0, 2).join(' ')
+  const names = (line: string, place: string) => !!place && ` ${placeKey(line)} `.includes(` ${short(place)}`)
+  const arrives = AIRPORT_ROW_RE.test(from), departs = AIRPORT_ROW_RE.test(to)
+
+  // The row carries a sold line's own name ("Hanoi Bus Station to Hanoi Hotel").
+  if (TRANSFER_WORDING_RE.test(to) && lines.some(l => placeKey(l).includes(placeKey(to)))) return true
+
+  if (arrives !== departs) {
+    if (airportLineNearby) return true
+    const city = arrives ? stops[stops.length - 1] : stops[0]
+    return lines.some(line => {
+      if (!AIRPORT_ROW_RE.test(line)) return false
+      // "Airport transfers" with no city in it covers every airport.
+      if (!stops.some(s => names(line, s)) && !/\bto\b/i.test(line)) return true
+      if (!names(line, city)) return false
+      const a = line.search(AIRPORT_ROW_RE), h = line.search(/\b(hotel|resort|city center|centre|pier|cruise)\b/i)
+      if (h < 0 || PACKAGE_RE.test(line) || /vice versa/i.test(line)) return true
+      return arrives ? a < h : h < a
+    })
+  }
+  const places = Array.from(new Set(stops.map(short)))
+  return lines.some(line =>
+    (places.length > 1 && places.every(p => names(line, p)))
+    || (PACKAGE_RE.test(line) && places.some(p => names(line, p) || placeKey(line).replace(/ /g, '').includes(p.replace(/ /g, '')))))
 }
 
 function stayDays(stays: OwnStay[]): Set<string> {
@@ -229,8 +306,10 @@ function stayDays(stays: OwnStay[]): Set<string> {
   return out
 }
 
-/** Countries whose quotes list every transfer as its own line — see `dayHeaders`. */
-const LINE_BY_LINE_COUNTRIES = new Set(['VIETNAM', 'SINGAPORE', 'MALAYSIA', 'SINGAPORE_MALAYSIA'])
+/** Countries whose quotes list every transfer as its own line — see `dayHeaders`.
+ *  Vietnam only: the rule was checked against completed Vietnam trips. Check
+ *  another country's completed trips the same way before adding it. */
+const LINE_BY_LINE_COUNTRIES = new Set(['VIETNAM'])
 export function sellsTransfersByLine(country: unknown): boolean {
   return LINE_BY_LINE_COUNTRIES.has(String(country ?? ''))
 }
@@ -254,19 +333,32 @@ export function applyOwnArrangementDays<T extends {
   sources: ItinerarySource[],
   stays: OwnStay[] = [],
   /**
-   * Read a bare day header on an own-hotel day as "nothing sold". ONLY where
-   * transfers are sold line by line (Vietnam, Singapore, Malaysia). In Sri Lanka
-   * one chauffeur drives the whole tour whoever books the hotels, and "Kandy ->
+   * `dayHeaders`: on a heading-only day inside the guest's own hotels, a move
+   * that is sold nowhere in the file is the guest's own. ONLY where transfers
+   * are sold line by line (Vietnam). In Sri Lanka one
+   * chauffeur drives the whole tour whoever books the hotels, and "Kandy ->
    * Nuwara Eliya" is a real drive — so it is off unless the caller asks.
    */
-  opts: { dayHeaders?: boolean } = {},
+  opts: { dayHeaders?: boolean; inclusions?: unknown } = {},
 ): { items: T[]; changed: string[] } {
-  const days = ownArrangementDates(sources, ownHotelDays(stays), opts.dayHeaders ? ownHeaderDays(stays) : undefined)
-  if (days.size === 0) return { items: rows, changed: [] }
+  const days = ownArrangementDates(sources, ownHotelDays(stays))
+  const headings = opts.dayHeaders ? headingOnlyDays(sources, stays) : new Map<string, string[]>()
+  const lines = headings.size ? soldLines(sources, opts.inclusions) : []
+  // A file that names none of its transfers (only tours and headings) proves
+  // nothing by staying silent: VN42558's airport runs were all ours.
+  if (!lines.some(l => TRANSFER_LINE_RE.test(l))) headings.clear()
+  const airportDays = new Set<string>()
+  if (headings.size) for (const it of sources) {
+    if (!AIRPORT_ROW_RE.test(String(it.title ?? ''))) continue
+    const t = Date.parse(`${String(it.date ?? '').slice(0, 10)}T00:00:00Z`)
+    if (!Number.isNaN(t)) [-1, 0, 1].forEach(n => airportDays.add(new Date(t + n * 86_400_000).toISOString().slice(0, 10)))
+  }
+  if (days.size === 0 && headings.size === 0) return { items: rows, changed: [] }
   const changed: string[] = []
   const items = rows.map(row => {
     const day = String(row.date ?? '').slice(0, 10)
-    const kind = days.get(day)
+    const stops = headings.get(day)
+    const kind = days.get(day) ?? (stops && !isSoldSomewhere(row, stops, lines, airportDays.has(day)) ? 'own' : undefined)
     if (!kind || !RUN_BY_US.has(String(row.serviceType ?? ''))) return row
     if (kind === 'leisure' && AIRPORT_ROW_RE.test(`${row.fromPoint ?? ''} ${row.toPoint ?? ''}`)) return row
     changed.push(`${day} ${row.fromPoint ?? ''} → ${row.toPoint ?? ''}`.trim())

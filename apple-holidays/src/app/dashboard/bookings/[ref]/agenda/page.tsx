@@ -11,7 +11,7 @@ import {
   Sparkles, Eye, Mail, Info, Building2, Pencil,
   FileDown, MessageCircle, Send, ChevronRight, GripVertical, FileText,
   ClipboardList, Bus, Ticket, Hash, UserCheck, Palmtree, UserX, Store, Utensils,
-  FileType, Settings2, RefreshCw, FileCheck2, Lock, ShieldCheck,
+  FileType, Settings2, RefreshCw, FileCheck2, Lock, ShieldCheck, BusFront,
 } from 'lucide-react'
 import { CountryFlag } from '@/components/ui/country-flag'
 import Header from '@/components/layout/header'
@@ -41,7 +41,8 @@ import { range12h, to12h } from '@/lib/clock-time'
 import { flightLine, linkFlight, removeTransferDescription, transferDescription, type LinkableFlight } from '@/lib/agenda-flight-link'
 import { DEFAULT_FLIGHT_PICKUP_RULES, type FlightPickupRules } from '@/lib/flight-pickup-rules'
 import { DEFAULT_SIC_TIMING_SETTINGS, applySicTimings, removeSicTimings, sicTimingState, type SicBefore, type SicTimingSettings } from '@/lib/sic-timing-rules'
-import { DEFAULT_NO_SIC_HOTELS, SIC_PICKUP_TYPES, isSicPickupType, noSicHotelFor, type NoSicHotelSettings } from '@/lib/no-sic-hotels'
+import { SIC_PICKUP_TYPES, isSicPickupType, noSicStayFor, noSicSwapFor, stayKeyOf, staysForRow } from '@/lib/no-sic-stays'
+import NoSicStaysPanel, { useNoSicStays } from '@/components/agenda/no-sic-stays-panel'
 import IncludePicker, { IncludeChips, UnplacedIncludesNotice } from '@/components/agenda/include-picker'
 import MovementWhatsAppModal, { MovementWhatsAppButton, type MovementSendSummary } from '@/components/agenda/movement-whatsapp-modal'
 import { type VendorSyncUpdate } from '@/components/agenda/vn-vendor-sync-panel'
@@ -623,8 +624,10 @@ export default function AgendaPage() {
   const [pickupRules,       setPickupRules]       = useState<FlightPickupRules>(DEFAULT_FLIGHT_PICKUP_RULES)
   // VN SIC tour pickup windows from Settings — the "SIC times" ON/OFF switch.
   const [sicTimings,        setSicTimings]        = useState<SicTimingSettings>(DEFAULT_SIC_TIMING_SETTINGS)
-  // Settings → Hotels with no SIC: SIC Tour / SIC Transfer not offered at them (QA #24).
-  const [noSicHotels,       setNoSicHotels]       = useState<NoSicHotelSettings>(DEFAULT_NO_SIC_HOTELS)
+  // This booking's hotel stays marked "No SIC pickup" (QA #24): SIC Tour / SIC
+  // Transfer not offered on their agenda lines. Hovered stay card → its lines light up.
+  const noSicStays = useNoSicStays(ref)
+  const [noSicHoverKey,     setNoSicHoverKey]     = useState<string | null>(null)
   // Rows whose meeting time the late-flight auto-fill wrote (rowKey → time), for the row badge.
   const [autoFlightRows,    setAutoFlightRows]    = useState<Map<string, string>>(() => new Map())
 
@@ -716,10 +719,6 @@ export default function AgendaPage() {
     fetch('/api/settings/sic-timing')
       .then(r => r.json())
       .then(json => { if (json.success && json.data) setSicTimings(json.data) })
-      .catch(() => {})
-    fetch('/api/settings/no-sic-hotels')
-      .then(r => r.json())
-      .then(json => { if (json.success && json.data) setNoSicHotels(json.data) })
       .catch(() => {})
   }, [])
 
@@ -820,6 +819,29 @@ export default function AgendaPage() {
   ]))
   /** Labels left out of the dropdown on a movement at a hotel with no SIC pickup. */
   const sicPickupLabels = new Set<string>(SIC_PICKUP_TYPES.map(t => SERVICE_TYPE_LABELS[t]))
+
+  /**
+   * SIC lines at a stay marked "No SIC pickup" → the private alternative, in the
+   * draft only (SIC Tour → Private Transfer + SIC Tour, SIC Transfer → Private
+   * Transfer). `onlyIndex` switches one line; otherwise every line at the stay.
+   */
+  function switchNoSicLines(stayKey: string | null, onlyIndex?: number) {
+    if (agendaSealed) { toast.info('Agenda is confirmed — unlock it to change service types'); return }
+    if (!booking) return
+    let n = 0
+    const next = items.map((it, j) => {
+      if (onlyIndex !== undefined && j !== onlyIndex) return it
+      const swap = noSicSwapFor(it.serviceType)
+      if (!swap) return it
+      if (stayKey && !staysForRow(it, booking.accommodations).some(s => stayKeyOf(s) === stayKey)) return it
+      n++
+      return { ...it, serviceType: swap }
+    })
+    if (!n) { toast.info('No SIC line to switch'); return }
+    if (!isEditing) setEditMode(true)
+    setItems(next)
+    toast.success(`${n} line${n === 1 ? '' : 's'} switched to private — review and Save`)
+  }
 
   /**
    * Meal Plan dropdown, same idea: the built-in list, then meal plans typed on
@@ -2623,6 +2645,17 @@ export default function AgendaPage() {
           />
         )}
 
+        {/* ── SIC PICKUP BY HOTEL ── lib/no-sic-stays.ts (QA #24) */}
+        {!generating && booking && booking.accommodations.length > 0 && (
+          <NoSicStaysPanel
+            stays={booking.accommodations}
+            items={items}
+            state={noSicStays}
+            onHover={setNoSicHoverKey}
+            onSwitch={key => switchNoSicLines(key)}
+          />
+        )}
+
         {/* ── EMPTY STATE ── */}
         {!generating && items.length === 0 && (
           <Card className="p-12 text-center">
@@ -2697,8 +2730,10 @@ export default function AgendaPage() {
               ? { value: item.serviceType, label: item.serviceType, color: 'gray' as const, icon: MapPin }
               : undefined)
           const isAssigning = assigningIdx === i
-          // Hotel with no SIC pickup (Settings) → SIC Tour / SIC Transfer not offered.
-          const noSic = booking ? noSicHotelFor(item, booking.accommodations, noSicHotels) : null
+          // Stay marked "No SIC pickup" on this booking → SIC Tour / SIC Transfer not offered.
+          const noSic = booking ? noSicStayFor(item, booking.accommodations, noSicStays.marks) : null
+          const noSicHovered = !!noSicHoverKey && !!booking
+            && staysForRow(item, booking.accommodations).some(s => stayKeyOf(s) === noSicHoverKey)
           const detailsOpen = expandedDetails.has(i)
 
           return (
@@ -2710,7 +2745,8 @@ export default function AgendaPage() {
                 dragIndex === i ? 'opacity-40' : ''
               } ${
                 dragOverIndex === i && dragIndex !== null && dragIndex !== i
-                  ? 'ring-2 ring-brand-400 ring-offset-1' : ''
+                  ? 'ring-2 ring-brand-400 ring-offset-1'
+                  : noSicHovered ? `ring-2 ring-offset-1 ${noSic ? 'ring-rose-300' : 'ring-sky-300'}` : ''
               }`}
             >
               <div
@@ -2795,8 +2831,18 @@ export default function AgendaPage() {
                           )}
                           {noSic && (
                             isSicPickupType(item.serviceType)
-                              ? <p className="mt-0.5 text-[10px] font-semibold text-rose-600" title={noSic.note || undefined}>No SIC pickup at {noSic.hotel} — change to Private Transfer + SIC Tour or Private Transfer</p>
-                              : <p className="mt-0.5 text-[10px] text-slate-500" title={noSic.note || undefined}>SIC not offered — no SIC pickup at {noSic.hotel}</p>
+                              ? (
+                                <p className="mt-0.5 text-[10px] font-semibold text-rose-600" title={noSic.mark.note || undefined}>
+                                  No SIC pickup at {noSic.stay.hotel}
+                                  {noSicSwapFor(item.serviceType) && (
+                                    <button type="button" onClick={() => switchNoSicLines(null, i)}
+                                      className="ml-1 underline underline-offset-2 hover:text-rose-800">
+                                      → {SERVICE_TYPE_LABELS[noSicSwapFor(item.serviceType)!]}
+                                    </button>
+                                  )}
+                                </p>
+                              )
+                              : <p className="mt-0.5 text-[10px] text-slate-500" title={noSic.mark.note || undefined}>SIC not offered — no SIC pickup at {noSic.stay.hotel}</p>
                           )}
                         </div>
                         {isSicType(item.serviceType) && (
@@ -3147,6 +3193,19 @@ export default function AgendaPage() {
                                 {svcType.label}
                               </span>
                             </Badge>
+                          )}
+                          {noSic && (
+                            <span
+                              title={`${noSic.stay.hotel} is marked "No SIC pickup" on this booking${noSic.mark.note ? ` — ${noSic.mark.note}` : ''}`}
+                              className={`inline-flex items-center gap-1 text-[11px] font-semibold px-2 py-0.5 rounded-full border ${
+                                isSicPickupType(item.serviceType)
+                                  ? 'bg-rose-100 text-rose-700 border-rose-300'
+                                  : 'bg-rose-50 text-rose-600 border-rose-200'
+                              }`}
+                            >
+                              <BusFront className="w-3 h-3" />
+                              {isSicPickupType(item.serviceType) ? 'No SIC pickup here — change type' : 'No SIC pickup'}
+                            </span>
                           )}
                           {resolveNoDriverNeeded(item) && (
                             <span className="inline-flex items-center gap-1 text-[11px] font-semibold px-2 py-0.5 rounded-full bg-slate-100 text-slate-700 border border-slate-300">

@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { toast } from 'sonner'
-import { Settings, FlaskConical, Users, Loader2, Mail, MessageCircle, ShieldAlert, HardDrive, Zap, Power, Lock, Unlock, Eye, EyeOff, BrainCircuit, FileSearch, Tags, FolderSync, TrendingUp, Bot, BarChart3, Database, RefreshCw, CheckCircle2, Pencil, Truck, Ticket, Fuel, Send, MonitorPlay, Copy, Link2, ExternalLink, Sparkles, Store, Search, X, BellRing, SearchX, Map as MapIcon, RotateCcw, FileSpreadsheet, PlaneTakeoff, PhoneCall, Palmtree, Bus, BusFront, CalendarClock, TreePine, FileWarning } from 'lucide-react'
+import { Settings, FlaskConical, Users, Loader2, Mail, MessageCircle, ShieldAlert, HardDrive, Zap, Power, Lock, Unlock, Eye, EyeOff, BrainCircuit, FileSearch, Tags, FolderSync, TrendingUp, Bot, BarChart3, Database, RefreshCw, CheckCircle2, Pencil, Truck, Ticket, Fuel, Send, MonitorPlay, Copy, Link2, ExternalLink, Sparkles, Store, Search, X, BellRing, SearchX, Map as MapIcon, RotateCcw, FileSpreadsheet, PlaneTakeoff, PhoneCall, Palmtree, Bus, CalendarClock, TreePine, FileWarning } from 'lucide-react'
 import type { LucideIcon } from 'lucide-react'
 import Header from '@/components/layout/header'
 import { Card, CardHeader, CardBody } from '@/components/ui/card'
@@ -38,8 +38,6 @@ import { DATA_PROTECTION_KEY, parseDataProtectionPolicy } from '@/lib/data-prote
 import { parseFlightPickupRules, durationLabel } from '@/lib/flight-pickup-rules'
 import { parseSicTimingSettings } from '@/lib/sic-timing-rules'
 import SicTimingCard from '@/components/settings/sic-timing-card'
-import NoSicHotelsCard from '@/components/settings/no-sic-hotels-card'
-import { parseNoSicHotels } from '@/lib/no-sic-hotels'
 import {
   PARTNER_CONFIG, PARTNER_COUNTRIES, COUNTRY_FLAGS, COUNTRY_LABELS, parseCountryList,
 } from '@/lib/partner-directory'
@@ -96,8 +94,6 @@ interface Settings {
   flight_pickup_rules?: string
   // VN SIC tour pickup windows + meals (JSON) — see lib/sic-timing-rules
   sic_timing_rules?: string
-  // Hotels the SIC coach does not pick up from (JSON) — see lib/no-sic-hotels
-  no_sic_hotels?: string
   // Movement WhatsApp briefing (JSON) — see lib/movement-whatsapp-shared
   movement_whatsapp_config?: string
 }
@@ -362,7 +358,6 @@ const SECTIONS: SectionMeta[] = [
   { id: 'guest-emergency', title: 'Guest Emergency Contacts',     group: 'Operations',      icon: PhoneCall,    keywords: 'emergency contact phone call guest customer pdf tour confirmation full details vouchers t-3 t-7 whatsapp hotline 24/7 country' },
   { id: 'airport-pickup', title: 'Airport Pickup Timings',       group: 'Operations',      icon: PlaneTakeoff, keywords: 'flight departure arrival pickup meeting time hours before after landing buffer check-in movement chart agenda' },
   { id: 'sic-timings',    title: 'VN SIC Pickup Times',          group: 'Operations',      icon: Bus,          keywords: 'vietnam sic shared tour pickup pick-up time window meeting time meal local lunch indian halong cruise ninh binh hanoi da nang hoi an phu quoc saigon sapa movement chart agenda conditions rules' },
-  { id: 'no-sic-hotels',  title: 'Hotels with no SIC',           group: 'Operations',      icon: BusFront,     keywords: 'sic shared transfer tour pickup hotel not available no sic hide option agenda movement chart private transfer zone' },
   { id: 'leisure-days',   title: 'Leisure Days (Auto-mark)',     group: 'Operations',      icon: Palmtree,     keywords: 'leisure day at leisure free day own arrangement relax hotel no driver needed auto mark agenda movement chart generate backfill existing its leisure day' },
   { id: 'alert-mail',     title: 'Alert Auto Mail (D-7 & Issues)', group: 'Operations',    icon: BellRing,     keywords: 'alert auto mail email d-7 d7 amendment amended issue type raise issue cc to recipients notify notification hotel driver flight ticket complaint file handler' },
   { id: 'last-minute',    title: 'Last-Minute Booking Alerts',   group: 'Operations',      icon: BellRing,     keywords: 'd-4 alarm sound browser notification late file acknowledge' },
@@ -806,11 +801,6 @@ export default function ConfigPage() {
       const r = parseFlightPickupRules(settings.flight_pickup_rules)
       const n = r.airportOverrides.length
       return { label: `${durationLabel(r.departureIntlMin)}${n ? ` · ${n} airport${n === 1 ? '' : 's'}` : ''}`, tone: 'on' }
-    })(),
-    'no-sic-hotels': (() => {
-      const s = parseNoSicHotels(settings.no_sic_hotels)
-      const on = s.hotels.filter(h => h.enabled).length
-      return s.enabled && on ? { label: `${on} hotel${on === 1 ? '' : 's'}`, tone: 'on' } : { label: 'Off', tone: 'off' }
     })(),
     'sic-timings': (() => {
       const s = parseSicTimingSettings(settings.sic_timing_rules)
@@ -1300,10 +1290,8 @@ export default function ConfigPage() {
               <SicTimingCard settings={settings} saving={saving} onSave={saveSetting} />
             </Section>
 
-            <Section id="no-sic-hotels" visible={show('no-sic-hotels')} flashed={flashId === 'no-sic-hotels'}>
-              {/* Hotels the SIC coach does not pick up from — agenda editor hides SIC options there */}
-              <NoSicHotelsCard settings={settings} saving={saving} onSave={saveSetting} />
-            </Section>
+            {/* "Hotels with no SIC" moved to the agenda page, marked per booking stay
+                (QA #24 rework, lib/no-sic-stays.ts). */}
 
             <Section id="leisure-days" visible={show('leisure-days')} flashed={flashId === 'leisure-days'}>
               {/* "Day at leisure at the Hotel!" → It's Leisure Day, automatically + backfill */}

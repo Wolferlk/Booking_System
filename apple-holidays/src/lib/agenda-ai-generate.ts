@@ -324,10 +324,9 @@ SERVICE TYPE RULES (use EXACTLY one of these values):
   - The word "SIC", "Shared", "Sharing" or "Seat-in-coach" appears EXPLICITLY in the ACTIVITY TITLE → SIC_TRANSFER; set timeFrom/timeTo
   - "OWN" / leisure / free day / at own pace → OWN_ARRANGEMENT; meetingTime = null (NEVER PVT_TRANSFER, even if fromPoint/toPoint are filled)
   - accommodations[].ownArrangement=true means the guest booked that hotel themselves. Create a transfer to / from
-    it ONLY when an itinerary line for that date sells one; otherwise the move is OWN_ARRANGEMENT.
-${sellsTransfersByLine(booking.operationCountry) ? `    A line that is only a place or a route ("Phu Quoc", "Phu Quoc -> Da Nang") with a description of the city
-    is a day heading, not a sold transfer: on those own-hotel days it is OWN_ARRANGEMENT too.
-` : ''}  - Entry tickets / sightseeing activities without vehicle / tickets only → INTERNAL_TOUR; meetingTime = null
+    it ONLY when the file sells one (an itinerary line, even one dated a day early or late, or a package
+    inclusion); otherwise the move is OWN_ARRANGEMENT.
+  - Entry tickets / sightseeing activities without vehicle / tickets only → INTERNAL_TOUR; meetingTime = null
   - ALL other transfers (airport, inter-city, road, private, cruise, waterfall, nature tour, hotel pickup) → PVT_TRANSFER
   - Airport road transfer (arrival or departure) → PVT_TRANSFER, unless the title explicitly says "SIC" or "Shared"
   - "Private Transfer" or "Private basis" mentioned in the activity → ALWAYS PVT_TRANSFER, never SIC_TRANSFER
@@ -819,6 +818,7 @@ ${tqDocumentText
   // VN42330: one sold transfer, own-arrangement hotels, transfers on every day).
   const ownDays = applyOwnArrangementDays(items, structuredData.itineraryItems, booking.accommodations, {
     dayHeaders: sellsTransfersByLine(booking.operationCountry),
+    inclusions: booking.packageIncludes,
   })
   if (ownDays.changed.length) {
     console.log(`[agenda/generate] ${ref}: ${ownDays.changed.length} row(s) set to Own Arrangement (no service sold that day): ${ownDays.changed.join('; ')}`)
