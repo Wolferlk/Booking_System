@@ -32,7 +32,7 @@ import { isB2cBooking } from '@/lib/booking-source'
 import { cityForDate, isTripCity, loadDestinationPlan } from '@/lib/b2c-destination-ai'
 import { EMPTY_PRODUCT_DESCRIPTIONS, productDescriptionFor, withProductDescriptions } from '@/lib/b2c-product-description'
 import { loadB2cProductDescriptions } from '@/lib/b2c-product-description-server'
-import { fixSameDayTimes } from '@/lib/agenda-same-day-times'
+import { fixSameDayTimes, fixToursBeforeArrival } from '@/lib/agenda-same-day-times'
 import { airportCoveredSources, untimedAirportDetails } from '@/lib/agenda-airport-coverage'
 import { titleOnlyDetails } from '@/lib/agenda-title-only-details'
 
@@ -390,6 +390,9 @@ MEETING TIME DEFAULTS:
     time written in the confirmation, else 18:30 — never 08:00. Its return leg back to the hotel: null.
   - Two movements on the same day never share a meetingTime. When a later movement's time is not in the
     confirmation, set meetingTime=null rather than copying the earlier one's.
+  - On a day the guests fly in, a tour from the new hotel starts AFTER the airport pickup: a private tour
+    at 13:00 when that leaves at least 90 minutes, otherwise meetingTime=null. Never a morning default
+    earlier than the landing. (A tour in the city they leave, before the flight, keeps its morning time.)
 
 SERVICE TYPE DEFAULTS when not clearly mentioned:
   - If ACTIVITY TITLE explicitly contains "SIC", "Shared", "Sharing" or "Seat-in-coach" → SIC_TRANSFER
@@ -928,6 +931,16 @@ ${tqDocumentText
     if (sic.changes.length || sic.added) {
       console.log(`[agenda/generate] ${ref}: SIC pickup times set on ${sic.changes.length} row(s)${sic.added ? `, ${sic.added} extra row(s) added` : ''}`)
     }
+  }
+
+  // ── Tours timed before the guests land ────────────────────────────────────
+  // VN43661: Cu Chi from the Saigon hotel at 09:00 with the airport pickup at
+  // 09:55. Runs after the SIC step, whose morning windows do not know about
+  // the day's flight either.
+  const landed = fixToursBeforeArrival(sicTimed)
+  if (landed.changes.length) {
+    console.log(`[agenda/generate] ${ref}: ${landed.changes.length} tour(s) were timed before the airport pickup: ${landed.changes.map(c => `${c.date} ${c.label} ${c.from}→${c.to ?? 'blank'}`).join('; ')}`)
+    sicTimed = landed.items
   }
 
   // ── B2C one-way transfer chains ───────────────────────────────────────────

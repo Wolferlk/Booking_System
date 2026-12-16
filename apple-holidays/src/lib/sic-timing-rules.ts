@@ -20,6 +20,8 @@
  * Pure: no prisma import, so the client pages can use it too.
  */
 
+import { eveningRole } from './agenda-same-day-times'
+
 /** The `system_settings` key. One JSON value, so one save moves every rule. */
 export const SIC_TIMING_KEY = 'sic_timing_rules'
 
@@ -270,7 +272,12 @@ export function matchSicRule(row: SicRowLike, settings: SicTimingSettings): SicT
     return r.keywords.every(k => entryMatches(hay, k)) && r.fromKeywords.every(k => entryMatches(from, k))
   }
   const live = settings.rules.filter(r => r.enabled)
-  return live.find(r => !isCatchAll(r) && fits(r)) ?? live.find(isCatchAll) ?? null
+  const named = live.find(r => !isCatchAll(r) && fits(r))
+  if (named) return named
+  // "Any other SIC tour" is a morning window. A shared evening outing (night
+  // market, dinner cruise) with no condition of its own keeps its own time.
+  if (eveningRole(row)) return null
+  return live.find(isCatchAll) ?? null
 }
 
 const INDIAN_RE = /\bindian\b/i

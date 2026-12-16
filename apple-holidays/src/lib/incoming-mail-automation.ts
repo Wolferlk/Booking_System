@@ -19,7 +19,7 @@ import { loadChildGuard, resyncFlights } from '@/lib/data-protection-server'
 import fs from 'fs'
 import path from 'path'
 import { autoLeisureFlag, leisureAutoEnabled } from '@/lib/leisure-auto'
-import { fixSameDayTimes } from '@/lib/agenda-same-day-times'
+import { fixSameDayTimes, fixToursBeforeArrival } from '@/lib/agenda-same-day-times'
 import { airportCoveredSources } from '@/lib/agenda-airport-coverage'
 
 // ── Terminal logging helpers ──────────────────────────────────────────────────
@@ -669,6 +669,12 @@ export async function upsertAgenda(
       agendaItems = timed.items
       if (timed.changes.length) {
         console.log(`[Automation] same-day times fixed on ${timed.changes.length} agenda row(s) for ${bookingRef}`)
+      }
+      // A tour from the new hotel cannot start before the airport pickup (VN43661).
+      const landed = fixToursBeforeArrival(agendaItems)
+      agendaItems = landed.items
+      if (landed.changes.length) {
+        console.log(`[Automation] ${landed.changes.length} tour(s) timed before the airport pickup fixed for ${bookingRef}`)
       }
     }
 

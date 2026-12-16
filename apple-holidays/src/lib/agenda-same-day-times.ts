@@ -20,12 +20,17 @@
  *      its time is the end of the show, which nothing tells us.
  *
  *   2. Same-day rule. A second driven movement on the same day that got the
- *      same default morning time (08:00 / 07:30) as an earlier one takes the
- *      time stated in its own text, or is left blank for the desk — never a
- *      copy. Skipped for Sri Lanka, where a chauffeur day legitimately shares
- *      the 09:00 start (see agenda-sri-lanka-rules.ts).
+ *      same morning time as an earlier one takes the time stated in its own
+ *      text, or is left blank for the desk — never a copy. Any morning time,
+ *      not only 08:00 / 07:30: the model hands out 09:00 as well. Skipped for
+ *      Sri Lanka, where a chauffeur day legitimately shares the 09:00 start
+ *      (see agenda-sri-lanka-rules.ts).
  *
- * A time that is written in the row's own text is never changed. Airport rows,
+ *   3. Arrival rule — `fixToursBeforeArrival`, its own pass because it has to
+ *      run after the VN SIC windows. VN43661: Cu Chi from the Saigon hotel at
+ *      09:00, while the guests' airport pickup in Saigon was 09:55.
+ *
+ * Rules 1 and 2 never change a time written in the row's own text. Airport rows,
  * own-arrangement, leisure, flight and hotel rows are never touched. Pure — no
  * I/O; the callers save the result.
  */
@@ -46,14 +51,19 @@ export interface SameDayTimeChange {
   label: string
   from: string | null
   to: string | null
-  reason: 'evening' | 'evening-return' | 'same-day-default'
+  reason: 'evening' | 'evening-return' | 'same-day-default' | 'before-arrival'
 }
 
 /** "Night show / evening tour" default — public/Generating_Agenda_conditions.md §2. */
 export const EVENING_DEFAULT_TIME = '18:30'
 
-/** The fallback morning times the generator and the prompt hand out. */
-const DEFAULT_MORNING_TIMES = new Set(['07:30', '08:00'])
+/** "Private half-day PM tour" default — the afternoon start on an arrival day. */
+export const AFTERNOON_DEFAULT_TIME = '13:00'
+/** A tour cannot leave the hotel sooner than this after the airport pickup. */
+const ARRIVAL_GAP_MIN = 30
+/** The afternoon default is only offered when this much is left to reach the hotel. */
+const AFTERNOON_GAP_MIN = 90
+
 /** Rows that carry a meeting time at all. */
 const TIMED_TYPES = new Set(['PVT_TRANSFER', 'SIC_TRANSFER', 'INTERNAL_TOUR'])
 /** Rows with a vehicle — two of these cannot leave at the same moment. */
@@ -67,11 +77,17 @@ const EVENING = /\b(evening|night\s+(?:safari|market|tour|cruise|show|walk|food|
  *  ("Ha Long cruise with lunch & dinner" is a day / overnight cruise). */
 const DINNER = /\bdinner\b/i
 const OTHER_MEALS = /\b(breakfast|brunch|lunch)\b/i
+/** A day tour that merely ends with an evening stop: "Full-Day Hanoi City Tour
+ *  with Lunch & Water Puppet Show", "South Phu Quoc Full Day Tour (… Sunset
+ *  Town)". It leaves in the morning, so it is never an evening outing. */
+const DAYTIME_TOUR = /\b(full[\s-]*day|whole[\s-]*day|morning|breakfast|brunch|lunch)\b/i
 /** Wording that mentions the evening without being an evening outing. */
 const NOT_AN_OUTING = [
   /\b(return|back|drop[\s-]?off|arriv)\w*\b[^.]{0,60}\b(evening|night)\b/gi,
   /\b(free|leisure)\s+(evening|night)\b/gi,
   /\b(evening|night)\s+(at|is)\s+(leisure|free)\b/gi,
+  // A hotel's own name: "Saigon By Night Luxury Hotel", "Sunset Beach Resort".
+  /\b(by night|sunset|evening|moonlight|twilight)(\s+(?!(?:from|to|at|in|with|and|cruise|tour|trip|dinner|show|walk)\b)[\w&'’-]+){0,3}\s+(hotels?|resorts?|villas?|hostels?|homestays?|inn)\b/gi,
 ]
 
 function clean(v: unknown): string {
@@ -137,7 +153,7 @@ function nameOf(row: SameDayTimeRow, side: 'to' | 'from'): string {
 function soundsEvening(text: string): boolean {
   let t = text
   for (const re of NOT_AN_OUTING) t = t.replace(re, ' ')
-  if (MULTI_DAY.test(t)) return false
+  if (MULTI_DAY.test(t) || DAYTIME_TOUR.test(t)) return false
   if (EVENING.test(t)) return true
   return DINNER.test(t) && !OTHER_MEALS.test(t)
 }
@@ -198,7 +214,7 @@ export function fixSameDayTimes<T extends SameDayTimeRow>(
     return withTime(row, next)
   })
 
-  // ── 2. A later movement copying the day's default morning time ────────────
+  // ── 2. A later movement copying an earlier one's morning time ─────────────
   if (opts.sameDayRule !== false) {
     const taken = new Map<string, Set<string>>()
     out = out.map(row => {
@@ -207,7 +223,7 @@ export function fixSameDayTimes<T extends SameDayTimeRow>(
       if (!day || !time || !candidate(row) || !DRIVEN_TYPES.has(clean(row.serviceType))) return row
       const seen = taken.get(day) ?? new Set<string>()
       taken.set(day, seen)
-      if (!DEFAULT_MORNING_TIMES.has(time) || !seen.has(time)) { seen.add(time); return row }
+      if (time >= '12:00' || !seen.has(time)) { seen.add(time); return row }
       const stated = ownTimes(row)
       if (stated.includes(time)) { seen.add(time); return row }
       const next = stated.find(t => !seen.has(t)) ?? null
@@ -216,6 +232,91 @@ export function fixSameDayTimes<T extends SameDayTimeRow>(
       return withTime(row, next)
     })
   }
+
+  return { items: out, changes }
+}
+
+// ── Rule 3: tours timed before the guests have landed ────────────────────────
+
+const AIRPORT_POINT = /\b(airport|airfield|aerodrome|terminal)\b/i
+
+function toMinutes(t: string): number {
+  const [h, m] = t.split(':').map(Number)
+  return h * 60 + m
+}
+
+/** "Diamond Hill Hotel" = "Diamond Hill Hotel, Saigon" — the same hotel on two rows. */
+function samePlace(a: unknown, b: unknown): boolean {
+  const norm = (v: unknown) => clean(v).toLowerCase().replace(/[\s,.;:()\[\]\\/|&'’"–—-]+/g, ' ').trim()
+  const x = norm(a), y = norm(b)
+  if (!x || !y) return false
+  if (x === y) return true
+  return Math.min(x.length, y.length) >= 8 && (x.includes(y) || y.includes(x))
+}
+
+/**
+ * A tour starting from the hotel the guests only reach later that day.
+ *
+ * Only a row whose From point IS the hotel of that day's airport pickup is
+ * looked at. A morning tour in the city they are leaving (Hanoi city tour, then
+ * an evening flight to Da Nang) starts from another hotel and is correct.
+ *
+ * The tour moves to 13:00 — the desk's afternoon default, and what it set by
+ * hand on VN43661 — when that leaves time to reach the hotel. Otherwise, and
+ * always for a shared (SIC) tour whose pickup the supplier fixes, it is left
+ * blank for the desk.
+ */
+export function fixToursBeforeArrival<T extends SameDayTimeRow>(
+  items: T[],
+): { items: T[]; changes: SameDayTimeChange[] } {
+  const changes: SameDayTimeChange[] = []
+  const dayOf = (row: SameDayTimeRow) => clean(row.date).slice(0, 10)
+  const fromAirport = (row: SameDayTimeRow) => AIRPORT_POINT.test(clean(row.fromPoint))
+  const toAirport = (row: SameDayTimeRow) => AIRPORT_POINT.test(clean(row.toPoint))
+
+  /** Did the previous day end at this hotel? Then the guests are already in it. */
+  const alreadyStaying = (day: string, hotel: unknown): boolean => {
+    let last: T | null = null
+    for (const row of items) {
+      const d = dayOf(row)
+      if (d && d < day && (!last || d >= dayOf(last))) last = row
+    }
+    if (!last || toAirport(last)) return false
+    return samePlace(last.toPoint, hotel) || samePlace(last.fromPoint, hotel)
+  }
+
+  const out = items.map(row => {
+    const day = dayOf(row)
+    const type = clean(row.serviceType)
+    const time = normTime(row.meetingTime)
+    if (!day || !time || !TIMED_TYPES.has(type) || fromAirport(row) || toAirport(row)) return row
+
+    const sameDay = items.filter(r => dayOf(r) === day)
+    const pickups = sameDay
+      .filter(r => fromAirport(r) && !toAirport(r) && samePlace(r.toPoint, row.fromPoint))
+      .map(r => normTime(r.meetingTime))
+      .filter((t): t is string => t !== null)
+      .sort()
+    if (!pickups.length) return row
+    // Leaving that same hotel for the airport today: they slept there.
+    if (sameDay.some(r => toAirport(r) && samePlace(r.fromPoint, row.fromPoint))) return row
+    if (alreadyStaying(day, row.fromPoint)) return row
+
+    const arrival = toMinutes(pickups[0])
+    const sic = type === 'SIC_TRANSFER'
+    // A SIC row may be picked up until the end of its window.
+    const latest = (sic && normTime(row.timeTo)) || time
+    if (toMinutes(latest) >= arrival + ARRIVAL_GAP_MIN) return row
+
+    const free = !sameDay.some(r => r !== row && normTime(r.meetingTime) === AFTERNOON_DEFAULT_TIME)
+      && !changes.some(c => c.date === day && c.to === AFTERNOON_DEFAULT_TIME)
+    const next = !sic && free && eveningRole(row) === null
+      && arrival + AFTERNOON_GAP_MIN <= toMinutes(AFTERNOON_DEFAULT_TIME)
+      ? AFTERNOON_DEFAULT_TIME
+      : null
+    changes.push({ date: day, label: labelOf(row), from: time, to: next, reason: 'before-arrival' })
+    return withTime(row, next)
+  })
 
   return { items: out, changes }
 }
