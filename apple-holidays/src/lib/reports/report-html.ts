@@ -2544,7 +2544,7 @@ function lookAheadRow(d: ReportData): string {
           <td style="font:400 11px/1.5 ${FONT};color:${HERO.soft};"><span style="color:${HERO.good};font-size:12px;">&#9679;</span> <strong style="color:#ffffff;">${num(r.completed)}</strong> completed</td>
           <td align="right" style="font:400 11px/1.5 ${FONT};color:${HERO.soft};"><span style="color:${r.pending ? HERO.bad : HERO.good};font-size:12px;">&#9679;</span> <strong style="color:#ffffff;">${num(r.pending)}</strong> to reconfirm</td>
         </tr></table>
-        <div style="font:400 10px/1.4 ${FONT};color:${HERO.dim};padding-top:4px;">Arrivals ${esc(formatReportDate(r.fromDate))} → ${esc(formatReportDate(r.toDate))} · cancelled &amp; hotel only left out</div>
+        <div style="font:400 10px/1.4 ${FONT};color:${HERO.dim};padding-top:4px;">Arrivals ${esc(formatReportDate(r.fromDate))} → ${esc(formatReportDate(r.toDate))} · same count as the Ops Board · cancelled, hotel / flight only, draft &amp; test left out</div>
       </td></tr>
     </table>
   </td>`

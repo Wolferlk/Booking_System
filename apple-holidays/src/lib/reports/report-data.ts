@@ -1595,8 +1595,15 @@ async function collectReconfirm(w: ReportWindow, countries: string[], maxRows: n
 
   // D-6: tomorrow through D-6. Today's arrivals are already landing, so they are
   // not "to reconfirm" any more — the same D-1 start the driver horizons use.
+  // "Done" here is the Ops Board's rule (`reconfirmState` in
+  // ops-board-states.ts), not `classifyReconfirm`: closed by the
+  // Reconfirmation desk, or client confirmed AND a pre-tour call. One signal on
+  // its own is Partial on the board. The Next-7-days block in this same mail is
+  // read off the board rows, and on 15 Dec 2026 the ribbon said 79/173 while
+  // that block said 68 of 173 — the 11 one-signal tours. Same window, same
+  // scope, so now the same count.
   const d6Lines = statusLines.filter(l => l.daysToArrival >= 1 && l.daysToArrival <= RECONFIRM_D6_DAYS)
-  const d6Done = d6Lines.filter(l => l.completed).length
+  const d6Done = d6Lines.filter(l => l.deskMethod != null || (l.clientConfirmed && l.preTourCalled)).length
   const d6 = {
     days: RECONFIRM_D6_DAYS,
     fromDate: shiftDate(w.today, 1),
