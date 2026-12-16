@@ -1367,7 +1367,7 @@ function reconfirmBoardBlock(d: ReportData): string {
         ${td(esc(r.countryLabel), { nowrap: true })}
         ${td(num(r.pax), { align: 'right' })}
         ${td(statePill(r), { nowrap: true })}
-        ${td(esc(APPROVAL[r.call.approval] ?? r.call.approval), { nowrap: true, color: r.call.approval === 'approved' ? C.good : C.muted })}
+        ${td(esc(r.flightBooking ? 'Flight booking' : APPROVAL[r.call.approval] ?? r.call.approval), { nowrap: true, color: !r.flightBooking && r.call.approval === 'approved' ? C.good : C.muted })}
         ${td(why(r))}
       </tr>`).join('') + TABLE_CLOSE +
       (open.length > shown.length ? `<div class="more">… and ${num(open.length - shown.length)} more — full list on the ops board workbook attached.</div>` : '')

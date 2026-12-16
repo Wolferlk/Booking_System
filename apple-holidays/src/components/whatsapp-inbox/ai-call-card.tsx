@@ -184,40 +184,76 @@ const DELIVERY: Record<NonNullable<AiCallEvent['delivery']>, { ticks: string; la
 
 /**
  * The automatic "Allow WhatsApp calls" message, sent by the AI-call system
- * (Send Allow request, or before a call the guest hasn't allowed). Its text
- * isn't stored anywhere, only Meta's receipt, so this shows what is known:
- * that it went, and whether it arrived. The time is when Meta last reported it.
+ * (Send Allow request, or before a call the guest hasn't allowed). The voice
+ * service sends Meta's approved template `apple_holidays_call_permission` and
+ * logs nothing, so only Meta's receipt is stored: when, and whether it arrived.
+ * The text below is that template as approved on Meta (n8n-project tpl.json),
+ * shown the way the guest's phone shows it: the greeting, then the Allow card.
+ * The time is when Meta last reported it.
  */
+const CALL_PERMISSION_TEMPLATE = {
+  name: 'apple_holidays_call_permission',
+  header: 'A friendly hello from Apple Holidays',
+  body:
+    'Hello lovely traveller! 😊 We truly hope you\'re having a wonderful time on your Apple Holidays trip. 🌴\n\n' +
+    'We\'d love to give you a quick WhatsApp call — just to check in, make sure everything is going beautifully, and help with anything at all you might need. 💙\n\n' +
+    'Simply tap Allow below and we\'ll give you a warm, friendly call. You can say no anytime — absolutely no worries! 🙏',
+  footer: 'With love, your Apple Holidays Team',
+  business: 'Aahaas Operations',
+}
+
 function PermissionRequestNote({ ev, className }: { ev: AiCallEvent; className?: string }) {
   const [open, setOpen] = useState(false)
   const d = DELIVERY[ev.delivery ?? 'sent']
   const failed = ev.delivery === 'failed'
   const heldBack = ev.errorCode === 131049
+  const t = CALL_PERMISSION_TEMPLATE
   return (
     <div className={cn('my-2 flex flex-col items-end', className)}>
-      <button
-        type="button"
-        onClick={() => failed && setOpen(v => !v)}
-        title={ev.error ?? 'Automatic WhatsApp from the AI call system asking the guest to tap “Allow” so the AI can call them.'}
+      <div
+        title={`Automatic WhatsApp from the AI call system (template ${t.name}) asking the guest to tap “Allow” so the AI can call them.`}
         className={cn(
-          'inline-flex max-w-[92%] items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-left text-[11px] shadow-sm',
+          'w-full max-w-[78%] overflow-hidden rounded-lg border text-[12.5px] shadow-sm',
           failed
-            ? 'border-rose-200 bg-rose-50/90 text-rose-700 [html.bk-dark_&]:border-rose-500/30 [html.bk-dark_&]:bg-rose-500/10 [html.bk-dark_&]:text-rose-200'
+            ? 'border-rose-200 bg-rose-50/90 text-slate-700 [html.bk-dark_&]:border-rose-500/30 [html.bk-dark_&]:bg-rose-500/10 [html.bk-dark_&]:text-slate-100'
             : 'border-emerald-200 bg-[#d9fdd3] text-slate-700 [html.bk-dark_&]:border-emerald-700/40 [html.bk-dark_&]:bg-[#005c4b] [html.bk-dark_&]:text-slate-100',
-          failed ? 'cursor-pointer' : 'cursor-default',
         )}
       >
-        <Bot className="h-3.5 w-3.5 shrink-0 opacity-70" />
-        <span className="min-w-0">
-          <b className="font-semibold">📞 Call permission request</b>
-          <span className="opacity-75"> · auto{ev.extraNumber ? ` · +${ev.extraNumber}` : ''}</span>
-          {failed && <span className="font-semibold"> · {heldBack ? 'held back by Meta' : 'not delivered'}</span>}
-        </span>
-        <span className="ml-1 shrink-0 text-[10px] opacity-70">{time(ev.at)}</span>
-        <span className={cn('shrink-0 text-[11px] font-bold', d.tone)} aria-label={d.label}>{d.ticks}</span>
-      </button>
+        <div className="flex items-center gap-1.5 border-b border-black/5 px-2.5 py-1 text-[10.5px] opacity-75 [html.bk-dark_&]:border-white/10">
+          <Bot className="h-3 w-3 shrink-0" />
+          <span className="truncate">📞 Call permission request · auto{ev.extraNumber ? ` · +${ev.extraNumber}` : ''}</span>
+        </div>
+        <div className="px-2.5 pb-1 pt-1.5">
+          <p className="font-semibold">{t.header}</p>
+          <p className="mt-1 whitespace-pre-line leading-snug">{t.body}</p>
+          <p className="mt-1.5 text-[11px] opacity-60">{t.footer}</p>
+          <div className="mt-0.5 flex items-center justify-end gap-1 text-[10px]">
+            {failed && <span className="font-semibold text-rose-600 [html.bk-dark_&]:text-rose-300">{heldBack ? 'held back by Meta' : 'not delivered'} ·</span>}
+            <span className="opacity-70">{time(ev.at)}</span>
+            <span className={cn('text-[11px] font-bold', d.tone)} aria-label={d.label}>{d.ticks}</span>
+          </div>
+        </div>
+        <div className="flex items-center gap-2 border-t border-black/5 bg-white/40 px-2.5 py-1.5 [html.bk-dark_&]:border-white/10 [html.bk-dark_&]:bg-black/10">
+          <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-black/5 [html.bk-dark_&]:bg-white/10">
+            <Phone className="h-3 w-3" />
+          </span>
+          <span className="min-w-0">
+            <span className="block text-[11.5px] font-semibold">Can {t.business} call you?</span>
+            <span className="block text-[10.5px] opacity-60">Guest taps “Always allow calls”</span>
+          </span>
+        </div>
+        {failed && (
+          <button
+            type="button"
+            onClick={() => setOpen(v => !v)}
+            className="block w-full border-t border-rose-200 px-2.5 py-1 text-left text-[10.5px] font-semibold text-rose-700 [html.bk-dark_&]:border-rose-500/30 [html.bk-dark_&]:text-rose-200"
+          >
+            {open ? 'Hide reason' : 'Why not delivered?'}
+          </button>
+        )}
+      </div>
       {failed && open && ev.error && (
-        <p className="mt-1 max-w-[92%] rounded-md bg-rose-50 px-2 py-1 text-[10.5px] leading-snug text-rose-700 [html.bk-dark_&]:bg-rose-500/10 [html.bk-dark_&]:text-rose-200">
+        <p className="mt-1 max-w-[78%] rounded-md bg-rose-50 px-2 py-1 text-[10.5px] leading-snug text-rose-700 [html.bk-dark_&]:bg-rose-500/10 [html.bk-dark_&]:text-rose-200">
           {ev.error}
         </p>
       )}
