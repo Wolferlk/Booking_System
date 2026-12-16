@@ -160,6 +160,7 @@ type ExtractedPassenger = {
 type ExtractedAccommodation = {
   hotel: string; city: string; checkIn: string; checkOut: string
   roomType: string; mealType: string; contact: string; address: string
+  ownArrangement?: boolean
 }
 
 /**
@@ -959,9 +960,9 @@ export default function BookingDetailPage() {
       mealType: String(a.mealType ?? ''),
       contact: String(a.contact ?? ''),
       address: String(a.address ?? ''),
-      // The extractor does not report this, so fall back to the text heuristic
-      // and let the operator confirm or flip it in the form.
-      ownArrangement: isOwnArrangement(a as unknown as Record<string, unknown>),
+      // The extractor flags "(Own arrangement)" stays itself; the text
+      // heuristic still backs it up. The operator can flip it in the form.
+      ownArrangement: a.ownArrangement === true || isOwnArrangement(a as unknown as Record<string, unknown>),
     })))
     setEditAccomModal(true)
     toast.success(`${extracted.length} hotel${extracted.length > 1 ? 's' : ''} extracted — review and save`)
@@ -1673,7 +1674,10 @@ Wishing you a wonderful trip! ✈️
         {/* Shared Test Bookings register: banner when marked, a small
             "Mark as test" control for the roles that may use it. */}
         <TestBookingBanner bookingRef={ref} />
-        <AgendaAmendmentAlert key={String((booking as any)?.updatedAt ?? "")} bookingRef={ref} showChartLink />
+        <AgendaAmendmentAlert key={String((booking as any)?.updatedAt ?? "")} bookingRef={ref} showChartLink
+          onAsReview={!isVnGroundLimited && !(booking as any)?.isB2c && canEditBooking
+            ? () => window.dispatchEvent(new CustomEvent('ops:as-review'))
+            : () => toast.info('Apple System review is not available for this booking here')} />
 
         {/* Aahaas B2C: the store amended this booking (a new store order) and it
             was applied here — flagged until somebody has checked it. */}

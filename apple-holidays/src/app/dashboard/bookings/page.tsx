@@ -47,6 +47,7 @@ import {
   type QuickFilter,
 } from '@/lib/booking-quick-filters'
 import type { BookingStatus } from '@prisma/client'
+import { AmendmentPoster } from '@/components/agenda/amendment-notices'
 
 // Real statuses plus the two derived post-travel states, which the bookings API
 // translates into departure-date / feedback conditions.
@@ -1093,6 +1094,9 @@ function BookingsPageInner({ seed }: { seed: URLSearchParams }) {
       )}
 
       <div className="p-8 space-y-5">
+        {/* ── Confirmed agendas whose booking changed afterwards (until updated) ── */}
+        <AmendmentPoster />
+
         {/* ── Operational pulse cards ──────────────────────────────────── */}
         <div className="space-y-2.5">
           <div className="flex items-center gap-2 flex-wrap">

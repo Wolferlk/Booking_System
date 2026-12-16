@@ -20,7 +20,7 @@ import { DEFAULT_REPORT_TZ, dateInTz } from '@/lib/reports/report-window'
 import { appendAlertMailLog, getAlertMailSettings } from './settings'
 import { alertMailSubject, renderAlertMail, type AlertMailBooking, type AlertMailContent } from './render'
 import {
-  D7_TYPE_ID, RECONFIRM_HUMAN_TYPE_ID, countryPasses, tierPasses,
+  AGENDA_AMENDED_TYPE_ID, D7_TYPE_ID, RECONFIRM_HUMAN_TYPE_ID, countryPasses, tierPasses,
   type AlertMailType, type AlertSeverity, type AlertTier,
 } from './types'
 
@@ -228,6 +228,59 @@ export async function sendReconfirmHumanMail(
   }
 }
 
+// ── Amended after agenda confirm (automatic) ────────────────────────────────
+
+/**
+ * A NEW "amended after agenda confirmation" alert (lib/agenda-amendment-alert.ts)
+ * → the team. Goes to the type's To list; with no To set, to the booking's file
+ * handler. `exclude` drops addresses that already got the personal "please
+ * review" mail (the confirming TE user). Never throws.
+ */
+export async function sendAgendaAmendedMail(
+  ref: string,
+  item: D7MailItem & { confirmedBy: string | null },
+  opts: { exclude?: string[]; otherOpen?: { summary: string; source: string; at: string }[] } = {},
+): Promise<AlertSendResult> {
+  try {
+    const type = (await getAlertMailSettings()).types.find(t => t.id === AGENDA_AMENDED_TYPE_ID)
+    if (!type || !type.enabled) return { status: 'skipped', reason: 'Amended-after-confirm mail is off', to: [], cc: [] }
+    const b = await loadBooking(ref)
+    if (!b) return skip(type, ref, 'auto', 'Booking not found')
+    if (!countryPasses(type.countries, b.operationCountry)) return skip(type, b.bookingRef, 'auto', `Country ${b.operationCountry ?? '—'} not selected`)
+    if (type.skipTestBookings && await isTestBookingForGuestMessages(b.bookingRef)) return skip(type, b.bookingRef, 'auto', 'Test booking')
+
+    const exclude = new Set((opts.exclude ?? []).map(e => e.trim().toLowerCase()))
+    let { to, cc } = await recipients(type, b.fileHandler)
+    to = to.filter(a => !exclude.has(a))
+    cc = cc.filter(a => !exclude.has(a))
+    if (!to.length && cc.length) { to = [cc[0]]; cc = cc.slice(1) }
+    if (!to.length) {
+      return skip(type, b.bookingRef, 'auto', exclude.size
+        ? 'Only the confirming user to tell — they got the personal review mail'
+        : 'No To address and no file handler email — add one in Settings → Alert Auto Mail')
+    }
+    const countdown = countdownFor(b)
+    const content: AlertMailContent = {
+      type,
+      severity: countdown.tier === 'CRITICAL' ? 'critical' : type.severity,
+      title: item.summary,
+      message: `The agenda was confirmed and locked by ${item.confirmedBy ?? 'Travel Experience'}. The booking changed afterwards and the agenda was NOT updated automatically. Acknowledge it on OPS, then update the booking / agenda as needed.`,
+      booking: toCard(b),
+      countdown: countdown.daysToArrival <= 30 ? countdown : null,
+      changes: item.changes,
+      source: item.source,
+      by: item.by,
+      at: item.at,
+      otherOpen: opts.otherOpen ?? [],
+      appUrl: APP_URL,
+    }
+    return deliver(type, content, to, cc, { trigger: 'auto', by: item.by, note: item.summary.slice(0, 200) })
+  } catch (err) {
+    console.warn('[alert-mail] agenda-amended mail failed (non-fatal):', err instanceof Error ? err.message : err)
+    return { status: 'error', reason: err instanceof Error ? err.message : String(err), to: [], cc: [] }
+  }
+}
+
 // ── Custom issue (raised by staff) ──────────────────────────────────────────
 
 export interface RaiseIssueInput {
@@ -274,7 +327,7 @@ export async function raiseIssueMail(input: RaiseIssueInput): Promise<AlertSendR
 function sampleContent(type: AlertMailType, test: boolean): AlertMailContent {
   const arrival = new Date(Date.now() + 2 * DAY_MS)
   const departure = new Date(Date.now() + 8 * DAY_MS)
-  const d7 = type.trigger === 'd7_amendment'
+  const d7 = type.trigger === 'd7_amendment' || type.trigger === 'agenda_amended'
   return {
     type,
     severity: d7 ? 'high' : type.severity,

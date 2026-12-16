@@ -61,6 +61,18 @@ export interface AgendaAmendment {
   reviewedBy?: SealActor | null
   reviewedAt?: string | null
   reviewNote?: string | null
+  /**
+   * Step 1 of the follow-up: someone in the team has seen it. The popup, side
+   * notifications and poster stop; the alert turns into the update step until
+   * it is closed (reviewedAt) or the agenda is confirmed again.
+   */
+  ackedBy?: SealActor | null
+  ackedAt?: string | null
+  ackNote?: string | null
+  /** Team mail (Settings → Alert Auto Mail → "Amended after agenda confirm"). */
+  teamMailedTo?: string[]
+  teamMailedAt?: string | null
+  teamMailNote?: string | null
 }
 
 export interface AgendaSeal {

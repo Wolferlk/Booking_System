@@ -15,8 +15,14 @@
  *   2. It emails the person who confirmed the agenda — "please review" — with
  *      what changed and links to the chart. CC list and an off switch live in
  *      system_settings (see below).
- *   3. `reviewAmendments()` closes the open alerts (TE / admin). Re-confirming
- *      the agenda closes them too.
+ *      The team is mailed too: Settings → Alert Auto Mail → "Amended after
+ *      agenda confirm" (To / CC there; empty To → the file handler).
+ *   3. `ackAmendments()` — step one for the team (TE / admin): "seen it". The
+ *      desk popup, side notifications and the All Bookings poster stop; the
+ *      alert on the booking page / Movement Chart becomes the update step
+ *      (review the Apple System update, unlock and update the agenda).
+ *   4. `reviewAmendments()` closes the open alerts ("done — agenda still
+ *      right"). Re-confirming the agenda closes them too.
  *
  * Only sealed bookings are touched; an open chart goes on exactly as before.
  * (Separately, every amendment inside D-7 is filed for the header D-7 alarm —
@@ -30,9 +36,11 @@
 import { randomUUID } from 'crypto'
 import { prisma } from '@/lib/prisma'
 import { logBookingEvent, type LogChange } from '@/lib/booking-logs'
-import { readAgendaSeal, saveAgendaSeal, type AgendaAmendment, type SealActor } from '@/lib/agenda-confirm'
+import { SEAL_KEY_PREFIX, readAgendaSeal, saveAgendaSeal, type AgendaAmendment, type SealActor } from '@/lib/agenda-confirm'
 import { sendMailViaGraph } from '@/lib/send-mail'
 import { noteD7Amendment } from '@/lib/d7-amendments'
+import { sendAgendaAmendedMail } from '@/lib/alert-mail/send'
+import type { AmendFeedEntry } from '@/lib/agenda-amendments-shared'
 
 export const SETTING_AMEND_EMAIL = 'agenda_amend_alert_email'
 export const SETTING_AMEND_CC = 'agenda_amend_alert_cc'
@@ -55,6 +63,10 @@ export interface AmendmentInput {
 
 export const openAmendments = (list: AgendaAmendment[] | undefined | null): AgendaAmendment[] =>
   (list ?? []).filter(a => !a.reviewedAt)
+
+/** Open AND nobody acknowledged it yet — what the popup / notifications / poster shout about. */
+export const unackedAmendments = (list: AgendaAmendment[] | undefined | null): AgendaAmendment[] =>
+  (list ?? []).filter(a => !a.reviewedAt && !a.ackedAt)
 
 /**
  * File an "amended after confirmation" alert for `ref` if its agenda is
@@ -106,6 +118,7 @@ export async function noteAmendment(ref: string | null | undefined, input: Amend
       reviewedAt: null,
     }
     await saveAgendaSeal(ref, { ...seal, amendments: [alert, ...amendments].slice(0, MAX_KEPT) })
+    invalidateFeed()
     await logBookingEvent({
       bookingRef: ref, section: 'agenda', action: 'amended_confirmed', source: input.by?.id ? 'user' : 'system',
       actor: input.by?.id ? { id: input.by.id, name: input.by.name ?? null } : null,
@@ -133,6 +146,7 @@ export async function reviewAmendments(ref: string, actor: SealActor, note?: str
   const cleanNote = note?.trim().slice(0, 300) || null
   for (const a of open) { a.reviewedBy = actor; a.reviewedAt = at; a.reviewNote = cleanNote }
   await saveAgendaSeal(ref, seal)
+  invalidateFeed()
   await logBookingEvent({
     bookingRef: ref, section: 'agenda', action: 'amend_reviewed', source: 'user',
     actor: { id: actor.id, name: actor.name },
@@ -140,6 +154,91 @@ export async function reviewAmendments(ref: string, actor: SealActor, note?: str
     reason: cleanNote,
   })
   return open.length
+}
+
+/**
+ * Acknowledge every open, un-acknowledged alert on `ref` (step one: "the team
+ * has seen it"). They stay open for the update step. Returns how many.
+ */
+export async function ackAmendments(ref: string, actor: SealActor, note?: string | null): Promise<number> {
+  const seal = await readAgendaSeal(ref)
+  if (!seal.sealed) return 0
+  const fresh = unackedAmendments(seal.amendments)
+  if (!fresh.length) return 0
+  const at = new Date().toISOString()
+  const cleanNote = note?.trim().slice(0, 300) || null
+  for (const a of fresh) { a.ackedBy = actor; a.ackedAt = at; a.ackNote = cleanNote }
+  await saveAgendaSeal(ref, seal)
+  invalidateFeed()
+  await logBookingEvent({
+    bookingRef: ref, section: 'agenda', action: 'amend_acknowledged', source: 'user',
+    actor: { id: actor.id, name: actor.name },
+    summary: `Acknowledged ${fresh.length} amendment${fresh.length === 1 ? '' : 's'} made after the agenda was confirmed — update pending`,
+    reason: cleanNote,
+  })
+  return fresh.length
+}
+
+// ── Cross-booking feed (desk popup, side notifications, All Bookings poster) ──
+
+export type { AmendFeedEntry }
+
+const FEED_TTL_MS = 45_000
+let feedCache: { at: number; entries: AmendFeedEntry[] } | null = null
+export const invalidateFeed = () => { feedCache = null }
+
+/**
+ * Every sealed booking with an open amendment. One indexed prefix read over the
+ * seal rows, narrowed in SQL to rows that are sealed and hold an unreviewed
+ * amendment (JSON.stringify writes `"sealed":true` / `"reviewedAt":null`
+ * exactly), cached for 45 s so many open browsers cost one query. Never throws.
+ */
+export async function listOpenAmendmentFeed(): Promise<AmendFeedEntry[]> {
+  if (feedCache && Date.now() - feedCache.at < FEED_TTL_MS) return feedCache.entries
+  try {
+    const rows = await prisma.systemSetting.findMany({
+      where: {
+        AND: [
+          { key: { startsWith: SEAL_KEY_PREFIX } },
+          { value: { contains: '"sealed":true' } },
+          { value: { contains: '"reviewedAt":null' } },
+        ],
+      },
+      select: { key: true, value: true },
+      take: 2_000,
+    })
+    const entries: AmendFeedEntry[] = []
+    for (const r of rows) {
+      try {
+        const v = JSON.parse(r.value) as { sealed?: boolean; by?: SealActor | null; at?: string | null; amendments?: AgendaAmendment[] }
+        if (!v.sealed) continue
+        const open = openAmendments(v.amendments)
+        if (!open.length) continue
+        const fresh = unackedAmendments(v.amendments)
+        const latest = [...open].sort((a, b) => (b.lastAt || b.at).localeCompare(a.lastAt || a.at))[0]
+        const acked = open.find(a => a.ackedAt)
+        entries.push({
+          ref: r.key.slice(SEAL_KEY_PREFIX.length),
+          confirmedBy: v.by?.name ?? null,
+          confirmedAt: v.at ?? null,
+          open: open.length,
+          fresh: fresh.length,
+          latest: {
+            id: latest.id, source: latest.source, summary: latest.summary, at: latest.at, lastAt: latest.lastAt || latest.at,
+            by: latest.by, changes: (latest.changes ?? []).slice(0, 6),
+          },
+          ackedBy: fresh.length ? null : acked?.ackedBy?.name ?? null,
+          ackedAt: fresh.length ? null : acked?.ackedAt ?? null,
+        })
+      } catch { /* unreadable row = no alert */ }
+    }
+    entries.sort((a, b) => b.latest.lastAt.localeCompare(a.latest.lastAt))
+    feedCache = { at: Date.now(), entries }
+    return entries
+  } catch (err) {
+    console.warn('[agenda-amend] feed read failed:', err instanceof Error ? err.message : err)
+    return []
+  }
 }
 
 /** Open-alert counts for many refs in one query (desk queue / lists). Never throws. */
@@ -173,7 +272,8 @@ async function emailAlert(ref: string, alertId: string): Promise<void> {
     where: { key: { in: [SETTING_AMEND_EMAIL, SETTING_AMEND_CC] } }, select: { key: true, value: true },
   })
   const setting = (k: string) => settings.find(s => s.key === k)?.value ?? null
-  if (setting(SETTING_AMEND_EMAIL) === 'false') return
+  // 'false' stops only the personal mail to the confirming user; the team mail has its own switch.
+  const personalOff = setting(SETTING_AMEND_EMAIL) === 'false'
 
   const seal = await readAgendaSeal(ref)
   const alert = seal.amendments?.find(a => a.id === alertId)
@@ -187,10 +287,12 @@ async function emailAlert(ref: string, alertId: string): Promise<void> {
   const selfChange = !!alert.byId && alert.byId === seal.by?.id
   if (confirmer?.isActive && confirmer.email && EMAIL_RE.test(confirmer.email) && !selfChange) to.push(confirmer.email.toLowerCase())
   const cc = splitAddresses(setting(SETTING_AMEND_CC)).filter(a => !to.includes(a))
-  const recipients = [...to, ...cc]
+  const recipients = personalOff ? [] : [...to, ...cc]
 
   let emailError: string | null = null
-  if (!recipients.length) {
+  if (personalOff) {
+    emailError = 'Personal review mail is switched off'
+  } else if (!recipients.length) {
     emailError = selfChange ? 'Changed by the confirming user — no email needed' : 'No email address for the confirming user'
   } else {
     const booking = await prisma.booking.findUnique({
@@ -214,6 +316,14 @@ async function emailAlert(ref: string, alertId: string): Promise<void> {
     }
   }
 
+  // The team (Settings → Alert Auto Mail). Whoever just got the personal mail is left out.
+  const others = openAmendments(seal.amendments).filter(x => x.id !== alertId)
+    .slice(0, 6).map(x => ({ summary: x.summary, source: x.source, at: x.at }))
+  const team = await sendAgendaAmendedMail(ref, {
+    source: alert.source, summary: alert.summary, changes: alert.changes ?? [], by: alert.by, at: alert.at,
+    confirmedBy: seal.by?.name ?? null,
+  }, { exclude: emailError ? [] : recipients, otherOpen: others })
+
   // Record the outcome on the alert (re-read: the seal may have moved meanwhile).
   const fresh = await readAgendaSeal(ref)
   const a = fresh.amendments?.find(x => x.id === alertId)
@@ -221,6 +331,9 @@ async function emailAlert(ref: string, alertId: string): Promise<void> {
   a.emailedTo = emailError ? [] : recipients
   a.emailedAt = emailError ? null : new Date().toISOString()
   a.emailError = emailError ? emailError.slice(0, 200) : null
+  a.teamMailedTo = team.status === 'sent' ? [...team.to, ...team.cc] : []
+  a.teamMailedAt = team.status === 'sent' ? new Date().toISOString() : null
+  a.teamMailNote = team.status === 'sent' ? null : (team.reason ?? team.status).slice(0, 200)
   await saveAgendaSeal(ref, fresh)
 }
 

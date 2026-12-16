@@ -250,6 +250,12 @@ export async function sendPortalLinkForBooking(
   // Auto emails (Settings master, OFF by default): the automatic sweep also
   // emails the link to the guest. Null when not due — then all is as before.
   const automatic = !opts.force && !opts.to
+  // Reconfirmation → "Only after TE confirms the agenda": the automatic D-3
+  // "Ready to travel?" (WhatsApp + email) waits for the seal. Manual sends are the desk's call.
+  if (automatic && stage === 'reminder') {
+    const { tripPageReminderHeld, GATE_HELD_REASON } = await import('@/lib/agenda-gate')
+    if (await tripPageReminderHeld(b.bookingRef, b.arrivalDate)) return { ok: false, reason: GATE_HELD_REASON }
+  }
   const emailKey = `portal:${stage}`
   const emailTo = automatic ? await guestEmailDue(bookingRef, emailKey).catch(() => null) : null
   // The sweep keeps a muted booking only for the email; never WhatsApp it.
@@ -451,6 +457,26 @@ export async function runPortalReminder(): Promise<PortalRunResult> {
     },
     select: { bookingRef: true },
   })
+  // Held at D-3 because the agenda was not confirmed yet → picked up on D-2 / D-1
+  // once TE confirms it. Only gate-held ones: never sent, master on, sealed now.
+  const { getEffectiveGate, sealedRefs } = await import('@/lib/agenda-gate')
+  const gate = await getEffectiveGate().catch(() => null)
+  if (gate?.tripPageReminder && REMINDER_DAYS_BEFORE > 1) {
+    const late = await (await readDb()).booking.findMany({
+      where: {
+        status:      { notIn: [...SKIP_STATUSES] },
+        arrivalDate: { gte: dayBounds(localDateStr(1)).start, lte: dayBounds(localDateStr(REMINDER_DAYS_BEFORE - 1)).end },
+        ...(gate.fromArrival ? { AND: [{ arrivalDate: { gte: new Date(`${gate.fromArrival}T00:00:00.000Z`) } }] } : {}),
+      },
+      select: { bookingRef: true },
+    })
+    const sealed = await sealedRefs(late.map(l => l.bookingRef))
+    for (const l of late) {
+      if (!sealed.has(l.bookingRef.toUpperCase())) continue
+      if (await alreadySent(l.bookingRef, TAG_PORTAL_REMINDER)) continue
+      candidates.push(l)
+    }
+  }
   console.log(`[PortalLink:reminder] ${candidates.length} candidate booking(s)`)
 
   return runStage('reminder', await withoutMuted(candidates), targetDate)

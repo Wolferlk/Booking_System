@@ -17,7 +17,7 @@ import type { OperationCountry } from '@/lib/country-detection'
 export const ALERT_MAIL_KEY = 'alert_auto_mail'
 export const ALERT_MAIL_LOG_KEY = 'alert_auto_mail_log'
 
-export type AlertTrigger = 'd7_amendment' | 'reconfirm_human' | 'manual'
+export type AlertTrigger = 'd7_amendment' | 'reconfirm_human' | 'agenda_amended' | 'manual'
 export type AlertSeverity = 'critical' | 'high' | 'normal'
 export type AlertColor = 'rose' | 'orange' | 'amber' | 'emerald' | 'sky' | 'indigo' | 'violet' | 'slate'
 /** D-7 tiers, nearest first. A type sends for its `minTier` and everything nearer. */
@@ -167,7 +167,34 @@ export const DEFAULT_RECONFIRM_HUMAN_TYPE: AlertMailType = {
   subjectPrefix: '[RECONFIRM — HUMAN NEEDED]',
 }
 
-export const DEFAULT_ALERT_MAIL: AlertMailSettings = { types: [DEFAULT_D7_TYPE, DEFAULT_RECONFIRM_HUMAN_TYPE] }
+export const AGENDA_AMENDED_TYPE_ID = 'agenda_amended'
+
+/**
+ * A booking whose agenda Travel Experience already confirmed (and so locked)
+ * was amended afterwards — lib/agenda-amendment-alert.ts. The person who
+ * confirmed it gets their own "please review" mail; this one tells the team.
+ */
+export const DEFAULT_AGENDA_AMENDED_TYPE: AlertMailType = {
+  id: AGENDA_AMENDED_TYPE_ID,
+  name: 'Amended after agenda confirm',
+  description: 'Travel Experience confirmed and locked the agenda, then the booking changed (Apple System update, store re-version, staff edit, cancellation). The agenda was not updated automatically — the team has to acknowledge it and update.',
+  trigger: 'agenda_amended',
+  builtIn: true,
+  enabled: true,
+  emoji: '🔒',
+  color: 'amber',
+  severity: 'high',
+  // Empty To → the booking's file handler gets it (when one is known).
+  to: [],
+  cc: [],
+  ccFileHandler: true,
+  countries: [],
+  minTier: 'NOTICE',
+  skipTestBookings: true,
+  subjectPrefix: '[AGENDA CONFIRMED — AMENDED]',
+}
+
+export const DEFAULT_ALERT_MAIL: AlertMailSettings = { types: [DEFAULT_D7_TYPE, DEFAULT_RECONFIRM_HUMAN_TYPE, DEFAULT_AGENDA_AMENDED_TYPE] }
 
 /** A fresh custom issue type for the "Add issue type" button. */
 export function newCustomType(id: string): AlertMailType {

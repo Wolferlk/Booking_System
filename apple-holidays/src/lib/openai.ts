@@ -1045,10 +1045,13 @@ Return ONLY a JSON array of accommodation objects:
     "roomType": "room type e.g. Deluxe Twin — empty string if unknown",
     "mealType": "meal plan e.g. Bed & Breakfast, Half Board — empty string if unknown",
     "contact": "hotel phone number if visible, else empty string",
-    "address": "street address if visible, else empty string"
+    "address": "street address if visible, else empty string",
+    "ownArrangement": true or false
   }
 ]
 Rules:
+- "ownArrangement" is true when the source says the guest/agent booked that hotel themselves — e.g. "(Own arrangement)", "Own arrangements", "Own hotel", "Self arranged", "Booked by guest", "Direct booking" next to the hotel. Otherwise false.
+- When a hotel name carries such a tag, REMOVE the tag from "hotel" (e.g. "Sepon Blue Hotel (Own arrangement)" → hotel "Sepon Blue Hotel", ownArrangement true). Never drop the stay itself.
 - Deduplicate the same stay appearing more than once.
 - Normalise all dates to YYYY-MM-DD; if only a check-in date plus a night count is given, compute the check-out date.
 - Fix obvious typos in hotel/city names, but never invent a stay.
@@ -1061,6 +1064,38 @@ export type ExtractedPassenger = {
 export type ExtractedAccommodation = {
   hotel: string; city: string; checkIn: string; checkOut: string
   roomType: string; mealType: string; contact: string; address: string
+  ownArrangement?: boolean
+}
+
+/**
+ * Pasted-text safety net for the own-arrangement flag.
+ *
+ * Vouchers write the tag straight after the hotel name ("Sepon Blue Hotel
+ * (Own arrangement)"). The model tidies the name and has, in the past, dropped
+ * the tag with it — the stay then came through as company-arranged. So for any
+ * row the model did not flag, look at the source text just after the hotel's
+ * name and flag it when own-arrangement wording sits there.
+ */
+const OWN_TAG_NEAR_NAME = /^[\s,:;|()\[\]–-]*(own[\s-]*arrang|own\s*(hotel|acc|stay|basis|booking)|self[\s-]*(book|arrang)|booked\s*by\s*(the\s*)?(guest|client|customer|agent|pax)|direct[\s-]*book)/i
+
+function markOwnArrangementFromText(rows: Record<string, unknown>[], text: string): Record<string, unknown>[] {
+  const flat = text.replace(/\s+/g, ' ').toLowerCase()
+  return rows.map((r) => {
+    const own = r.ownArrangement === true || r.ownArrangement === 'true'
+    const hotel = String(r.hotel ?? '').replace(/\s+/g, ' ').trim()
+    // The tag may have survived inside the name — strip it there too.
+    const tagInName = /\s*[(\[]?\s*own[\s-]*arrange?ments?\s*[)\]]?\s*$/i
+    const cleanHotel = hotel.replace(tagInName, '').trim()
+    if (own) return { ...r, hotel: cleanHotel || hotel, ownArrangement: true }
+    if (cleanHotel !== hotel && cleanHotel) return { ...r, hotel: cleanHotel, ownArrangement: true }
+    const at = cleanHotel ? flat.indexOf(cleanHotel.toLowerCase()) : -1
+    if (at >= 0 && OWN_TAG_NEAR_NAME.test(flat.slice(at + cleanHotel.length, at + cleanHotel.length + 40))) {
+      return { ...r, ownArrangement: true }
+    }
+    // Leave it unset (not false) so the page's text heuristic still gets a say.
+    const { ownArrangement: _drop, ...rest } = r
+    return rest
+  })
 }
 
 export async function extractPassengersFromDocument(fileBase64: string, mimeType: string): Promise<ExtractedPassenger[]> {
@@ -1074,11 +1109,14 @@ export async function extractPassengersFromText(text: string): Promise<Extracted
 const STAY_DATE_FIELDS = ['checkIn', 'checkOut']
 
 export async function extractAccommodationsFromDocument(fileBase64: string, mimeType: string): Promise<ExtractedAccommodation[]> {
-  return await extractArrayFromDocument(fileBase64, mimeType, ACCOMMODATION_INSTRUCTION(), 'extract_accommodations_file', STAY_DATE_FIELDS) as ExtractedAccommodation[]
+  const rows = await extractArrayFromDocument(fileBase64, mimeType, ACCOMMODATION_INSTRUCTION(), 'extract_accommodations_file', STAY_DATE_FIELDS)
+  // No source text to re-read here; still honour the model's flag and strip a tag left in the name.
+  return markOwnArrangementFromText(rows, '') as ExtractedAccommodation[]
 }
 
 export async function extractAccommodationsFromText(text: string): Promise<ExtractedAccommodation[]> {
-  return await extractArrayFromText(text, ACCOMMODATION_INSTRUCTION(), 'extract_accommodations_text', STAY_DATE_FIELDS) as ExtractedAccommodation[]
+  const rows = await extractArrayFromText(text, ACCOMMODATION_INSTRUCTION(), 'extract_accommodations_text', STAY_DATE_FIELDS)
+  return markOwnArrangementFromText(rows, text) as ExtractedAccommodation[]
 }
 
 export async function extractConfirmationTickets(

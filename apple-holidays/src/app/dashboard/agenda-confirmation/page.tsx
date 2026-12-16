@@ -25,6 +25,7 @@ import QueuePanel, {
 import AgendaViewer from '@/components/agenda-confirmation/agenda-viewer'
 import ActivityPanel from '@/components/agenda-confirmation/activity-panel'
 import { DEFAULT_AHEAD_DAYS, isUrgent, stageOf, type QueuePayload, type QueueRow } from '@/lib/agenda-confirmation/shared'
+import { AmendmentPopup, AmendmentSideNotices, useAmendmentFeed } from '@/components/agenda/amendment-notices'
 
 const PREFS_KEY = 'agenda-confirmation:prefs:v1'
 const DAY = 86_400_000
@@ -161,6 +162,20 @@ export default function AgendaConfirmationPage() {
     })
   }, [])
 
+  // ── amended after confirm: popup + side notifications until acknowledged ──
+  const amendFeed = useAmendmentFeed()
+  const openAmended = useCallback((ref: string) => {
+    select(ref)
+    // Outside the loaded dates? Look it up by search, like a deep link.
+    if (!rows.some(r => r.ref.toUpperCase() === ref.toUpperCase())) setSearch(ref)
+  }, [rows, select])
+  // An acknowledge anywhere on the page (popup, side card, seal card) → fresh queue badges.
+  useEffect(() => {
+    const onChange = () => { void load(true) }
+    window.addEventListener('ops:amendments-changed', onChange)
+    return () => window.removeEventListener('ops:amendments-changed', onChange)
+  }, [load])
+
   // ── seal changes from the middle panel ──
   const visibleRef = useRef(visible)
   visibleRef.current = visible
@@ -276,6 +291,13 @@ export default function AgendaConfirmationPage() {
               <AlertTriangle className="h-3.5 w-3.5" />{stats.urgent} urgent ≤ D-3
             </button>
           )}
+          {amendFeed.fresh.length > 0 && (
+            <button type="button" onClick={() => openAmended(amendFeed.fresh[0].bookingRef)}
+              title="Bookings changed after the agenda was confirmed — not acknowledged yet"
+              className="inline-flex items-center gap-1 rounded-full bg-amber-500 px-2.5 py-1 text-[11px] font-bold text-white shadow-sm ring-1 ring-amber-600 hover:bg-amber-600">
+              <AlertTriangle className="h-3.5 w-3.5" />{amendFeed.fresh.length} amended after confirm
+            </button>
+          )}
           {stats.lastMinute > 0 && (
             <button type="button" onClick={() => setFilters(f => ({ ...f, view: 'last_minute' }))}
               className="inline-flex items-center gap-1 rounded-full bg-orange-50 px-2.5 py-1 text-[11px] font-bold text-orange-700 ring-1 ring-orange-200 hover:bg-orange-100">
@@ -355,6 +377,9 @@ export default function AgendaConfirmationPage() {
           </div>
         )}
       </div>
+
+      <AmendmentPopup feed={amendFeed} onOpen={openAmended} />
+      <AmendmentSideNotices feed={amendFeed} onOpen={openAmended} />
     </div>
   )
 }

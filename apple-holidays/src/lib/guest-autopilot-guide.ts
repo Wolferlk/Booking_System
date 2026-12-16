@@ -24,6 +24,7 @@ import { SETTING_PORTAL_WELCOME, SETTING_PORTAL_REMINDER } from '@/lib/portal-li
 import { getReleaseSettings } from '@/lib/agenda-release/store'
 import { getSettings as getReconfirmSettings } from '@/lib/reconfirmation/store'
 import { readAgendaSeal } from '@/lib/agenda-confirm'
+import { getEffectiveGate } from '@/lib/agenda-gate'
 import { guestEmailFeatureOn } from '@/lib/guest-email-automation'
 import { isTestBookingForGuestMessages } from '@/lib/test-bookings'
 import { getFlightOnlyMark } from '@/lib/b2b-flight-only'
@@ -135,7 +136,7 @@ export async function buildAutopilotGuide(bookingRef: string): Promise<Autopilot
 
   const [
     switches, engageOn, dailyOn, feedbackOn, welcomeOn, reminderOn, defaultTime, ownTime, feedbackTime,
-    release, reconfirm, seal, emailFeature, isTest, flightOnly, ai,
+    release, reconfirm, seal, emailFeature, isTest, flightOnly, ai, gate,
   ] = await Promise.all([
     getGuestAutoSwitches(bookingRef),
     flag(SETTING_ENGAGE_ON_ASSIGN),
@@ -153,6 +154,7 @@ export async function buildAutopilotGuide(bookingRef: string): Promise<Autopilot
     isTestBookingForGuestMessages(bookingRef).catch(() => false),
     getFlightOnlyMark(bookingRef).catch(() => null),
     aiPlanFor(bookingRef),
+    getEffectiveGate().catch(() => null),
   ])
 
   const blocked =
@@ -170,6 +172,12 @@ export async function buildAutopilotGuide(bookingRef: string): Promise<Autopilot
     !global ? { state: 'off', note: globalNote } : !own ? { state: 'off', note: ownNote } : { state: 'on', note: null }
   const emailToo = emailFeature && switches.emails !== false && !!b.contactEmail
   const plusEmail = (ch: GuideChannel[]) => (emailToo ? [...ch, 'email' as const] : ch)
+  // Agenda gate (lib/agenda-gate.ts): with Reconfirmation → "Only after TE confirms
+  // the agenda" ON, the Autopilot below waits for the seal (trips from the gate's start date).
+  const gated = !!gate && !sealed && (!gate.fromArrival || (!!arr && arr >= gate.fromArrival))
+  const WAIT = { state: 'waits' as const, note: 'Waits for TE to confirm the agenda' }
+  const waitIf = (on: boolean, s: Pick<GuideStep, 'state' | 'note'>): Pick<GuideStep, 'state' | 'note'> =>
+    on && gated && s.state === 'on' ? WAIT : s
 
   const steps: GuideStep[] = []
 
@@ -224,6 +232,7 @@ export async function buildAutopilotGuide(bookingRef: string): Promise<Autopilot
       ...(!calls ? { state: 'off' as const, note: offCall }
         : rcOn && reconfirm.requireConfirmedAgenda && !sealed ? { state: 'waits' as const, note: 'Waits for TE to confirm the agenda' }
         : !rcOn && !ai.plan.reconfirm.enabled ? { state: 'off' as const, note: 'Reconfirmation call is off in this booking\'s AI plan' }
+        : !rcOn && gate?.tourCalls && gated ? WAIT
         : { state: 'on' as const, note: null }),
     })
     steps.push({
@@ -242,7 +251,7 @@ export async function buildAutopilotGuide(bookingRef: string): Promise<Autopilot
       when: `D-3 · ${portalClock}`,
       date: shift(arr, -3),
       detail: 'Approved WhatsApp template: "are you ready to travel? here are the latest updated details" with the trip-page link.',
-      ...st(reminderOn, msgs, offMsg),
+      ...waitIf(!!gate?.tripPageReminder, st(reminderOn, msgs, offMsg)),
     })
   }
 
@@ -257,7 +266,7 @@ export async function buildAutopilotGuide(bookingRef: string): Promise<Autopilot
       date: sameDay ? arr : shift(arr, -1),
       dateTo: sameDay ? dep : shift(dep, -1),
       detail: `One message per trip day from the movement chart: times, pick-up, driver/guide, hotel, meals.${ownTime && ownTime !== 'OFF' ? ` This booking has its own send time (${ownTime}).` : ''} Meta held it back? One automatic retry a few hours later.`,
-      ...(ownTime === 'OFF' ? { state: 'off' as const, note: 'Daily plan turned OFF for this booking' } : st(dailyOn, msgs, offMsg)),
+      ...(ownTime === 'OFF' ? { state: 'off' as const, note: 'Daily plan turned OFF for this booking' } : waitIf(!!gate?.dailyWhatsapp, st(dailyOn, msgs, offMsg))),
     })
     steps.push({
       id: 'daily-call', phase: 'during', channel: ['call'],
@@ -266,7 +275,7 @@ export async function buildAutopilotGuide(bookingRef: string): Promise<Autopilot
       date: arr,
       dateTo: dep,
       detail: `The AI rings the guest${ai.plan.mode === 'agenda' ? ' on the days of the agenda' : ''} to ask how the day went. Issues and mood are recorded; a bad call raises an alert for the team. Unanswered calls are retried.`,
-      ...(!calls ? { state: 'off' as const, note: offCall } : { state: 'on' as const, note: null }),
+      ...waitIf(!!gate?.tourCalls, !calls ? { state: 'off' as const, note: offCall } : { state: 'on' as const, note: null }),
     })
     steps.push({
       id: 'feedback', phase: 'during', channel: plusEmail(['whatsapp']),

@@ -192,6 +192,7 @@ export function renderAlertMail(c: AlertMailContent): string {
     <div style="font-size:11px;color:#94a3b8;line-height:1.6;">
       Sent automatically by OPS · Alert Auto Mail.
       ${c.type.trigger === 'd7_amendment' ? 'The same change also shows in the OPS header (D-7 alert) until someone acknowledges it.' : ''}
+      ${c.type.trigger === 'agenda_amended' ? 'It stays on the booking page, the Movement Chart, the Agenda Confirmation desk and All Bookings until someone acknowledges it.' : ''}
       Recipients are managed in Settings → Alert Auto Mail.
     </div>
   </td></tr>

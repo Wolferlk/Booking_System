@@ -14,6 +14,7 @@ import { Card, CardHeader, CardBody } from '@/components/ui/card'
 
 interface View {
   gate: { dailyWhatsapp: boolean; dailyEmail: boolean; tourCalls: boolean; fromArrival: string | null; updatedAt: string | null; updatedBy: string | null }
+  effective?: { master: boolean; dailyWhatsapp: boolean; dailyEmail: boolean; tourCalls: boolean; tripPageReminder: boolean; fromArrival: string | null }
   calls: { on: boolean; desk: boolean; server: boolean; deskEngineOn: boolean; deskUpdatedBy: string | null; deskUpdatedAt: string | null }
   release: { enabled: boolean; email: boolean; whatsapp: boolean; leadDays: number }
   proof: {
@@ -96,6 +97,10 @@ export default function AgendaGateCard() {
   const ro = !v.canManage
   const p = v.proof
   const callsMixed = v.calls.desk !== v.calls.server
+  // Reconfirmation → "Only after TE confirms the agenda" ON forces every channel here on.
+  const master = v.effective?.master === true
+  const forced = (own: boolean) => master && !own
+  const masterNote = <p className="text-emerald-700">On — set by Reconfirmation settings → “Only after TE confirms the agenda”.</p>
 
   return (
     <Card>
@@ -126,13 +131,18 @@ export default function AgendaGateCard() {
         </Row>
 
         <Row icon={<MessageCircle className="w-4 h-4" />} title="Daily trip plan — WhatsApp"
-          hint={<p>The day-by-day plan the guest gets each evening/morning on tour.</p>}>
-          <Switch on={v.gate.dailyWhatsapp} busy={busy === 'wa'} disabled={ro} onClick={() => void save('wa', { dailyWhatsapp: !v.gate.dailyWhatsapp })} />
+          hint={<><p>The day-by-day plan the guest gets each evening/morning on tour.</p>{forced(v.gate.dailyWhatsapp) && masterNote}</>}>
+          <Switch on={v.gate.dailyWhatsapp || master} busy={busy === 'wa'} disabled={ro || forced(v.gate.dailyWhatsapp)} onClick={() => void save('wa', { dailyWhatsapp: !v.gate.dailyWhatsapp })} />
         </Row>
 
         <Row icon={<Mail className="w-4 h-4" />} title="Daily trip plan — email copy"
-          hint={<p>The email copy of the daily plan (only sent when Customer Daily Trip Details → “Also email guests” is on).</p>}>
-          <Switch on={v.gate.dailyEmail} busy={busy === 'em'} disabled={ro} onClick={() => void save('em', { dailyEmail: !v.gate.dailyEmail })} />
+          hint={<><p>The email copy of the daily plan (only sent when Customer Daily Trip Details → “Also email guests” is on).</p>{forced(v.gate.dailyEmail) && masterNote}</>}>
+          <Switch on={v.gate.dailyEmail || master} busy={busy === 'em'} disabled={ro || forced(v.gate.dailyEmail)} onClick={() => void save('em', { dailyEmail: !v.gate.dailyEmail })} />
+        </Row>
+
+        <Row icon={<MessageCircle className="w-4 h-4" />} title="Trip-page “Ready to travel?” — D-3 WhatsApp + email"
+          hint={<><p>Held while the agenda is not confirmed; goes on D-2 / D-1 once it is. Follows the Reconfirmation switch.</p>{master ? masterNote : <p>Off — turn on Reconfirmation settings → “Only after TE confirms the agenda”.</p>}</>}>
+          <span className={`text-xs font-semibold rounded px-2 py-1 ${master ? 'text-emerald-700 bg-emerald-50' : 'text-slate-500 bg-slate-100'}`}>{master ? 'On' : 'Off'}</span>
         </Row>
 
         <Row icon={<PhoneCall className="w-4 h-4" />} title="AI calls — reconfirm call + on-tour calls"
@@ -151,7 +161,7 @@ export default function AgendaGateCard() {
         </Row>
 
         <Row icon={<Lock className="w-4 h-4" />} title="Applies to trips arriving from"
-          hint={<p>Guests already on tour before this date keep their daily plans and calls. Set automatically to today when you first turn a switch on.</p>}>
+          hint={<p>Guests already on tour before this date keep their daily plans and calls. Set automatically to today when you first turn a switch on.{master && !v.gate.fromArrival ? ' No date saved — only trips not yet arrived are held.' : ''}</p>}>
           <input type="date" disabled={ro || busy === 'from'} value={v.gate.fromArrival ?? ''}
             onChange={e => void save('from', { fromArrival: e.target.value || null })}
             className="text-sm border border-slate-200 rounded px-2 py-1" />

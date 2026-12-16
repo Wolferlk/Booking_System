@@ -26,7 +26,7 @@ import {
 const newId = () => `issue_${Math.random().toString(36).slice(2, 10)}${Date.now().toString(36).slice(-4)}`
 
 type Health = 'live' | 'no-recipients' | 'off'
-const healthOf = (t: AlertMailType): Health => !t.enabled ? 'off' : t.to.length || (t.trigger === 'reconfirm_human' && t.ccFileHandler) ? 'live' : 'no-recipients'
+const healthOf = (t: AlertMailType): Health => !t.enabled ? 'off' : t.to.length || ((t.trigger === 'reconfirm_human' || t.trigger === 'agenda_amended') && t.ccFileHandler) ? 'live' : 'no-recipients'
 const HEALTH: Record<Health, { label: string; dot: string; text: string }> = {
   live:            { label: 'Live',            dot: 'bg-emerald-500', text: 'text-emerald-700' },
   'no-recipients': { label: 'Needs a To address', dot: 'bg-amber-400', text: 'text-amber-700' },
@@ -145,7 +145,8 @@ export default function AlertMailSettings() {
 
   const subjectPreview = [type.subjectPrefix, 'D-2', 'VN00000', '—',
     type.trigger === 'd7_amendment' ? 'Arrival date changed by Apple System'
-      : type.trigger === 'reconfirm_human' ? 'Guest did not reply YES to the WhatsApp reconfirmation' : 'Headline the staff member writes'].filter(Boolean).join(' ')
+      : type.trigger === 'reconfirm_human' ? 'Guest did not reply YES to the WhatsApp reconfirmation'
+      : type.trigger === 'agenda_amended' ? 'Amended after the agenda was confirmed — Apple System update' : 'Headline the staff member writes'].filter(Boolean).join(' ')
   const shownLog = log.filter(l => logFilter === 'all' || l.typeId === logFilter)
 
   return (
@@ -241,6 +242,8 @@ export default function AlertMailSettings() {
                       ? <span className="inline-flex items-center gap-1 rounded-full bg-rose-600 text-white px-2 py-0.5 font-semibold"><Zap className="w-3 h-3" />Automatic · every D-7 amendment</span>
                       : type.trigger === 'reconfirm_human'
                       ? <span className="inline-flex items-center gap-1 rounded-full bg-orange-600 text-white px-2 py-0.5 font-semibold"><Zap className="w-3 h-3" />Automatic · guest did not reply YES on WhatsApp</span>
+                      : type.trigger === 'agenda_amended'
+                      ? <span className="inline-flex items-center gap-1 rounded-full bg-amber-600 text-white px-2 py-0.5 font-semibold"><Zap className="w-3 h-3" />Automatic · booking amended after agenda confirm</span>
                       : <span className="inline-flex items-center gap-1 rounded-full bg-sky-600 text-white px-2 py-0.5 font-semibold"><Hand className="w-3 h-3" />Raised by staff from a booking</span>}
                     {type.builtIn && <span className="rounded-full bg-white/80 px-2 py-0.5 text-slate-500 font-medium">Built-in</span>}
                     <span className={`inline-flex items-center gap-1 rounded-full bg-white/80 px-2 py-0.5 font-medium ${HEALTH[healthOf(type)].text}`}>
@@ -300,9 +303,12 @@ export default function AlertMailSettings() {
 
             <Toggle on={type.enabled} onChange={v => patch({ enabled: v })}
               label={type.trigger === 'd7_amendment' ? 'Email every new D-7 amendment'
-                : type.trigger === 'reconfirm_human' ? 'Email when a reconfirmation needs a human' : 'Staff can raise this issue'}
+                : type.trigger === 'reconfirm_human' ? 'Email when a reconfirmation needs a human'
+                : type.trigger === 'agenda_amended' ? 'Email the team when a confirmed agenda\'s booking is amended' : 'Staff can raise this issue'}
               hint={type.trigger === 'd7_amendment'
                 ? 'The header D-7 popup keeps working either way. The same change found again within 7 days is not re-mailed.'
+                : type.trigger === 'agenda_amended'
+                ? 'The person who confirmed the agenda is emailed separately either way. The same change found again within 6 hours is not re-mailed. With no To address it goes to the booking\'s file handler.'
                 : type.trigger === 'reconfirm_human'
                 ? 'Only used when Reconfirmation → Settings → "WhatsApp reply reconfirm" is on. With no To address it goes to the booking\'s file handler.'
                 : 'Off hides it from the Raise issue button.'} />
@@ -319,8 +325,8 @@ export default function AlertMailSettings() {
               <div className="space-y-1.5">
                 <p className="text-xs font-medium text-slate-600">To <span className="text-rose-500">*</span></p>
                 <EmailChips value={type.to} onChange={v => patch({ to: v })} tone="indigo" placeholder="ops.manager@aahaas.com" />
-                {!type.to.length && type.trigger === 'reconfirm_human' && type.ccFileHandler && <p className="text-[11px] text-slate-500">No To address — it goes to the booking's file handler when one is known.</p>}
-                {!type.to.length && !(type.trigger === 'reconfirm_human' && type.ccFileHandler) && <p className="text-[11px] text-amber-700 flex items-center gap-1"><AlertTriangle className="w-3 h-3" />Add at least one address — until then nothing is sent.</p>}
+                {!type.to.length && (type.trigger === 'reconfirm_human' || type.trigger === 'agenda_amended') && type.ccFileHandler && <p className="text-[11px] text-slate-500">No To address — it goes to the booking&apos;s file handler when one is known.</p>}
+                {!type.to.length && !((type.trigger === 'reconfirm_human' || type.trigger === 'agenda_amended') && type.ccFileHandler) && <p className="text-[11px] text-amber-700 flex items-center gap-1"><AlertTriangle className="w-3 h-3" />Add at least one address — until then nothing is sent.</p>}
               </div>
               <div className="space-y-1.5">
                 <p className="text-xs font-medium text-slate-600">CC</p>

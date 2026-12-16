@@ -17,6 +17,15 @@
  * guests already on tour when a switch is turned on are not cut off mid-trip.
  * Set to today the first time a switch is turned on; editable.
  *
+ * MASTER — Reconfirmation settings → "Only after TE confirms the agenda"
+ * (reconfirm_settings.requireConfirmedAgenda). When it is ON, the whole Guest
+ * Autopilot of a booking waits for the seal, whatever the switches here say:
+ * every call-server AI call, the daily trip plan (WhatsApp + email) and the
+ * D-3 "Ready to travel?" trip-page message. `getEffectiveGate()` is what the
+ * senders read. Not gated on purpose: the trip-page Welcome (about the
+ * booking, not the agenda), the "Allow calls" request + its reminders (needed
+ * so calls can ring once confirmed) and the departure-day feedback invite.
+ *
  * Storage: system_settings only — `agenda_gate_settings` and, per booking we
  * paused, `agenda_gate_call:<REF>`. No table, no SQL. Every switch is OFF by
  * default, so with nothing saved behaviour is exactly as before.
@@ -26,6 +35,7 @@ import { SEAL_KEY_PREFIX } from '@/lib/agenda-confirm'
 import { getGuestAutoSwitches } from '@/lib/guest-auto-switches'
 import { logBookingEvent } from '@/lib/booking-logs'
 import { tePatch } from '@/lib/te/te-api'
+import { getSettings as getReconfirmSettings } from '@/lib/reconfirmation/store'
 
 export const GATE_SETTINGS_KEY = 'agenda_gate_settings'
 export const GATE_CALL_PREFIX = 'agenda_gate_call:'
@@ -88,6 +98,39 @@ export async function saveAgendaGate(patch: Partial<AgendaGateSettings>, by: str
   return next
 }
 
+export interface EffectiveGate extends AgendaGateSettings {
+  /** D-3 "Ready to travel?" trip-page WhatsApp/email — only gated by the master switch. */
+  tripPageReminder: boolean
+  /** Reconfirmation → "Only after TE confirms the agenda" is ON (it forces every channel on). */
+  master: boolean
+}
+
+/**
+ * What the senders obey: this card's own switches, each forced ON while the
+ * Reconfirmation master switch is ON. With the master on and no start date
+ * saved, only trips not yet arrived are gated, so guests already on tour are
+ * never cut off.
+ */
+export async function getEffectiveGate(): Promise<EffectiveGate> {
+  const [g, rc] = await Promise.all([getAgendaGate(), getReconfirmSettings()])
+  const master = rc.requireConfirmedAgenda === true
+  return {
+    ...g,
+    dailyWhatsapp: g.dailyWhatsapp || master,
+    dailyEmail: g.dailyEmail || master,
+    tourCalls: g.tourCalls || master,
+    tripPageReminder: master,
+    fromArrival: g.fromArrival ?? (master ? ymd(new Date()) : null),
+    master,
+  }
+}
+
+/** The master switch was just turned on: pin the start date to today if none is set. */
+export async function pinGateStartIfUnset(by: string): Promise<void> {
+  const g = await getAgendaGate()
+  if (!g.fromArrival) await saveAgendaGate({ fromArrival: ymd(new Date()) }, by)
+}
+
 const inScope = (arrival: Date | string | null | undefined, g: AgendaGateSettings) =>
   !g.fromArrival || (!!arrival && ymd(arrival) >= g.fromArrival)
 
@@ -110,7 +153,7 @@ async function sealedStrict(refs: string[]): Promise<Set<string>> {
  */
 export async function dailyPlanHeld(bookingRef: string, arrival: Date | string | null | undefined): Promise<{ whatsapp: boolean; email: boolean }> {
   try {
-    const g = await getAgendaGate()
+    const g = await getEffectiveGate()
     if ((!g.dailyWhatsapp && !g.dailyEmail) || !inScope(arrival, g)) return { whatsapp: false, email: false }
     const sealed = (await sealedStrict([bookingRef])).has(bookingRef.trim().toUpperCase())
     if (sealed) return { whatsapp: false, email: false }
@@ -119,6 +162,27 @@ export async function dailyPlanHeld(bookingRef: string, arrival: Date | string |
     console.warn('[agenda-gate] daily plan check failed (sending as before):', err instanceof Error ? err.message : err)
     return { whatsapp: false, email: false }
   }
+}
+
+/**
+ * D-3 "Ready to travel?" trip-page message (WhatsApp + email copy): held while
+ * the master switch is ON and the agenda is not confirmed. Fail-open like the
+ * daily plan.
+ */
+export async function tripPageReminderHeld(bookingRef: string, arrival: Date | string | null | undefined): Promise<boolean> {
+  try {
+    const g = await getEffectiveGate()
+    if (!g.tripPageReminder || !inScope(arrival, g)) return false
+    return !(await sealedStrict([bookingRef])).has(bookingRef.trim().toUpperCase())
+  } catch (err) {
+    console.warn('[agenda-gate] trip-page reminder check failed (sending as before):', err instanceof Error ? err.message : err)
+    return false
+  }
+}
+
+/** Refs (upper-case) that have a TE seal — for sweeps that pick up held bookings once confirmed. */
+export async function sealedRefs(refs: string[]): Promise<Set<string>> {
+  return sealedStrict(refs).catch(() => new Set<string>())
 }
 
 // ─── Call server: pause until confirmed ──────────────────────────────────────
@@ -166,7 +230,7 @@ let busy = false
  * A service staff paused themselves is never touched.
  */
 export async function runAgendaCallGate(): Promise<CallGateTick> {
-  const g = await getAgendaGate()
+  const g = await getEffectiveGate()
   const out: CallGateTick = { enabled: g.tourCalls, checked: 0, paused: 0, resumed: 0, failed: 0, errors: [] }
   if (busy) return { ...out, skipped: 'a tick is already running' }
   busy = true

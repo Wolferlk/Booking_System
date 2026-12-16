@@ -16,7 +16,7 @@ import { authOptions } from '@/lib/auth'
 import { prisma } from '@/lib/prisma'
 import { buildApiError, buildApiSuccess } from '@/lib/utils'
 import { canSealAgenda } from '@/lib/agenda-confirm'
-import { getAgendaGate, readCallGateEngine, saveAgendaGate } from '@/lib/agenda-gate'
+import { getAgendaGate, getEffectiveGate, readCallGateEngine, saveAgendaGate } from '@/lib/agenda-gate'
 import { getSettings as getReconfirmSettings, saveSettings as saveReconfirmSettings } from '@/lib/reconfirmation/store'
 import { RECONFIRM_ADMIN_ROLES } from '@/lib/reconfirmation/session'
 import { getReleaseEngine, getReleaseSettings } from '@/lib/agenda-release/store'
@@ -62,13 +62,23 @@ async function proof() {
 }
 
 async function view(role: string) {
-  const [gate, rc, release, p] = await Promise.all([getAgendaGate(), getReconfirmSettings(), getReleaseSettings(), proof()])
+  const [gate, eff, rc, release, p] = await Promise.all([getAgendaGate(), getEffectiveGate(), getReconfirmSettings(), getReleaseSettings(), proof()])
   return {
     gate,
+    // What the senders actually obey: the switches above, forced ON while the
+    // Reconfirmation master "Only after TE confirms the agenda" is ON.
+    effective: {
+      master: eff.master,
+      dailyWhatsapp: eff.dailyWhatsapp,
+      dailyEmail: eff.dailyEmail,
+      tourCalls: eff.tourCalls,
+      tripPageReminder: eff.tripPageReminder,
+      fromArrival: eff.fromArrival,
+    },
     calls: {
-      on: gate.tourCalls && rc.requireConfirmedAgenda,
+      on: eff.tourCalls && rc.requireConfirmedAgenda,
       desk: rc.requireConfirmedAgenda,
-      server: gate.tourCalls,
+      server: eff.tourCalls,
       deskEngineOn: rc.enabled,
       deskUpdatedBy: rc.updatedBy ?? null,
       deskUpdatedAt: rc.updatedAt ?? null,

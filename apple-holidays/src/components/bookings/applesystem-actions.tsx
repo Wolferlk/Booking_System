@@ -245,6 +245,23 @@ export default function AppleSystemActions({
     if (canRefetch || canViewRaw) void loadLastSync()
   }, [canRefetch, canViewRaw, loadLastSync])
 
+  // "Amended after agenda confirm" → Acknowledge → "Review Apple System update"
+  // opens the full review here: by event on this page, or ?asReview=1 from
+  // another page. Only opens the preview — applying still needs ticks + Apply.
+  useEffect(() => {
+    if (!canRefetch) return
+    const open = () => pick('full')
+    window.addEventListener('ops:as-review', open)
+    const url = new URL(window.location.href)
+    if (url.searchParams.get('asReview') === '1') {
+      url.searchParams.delete('asReview')
+      window.history.replaceState(null, '', url.toString())
+      open()
+    }
+    return () => window.removeEventListener('ops:as-review', open)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [canRefetch])
+
   const syncUrl = `/api/bookings/${encodeURIComponent(bookingRef)}/as-sync`
 
   async function loadPreview(type: FetchType) {

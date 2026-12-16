@@ -7,7 +7,8 @@ import {
 } from '@/lib/agenda-confirm'
 import { releaseAfterConfirm } from '@/lib/agenda-release/engine'
 import { resumeCallsAfterConfirm } from '@/lib/agenda-gate'
-import { reviewAmendments } from '@/lib/agenda-amendment-alert'
+import { ackAmendments, reviewAmendments } from '@/lib/agenda-amendment-alert'
+import { getPendingUpdates } from '@/lib/as-update-log'
 
 export const dynamic = 'force-dynamic'
 
@@ -15,13 +16,20 @@ export const dynamic = 'force-dynamic'
  * Agenda Confirmed seal — see src/lib/agenda-confirm.ts.
  *   GET  → { seal, canSeal, drifted, currentCount }
  *   POST { action: 'confirm', note? } | { action: 'release', reason? }
- *        | { action: 'review', note? }  — close "amended after confirmation" alerts
+ *        | { action: 'ack', note? }     — acknowledge "amended after confirmation" alerts (step 1)
+ *        | { action: 'review', note? }  — close them ("done — agenda still right")
+ *   `asPending` = an Apple System update found for this booking and held back
+ *   for a person (lib/as-update-log.ts) — the update step offers to review it.
  */
 async function view(ref: string, role: string | null | undefined, seal?: AgendaSeal) {
   const s = seal ?? await readAgendaSeal(ref)
   const fp = await chartFingerprint(ref)
+  const hasOpen = s.sealed && (s.amendments ?? []).some(a => !a.reviewedAt)
+  const pending = hasOpen ? await getPendingUpdates([ref]).catch(() => null) : null
+  const p = pending?.get(ref) ?? pending?.get(ref.toUpperCase()) ?? null
   return {
     seal: s,
+    asPending: p ? { at: p.at, changed: p.changed ?? [], reason: p.reason ?? null } : null,
     canSeal: canSealAgenda(role),
     currentCount: fp?.count ?? 0,
     // Changed since it was confirmed (by a path that ignores the seal, or a
@@ -58,11 +66,15 @@ export async function POST(req: NextRequest, { params }: { params: { ref: string
       const seal = await releaseAgenda(params.ref, actor, body.reason)
       return buildApiSuccess(await view(params.ref, session.user.role, seal), 'Agenda unlocked for editing')
     }
+    if (body.action === 'ack') {
+      const n = await ackAmendments(params.ref, actor, body.note)
+      return buildApiSuccess(await view(params.ref, session.user.role), n ? `Acknowledged ${n} amendment${n === 1 ? '' : 's'} — now update the booking / agenda` : 'Already acknowledged')
+    }
     if (body.action === 'review') {
       const n = await reviewAmendments(params.ref, actor, body.note)
       return buildApiSuccess(await view(params.ref, session.user.role), n ? `Marked ${n} amendment${n === 1 ? '' : 's'} reviewed` : 'Nothing to review')
     }
-    return buildApiError('action must be confirm, release or review', 400)
+    return buildApiError('action must be confirm, release, ack or review', 400)
   } catch (err) {
     return buildApiError(err instanceof Error ? err.message : 'Could not update the seal', 400)
   }
