@@ -17,6 +17,11 @@
  * the manual "Send now" button and the Ops Board all read one record.
  * **No schema change.**
  *
+ * Guest email (guest-email-automation.ts): the automatic sweep also emails the
+ * newly issued tickets, as download links, to the Guest / Tourist email on file
+ * (`ticket:<id>` once each). A booking with Auto messages OFF, or with no
+ * WhatsApp, still gets the email. Manual "Send now" stays WhatsApp-only.
+ *
  * Backlog guard: on first use the module stamps `ticket_sends_since`. The
  * automatic sweep only sends tickets issued after that moment, so switching
  * this on never fires every ticket ever issued at every guest at once. Older
@@ -31,6 +36,8 @@ import { isSuperPartner } from '@/lib/super-partners'
 import type { BrandAudience } from '@/lib/customer-branding'
 import { loadTicketFiles } from '@/lib/ticket-files'
 import { contactCandidateOr, messageTargetsFor } from '@/lib/guest-route'
+import { isGuestAutoOff } from '@/lib/guest-auto-switches'
+import { emailGuestCopy, guestEmailDueItems, emailCandidateOr } from '@/lib/guest-email-automation'
 
 // ── Settings ──────────────────────────────────────────────────────────────────
 
@@ -289,10 +296,18 @@ export async function sendTicketsForBooking(
   if (opts.since) due = due.filter((t) => t.issuedAt >= opts.since!)
   if (!due.length) return { ok: false, sent: 0, files: 0, reason: 'No issued tickets waiting to be sent' }
 
+  // Only the automatic sweep passes `since`; it also emails the guest (Guest email switch).
+  const automatic = Boolean(opts.since) && !opts.force && !opts.dryRun
+  // The sweep keeps muted bookings that may still get the email — never WhatsApp them.
+  const waOff = automatic && await isGuestAutoOff(bookingRef, 'messages').catch(() => false)
+
   // Agent Contact card: the guest, the agent, or both get the tickets.
-  const phones = (await messageTargetsFor(b.bookingRef, b)).map(t => t.phone).filter(p => normalisePhone(p))
-  if (!phones.length) {
-    return { ok: false, sent: 0, files: 0, reason: 'No WhatsApp/phone contact on this booking' }
+  const phones = waOff ? [] : (await messageTargetsFor(b.bookingRef, b)).map(t => t.phone).filter(p => normalisePhone(p))
+  const emailDue = automatic
+    ? await guestEmailDueItems(bookingRef, due.map(t => `ticket:${t.id}`)).catch(() => null)
+    : null
+  if (!phones.length && !emailDue) {
+    return { ok: false, sent: 0, files: 0, reason: waOff ? 'Auto messages is OFF for this booking' : 'No WhatsApp/phone contact on this booking' }
   }
 
   const leadName = b.passengers[0]?.name ?? null
@@ -307,6 +322,32 @@ export async function sendTicketsForBooking(
   }
 
   const audience: BrandAudience = isSuperPartner(b.agent, await getSuperPartners()) ? 'superPartnerGuest' : 'guest'
+
+  // Email copy first: it does not depend on the WhatsApp side going through.
+  let emailed = 0
+  if (emailDue) {
+    const keys = new Set(emailDue.keys)
+    const mailTickets = due.filter(t => keys.has(`ticket:${t.id}`))
+    const e = await emailGuestCopy({
+      bookingRef,
+      itemKey: emailDue.keys[0],
+      alsoKeys: emailDue.keys.slice(1),
+      to: emailDue.to,
+      label: `${mailTickets.length} ticket${mailTickets.length === 1 ? '' : 's'}`,
+      subject: `Your tickets are ready — ${bookingRef}`,
+      text: formatTicketsMessage({ bookingRef, leadName, tickets: mailTickets, withLinks: false })
+        .replace('Your ticket files follow below', 'Your ticket files are linked below'),
+      audience,
+      links: mailTickets.flatMap(t => t.files.map(f => ({ label: `${t.label} — ${f.name}`, url: f.url }))),
+    })
+    if (e.ok) emailed = mailTickets.length
+  }
+  if (!phones.length) {
+    return emailed
+      ? { ok: true, sent: emailed, files: fileCount, reason: 'Emailed only (no WhatsApp for this booking)' }
+      : { ok: false, sent: 0, files: 0, reason: 'Guest email failed and no WhatsApp on this booking' }
+  }
+
   const tag = `${TAG_TICKETS_SENT} ${leadName ?? 'Guest'}`
   let mode: 'media' | 'links' | null = null
   let msg = ''
@@ -342,7 +383,11 @@ export async function sendTicketsForBooking(
       }
     }
   }
-  if (!mode) return { ok: false, sent: 0, files: fileCount, reason: failures.join('; ') || 'WhatsApp send failed', message: msg }
+  if (!mode) {
+    return emailed
+      ? { ok: true, sent: emailed, files: fileCount, reason: `Emailed only — WhatsApp failed: ${failures.join('; ') || 'send failed'}`, message: msg }
+      : { ok: false, sent: 0, files: fileCount, reason: failures.join('; ') || 'WhatsApp send failed', message: msg }
+  }
 
   const at = new Date().toISOString()
   const by = opts.by ?? 'Automatic (daily ticket send)'
@@ -384,9 +429,10 @@ export async function runDueTicketSends(force = false): Promise<TicketSweepResul
   const since = new Date(cfg.since)
   const candidates = await prisma.booking.findMany({
     where: {
-      AND: [await liveBookingWhere()],
+      // emailCopies: a muted booking whose Guest email is on stays in (email only).
+      AND: [await liveBookingWhere({ emailCopies: true })],
       departureDate: { gte: new Date(`${now.date}T00:00:00.000Z`) },
-      OR: await contactCandidateOr(),
+      OR: [...await contactCandidateOr(), ...await emailCandidateOr()],
       tickets: { some: { ...ISSUED_WHERE, OR: [{ purchasedAt: { gte: since } }, { purchasedAt: null, updatedAt: { gte: since } }] } },
     },
     select: { bookingRef: true },

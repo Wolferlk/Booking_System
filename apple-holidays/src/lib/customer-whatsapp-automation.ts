@@ -100,7 +100,7 @@ export async function liveBookingWhere(opts: { emailCopies?: boolean } = {}): Pr
     ? live
     : { OR: [live, { status: 'DRAFT', agent: B2C_AGENT_NAME, bookingRef: { in: engaged } }] }
   // Staff turned automatic guest messages OFF for these (OTP-confirmed, guest-auto-switches.ts).
-  // The guest-message sweeps (emailCopies) keep a muted booking whose Auto emails is still on.
+  // The guest-message sweeps (emailCopies) keep a muted booking whose Guest email switch is still on.
   const messagesOff = await guestAutoOffRefs('messages').catch(() => [] as string[])
   const muted = opts.emailCopies ? await emailMutedFilter(messagesOff).catch(() => messagesOff) : messagesOff
   // Marked as a test booking (shared Test Bookings register) — never message the guest.
@@ -342,7 +342,7 @@ async function sendDailyBriefingForBookingInner(
   })
   if (!b) return { ok: false, reason: 'Booking not found' }
 
-  // Auto emails (Settings master, OFF by default): an automatic send also emails
+  // Guest email (on whenever an email is on file; Settings kill-switch): an automatic send also emails
   // the plan to the guest. Null when not due — then everything below is as before.
   const automaticSend = !opts.force && !opts.dryRun && !opts.test && !opts.to
   // Settings → "Guest contact only after agenda confirmed": an automatic plan
@@ -899,7 +899,7 @@ async function sendFeedbackRequestForBookingInner(
   })
   if (!b) return { ok: false, reason: 'Booking not found' }
   if (b.guestFeedback && !opts.dryRun) return { ok: false, reason: 'Feedback already received' }
-  // Auto emails: an automatic invite is also emailed (null = not due → as before).
+  // Guest email: an automatic invite is also emailed (null = not due → as before).
   const emailTo = (!opts.force && !opts.dryRun)
     ? await guestEmailDue(bookingRef, 'feedback').catch(() => null)
     : null

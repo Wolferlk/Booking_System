@@ -1,16 +1,19 @@
 /**
  * Auto emails — an email copy of the automatic guest WhatsApp messages.
  *
- * When Settings → Customer Daily Trip Details → "Also email guests" is ON
- * (OFF by default), every automatic guest message also goes to the booking's
- * Guest / Tourist email (Booking.contactEmail), word for word:
+ * Whenever a Guest / Tourist email is on the booking (Booking.contactEmail),
+ * every automatic guest message also goes to it, word for word — the same way
+ * the WhatsApp messages and AI calls run once a number is on file. Settings →
+ * Customer Daily Trip Details → "Also email guests" is the kill-switch for all
+ * bookings (ON by default since 2026-12-16; only 'false' turns it off):
  *
  *   daily:<YYYY-MM-DD>   the daily trip plan       (customer-whatsapp-automation.ts)
  *   feedback             the departure-day invite  (customer-whatsapp-automation.ts)
  *   portal:welcome       trip-page link, day after booking  (portal-link-whatsapp.ts)
  *   portal:reminder      trip-page link, 3 days before arrival
+ *   ticket:<ticketId>    an issued ticket / voucher  (ticket-sends.ts)
  *
- * Per booking the Guest Autopilot has an "Auto emails" switch (guest-auto-switches
+ * Per booking the Guest Autopilot has a "Guest email" switch (guest-auto-switches
  * kind `emails`, default ON). It is independent of "Auto messages": a guest with
  * WhatsApp muted, or with no WhatsApp at all, still gets the emails.
  *
@@ -25,7 +28,7 @@ import { isTestBookingForGuestMessages } from '@/lib/test-bookings'
 import { logBookingEventOnce } from '@/lib/booking-logs'
 import type { BrandAudience } from '@/lib/customer-branding'
 
-/** Master switch. Only the literal 'true' turns it on: absent = OFF. */
+/** Master kill-switch. Absent = ON; only the literal 'false' turns it off. */
 export const SETTING_GUEST_EMAIL = 'auto_guest_email_enabled'
 const LEDGER_PREFIX = 'guest_email_sent:'
 /** A send that failed this many times is left alone (the sweeps tick every 5 min). */
@@ -42,7 +45,7 @@ const keyOf = (ref: string) => ref.trim().toUpperCase()
 
 export async function guestEmailFeatureOn(): Promise<boolean> {
   const row = await prisma.systemSetting.findUnique({ where: { key: SETTING_GUEST_EMAIL } }).catch(() => null)
-  return row?.value === 'true'
+  return row?.value !== 'false'
 }
 
 /** Every valid address in a contact-email field ("a@x.com; b@y.com" allowed). */
@@ -111,6 +114,24 @@ export async function guestEmailDue(bookingRef: string, itemKey: string): Promis
   return to
 }
 
+/**
+ * Several items that go out together in one email (e.g. a day's batch of
+ * tickets, `ticket:<id>` each). The guest's addresses + the keys still due, or
+ * null when none is. Each key is still sent once only.
+ */
+export async function guestEmailDueItems(bookingRef: string, itemKeys: string[]): Promise<{ to: string[]; keys: string[] } | null> {
+  if (!itemKeys.length || !(await guestEmailFeatureOn())) return null
+  if (!(await getGuestAutoSwitches(bookingRef)).emails) return null
+  const b = await prisma.booking.findUnique({ where: { bookingRef }, select: { contactEmail: true } })
+  const to = guestEmailAddresses(b?.contactEmail)
+  if (!to.length) return null
+  const ledger = await readLedger(bookingRef)
+  const keys = itemKeys.filter(k => { const prev = ledger[k]; return !(prev && (prev.ok || prev.attempts >= MAX_ATTEMPTS)) })
+  if (!keys.length) return null
+  if (await isTestBookingForGuestMessages(bookingRef)) return null
+  return { to, keys }
+}
+
 const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;')
 
 /** WhatsApp text (*bold*, _italic_, bare links) → simple HTML. */
@@ -152,12 +173,14 @@ export async function emailGuestCopy(p: {
   links?: { label: string; url: string }[]
   /** Already looked up by the caller (guestEmailDue). */
   to?: string[] | null
+  /** More ledger keys this same email covers (guestEmailDueItems). */
+  alsoKeys?: string[]
 }): Promise<{ ok: boolean; skipped?: boolean; to?: string; error?: string }> {
   try {
     const to = p.to ?? await guestEmailDue(p.bookingRef, p.itemKey)
     if (!to?.length) return { ok: false, skipped: true }
     const ledger = await readLedger(p.bookingRef)
-    const prev = ledger[p.itemKey]
+    const keys = [p.itemKey, ...(p.alsoKeys ?? []).filter(k => k !== p.itemKey)]
     try {
       const { sendMailViaGraph } = await import('@/lib/send-mail')
       await sendMailViaGraph({
@@ -168,7 +191,8 @@ export async function emailGuestCopy(p: {
       })
     } catch (err) {
       const error = (err instanceof Error ? err.message : String(err)).slice(0, 300)
-      ledger[p.itemKey] = { at: new Date().toISOString(), to: to[0], ok: false, attempts: (prev?.attempts ?? 0) + 1, error }
+      const at = new Date().toISOString()
+      for (const k of keys) ledger[k] = { at, to: to[0], ok: false, attempts: (ledger[k]?.attempts ?? 0) + 1, error }
       await writeLedger(p.bookingRef, ledger).catch(() => undefined)
       await logBookingEventOnce({
         bookingRef: p.bookingRef, section: 'messages', action: 'failed', status: 'failed', source: 'scheduler',
@@ -177,7 +201,8 @@ export async function emailGuestCopy(p: {
       console.error(`[GuestEmail] ❌ ${p.bookingRef} ${p.itemKey}:`, error)
       return { ok: false, error }
     }
-    ledger[p.itemKey] = { at: new Date().toISOString(), to: to.join(', '), ok: true, attempts: (prev?.attempts ?? 0) + 1 }
+    const at = new Date().toISOString()
+    for (const k of keys) ledger[k] = { at, to: to.join(', '), ok: true, attempts: (ledger[k]?.attempts ?? 0) + 1 }
     await writeLedger(p.bookingRef, ledger).catch(() => undefined)
     await logBookingEventOnce({
       bookingRef: p.bookingRef, section: 'messages', action: 'sent', status: 'ok', source: 'scheduler',

@@ -9,8 +9,8 @@
  * Two kinds of row, both in `system_settings` (no schema change, low volume):
  *
  *   guest_auto:<REF>    The switches (messages, calls, emails). Absent = all ON.
- *                       `emails` only acts while Settings → "Also email guests"
- *                       (guest-email-automation.ts) is on; that master is OFF by default.
+ *                       `emails` acts whenever a guest email is on file, unless Settings →
+ *                       "Also email guests" (guest-email-automation.ts) is turned off (ON by default).
  *                       Turning one OFF needs an emailed code (GUEST_AUTOMATION_OFF);
  *                       turning it back ON does not.
  *   guest_engage:<REF>  The approval journey started when a WhatsApp number is
@@ -29,7 +29,7 @@ export type GuestAutoKind = 'messages' | 'calls' | 'emails'
 export interface GuestAutoSwitches {
   messages: boolean
   calls: boolean
-  /** Email copies of the automatic guest messages (daily plan, feedback, portal links). */
+  /** Email copies of the automatic guest messages (daily plan, feedback, portal links, tickets). */
   emails: boolean
   /** Last change to either switch — the audit line shown on the booking. */
   changedBy: string | null

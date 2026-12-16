@@ -33,7 +33,7 @@ import { messageTargetsFor } from '@/lib/guest-route'
 /** Drop bookings whose automatic guest messages were turned OFF (OTP-confirmed) or that are test bookings. */
 async function withoutMuted<T extends { bookingRef: string }>(rows: T[]): Promise<T[]> {
   const [muted, tests] = await Promise.all([
-    // A muted booking whose Auto emails is on stays in: it may still get the email.
+    // A muted booking whose Guest email switch is on stays in: it may still get the email.
     guestAutoOffRefs('messages').then(emailMutedFilter).catch(() => [] as string[]),
     testBookingGuestBlockRefs(),
   ])
@@ -247,7 +247,7 @@ export async function sendPortalLinkForBooking(
     return { ok: false, reason: TEST_BOOKING_GUEST_SKIP }
   }
 
-  // Auto emails (Settings master, OFF by default): the automatic sweep also
+  // Guest email (on whenever an email is on file; Settings kill-switch): the automatic sweep also
   // emails the link to the guest. Null when not due — then all is as before.
   const automatic = !opts.force && !opts.to
   // Reconfirmation → "Only after TE confirms the agenda": the automatic D-3

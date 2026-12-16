@@ -104,7 +104,7 @@ function GuideBody({ g }: { g: AutopilotGuide }) {
         <div className="mt-2 flex flex-wrap items-center gap-2 text-[11px]">
           <Pill on={g.switches.messages} icon={MessageCircle} label="Auto messages" />
           <Pill on={g.switches.calls} icon={Bot} label="Auto AI calls" />
-          {g.emailFeature && <Pill on={g.switches.emails} icon={Mail} label="Auto emails" />}
+          <Pill on={g.emailFeature && g.switches.emails} icon={Mail} label="Guest email" />
           <span className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 font-semibold ring-1 ${g.agendaConfirmed ? 'bg-emerald-50 text-emerald-700 ring-emerald-200' : 'bg-amber-50 text-amber-700 ring-amber-200'}`}>
             <ShieldCheck className="h-3 w-3" />
             {g.agendaConfirmed ? `Agenda confirmed by ${g.agendaConfirmed.by ?? 'TE'}` : 'Agenda not confirmed yet'}

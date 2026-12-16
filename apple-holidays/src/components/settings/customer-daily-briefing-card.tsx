@@ -23,7 +23,7 @@ import {
 
 const KEY_TIME    = 'auto_whatsapp_daily_briefing_time'
 const KEY_ENABLED = 'auto_whatsapp_daily_briefing_enabled'
-/** lib/guest-email-automation.ts SETTING_GUEST_EMAIL — OFF unless exactly 'true'. */
+/** lib/guest-email-automation.ts SETTING_GUEST_EMAIL — ON unless exactly 'false'. */
 const KEY_EMAIL   = 'auto_guest_email_enabled'
 const FALLBACK_TIME = '18:00'
 const PRESETS = ['07:00', '08:00', '17:00', '18:00', '19:00', '20:00']
@@ -37,7 +37,7 @@ interface Props {
 export default function CustomerDailyBriefingCard({ settings, saving, onSave }: Props) {
   const time    = settings[KEY_TIME] || FALLBACK_TIME
   const enabled = settings[KEY_ENABLED] !== 'false'   // default ON
-  const emailOn = settings[KEY_EMAIL] === 'true'      // default OFF
+  const emailOn = settings[KEY_EMAIL] !== 'false'     // default ON
   const sameDay = Number(time.slice(0, 2)) < 12
   const busyTime = saving === KEY_TIME
 
@@ -81,9 +81,10 @@ export default function CustomerDailyBriefingCard({ settings, saving, onSave }: 
               <Mail className="w-4 h-4 text-slate-400" /> Also email guests
             </p>
             <p className="text-xs text-slate-400 leading-relaxed">
-              When on, a guest with an email on the booking also gets the automatic daily plan, the
-              feedback request and the trip-page links by email, with the same text as the WhatsApp.
-              Each booking then shows an &ldquo;Auto emails&rdquo; switch in Guest Autopilot. Off by default.
+              A guest with an email on the booking also gets the automatic daily plan, the feedback
+              request, the trip-page links and issued tickets by email, with the same text as the
+              WhatsApp. Each booking has its own &ldquo;Guest email&rdquo; switch in Guest Autopilot.
+              On by default; turning this off stops guest emails for every booking.
             </p>
           </div>
           <button

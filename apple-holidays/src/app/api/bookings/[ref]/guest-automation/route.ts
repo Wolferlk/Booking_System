@@ -63,7 +63,7 @@ async function snapshot(b: GateBooking) {
     prisma.systemSetting.findUnique({ where: { key: SETTING_ENGAGE_ON_ASSIGN } }),
     guestActivity(b).catch(() => null),
     getFlightOnlyMark(bookingRef).catch(() => null),
-    // Auto emails: Settings master (OFF by default) + the guest email on file.
+    // Guest email: Settings kill-switch (ON by default) + the guest email on file.
     guestEmailState(bookingRef, b.contactEmail).catch(() => null),
   ])
   const ledger = whatsapp ? await getApprovalEntry(whatsapp).catch(() => null) : null

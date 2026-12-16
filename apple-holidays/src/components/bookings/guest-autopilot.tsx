@@ -3,8 +3,8 @@
 /**
  * Guest Autopilot — what the system does on its own with the guest's WhatsApp.
  *
- *   ┌ Auto messages ●━━ ┐  ┌ Auto AI calls ●━━ ┐  ┌ Auto emails ●━━ ┐  ← switches (OFF needs an emailed code;
- *                                                    Auto emails only when Settings turns email on)
+ *   ┌ Auto messages ●━━ ┐  ┌ Auto AI calls ●━━ ┐  ┌ Guest email ●━━ ┐  ← switches (OFF needs an emailed code;
+ *                                                    Guest email acts whenever an email is on file)
  *   Assigned ─ Allow request ─ Reminder 1 ─ Reminder 2 ─ Allowed   ← the approval journey
  *
  * Server side: /api/bookings/[ref]/guest-automation (lib/guest-automation.ts).
@@ -24,7 +24,7 @@ import { AutopilotAboutButton } from '@/components/bookings/autopilot-guide'
 
 type Kind = 'messages' | 'calls' | 'emails'
 
-const KIND_LABEL: Record<Kind, string> = { messages: 'messages', calls: 'AI calls', emails: 'emails' }
+const KIND_LABEL: Record<Kind, string> = { messages: 'messages', calls: 'AI calls', emails: 'guest emails' }
 
 export interface Snapshot {
   switches: { messages: boolean; calls: boolean; emails?: boolean; changedBy: string | null; changedAt: string | null; reason: string | null }
@@ -48,7 +48,7 @@ export interface Snapshot {
   engageOnAssign: boolean
   allowedAt?: string | null
   activity?: GuestActivity | null
-  /** Auto emails: Settings master switch (OFF by default) + the guest email on file. */
+  /** Guest email: Settings kill-switch (ON by default) + the guest email on file. */
   email?: { enabled: boolean; email: string | null; sent: { key: string; at: string; to: string | null }[] } | null
   /** Special B2B flight-only booking (agent-portal flight order): automations switched off. */
   flightOnly?: { b2bUserId: number | null; checkedAt: string; switchedOffAt: string | null } | null
@@ -113,7 +113,7 @@ export default function GuestAutopilot({ bookingRef, hasWhatsapp, canEdit, reloa
     setBusy(kind)
     try {
       const d = await post({ action: 'set', kinds: [kind], on: true })
-      toast.success(`Auto ${KIND_LABEL[kind]} back ON`, { description: d.notes?.join(' · ') || undefined })
+      toast.success(kind === 'emails' ? 'Guest email back ON' : `Auto ${KIND_LABEL[kind]} back ON`, { description: d.notes?.join(' · ') || undefined })
     } catch (e) { toast.error(e instanceof Error ? e.message : 'Failed') } finally { setBusy(null) }
   }
 
@@ -151,11 +151,10 @@ export default function GuestAutopilot({ bookingRef, hasWhatsapp, canEdit, reloa
             onToggle={() => (switches.messages ? setOffKind('messages') : turnOn('messages'))} />
           <Switch label="Auto AI calls" icon={Bot} on={switches.calls} busy={busy === 'calls'} disabled={!canEdit}
             onToggle={() => (switches.calls ? setOffKind('calls') : turnOn('calls'))} />
-          {emailFeature && (
-            <Switch label="Auto emails" icon={Mail} on={emailsOn} busy={busy === 'emails'} disabled={!canEdit}
-              hint={snap.email?.email ? undefined : 'No guest email on this booking — add one in Guest / Tourist Contact'}
-              onToggle={() => (emailsOn ? setOffKind('emails') : turnOn('emails'))} />
-          )}
+          <Switch label="Guest email" icon={Mail} on={emailsOn} busy={busy === 'emails'} disabled={!canEdit || !emailFeature}
+            hint={!emailFeature ? 'Guest emails are switched off for every booking in Settings → Customer Daily Trip Details'
+              : snap.email?.email ? undefined : 'No guest email on this booking — add one in Guest / Tourist Contact'}
+            onToggle={() => (emailsOn ? setOffKind('emails') : turnOn('emails'))} />
         </div>
       </div>
 
@@ -179,7 +178,7 @@ export default function GuestAutopilot({ bookingRef, hasWhatsapp, canEdit, reloa
         <p className="mt-1.5 flex items-center gap-1 text-[11px] text-slate-500">
           <Mail className="h-3 w-3 text-slate-400" />
           {snap.email?.email
-            ? <>Daily plan, feedback and trip-page links are also emailed to <span className="font-medium text-slate-700">{snap.email.email}</span>
+            ? <>Daily plan, feedback, trip-page links and tickets are also emailed to <span className="font-medium text-slate-700">{snap.email.email}</span>
                 {snap.email.sent.length > 0 && <> · {snap.email.sent.length} sent, last {when(snap.email.sent[0].at)}</>}</>
             : 'No guest email on this booking, so nothing is emailed. Add one in Guest / Tourist Contact.'}
         </p>
