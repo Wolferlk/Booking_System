@@ -188,6 +188,13 @@ export interface ReportRunLog {
   startedAt: string
   finishedAt: string
   durationMs: number
+  /**
+   * Which process sent it: the Next BUILD_ID it booted with, its OPS_PROCESS_ROLE
+   * and host name. A scheduled mail that disagrees with "Send now" can then be
+   * traced to a process left on an old build. Missing on runs logged before
+   * 16 Dec 2026.
+   */
+  sender?: { build: string | null; role: string; host: string }
 }
 
 // ─── Validation ───────────────────────────────────────────────────────────────

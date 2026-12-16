@@ -13,11 +13,39 @@
 import * as cron from 'node-cron'
 import type { ScheduledTask } from 'node-cron'
 import { runDueCallReport } from '@/lib/te/call-report-schedule'
+import { bootBuildId, newerBuildOnDisk, rememberBootBuild } from '@/lib/build-freshness'
+import { processRole } from '@/lib/process-role'
 import { runDueSchedules } from './report-runner'
 
 let task: ScheduledTask | null = null
 let running = false
 let missingDetailsRunning = false
+let exiting = false
+
+/**
+ * A worker process that a deploy did not reload keeps running the old build
+ * from memory, and so does every job it sends (see build-freshness.ts). When a
+ * newer build has settled on disk, the worker exits between jobs, and pm2
+ * starts it again on the new build.
+ *
+ * Only a production worker running under pm2 does this. A web process, an
+ * `all` process or a local `next dev` never exits by itself, and without pm2
+ * nothing would start the process again.
+ */
+function exitIfStaleWorker(): boolean {
+  if (exiting) return true
+  if (processRole() !== 'worker') return false
+  if (process.env.NODE_ENV !== 'production' || process.env.pm_id === undefined) return false
+  if (running || missingDetailsRunning) return false
+  const newer = newerBuildOnDisk()
+  if (!newer) return false
+  exiting = true
+  console.warn(`[ReportScheduler] worker is on build ${bootBuildId()} but build ${newer} is on disk — exiting so pm2 restarts it on the new build`)
+  stopReportScheduler()
+  // A short delay lets the log line flush before the process ends.
+  setTimeout(() => process.exit(0), 2_000)
+  return true
+}
 
 /**
  * Tour Missing Details (Settings → Tour Missing Details, OFF by default): the
@@ -36,6 +64,7 @@ function kickMissingDetails(reason: string): void {
 }
 
 async function tick(reason: string): Promise<void> {
+  if (exitIfStaleWorker()) return
   kickMissingDetails(reason)
   // A slow report must not stack ticks on top of itself.
   if (running) return
@@ -111,6 +140,7 @@ async function tick(reason: string): Promise<void> {
 
 export function startReportScheduler(): void {
   if (task) return // idempotent — instrumentation can run more than once in dev
+  rememberBootBuild()
   try {
     task = cron.schedule('* * * * *', () => { void tick('tick') })
     console.log('[ReportScheduler] started — evaluating auto-report schedules every minute')

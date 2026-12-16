@@ -12,6 +12,10 @@ export async function register() {
     // jobs run in a separate OPS_PROCESS_ROLE=worker process (see process-role.ts).
     // Unset → both, exactly as before.
     const { processRole } = await import('@/lib/process-role')
+    // Note the build this process boots on, before a later `next build` can
+    // replace .next/BUILD_ID — run logs stamp it (lib/build-freshness.ts).
+    const { rememberBootBuild } = await import('@/lib/build-freshness')
+    rememberBootBuild()
     if (processRole() === 'web') {
       console.log('[Instrumentation] OPS_PROCESS_ROLE=web — background schedulers are NOT started in this process (the worker process runs them)')
       return

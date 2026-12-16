@@ -7,6 +7,9 @@
  * the error handling live.
  */
 import { randomUUID } from 'crypto'
+import { hostname } from 'os'
+import { bootBuildId } from '@/lib/build-freshness'
+import { processRole } from '@/lib/process-role'
 import openai, { logAiUsage } from '@/lib/openai'
 import { withAsDeadline } from '@/lib/applesystem'
 import { collectReportData, todayNewAndUpdated, type ReportData } from './report-data'
@@ -993,6 +996,13 @@ export interface RunScheduleOptions {
   range?: { fromDate?: string | null; toDate?: string | null } | null
 }
 
+/** Which process and build sent a run. See ReportRunLog.sender. Never throws. */
+function senderStamp(): ReportRunLog['sender'] {
+  let host = ''
+  try { host = hostname() } catch { /* leave blank */ }
+  return { build: bootBuildId(), role: processRole(), host }
+}
+
 export async function runSchedule(s: ReportSchedule, opts: RunScheduleOptions): Promise<RunOutcome> {
   const startedAt = new Date()
   const now = opts.now ?? startedAt
@@ -1036,6 +1046,7 @@ export async function runSchedule(s: ReportSchedule, opts: RunScheduleOptions): 
       startedAt: startedAt.toISOString(),
       finishedAt: finishedAt.toISOString(),
       durationMs: finishedAt.getTime() - startedAt.getTime(),
+      sender: senderStamp(),
     }).catch(err => console.warn('[Reports] run log write failed:', err))
 
     return outcome
