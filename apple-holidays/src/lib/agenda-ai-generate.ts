@@ -658,6 +658,16 @@ ${tqDocumentText
     // the model's paraphrase. Transfer-leg remarks are added after this.
     if (source.isAdminText) return { ...item, details: source.description }
 
+    // A tour / activity row with official text shows that text only. The model's
+    // own paragraph used to be appended under it, and it is mostly made up: it
+    // re-words the source and copies the prompt's sample logistics (VN41774's
+    // Lan Ha Bay cruise got "SIC pickup from hotel lobby at 07:30 — please be in
+    // the lobby 5 minutes early … Return to hotel approximately 18:30"). Pickup
+    // times live in Meeting Time / SIC times, not in the details.
+    // Airport rows keep the paragraph: it carries the flight line.
+    const isAirportRow = AIRPORT_ROAD_RE.test(String(item.fromPoint ?? '')) || AIRPORT_ROAD_RE.test(String(item.toPoint ?? ''))
+    if (!isAirportRow) return { ...item, details: source.description }
+
     const current = String(item.details ?? '').trim()
     const sourceKey = source.description.toLowerCase().replace(/\s+/g, ' ').trim()
     const currentKey = current.toLowerCase().replace(/\s+/g, ' ').trim()
