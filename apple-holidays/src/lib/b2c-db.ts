@@ -926,6 +926,33 @@ export async function fetchB2bFlightFacts(orderIds: number[]): Promise<B2cB2bFli
   )
 }
 
+export interface B2cOrderLineMix extends mysql.RowDataPacket {
+  order_id: number
+  flight_lines: number
+  other_lines: number
+}
+
+/**
+ * Flight vs non-flight line counts per store order (live lines only), any
+ * platform. An order with flight lines and no other lines is a flight-only
+ * purchase: no hotel, tour or transfer for ops to run. Read-only.
+ */
+export async function fetchOrderLineMix(orderIds: number[]): Promise<B2cOrderLineMix[]> {
+  if (orderIds.length === 0) return []
+  const ids = sanitizeIds(orderIds)
+  const removed = (await hasLineVersionColumn()) ? 'AND c.removed_in_version IS NULL' : ''
+  return b2cQuery<B2cOrderLineMix>(
+    `SELECT c.checkout_id AS order_id,
+            SUM(c.main_category_id =  ${FLIGHT_CATEGORY_ID}) AS flight_lines,
+            SUM(c.main_category_id <> ${FLIGHT_CATEGORY_ID}) AS other_lines
+       FROM tbl_checkouts c
+      WHERE c.checkout_id IN (${ids})
+        AND c.deleted_at IS NULL
+        ${removed}
+      GROUP BY c.checkout_id`,
+  )
+}
+
 /**
  * Like {@link fetchFlightBookings}, but carries only what {@link flightDateSpan}
  * reads: `searchData.routes` and `data.fetchPnr.flights`, extracted server-side

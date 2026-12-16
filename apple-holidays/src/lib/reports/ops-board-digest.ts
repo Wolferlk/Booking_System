@@ -40,7 +40,7 @@ import { accountsQuery } from '@/lib/accounts-db'
 import { fetchOrderChainFacts } from '@/lib/b2c-order-chain'
 import { inSelectedCountries } from './booking-lines'
 import { collectOpsDay, type OpsDayRow } from './ops-day-data'
-import { callState, reconfirmState } from './ops-board-states'
+import { callApplies, callState, reconfirmState } from './ops-board-states'
 import { countFacets, type ReconfirmFacet } from './reconfirm-filters'
 import { formatReportDate, shiftDate, type ReportWindow } from './report-window'
 
@@ -427,10 +427,10 @@ function reconfirmBlock(arrivals: BoardRow[]): BoardReconfirm {
       clientAndCall: done.filter(r => !r.deskReconfirm).length,
     },
     approval: {
-      accepted: inScope.filter(r => r.call.approval === 'approved').length,
-      sent: inScope.filter(r => r.call.approval === 'pending').length,
-      notSent: inScope.filter(r => r.call.approval === 'not_requested').length,
-      unknown: inScope.filter(r => r.call.approval === 'unknown').length,
+      accepted: inScope.filter(r => callApplies(r) && r.call.approval === 'approved').length,
+      sent: inScope.filter(r => callApplies(r) && r.call.approval === 'pending').length,
+      notSent: inScope.filter(r => callApplies(r) && r.call.approval === 'not_requested').length,
+      unknown: inScope.filter(r => callApplies(r) && r.call.approval === 'unknown').length,
     },
   }
 }

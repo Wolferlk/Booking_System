@@ -295,11 +295,13 @@ export function reconfirmDetail(r: OpsDayRow): string {
 
 export function callText(r: OpsDayRow): string {
   if (r.hotelOnly) return markLabel(r)
+  if (r.flightBooking) return 'Flight booking'
   return APPROVAL_LABEL[r.call.approval]
 }
 
 export function callDetail(r: OpsDayRow): string {
   if (r.hotelOnly) return `${markLabel(r)} booking — no pre-tour call is placed for these files`
+  if (r.flightBooking) return 'Flight booking (air tickets only) — no WhatsApp call request applies'
   const c = r.call
   const parts: string[] = []
 

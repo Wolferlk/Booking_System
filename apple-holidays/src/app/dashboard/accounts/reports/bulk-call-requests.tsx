@@ -23,7 +23,7 @@ type Result = { bookingRef: string; status: 'sent' | 'already-allowed' | 'skippe
 
 /** A row whose call request should go out but has not. */
 export function callRequestNotSent(r: OpsDayRow): boolean {
-  return !r.cancelled && !r.hotelOnly && !r.testFile && r.call.approval === 'not_requested'
+  return !r.cancelled && !r.hotelOnly && !r.flightBooking && !r.testFile && r.call.approval === 'not_requested'
 }
 
 const RESULT_UI: Record<Result['status'], { icon: typeof CheckCircle2; cls: string; label: string }> = {

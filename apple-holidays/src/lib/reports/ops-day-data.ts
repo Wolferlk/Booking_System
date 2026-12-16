@@ -67,7 +67,8 @@ import type { BookingStatus, Prisma } from '@prisma/client'
 import { loadTicketSendStatus, type TicketSendStatus } from '@/lib/ticket-sends'
 import { loadGuestComms, type DriverBrief, type GuestCalls } from './ops-guest-comms'
 import { testBookingRefs } from '@/lib/test-bookings'
-import { TEST_REGISTER_FIELD } from './ops-board-states'
+import { loadB2cFlightOrders } from '@/lib/b2c-flight-orders'
+import { TEST_REGISTER_FIELD, callApplies } from './ops-board-states'
 import { loadDeskSignals } from '@/lib/reconfirmation/desk-done'
 import type { DeskProgress, DeskReconfirm } from '@/lib/reconfirmation/desk-done-shared'
 
@@ -177,6 +178,13 @@ export interface OpsDayRow {
   hotelOnly: boolean
   /** Air-tickets-only file. When true, `hotelOnly` is true as well. */
   flightOnly: boolean
+  /**
+   * A flight booking: the manual Flight Only mark, or a B2C store order whose
+   * lines are flight tickets only (auto-detected, `b2c-flight-orders.ts`). No
+   * WhatsApp call request applies, so it is left out of every Call Request
+   * count. Nothing else on the row changes for the auto-detected ones.
+   */
+  flightBooking: boolean
   /**
    * The booking was cancelled. The row is still listed — ops asked to see
    * cancellations on the board rather than have them vanish, because a guest who
@@ -873,6 +881,8 @@ export async function collectOpsDay(opts: OpsDayOptions = {}): Promise<OpsDayBoa
   // ones). A file can be marked there without "test" in any note — VN43472 was —
   // so the text check below is not enough on its own. Fail-open: an unreadable
   // register marks nothing.
+  // B2C orders that are flight tickets only (read-only store lookup, fail-open).
+  const flightOrders = await loadB2cFlightOrders(bookings)
   const registerTests = await testBookingRefs()
     .then(r => new Set(r.refs.map(x => x.trim().toUpperCase())))
     .catch(() => new Set<string>())
@@ -985,6 +995,7 @@ export async function collectOpsDay(opts: OpsDayOptions = {}): Promise<OpsDayBoa
       qc: readiness.qc,
       hotelOnly: b.hotelOnly || b.flightOnly,
       flightOnly: b.flightOnly,
+      flightBooking: b.flightOnly || flightOrders.has(b.bookingRef.trim().toUpperCase()),
       cancelled,
       cancelPending: b.status === 'PENDING_CANCELLATION',
       testFile: registerTests.has(b.bookingRef.trim().toUpperCase())
@@ -1115,7 +1126,8 @@ export async function collectOpsDay(opts: OpsDayOptions = {}): Promise<OpsDayBoa
       .filter(r => r.cancelPending)
       .reduce((s, r) => s + (r.cancellation?.feeTotal ?? 0), 0),
     facets: countFacets(liveRows),
-    callApproval: liveRows.reduce((acc, r) => {
+    // Only the files a call request applies to — not Hotel / Flight Only, not flight bookings.
+    callApproval: liveRows.filter(callApplies).reduce((acc, r) => {
       acc[r.call.approval] += 1
       return acc
     }, { approved: 0, pending: 0, not_requested: 0, unknown: 0 } as Record<CallApprovalState, number>),

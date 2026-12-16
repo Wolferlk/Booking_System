@@ -1,6 +1,9 @@
 /**
  * GET /api/complaints?from=yyyy-mm-dd&to=yyyy-mm-dd&source=&status=&severity=&team=&country=&q=
  *
+ * tests=include adds complaints on test-register bookings (hidden by default); testCount
+ * says how many the window holds either way.
+ *
  * country (VIETNAM | SRILANKA | SGMY | NONE) narrows the whole page — list, stats and
  * carried-over — inside the viewer's own country scope. byCountry counts ignore it.
  *
@@ -52,12 +55,15 @@ export async function GET(req: NextRequest) {
       q: sp.get('q')?.slice(0, 80) || null,
       countries: viewer.countries,
       pickCountry,
+      tests: (sp.get('tests') === 'include' ? 'include' : 'exclude') as 'include' | 'exclude',
     }
     // Stats describe the whole window for the viewer's scope and picked country, whatever chip is picked.
-    const [items, everyCountry, carried] = await Promise.all([
+    const tests = filters.tests
+    const [items, everyCountry, carried, testItems] = await Promise.all([
       listComplaints(filters),
-      listComplaints({ start: filters.start, end: filters.end, countries: viewer.countries }, 2000),
-      listCarriedOpen({ start: filters.start, end: filters.end, countries: viewer.countries, pickCountry }, 100),
+      listComplaints({ start: filters.start, end: filters.end, countries: viewer.countries, tests }, 2000),
+      listCarriedOpen({ start: filters.start, end: filters.end, countries: viewer.countries, pickCountry, tests }, 100),
+      listComplaints({ start: filters.start, end: filters.end, countries: viewer.countries, pickCountry, tests: 'only' }, 2000),
     ])
     const byCountry: Record<ComplaintCountryPick, number> = { VIETNAM: 0, SRILANKA: 0, SGMY: 0, NONE: 0 }
     for (const c of everyCountry) byCountry[countryPickOf(c.country)]++
@@ -69,6 +75,8 @@ export async function GET(req: NextRequest) {
       carried,
       stats: computeStats(all, carried.length, tz),
       byCountry,
+      testCount: testItems.length,
+      showTests: tests === 'include',
       teams,
       canManage: viewer.canManage,
       autoAlert: settings.autoAlert.enabled,

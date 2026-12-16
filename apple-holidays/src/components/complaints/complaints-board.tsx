@@ -34,6 +34,7 @@ interface Payload {
   carried: Complaint[]
   stats: ComplaintStats | null
   byCountry?: Record<ComplaintCountryPick, number>
+  testCount?: number
   teams: Team[]
   canManage: boolean
   autoAlert?: boolean
@@ -64,6 +65,8 @@ export default function ComplaintsBoard() {
   // Start from the sidebar country and follow it (a ?country= link wins on open).
   useFollowSidebarCountry(c => setCountry(c === 'ALL' ? '' : isSgMyCountry(c) ? 'SGMY' : c as ComplaintCountryPick),
     { keepInitial: linkedCountry })
+  // Complaints on test-register bookings are hidden unless switched on (not kept between visits).
+  const [showTests, setShowTests] = useState(false)
   const [q, setQ] = useState('')
   const [qDebounced, setQDebounced] = useState('')
   const [view, setView] = useState<'board' | 'list'>('board')
@@ -100,6 +103,7 @@ export default function ComplaintsBoard() {
     if (severity) sp.set('severity', severity)
     if (team) sp.set('team', team)
     if (country) sp.set('country', country)
+    if (showTests) sp.set('tests', 'include')
     if (qDebounced.trim()) sp.set('q', qDebounced.trim())
     try {
       const res = await fetch(`/api/complaints?${sp}`, { cache: 'no-store' })
@@ -124,7 +128,7 @@ export default function ComplaintsBoard() {
     } finally {
       setLoading(false)
     }
-  }, [range.from, range.to, source, status, severity, team, country, qDebounced])
+  }, [range.from, range.to, source, status, severity, team, country, showTests, qDebounced])
 
   useEffect(() => { known.current = null; void load() }, [load])
   useEffect(() => {
@@ -378,6 +382,19 @@ export default function ComplaintsBoard() {
             </button>
           ))}
         </div>
+
+        <button type="button" onClick={() => setShowTests(v => !v)}
+          title={showTests ? 'Test-booking complaints are shown — click to hide them' : 'Complaints on bookings marked as test bookings are hidden — click to show them'}
+          className={cn('flex items-center gap-1.5 rounded-xl border px-2.5 py-1 text-xs font-semibold transition',
+            showTests ? 'border-amber-300 bg-amber-50 text-amber-800' : 'border-slate-200 text-slate-500 hover:bg-slate-50')}>
+          <span className={cn('relative h-3.5 w-6 rounded-full transition', showTests ? 'bg-amber-500' : 'bg-slate-300')}>
+            <span className={cn('absolute top-0.5 h-2.5 w-2.5 rounded-full bg-white transition-all', showTests ? 'left-3' : 'left-0.5')} />
+          </span>
+          Test bookings
+          {(data?.testCount ?? 0) > 0 && (
+            <span className={cn('rounded-full px-1.5 text-[10px] font-bold', showTests ? 'bg-amber-600 text-white' : 'bg-slate-200 text-slate-600')}>{data!.testCount}</span>
+          )}
+        </button>
 
         <div className="relative min-w-[200px] flex-1">
           <Search className="absolute left-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />

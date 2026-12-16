@@ -10,6 +10,7 @@ import { randomUUID } from 'crypto'
 import { prisma } from '@/lib/prisma'
 import { patchTeAlert } from '@/lib/te/call-followup'
 import { clockInTz } from '@/lib/reports/report-window'
+import { loadTestBookings, testBookingGuestBlockRefs } from '@/lib/test-bookings'
 import {
   COMPLAINT_SOURCES, SEVERITY_RANK,
   type Complaint, type ComplaintEvent, type ComplaintSeverity, type ComplaintSource, type ComplaintStats, type ComplaintStatus,
@@ -164,6 +165,34 @@ export interface ListFilters {
   countries?: string[] | null
   /** Country picked on the board (on top of the viewer's scope): stored values, or 'NONE' = no country. */
   pickCountry?: string[] | 'NONE' | null
+  /**
+   * Complaints on bookings in the test-booking register: 'exclude' (default —
+   * every reader: board, carried-over, digest, daily report) · 'include' · 'only'.
+   */
+  tests?: 'exclude' | 'include' | 'only'
+}
+
+/**
+ * Refs whose complaints count as test-booking complaints: the OPS bookingRefs of
+ * registered test bookings plus the register keys themselves (IS48715, AHS14999).
+ * Read on every list, so a booking marked as a test AFTER its complaint was filed
+ * drops off too, and releasing the mark brings it back. Never throws — if the
+ * register cannot be read nothing is hidden (fail-open, like every other list).
+ */
+export async function testComplaintRefs(): Promise<string[]> {
+  try {
+    const [refs, set] = await Promise.all([testBookingGuestBlockRefs(), loadTestBookings()])
+    return Array.from(new Set([...refs, ...Array.from(set.marks.keys())].map(r => r.trim().toUpperCase()).filter(Boolean)))
+  } catch (err) {
+    console.error('[complaints] test-booking refs unreadable, hiding nothing:', err)
+    return []
+  }
+}
+
+function testsSql(mode: ListFilters['tests'], refs: string[]): Prisma.Sql | null {
+  if (mode === 'include') return null
+  if (mode === 'only') return refs.length ? Prisma.sql`UPPER(bookingRef) IN (${Prisma.join(refs)})` : Prisma.sql`1 = 0`
+  return refs.length ? Prisma.sql`(bookingRef IS NULL OR UPPER(bookingRef) NOT IN (${Prisma.join(refs)}))` : null
 }
 
 /**
@@ -174,8 +203,10 @@ export interface ListFilters {
 export const NOT_ALLOWED_TITLE_PREFIX = 'Guest has not allowed AI calls'
 const NOT_ALLOWED_SQL = Prisma.sql`title NOT LIKE ${`${NOT_ALLOWED_TITLE_PREFIX}%`}`
 
-function whereSql(f: ListFilters, withWindow = true): Prisma.Sql {
+function whereSql(f: ListFilters, testRefs: string[], withWindow = true): Prisma.Sql {
   const parts: Prisma.Sql[] = [NOT_ALLOWED_SQL]
+  const tests = testsSql(f.tests ?? 'exclude', testRefs)
+  if (tests) parts.push(tests)
   if (withWindow) parts.push(Prisma.sql`raisedAt >= ${f.start} AND raisedAt < ${f.end}`)
   if (f.source) parts.push(Prisma.sql`source = ${f.source}`)
   if (f.status === 'ACTIVE') parts.push(Prisma.sql`status <> 'RESOLVED'`)
@@ -199,9 +230,11 @@ function whereSql(f: ListFilters, withWindow = true): Prisma.Sql {
   return parts.length ? Prisma.sql`WHERE ${Prisma.join(parts, ' AND ')}` : Prisma.empty
 }
 
+const refsFor = (f: ListFilters) => (f.tests === 'include' ? Promise.resolve([]) : testComplaintRefs())
+
 export async function listComplaints(f: ListFilters, limit = 500): Promise<Complaint[]> {
   const rows = await prisma.$queryRaw<Row[]>`
-    SELECT ${COLS} FROM ops_complaints ${whereSql(f)}
+    SELECT ${COLS} FROM ops_complaints ${whereSql(f, await refsFor(f))}
      ORDER BY FIELD(status, 'OPEN', 'ACKNOWLEDGED', 'RESOLVED'), FIELD(severity, 'high', 'medium', 'low'), raisedAt DESC
      LIMIT ${limit}`
   return rows.map(toPublic)
@@ -211,7 +244,7 @@ export async function listComplaints(f: ListFilters, limit = 500): Promise<Compl
 export async function listCarriedOpen(f: ListFilters, limit = 100): Promise<Complaint[]> {
   const rows = await prisma.$queryRaw<Row[]>`
     SELECT ${COLS} FROM ops_complaints
-      ${whereSql({ ...f, status: 'ACTIVE', source: f.source, severity: null, q: null }, false)}
+      ${whereSql({ ...f, status: 'ACTIVE', source: f.source, severity: null, q: null }, await refsFor(f), false)}
       AND raisedAt < ${f.start}
      ORDER BY FIELD(severity, 'high', 'medium', 'low'), raisedAt ASC
      LIMIT ${limit}`
@@ -362,8 +395,10 @@ export async function applyComplaintAction(input: ActionInput): Promise<{ compla
 // ─── Notify bookkeeping ──────────────────────────────────────────────────────
 
 export async function pendingNotifications(limit = 20): Promise<Complaint[]> {
+  // No team alert for a test booking's complaint (it stays 'pending', unsent, and is hidden on the board).
+  const tests = testsSql('exclude', await testComplaintRefs()) ?? Prisma.sql`1 = 1`
   const rows = await prisma.$queryRaw<Row[]>`
-    SELECT ${COLS} FROM ops_complaints WHERE notifyState = 'pending' AND ${NOT_ALLOWED_SQL} ORDER BY raisedAt ASC LIMIT ${limit}`
+    SELECT ${COLS} FROM ops_complaints WHERE notifyState = 'pending' AND ${NOT_ALLOWED_SQL} AND ${tests} ORDER BY raisedAt ASC LIMIT ${limit}`
   return rows.map(toPublic)
 }
 

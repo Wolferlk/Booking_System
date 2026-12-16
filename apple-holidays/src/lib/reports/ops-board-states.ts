@@ -83,9 +83,18 @@ export function driverBriefState(r: Pick<OpsDayRow, 'driverBrief'>): ReadinessSt
   }
 }
 
-export function callState(r: Pick<OpsDayRow, 'hotelOnly' | 'call'>): ReadinessState {
-  // No call is ever placed for a room-only file, so permission is moot.
-  if (r.hotelOnly) return 'NA'
+/**
+ * Whether a WhatsApp call request applies to this file. Not for a Hotel Only /
+ * Flight Only file, and not for a flight booking (a B2C order that is only air
+ * tickets): there is no tour to call the guest about.
+ */
+export function callApplies(r: Pick<OpsDayRow, 'hotelOnly'> & { flightBooking?: boolean }): boolean {
+  return !r.hotelOnly && !r.flightBooking
+}
+
+export function callState(r: Pick<OpsDayRow, 'hotelOnly' | 'call'> & { flightBooking?: boolean }): ReadinessState {
+  // No call is ever placed for a room-only or flight-only file, so permission is moot.
+  if (!callApplies(r)) return 'NA'
   switch (r.call.approval) {
     case 'approved':      return 'DONE'
     case 'pending':       return 'PARTIAL'

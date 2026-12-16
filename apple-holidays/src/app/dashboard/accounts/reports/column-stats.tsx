@@ -20,7 +20,7 @@ import type { OpsDayRow } from '@/lib/reports/ops-day-data'
 import type { ReadinessState } from '@/lib/booking-readiness'
 import { bookingSourceOf } from '@/lib/booking-source'
 import { APPROVAL_LABEL } from '@/lib/reports/reconfirm-filters'
-import { reconfirmState, callState } from '@/lib/reports/ops-board-states'
+import { reconfirmState, callState, callApplies } from '@/lib/reports/ops-board-states'
 import { qcTick } from './ops-board-parts'
 
 // ─── Vocabulary ──────────────────────────────────────────────────────────────
@@ -287,11 +287,14 @@ function buildCard(col: StatColumn, all: OpsDayRow[]): ColumnCard {
     }
 
     case 'Call Request': {
-      const ap = by(live, r => r.call.approval)
-      const items = stateItems(live, callState, { DONE: 'Accepted', PARTIAL: 'Asked, waiting', PENDING: 'Not asked' })
+      // Flight bookings and Hotel / Flight Only files never get a call request.
+      const asked = live.filter(callApplies)
+      const ap = by(asked, r => r.call.approval)
+      const items = stateItems(asked, callState, { DONE: 'Accepted', PARTIAL: 'Asked, waiting', PENDING: 'Not asked' })
+      const skipped = live.length - asked.length
       return {
         icon: MessageCircle, title: 'WhatsApp call request',
-        hero: { value: String(ap.get('approved') ?? 0), label: `guests accepted a call · of ${live.length}` },
+        hero: { value: String(ap.get('approved') ?? 0), label: `guests accepted a call · of ${asked.length}` },
         sections: [
           { title: 'Status', donut: true, items },
           { title: 'Request', items: (['approved', 'pending', 'not_requested', 'unknown'] as const).map(k => ({
@@ -299,7 +302,8 @@ function buildCard(col: StatColumn, all: OpsDayRow[]): ColumnCard {
             tone: ({ approved: 'emerald', pending: 'amber', not_requested: 'rose', unknown: 'slate' } as const)[k],
           })) },
         ],
-        note: cancelledNote,
+        note: [skipped ? `${skipped} flight / Hotel Only booking${skipped === 1 ? '' : 's'} not counted — no call request applies.` : '', cancelledNote]
+          .filter(Boolean).join(' ') || undefined,
       }
     }
 
