@@ -37,7 +37,8 @@ import { prisma } from './prisma'
 import { buildStayKey } from './precheck-shared'
 import { passengerNameKey } from './passenger-note-key'
 import { SETTING_BRIEFING_TIME_PREFIX } from './customer-whatsapp-automation'
-import { tePatch, tePost } from './te/te-api'
+import { tePatch } from './te/te-api'
+import { registerOnAiCalls } from './te/register'
 import { appendVersionAndSnapshot, snapshotInitialVersion } from './booking-versions'
 import { logActivity } from './activity'
 import { getVersionLinks, refreshVersionLinks, type B2cVersionLink } from './b2c-version-links'
@@ -524,8 +525,7 @@ export async function applyCarryOver(params: {
       if (s.key === 'ai:register' && svc && schedule) {
         const phone = digits(svc.call_phone || svc.customer_phone)
         if (!phone) throw new Error('the old booking has no call phone')
-        const res = await tePost<{ ok?: boolean; message?: string; service?: unknown }>('intake', { bookingRef: toRef, phone, schedule })
-        if (res?.ok === false && !res.service) throw new Error(res.message ?? 'registration refused')
+        await registerOnAiCalls(toRef, phone, schedule)
       } else if (s.key === 'ai:plan' && schedule) {
         const { reconfirm, post_tour, ...base } = schedule
         await tePatch(`services/${encodeURIComponent(toRef)}`, base)

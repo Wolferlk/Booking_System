@@ -30,6 +30,7 @@
  */
 import { prisma } from '@/lib/prisma'
 import { tePost } from '@/lib/te/te-api'
+import { ensureServiceCallPhone } from '@/lib/te/register'
 import { getApprovalLedger, resolveApprovalState } from '@/lib/te/call-approvals'
 import { callDigitsFor } from '@/lib/guest-route'
 import { guestAutoOffRefs, isGuestAutoOff } from '@/lib/guest-auto-switches'
@@ -430,6 +431,11 @@ export async function placeAttempt(c: CaseExt, b: BookingLite, by: string): Prom
     if (!svc) return { ok: false, reason: 'NOT_ENROLLED', message: 'Could not register the booking on AI calls' }
   }
   if (svc.status !== 'active') return { ok: false, reason: 'CALLS_OFF', message: `AI-call service is ${svc.status}` }
+  // The call server rings (and sends the Allow request to) ITS stored number. If
+  // that is missing or not the booking's number — e.g. saved without the country
+  // code, VN19872 — correct it before this try, or every request fails 131026.
+  const phoneCheck = await ensureServiceCallPhone(c.ref, phone)
+  if (phoneCheck === 'fixed') addEvent(c, by, 'note', `AI-call number corrected to +${phone} on the call server`)
 
   const n = c.attempts.length + 1
   const firstTry = c.placed.length === 0

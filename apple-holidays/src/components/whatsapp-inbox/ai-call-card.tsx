@@ -207,6 +207,11 @@ function PermissionRequestNote({ ev, className }: { ev: AiCallEvent; className?:
   const d = DELIVERY[ev.delivery ?? 'sent']
   const failed = ev.delivery === 'failed'
   const heldBack = ev.errorCode === 131049
+  // VN19872: the call server held the number without its country code (10 digits
+  // or fewer) — Meta can't route that, so say so instead of a bare 131026.
+  // (Singapore's 65 + 8 digits is also 10 long, so that one is left alone.)
+  const toDigits = (ev.toPhone ?? '').replace(/\D/g, '')
+  const noCountryCode = !!toDigits && (toDigits.length < 10 || (toDigits.length === 10 && !toDigits.startsWith('65')))
   const t = CALL_PERMISSION_TEMPLATE
   return (
     <div className={cn('my-2 flex flex-col items-end', className)}>
@@ -228,7 +233,7 @@ function PermissionRequestNote({ ev, className }: { ev: AiCallEvent; className?:
           <p className="mt-1 whitespace-pre-line leading-snug">{t.body}</p>
           <p className="mt-1.5 text-[11px] opacity-60">{t.footer}</p>
           <div className="mt-0.5 flex items-center justify-end gap-1 text-[10px]">
-            {failed && <span className="font-semibold text-rose-600 [html.bk-dark_&]:text-rose-300">{heldBack ? 'held back by Meta' : 'not delivered'} ·</span>}
+            {failed && <span className="font-semibold text-rose-600 [html.bk-dark_&]:text-rose-300">{heldBack ? 'held back by Meta' : noCountryCode ? `not delivered — sent to ${ev.toPhone} (no country code)` : 'not delivered'} ·</span>}
             <span className="opacity-70">{time(ev.at)}</span>
             <span className={cn('text-[11px] font-bold', d.tone)} aria-label={d.label}>{d.ticks}</span>
           </div>
@@ -252,9 +257,15 @@ function PermissionRequestNote({ ev, className }: { ev: AiCallEvent; className?:
           </button>
         )}
       </div>
-      {failed && open && ev.error && (
+      {failed && open && (ev.error || ev.toPhone) && (
         <p className="mt-1 max-w-[78%] rounded-md bg-rose-50 px-2 py-1 text-[10.5px] leading-snug text-rose-700 [html.bk-dark_&]:bg-rose-500/10 [html.bk-dark_&]:text-rose-200">
           {ev.error}
+          {ev.toPhone && (
+            <span className="mt-0.5 block">
+              Sent to <b>{ev.toPhone}</b> by the AI-call system.
+              {noCountryCode && ' This number has no country code, so WhatsApp could not find it. OPS corrects the AI-call number before the next call try.'}
+            </span>
+          )}
         </p>
       )}
     </div>

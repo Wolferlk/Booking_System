@@ -37,6 +37,7 @@ import {
   type GuestAutoKind, type GuestAutoSwitches, type GuestEngageJourney, type ApprovalStage,
 } from '@/lib/guest-auto-switches'
 import { DEFAULT_AI_CALL_TIME } from '@/lib/te/call-defaults'
+import { ensureServiceCallPhone, registerOnAiCalls } from '@/lib/te/register'
 
 const DAY_MS = 24 * 60 * 60 * 1000
 export const MAX_REMINDERS = 2
@@ -151,16 +152,20 @@ export async function autoEngageGuest(p: {
     })
     const revivable = svc?.status === 'cancelled' && !normalizePhone(svc.call_phone)
     if (svc && !revivable) {
+      if (LIVE_CALL_STATES.has(svc.status)) await ensureServiceCallPhone(b.bookingRef, phone)
       registration = LIVE_CALL_STATES.has(svc.status)
         ? { state: 'existing', at: now, detail: `already on AI calls (${svc.status})` }
         : { state: 'skipped', at: now, detail: `service is ${svc.status} — left as staff set it` }
     } else {
-      const res = await tePost<{ ok?: boolean; message?: string; service?: unknown }>('intake', {
-        bookingRef: b.bookingRef, phone, schedule: DEFAULT_SCHEDULE,
-      })
-      if (res?.ok === false && !res.service) throw new Error(res.message ?? 'AI call registration failed')
+      // Intake + one retry + make sure the call server dials THIS number.
+      const reg = await registerOnAiCalls(b.bookingRef, phone, DEFAULT_SCHEDULE)
       if (revivable) await tePatch(`services/${encodeURIComponent(b.bookingRef)}/status`, { status: 'active' }).catch(() => {})
-      registration = { state: 'registered', at: now }
+      registration = {
+        state: 'registered', at: now,
+        ...(reg.error || reg.phoneCheck !== 'ok'
+          ? { detail: [reg.error && `intake error: ${reg.error.slice(0, 120)}`, reg.phoneCheck !== 'ok' && `call number ${reg.phoneCheck}`].filter(Boolean).join(' · ') }
+          : {}),
+      }
     }
   } catch (err) {
     registration = { state: 'failed', at: now, detail: (err instanceof Error ? err.message : String(err)).slice(0, 200) }

@@ -23,6 +23,7 @@
 import { prisma } from './prisma'
 import { isB2cBooking } from './booking-source'
 import { normalizePhone, teGet, tePatch, tePost } from './te/te-api'
+import { registerOnAiCalls } from './te/register'
 import { markApproved, recordApprovalRequest } from './te/call-approvals'
 import { getVersionLinks } from './b2c-version-links'
 import { isGuestAutoOff, trackApprovalRequest } from './guest-auto-switches'
@@ -119,10 +120,8 @@ export async function engageB2cGuest(params: {
   }
   if (!apply) return { bookingRef, status: 'would-register' }
 
-  const res = await tePost<{ ok?: boolean; message?: string; service?: unknown }>('intake', {
-    bookingRef, phone, schedule: DEFAULT_SCHEDULE,
-  })
-  if (res?.ok === false && !res.service) throw new Error(res.message ?? 'AI call registration failed')
+  // Intake + one retry + make sure the call server dials THIS number (VN19872).
+  await registerOnAiCalls(bookingRef, phone, DEFAULT_SCHEDULE)
 
   const approval = await requestCallPermission(phone, booking.passengers[0]?.name ?? null, bookingRef, actor)
   await writeLedger(bookingRef, { phone, outcome: 'registered', approval })
