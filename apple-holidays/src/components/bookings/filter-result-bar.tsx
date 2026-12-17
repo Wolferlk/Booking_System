@@ -195,7 +195,7 @@ export default function FilterResultBar({
                 title="Flights agents bought on the Aahaas flight portal — not counted in the B2C reports" />
             </Group>
             <Group title="Also">
-              <Stat icon={<Layers className="h-3 w-3 text-slate-400" />} label="Active" count={total - cancelled} title="Matches that are not cancelled" />
+              <Stat icon={<Layers className="h-3 w-3 text-slate-400" />} label="Active" count={total - deadCount} title="Matches that are not cancelled or pending cancellation — same rule as the Ops Board and daily report" />
               {cancelled > 0 && <Stat icon={<Ban className="h-3 w-3 text-rose-400" />} label="Cancelled" count={cancelled} />}
               {breakdown.hotelOnly > 0 && <Stat icon={<Hotel className="h-3 w-3 text-amber-500" />} label="Hotel only" count={breakdown.hotelOnly} />}
               {(breakdown.flightOnly ?? 0) > 0 && <Stat icon={<Plane className="h-3 w-3 text-sky-500" />} label="Flight only" count={breakdown.flightOnly ?? 0} />}
