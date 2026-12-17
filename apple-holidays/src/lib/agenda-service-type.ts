@@ -14,6 +14,8 @@
  *    word "SIC" counted as shared; "Shared Transfers" did not.
  */
 
+import { airportByName } from './ops-geo'
+
 /** Wording that marks a shared (seat-in-coach) service. */
 export const SHARED_SERVICE_RE = /\b(sic|shared|sharing|seat[\s-]?in[\s-]?coach)\b/i
 
@@ -290,6 +292,90 @@ function isSoldSomewhere(
     || (PACKAGE_RE.test(line) && places.some(p => names(line, p) || placeKey(line).replace(/ /g, '').includes(p.replace(/ /g, '')))))
 }
 
+/**
+ * The airport runs a file sells, by airport and direction, from lines that spell
+ * them out: "Pick up from Cat Bi International Airport", "Drop off to Noi Bai
+ * International Airport", and route titles ("Hanoi -> Drop Off To -> Noi Bai
+ * International Airport -> Cat Bi International Airport -> Halong Bay").
+ * `pickupsListed` / `dropsListed`: the file names that direction airport by
+ * airport, so silence about one airport means it was not sold. Whenever a line
+ * is unclear it counts both ways, and a line that names an airport run without
+ * saying which airport ("Airport transfers") turns the check off.
+ */
+export function listedAirportRuns(lines: string[]) {
+  const pickups = new Set<string>(), drops = new Set<string>()
+  let pickupsListed = false, dropsListed = false, unknown = false
+  const code = (text: string) => airportByName(text)?.iata ?? null
+  // Every airport a line names: "Noi Bai International Airport and Da Nang
+  // International Airport drop off to Danang hotel" → HAN, DAD.
+  const airportsIn = (text: string): string[] => {
+    const out: string[] = []
+    const parts = text.split(/\b(?:airport|airfield|aerodrome|terminal)\b/i)
+    for (let i = 0; i < parts.length - 1; i++) {
+      const c = code(`${parts[i].trim().split(/\s+/).slice(-5).join(' ')} Airport`)
+      if (c) out.push(c); else unknown = true
+    }
+    return out
+  }
+  const both = (cs: string[]) => cs.forEach(c => { pickups.add(c); drops.add(c) })
+  // Inclusions sometimes arrive as one run-on line ("Pick up from Phu Quoc Drop
+  // off to Halong Bay … | Private Transfers …").
+  // Route titles ("A -> Drop Off To -> B Airport -> …") are read whole below.
+  const pieces = lines.flatMap(l => /->|→|⇒/.test(l) ? [l]
+    : l.split(/\s*\|\s*|(?=\b(?:pick[\s-]?up\s+from|drop[\s-]?off\s+to)\b)/i))
+  for (const raw of pieces) {
+    const line = String(raw ?? '').trim()
+    if (!line) continue
+    const pick = line.match(/^pick[\s-]?up\s+(?:from|at)\s+(.+)$/i)
+    const drop = line.match(/^drop[\s-]?off\s+(?:to|at)\s+(.+)$/i)
+    const target = (pick ?? drop)?.[1]?.trim()
+    if (target) {
+      // Only "Pick up from <an airport>" and nothing else is a clean listing.
+      // "Pick up from Phu Quoc" may be the airport or the town: stop guessing.
+      if (!AIRPORT_ROW_RE.test(target)) { unknown = true; continue }
+      const cs = airportsIn(target)
+      const clean = cs.length === 1 && /\b(?:airport|airfield|aerodrome|terminal)\b\W*(?:\(?[A-Z]{3}\)?)?\W*$/i.test(target)
+      if (!clean) { both(cs); continue }
+      if (pick) { pickupsListed = true; pickups.add(cs[0]) } else { dropsListed = true; drops.add(cs[0]) }
+      continue
+    }
+    if (!AIRPORT_ROW_RE.test(line)) continue
+    const segs = line.split(/\s*(?:->|→|⇒)\s*/)
+    if (segs.length > 1) {
+      segs.forEach((seg, i) => {
+        if (!AIRPORT_ROW_RE.test(seg)) return
+        const cs = airportsIn(seg)
+        // The airport right after "Drop Off To" is the drop; any other airport
+        // on the route may be a pickup or a drop.
+        if (cs.length === 1 && i > 0 && /drop[\s-]?off\s*(?:to)?$/i.test(segs[i - 1])) drops.add(cs[0])
+        else both(cs)
+      })
+      continue
+    }
+    // Any other line naming an airport sells it, whichever way.
+    both(airportsIn(line))
+  }
+  return { pickups, drops, pickupsListed: pickupsListed && !unknown, dropsListed: dropsListed && !unknown }
+}
+
+/**
+ * An airport run that the file's "Pick up from …" / "Drop off to …" lines leave
+ * out (VN44024, 17 Dec: every run listed except the Noi Bai pickup, and the
+ * model still charted "HAN Airport → Hanoi" into the guest's own hotel).
+ * False whenever the row's airport cannot be told: a sold run must never go.
+ */
+function isUnlistedAirportRun(
+  row: { fromPoint?: string | null; toPoint?: string | null },
+  runs: ReturnType<typeof listedAirportRuns>,
+): boolean {
+  const from = String(row.fromPoint ?? ''), to = String(row.toPoint ?? '')
+  const arrives = AIRPORT_ROW_RE.test(from), departs = AIRPORT_ROW_RE.test(to)
+  if (arrives === departs) return false
+  const c = airportByName(arrives ? from : to)?.iata
+  if (!c) return false
+  return arrives ? runs.pickupsListed && !runs.pickups.has(c) : runs.dropsListed && !runs.drops.has(c)
+}
+
 function stayDays(stays: OwnStay[]): Set<string> {
   const out = new Set<string>()
   for (const s of stays) {
@@ -353,12 +439,20 @@ export function applyOwnArrangementDays<T extends {
     const t = Date.parse(`${String(it.date ?? '').slice(0, 10)}T00:00:00Z`)
     if (!Number.isNaN(t)) [-1, 0, 1].forEach(n => airportDays.add(new Date(t + n * 86_400_000).toISOString().slice(0, 10)))
   }
-  if (days.size === 0 && headings.size === 0) return { items: rows, changed: [] }
+  // Airport runs on the guest's own-hotel days that the file's run-by-run
+  // inclusions leave out. Same countries as `dayHeaders`.
+  const ownDays = opts.dayHeaders ? allOwnDays(stays).days : new Set<string>()
+  const runs = ownDays.size ? listedAirportRuns(soldLines(sources, opts.inclusions)) : null
+  if (days.size === 0 && headings.size === 0 && !(runs && (runs.pickupsListed || runs.dropsListed))) {
+    return { items: rows, changed: [] }
+  }
   const changed: string[] = []
   const items = rows.map(row => {
     const day = String(row.date ?? '').slice(0, 10)
     const stops = headings.get(day)
-    const kind = days.get(day) ?? (stops && !isSoldSomewhere(row, stops, lines, airportDays.has(day)) ? 'own' : undefined)
+    const kind = days.get(day)
+      ?? (stops && !isSoldSomewhere(row, stops, lines, airportDays.has(day)) ? 'own' : undefined)
+      ?? (runs && ownDays.has(day) && isUnlistedAirportRun(row, runs) ? 'own' : undefined)
     if (!kind || !RUN_BY_US.has(String(row.serviceType ?? ''))) return row
     if (kind === 'leisure' && AIRPORT_ROW_RE.test(`${row.fromPoint ?? ''} ${row.toPoint ?? ''}`)) return row
     changed.push(`${day} ${row.fromPoint ?? ''} → ${row.toPoint ?? ''}`.trim())
