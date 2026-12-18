@@ -4,7 +4,7 @@ import { authOptions } from '@/lib/auth'
 import { prisma } from '@/lib/prisma'
 import { buildApiError, buildApiSuccess } from '@/lib/utils'
 import { mergeSuggestions, seedSuggestions, isVietnamCountry, mealPlanFullName } from '@/lib/agenda-suggestions'
-import { SERVICE_TYPE_VALUES } from '@/lib/service-types'
+import { SERVICE_TYPE_VALUES, matchBuiltInServiceType } from '@/lib/service-types'
 
 export const dynamic = 'force-dynamic'
 
@@ -79,7 +79,9 @@ export async function GET(req: NextRequest) {
       PER_FIELD,
     )
     const builtIn = new Set<string>(SERVICE_TYPE_VALUES)
-    serviceTypes = rows.map(r => String(r.value)).filter(v => v && !builtIn.has(v))
+    // Near-misses of a built-in label ("…another vendo") are that built-in type,
+    // not a second option (QA 18 Dec 2026).
+    serviceTypes = rows.map(r => String(r.value)).filter(v => v && !builtIn.has(v) && !matchBuiltInServiceType(v))
   } catch {
     // Convenience only — the built-in list still works.
   }

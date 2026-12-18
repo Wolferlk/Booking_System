@@ -26,7 +26,7 @@ import PartnerAssignPicker, { EMPTY_SELECTION, type PartnerSelection } from '@/c
 import { isPartnerEnabledForCountry, PARTNER_CONFIG, type PartnerKind } from '@/lib/partner-directory'
 import { formatDate } from '@/lib/utils'
 import { matchLeisureDay, resolveIsLeisure } from '@/lib/leisure-day'
-import { SERVICE_TYPE_LABELS, isSicType, isBuiltInServiceType, normaliseServiceType } from '@/lib/service-types'
+import { SERVICE_TYPE_LABELS, isSicType, isBuiltInServiceType, normaliseServiceType, matchBuiltInServiceType, serviceTypeLabel } from '@/lib/service-types'
 import { resolveIsHotelOnly, resolveNoDriverNeeded, NO_DRIVER_NEEDED_LABEL } from '@/lib/driver-requirement'
 import type { UserRole } from '@prisma/client'
 import LogoSpinner from '@/components/shared/logo-spinner'
@@ -814,8 +814,10 @@ export default function AgendaPage() {
    */
   const serviceTypeOptions = Array.from(new Set([
     ...SERVICE_TYPES.map(s => s.label),
-    ...savedCustomServiceTypes,
-    ...items.map(x => (x.serviceType ?? '').trim()).filter(v => v && !isBuiltInServiceType(v)),
+    // A near-miss of a built-in label ("…another vendo") is that type, not a
+    // second option (QA 18 Dec 2026).
+    ...savedCustomServiceTypes.filter(v => !matchBuiltInServiceType(v)),
+    ...items.map(x => (x.serviceType ?? '').trim()).filter(v => v && !isBuiltInServiceType(v) && !matchBuiltInServiceType(v)),
   ]))
   /** Labels left out of the dropdown on a movement at a hotel with no SIC pickup. */
   const sicPickupLabels = new Set<string>(SIC_PICKUP_TYPES.map(t => SERVICE_TYPE_LABELS[t]))
@@ -2813,7 +2815,8 @@ export default function AgendaPage() {
                             className="form-input text-sm py-1.5"
                             selectOnFocus
                             placeholder="Type or pick a service type"
-                            value={SERVICE_TYPE_LABELS[item.serviceType] ?? item.serviceType}
+                            // Near-miss rows (the 40 "…another vendo" ones) read as the real label.
+                            value={serviceTypeLabel(item.serviceType) || item.serviceType}
                             // This row's own half-typed text is not a suggestion.
                             options={serviceTypeOptions.filter(o =>
                               (o !== item.serviceType.trim() || savedCustomServiceTypes.includes(o)) &&

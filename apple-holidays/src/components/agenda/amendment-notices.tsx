@@ -9,6 +9,9 @@
  *                           15 min; a NEW amendment brings it back at once).
  *   <AmendmentSideNotices>  Agenda Confirmation desk: a stack of cards on the
  *                           right edge, one per un-acknowledged booking.
+ *                           Popup + cards also show on EVERY other dashboard
+ *                           page (components/layout/amendment-global-notices.tsx,
+ *                           2026-12-18); there "Open" goes to the desk.
  *   <AmendmentPoster>       All Bookings: a poster across the top listing every
  *                           confirmed booking that needs updating.
  *

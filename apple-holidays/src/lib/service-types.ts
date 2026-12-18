@@ -72,7 +72,53 @@ export const SERVICE_TYPE_SHORT_LABELS: Record<string, string> = {
 
 export function serviceTypeLabel(value: string | null | undefined): string {
   if (!value) return ''
-  return SERVICE_TYPE_LABELS[value] ?? value.replace(/_/g, ' ')
+  const near = SERVICE_TYPE_LABELS[value] ? null : matchBuiltInServiceType(value)
+  return SERVICE_TYPE_LABELS[value] ?? (near ? SERVICE_TYPE_LABELS[near] : value.replace(/_/g, ' '))
+}
+
+// ─── Near-misses of a built-in type ─────────────────────────────────────────
+// QA 18 Dec 2026: "Own Arrangement or Booked with another vendo" (one letter
+// short) was saved once as a custom type, then offered in the dropdown next to
+// the real one and picked 40 times. A typed type that is a built-in label with
+// a slip — a letter or two off, or cut short — is that built-in type.
+
+const squash = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, '')
+
+function editDistance(a: string, b: string, cap: number): number {
+  if (Math.abs(a.length - b.length) > cap) return cap + 1
+  let prev = Array.from({ length: b.length + 1 }, (_, j) => j)
+  for (let i = 1; i <= a.length; i++) {
+    const cur = [i]
+    let best = i
+    for (let j = 1; j <= b.length; j++) {
+      cur[j] = Math.min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1))
+      if (cur[j] < best) best = cur[j]
+    }
+    if (best > cap) return cap + 1
+    prev = cur
+  }
+  return prev[b.length]
+}
+
+/**
+ * The built-in code a typed service type stands for — exact code or label (any
+ * case / spacing), or a near-miss of a long label: ≤ 2 letters off, or the
+ * label cut short by ≤ 3 letters. Short labels ("Flight", "SIC Tour") only
+ * match exactly, so a genuinely different custom type is never swallowed.
+ */
+export function matchBuiltInServiceType(raw: string | null | undefined): ServiceTypeValue | null {
+  const t = squash(String(raw ?? ''))
+  if (!t) return null
+  for (const code of SERVICE_TYPE_VALUES) {
+    if (squash(code) === t || squash(SERVICE_TYPE_LABELS[code] ?? '') === t) return code
+  }
+  for (const code of SERVICE_TYPE_VALUES) {
+    const label = squash(SERVICE_TYPE_LABELS[code] ?? '')
+    if (label.length < 15) continue
+    if (label.startsWith(t) && label.length - t.length <= 3) return code
+    if (editDistance(t, label, 2) <= 2) return code
+  }
+  return null
 }
 
 export function serviceTypeShortLabel(value: string | null | undefined): string {
@@ -116,9 +162,5 @@ export function normaliseServiceType(raw: unknown): string | null {
   const text = String(raw ?? '').replace(/\s+/g, ' ').trim()
   if (!text) return null
   if (isBuiltInServiceType(text)) return text
-  const lower = text.toLowerCase()
-  for (const code of SERVICE_TYPE_VALUES) {
-    if (code.toLowerCase() === lower || SERVICE_TYPE_LABELS[code]?.toLowerCase() === lower) return code
-  }
-  return text.slice(0, CUSTOM_SERVICE_TYPE_MAX)
+  return matchBuiltInServiceType(text) ?? text.slice(0, CUSTOM_SERVICE_TYPE_MAX)
 }
