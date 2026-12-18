@@ -66,8 +66,16 @@ export function normaliseCategory(raw: string | null | undefined): ComplaintCate
   return COMPLAINT_CATEGORIES.some(c => c.id === s) ? (s as ComplaintCategory) : 'general'
 }
 
+/**
+ * 'complaint' = something went wrong / the guest is unhappy. 'request' = the
+ * guest asks the team to do, change, arrange or send something (AI WhatsApp
+ * chat after the order) — its own "Guest requests" section (2026-12-18).
+ */
+export type ComplaintKind = 'complaint' | 'request'
+
 export interface Complaint {
   id: string
+  kind: ComplaintKind
   source: ComplaintSource
   sourceKey: string
   bookingRef: string | null

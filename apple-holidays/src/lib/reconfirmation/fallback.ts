@@ -22,7 +22,8 @@
  */
 import { prisma } from '@/lib/prisma'
 import { AGENDA_INCLUDE, agendaGreetingName, buildAgendaFileName, type AgendaBooking } from '@/lib/agenda-mailer'
-import { generateAgendaPdf } from '@/lib/generate-agenda-pdf'
+import { agendaPdfForSend } from '@/lib/agenda-page-pdf'
+import { putUpload } from '@/lib/storage'
 import { resolveAgentRecipients, sendMailViaGraph } from '@/lib/send-mail'
 import { customerEmailForDisplay } from '@/lib/booking-source'
 import { getGuestRoute, pickMessageTargets } from '@/lib/guest-route'
@@ -213,11 +214,35 @@ const SHORT_NOTICE =
   'This is your FINAL agenda; all services run as per this confirmed schedule. ' +
   'As we could not reconfirm by phone, the ground team cannot be held responsible for services missed due to the guest or agent being unreachable.'
 
-/** The agenda PDF with all details — what the agenda page's "Download with all details" shows. */
-export async function buildFallbackPdf(booking: AgendaBooking): Promise<{ buffer: Buffer; filename: string }> {
+/**
+ * The agenda PDF with all details. The agenda page's own "Download with all
+ * details" copy when it is current (drawn in the browser — lib/agenda-page-pdf),
+ * else the server-made PDF with all details.
+ */
+export async function buildFallbackPdf(booking: AgendaBooking): Promise<{ buffer: Buffer; filename: string; source: 'page' | 'system' }> {
   const items = booking.tourAgenda?.items ?? []
-  const buffer = await generateAgendaPdf(booking.bookingRef, booking as never, items as never, true)
-  return { buffer, filename: buildAgendaFileName(booking).replace(/\.pdf$/i, '_Final_Agenda.pdf') }
+  const pdf = await agendaPdfForSend(booking.bookingRef, booking, items)
+  return { buffer: pdf.buffer, filename: buildAgendaFileName(booking).replace(/\.pdf$/i, '_Final_Agenda.pdf'), source: pdf.source }
+}
+
+/**
+ * Keep a copy of the sent PDF for the chat log, once per file, so OPS shows the
+ * attachment next to the message (VN42219: the template carried the PDF to the
+ * guest, but OPS logged text only and it read as "message only"). Best-effort.
+ */
+const storedPdfUrl = new WeakMap<Buffer, Promise<string | null>>()
+function chatCopyOf(pdf: { buffer: Buffer; filename: string }): Promise<string | null> {
+  const hit = storedPdfUrl.get(pdf.buffer)
+  if (hit) return hit
+  const base = (process.env.NEXT_PUBLIC_APP_URL?.trim() || process.env.APP_URL?.trim() || '').replace(/\/+$/, '')
+  const job = putUpload(`whatsapp/${Date.now()}-${pdf.filename}`, pdf.buffer, 'application/pdf')
+    .then(stored => (stored.startsWith('http') || !base ? stored : `${base}${stored}`))
+    .catch(err => {
+    console.error('[reconfirm] storing the sent PDF failed:', err instanceof Error ? err.message : err)
+    return null
+  })
+  storedPdfUrl.set(pdf.buffer, job)
+  return job
 }
 
 // ─── Recipients ──────────────────────────────────────────────────────────────
@@ -313,10 +338,12 @@ export async function sendFallbackWhatsapp(p: {
   const errors: string[] = []
 
   const log = async (body: string, via: FallbackWaResult['via'], id: string | null) => {
+    const mediaUrl = await chatCopyOf(p.pdf)
     await prisma.whatsAppMessage.create({
       data: {
         bookingRef: p.booking.bookingRef, phone, direction: 'outbound', body, waMessageId: id, status: 'sent',
         senderName: `${WA_TAG} ${p.senderName}`.trim(),
+        mediaUrl, mediaType: mediaUrl ? 'document' : null, mediaMimeType: mediaUrl ? 'application/pdf' : null,
       },
     }).catch(() => {})
     return { ...base, ok: true, via, waMessageId: id }
@@ -364,6 +391,8 @@ export async function sendFallbackWhatsapp(p: {
         to: phone,
         document: { buffer: p.pdf.buffer, filename: p.pdf.filename, mimeType: 'application/pdf' },
         attachedLabel: 'Final Agenda (PDF)',
+        // So the chat log keeps the PDF too (booking-details-template stores it when given a base URL).
+        baseUrl: (process.env.NEXT_PUBLIC_APP_URL?.trim() || process.env.APP_URL?.trim() || '').replace(/\/+$/, '') || undefined,
         note: p.askReply ? replyAskNote(p.booking) : SHORT_NOTICE,
         senderName: `${WA_TAG} ${p.senderName}`.trim(),
       })

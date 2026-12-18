@@ -4,7 +4,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import { toast } from 'sonner'
 import {
-  BellRing, CheckCircle2, ExternalLink, Eye, Flag, Loader2, MessageCircle, RotateCcw, Send, StickyNote, Users, X,
+  ArrowLeftRight, BellRing, CheckCircle2, ExternalLink, Eye, Flag, Loader2, MessageCircle, RotateCcw, Send, StickyNote, Users, X,
 } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { CountryFlag } from '@/components/ui/country-flag'
@@ -57,6 +57,7 @@ const EVENT_LABEL: Record<string, { label: string; icon: React.ComponentType<{ c
   note:    { label: 'Note',                 icon: StickyNote,   tone: 'bg-sky-500' },
   notify:  { label: 'Team alerted',         icon: BellRing,     tone: 'bg-violet-500' },
   repeat:  { label: 'Guest raised it again', icon: MessageCircle, tone: 'bg-rose-400' },
+  kind:    { label: 'Moved',                icon: ArrowLeftRight, tone: 'bg-sky-500' },
 }
 
 export default function ComplaintDrawer({
@@ -95,6 +96,7 @@ export default function ComplaintDrawer({
       if (!json.success) throw new Error(json.error)
       const msg: Record<string, string> = {
         ack: 'Acknowledged', resolve: 'Resolved — nice work 🎉', reopen: 'Reopened', note: 'Note added', assign: 'Team updated',
+        kind: extra.kind === 'request' ? 'Moved to Guest requests' : 'Moved to Complaints',
       }
       if (action === 'notify') {
         const o = json.data.outcome as { state: string; emails: number; whatsappOk: number; whatsappFailed: number; error?: string }
@@ -320,6 +322,13 @@ export default function ComplaintDrawer({
                     {busy === 'reopen' ? <Loader2 className="h-4 w-4 animate-spin" /> : <RotateCcw className="h-4 w-4" />} Reopen
                   </button>
                 )}
+                {/* The AI's call can be wrong either way — staff move it. */}
+                <button type="button" onClick={() => act('kind', { kind: c.kind === 'request' ? 'complaint' : 'request' })} disabled={!!busy}
+                  title={c.kind === 'request' ? 'This is a real complaint, not just a request' : 'Not a complaint — the guest only asked us to arrange / change / send something'}
+                  className="flex items-center gap-1.5 rounded-xl border border-sky-200 bg-sky-50 px-3 py-2 text-sm font-semibold text-sky-700 hover:bg-sky-100 disabled:opacity-50">
+                  {busy === 'kind' ? <Loader2 className="h-4 w-4 animate-spin" /> : <ArrowLeftRight className="h-4 w-4" />}
+                  {c.kind === 'request' ? 'Move to Complaints' : 'Move to Guest requests'}
+                </button>
                 <button type="button" onClick={() => act('note')} disabled={!!busy || !note.trim()}
                   className="ml-auto flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm font-semibold text-slate-600 hover:bg-slate-50 disabled:opacity-50">
                   <StickyNote className="h-4 w-4" /> Add note

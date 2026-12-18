@@ -589,7 +589,7 @@ export async function sendCaseFallback(c: CaseExt, settings: ReconfirmSettings, 
     }
   }
 
-  c.fallback = { at: now, by: opts.by, reason, pdfName: pdf.filename, email, whatsapp, tries: (c.fallback?.tries ?? 0) + 1 }
+  c.fallback = { at: now, by: opts.by, reason, pdfName: pdf.filename, pdfSource: pdf.source, email, whatsapp, tries: (c.fallback?.tries ?? 0) + 1 }
   const emailHit = !!email?.ok && email.reachedClient
   const waHit = whatsapp.some(w => w.ok)
   const summary = [

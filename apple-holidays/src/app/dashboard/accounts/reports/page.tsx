@@ -855,8 +855,9 @@ export default function OperationsBoardPage() {
   const readyPct = liveVisible.length ? Math.round((readyCount / liveVisible.length) * 100) : 0
   /** Accommodation-only files in view — ready by definition, not by work done. */
   const hotelOnlyCount = liveVisible.filter(r => r.hotelOnly && !r.flightOnly).length
-  /** Air-tickets-only files in view — same reasoning as Hotel Only. */
-  const flightOnlyCount = liveVisible.filter(r => r.flightOnly).length
+  /** Air-tickets-only files in view: the manual Flight Only mark, plus B2C
+   *  store orders that hold flight lines only (detected, `flightBooking`). */
+  const flightOnlyCount = liveVisible.filter(r => r.flightOnly || r.flightBooking).length
 
   /**
    * The D-10 reconfirmation deadline across the visible rows.
@@ -911,7 +912,7 @@ export default function OperationsBoardPage() {
     ]
     const lines = visible.map(r => [
       r.bookingRef,
-      r.cancelled ? 'CANCELLED' : r.flightOnly ? 'Flight Only' : r.hotelOnly ? 'Hotel Only' : 'Full tour',
+      r.cancelled ? 'CANCELLED' : r.flightOnly || r.flightBooking ? 'Flight Only' : r.hotelOnly ? 'Hotel Only' : 'Full tour',
       bookingSourceOf(r.agent),
       r.testFile ? `Yes — ${r.testFile.field}` : '',
       r.leadPassenger ?? '', r.agent ?? '', r.fileHandler ?? '',
@@ -1694,7 +1695,7 @@ export default function OperationsBoardPage() {
           {flightOnlyCount > 0 && (
             <span
               className="inline-flex items-center gap-1.5 px-2 py-1 rounded-lg bg-sky-50 text-sky-800 border border-sky-200 text-[11px] font-semibold"
-              title="Air-tickets-only bookings. Every check is N/A on these, so they count as ready."
+              title="Air-tickets-only bookings: files marked Flight Only (every check N/A, counted as ready) and B2C store orders with flight tickets only (no call request)."
             >
               <Plane className="w-3 h-3" />
               {flightOnlyCount} Flight Only
@@ -2149,10 +2150,15 @@ export default function OperationsBoardPage() {
                                     <FlaskConical className="w-2.5 h-2.5" /> Test
                                   </span>
                                 )}
-                                {r.flightOnly && (
+                                {/* Marked Flight Only, or a B2C store order holding
+                                    flight lines only (QA 18 Dec: the detected ones
+                                    had no tag). */}
+                                {(r.flightOnly || r.flightBooking) && (
                                   <span
                                     className="inline-flex items-center gap-0.5 px-1.5 py-px rounded-full bg-sky-100 text-sky-800 border border-sky-300 text-[9px] font-bold uppercase tracking-wide"
-                                    title="Flight Only booking — air tickets only. No hotels, agenda, drivers, tickets, client reconfirmation or QC."
+                                    title={r.flightOnly
+                                      ? 'Flight Only booking — air tickets only. No hotels, agenda, drivers, tickets, client reconfirmation or QC.'
+                                      : 'Flight booking — the store order holds flight tickets only. No WhatsApp call request applies. Use "Set Flight Only" on the booking to waive the other checks too.'}
                                   >
                                     <Plane className="w-2.5 h-2.5" /> Flight Only
                                   </span>

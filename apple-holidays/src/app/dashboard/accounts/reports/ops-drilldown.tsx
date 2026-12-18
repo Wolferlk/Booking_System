@@ -356,7 +356,7 @@ export default function OpsDrilldown({
     ]
     const lines = rows.map(r => [
       r.bookingRef,
-      r.hotelOnly ? 'Hotel Only' : 'Full tour',
+      r.flightOnly || r.flightBooking ? 'Flight Only' : r.hotelOnly ? 'Hotel Only' : 'Full tour',
       r.leadPassenger ?? '', r.agent ?? '', r.fileHandler ?? '',
       r.countryLabel, r.destination ?? '', r.statusLabel,
       r.arrivalDate, r.departureDate, r.totalDays, r.pax,
@@ -818,12 +818,24 @@ export default function OpsDrilldown({
                               </span>
 
                               {/* Explains a row whose every check is N/A. */}
-                              {r.hotelOnly && (
+                              {r.hotelOnly && !r.flightOnly && (
                                 <span
                                   className="inline-flex items-center gap-1 px-1.5 py-px rounded-full bg-amber-100 text-amber-800 border border-amber-300 text-[10px] font-bold whitespace-nowrap"
                                   title="Hotel Only booking — accommodation only. No agenda, drivers, tickets, flights, client reconfirmation or QC."
                                 >
                                   Hotel Only
+                                </span>
+                              )}
+                              {/* hotelOnly is also set for Flight Only files, so
+                                  they read "Hotel Only" here until 18 Dec. */}
+                              {(r.flightOnly || r.flightBooking) && (
+                                <span
+                                  className="inline-flex items-center gap-1 px-1.5 py-px rounded-full bg-sky-100 text-sky-800 border border-sky-300 text-[10px] font-bold whitespace-nowrap"
+                                  title={r.flightOnly
+                                    ? 'Flight Only booking — air tickets only. No hotels, agenda, drivers, tickets, client reconfirmation or QC.'
+                                    : 'Flight booking — the store order holds flight tickets only. No WhatsApp call request applies.'}
+                                >
+                                  Flight Only
                                 </span>
                               )}
 

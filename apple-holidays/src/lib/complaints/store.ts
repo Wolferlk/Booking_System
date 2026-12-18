@@ -13,7 +13,7 @@ import { clockInTz } from '@/lib/reports/report-window'
 import { loadTestBookings, testBookingGuestBlockRefs } from '@/lib/test-bookings'
 import {
   COMPLAINT_SOURCES, SEVERITY_RANK,
-  type Complaint, type ComplaintEvent, type ComplaintSeverity, type ComplaintSource, type ComplaintStats, type ComplaintStatus,
+  type Complaint, type ComplaintEvent, type ComplaintKind, type ComplaintSeverity, type ComplaintSource, type ComplaintStats, type ComplaintStatus,
 } from './types'
 
 export const COMPLAINTS_NOT_INSTALLED =
@@ -36,12 +36,39 @@ interface Row {
   ackByName: string | null; ackAt: Date | null; ackNote: string | null
   resolvedByName: string | null; resolvedAt: Date | null; resolutionNote: string | null
   repeatCount: number | bigint; notifyState: string | null; notifiedAt: Date | null
+  kind?: string | null
 }
 
 const iso = (d: Date | null) => (d ? new Date(d).toISOString() : null)
-const COLS = Prisma.raw(`id, sourceKey, source, bookingRef, guestName, phone, country, category, severity, title,
+const BASE_COLS = `id, sourceKey, source, bookingRef, guestName, phone, country, category, severity, title,
   details, quote, team, status, raisedAt, ackByName, ackAt, ackNote, resolvedByName, resolvedAt, resolutionNote,
-  repeatCount, notifyState, notifiedAt`)
+  repeatCount, notifyState, notifiedAt`
+
+/**
+ * `ops_complaints.kind` — 'complaint' | 'request' (2026-12-18). A guest REQUEST
+ * from the AI WhatsApp chat ("send the driver number", "flight delayed, move my
+ * pickup") is not a complaint: it lives in its own "Guest requests" section.
+ * Added by prisma/sql/2026-12-18-ops-complaints-kind.sql; until that runs every
+ * row reads as a complaint and nothing is filed as a request (probed, cached).
+ */
+let kindColumn: { at: number; present: boolean } | null = null
+export async function hasKindColumn(): Promise<boolean> {
+  const ttl = kindColumn?.present ? 60 * 60_000 : 2 * 60_000
+  if (kindColumn && Date.now() - kindColumn.at < ttl) return kindColumn.present
+  let present = false
+  try {
+    const rows = await prisma.$queryRaw<{ n: bigint | number }[]>`
+      SELECT COUNT(*) AS n FROM information_schema.COLUMNS
+       WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'ops_complaints' AND COLUMN_NAME = 'kind'`
+    present = Number(rows[0]?.n ?? 0) > 0
+  } catch { present = false }
+  kindColumn = { at: Date.now(), present }
+  return present
+}
+
+async function colsSql(): Promise<Prisma.Sql> {
+  return Prisma.raw(`${BASE_COLS}, ${(await hasKindColumn()) ? 'kind' : "'complaint' AS kind"}`)
+}
 
 function toPublic(r: Row): Complaint {
   return {
@@ -69,6 +96,7 @@ function toPublic(r: Row): Complaint {
     repeatCount: Number(r.repeatCount ?? 1),
     notifyState: r.notifyState,
     notifiedAt: iso(r.notifiedAt),
+    kind: r.kind === 'request' ? 'request' : 'complaint',
   }
 }
 
@@ -90,13 +118,25 @@ export interface NewComplaint {
   status?: ComplaintStatus
   raisedAt: Date
   notifyState: 'pending' | 'skipped'
+  /** 'request' only lands when the kind column exists (else it is filed as a complaint, as before). */
+  kind?: ComplaintKind
 }
 
 /** INSERT IGNORE on sourceKey. Returns the new id, or null when it already existed. */
 export async function insertComplaint(c: NewComplaint): Promise<string | null> {
   const id = randomUUID()
   const now = new Date()
-  const n = await prisma.$executeRaw`
+  const kind: ComplaintKind = c.kind === 'request' && (await hasKindColumn()) ? 'request' : 'complaint'
+  const n = kind === 'request'
+    ? await prisma.$executeRaw`
+    INSERT IGNORE INTO ops_complaints
+      (id, sourceKey, source, kind, bookingRef, guestName, phone, country, category, severity, title, details, quote,
+       team, status, raisedAt, notifyState, createdAt, updatedAt)
+    VALUES
+      (${id}, ${c.sourceKey}, ${c.source}, 'request', ${c.bookingRef}, ${c.guestName?.slice(0, 250) ?? null}, ${c.phone},
+       ${c.country}, ${c.category}, ${c.severity}, ${c.title.slice(0, 250)}, ${c.details}, ${c.quote},
+       ${c.team}, ${c.status ?? 'OPEN'}, ${c.raisedAt}, ${c.notifyState}, ${now}, ${now})`
+    : await prisma.$executeRaw`
     INSERT IGNORE INTO ops_complaints
       (id, sourceKey, source, bookingRef, guestName, phone, country, category, severity, title, details, quote,
        team, status, raisedAt, notifyState, createdAt, updatedAt)
@@ -105,7 +145,7 @@ export async function insertComplaint(c: NewComplaint): Promise<string | null> {
        ${c.country}, ${c.category}, ${c.severity}, ${c.title.slice(0, 250)}, ${c.details}, ${c.quote},
        ${c.team}, ${c.status ?? 'OPEN'}, ${c.raisedAt}, ${c.notifyState}, ${now}, ${now})`
   if (!n) return null
-  await addEvent(id, 'raised', null, null, null, { source: c.source })
+  await addEvent(id, 'raised', null, null, null, { source: c.source, ...(kind === 'request' ? { kind } : {}) })
   return id
 }
 
@@ -121,13 +161,16 @@ export async function sourceKeysExisting(keys: string[]): Promise<Set<string>> {
   return out
 }
 
-/** An unresolved WhatsApp complaint from the same phone, same category, raised recently. */
-export async function findRecentOpenByPhone(phone: string, category: string, sinceHours = 12): Promise<{ id: string; severity: string } | null> {
+/** An unresolved WhatsApp complaint (or request) from the same phone, same category, raised recently. */
+export async function findRecentOpenByPhone(
+  phone: string, category: string, sinceHours = 12, kind: ComplaintKind = 'complaint',
+): Promise<{ id: string; severity: string } | null> {
   const since = new Date(Date.now() - sinceHours * 3600_000)
+  const kindSql = (await hasKindColumn()) ? Prisma.sql`AND kind = ${kind}` : Prisma.empty
   const rows = await prisma.$queryRaw<{ id: string; severity: string }[]>`
     SELECT id, severity FROM ops_complaints
      WHERE phone = ${phone} AND source = 'WHATSAPP' AND category = ${category}
-       AND status <> 'RESOLVED' AND raisedAt >= ${since}
+       AND status <> 'RESOLVED' AND raisedAt >= ${since} ${kindSql}
      ORDER BY raisedAt DESC LIMIT 1`
   return rows[0] ?? null
 }
@@ -176,6 +219,8 @@ export interface ListFilters {
    * not only to the day it was raised — 2026-12-18).
    */
   withPending?: boolean
+  /** Complaints (default — every reader: board, digest, daily report), guest requests, or both. */
+  kind?: ComplaintKind | 'all'
 }
 
 /**
@@ -209,8 +254,13 @@ function testsSql(mode: ListFilters['tests'], refs: string[]): Prisma.Sql | null
 export const NOT_ALLOWED_TITLE_PREFIX = 'Guest has not allowed AI calls'
 const NOT_ALLOWED_SQL = Prisma.sql`title NOT LIKE ${`${NOT_ALLOWED_TITLE_PREFIX}%`}`
 
-function whereSql(f: ListFilters, testRefs: string[], withWindow = true): Prisma.Sql {
+function whereSql(f: ListFilters, testRefs: string[], withWindow = true, kindPresent = false): Prisma.Sql {
   const parts: Prisma.Sql[] = [NOT_ALLOWED_SQL]
+  const kind = f.kind ?? 'complaint'
+  if (kind !== 'all') {
+    if (kindPresent) parts.push(Prisma.sql`kind = ${kind}`)
+    else if (kind === 'request') parts.push(Prisma.sql`1 = 0`)
+  }
   const tests = testsSql(f.tests ?? 'exclude', testRefs)
   if (tests) parts.push(tests)
   if (withWindow) {
@@ -244,7 +294,7 @@ const refsFor = (f: ListFilters) => (f.tests === 'include' ? Promise.resolve([])
 
 export async function listComplaints(f: ListFilters, limit = 500): Promise<Complaint[]> {
   const rows = await prisma.$queryRaw<Row[]>`
-    SELECT ${COLS} FROM ops_complaints ${whereSql(f, await refsFor(f))}
+    SELECT ${await colsSql()} FROM ops_complaints ${whereSql(f, await refsFor(f), true, await hasKindColumn())}
      ORDER BY FIELD(status, 'OPEN', 'ACKNOWLEDGED', 'RESOLVED'), FIELD(severity, 'high', 'medium', 'low'), raisedAt DESC
      LIMIT ${limit}`
   return rows.map(toPublic)
@@ -253,8 +303,8 @@ export async function listComplaints(f: ListFilters, limit = 500): Promise<Compl
 /** Still-unresolved complaints raised before the window (scope filters apply, window does not). */
 export async function listCarriedOpen(f: ListFilters, limit = 100): Promise<Complaint[]> {
   const rows = await prisma.$queryRaw<Row[]>`
-    SELECT ${COLS} FROM ops_complaints
-      ${whereSql({ ...f, status: 'ACTIVE', source: f.source, severity: null, q: null }, await refsFor(f), false)}
+    SELECT ${await colsSql()} FROM ops_complaints
+      ${whereSql({ ...f, status: 'ACTIVE', source: f.source, severity: null, q: null }, await refsFor(f), false, await hasKindColumn())}
       AND raisedAt < ${f.start}
      ORDER BY FIELD(severity, 'high', 'medium', 'low'), raisedAt ASC
      LIMIT ${limit}`
@@ -262,7 +312,7 @@ export async function listCarriedOpen(f: ListFilters, limit = 100): Promise<Comp
 }
 
 export async function getComplaint(id: string): Promise<Complaint | null> {
-  const rows = await prisma.$queryRaw<Row[]>`SELECT ${COLS} FROM ops_complaints WHERE id = ${id} LIMIT 1`
+  const rows = await prisma.$queryRaw<Row[]>`SELECT ${await colsSql()} FROM ops_complaints WHERE id = ${id} LIMIT 1`
   return rows[0] ? toPublic(rows[0]) : null
 }
 
@@ -325,9 +375,11 @@ export function computeStats(items: Complaint[], carriedOpen: number, timezone: 
 
 export interface ActionInput {
   id: string
-  action: 'ack' | 'resolve' | 'reopen' | 'assign' | 'note'
+  action: 'ack' | 'resolve' | 'reopen' | 'assign' | 'note' | 'kind'
   note: string | null
   team?: string | null
+  /** action 'kind': move it to Complaints or Guest requests. */
+  kind?: ComplaintKind
   user: { id: string | null; name: string | null }
 }
 
@@ -389,6 +441,13 @@ export async function applyComplaintAction(input: ActionInput): Promise<{ compla
       await prisma.$executeRaw`UPDATE ops_complaints SET team = ${input.team ?? null}, updatedAt = ${now} WHERE id = ${c.id}`
       break
     }
+    case 'kind': {
+      const to = input.kind === 'request' ? 'request' : 'complaint'
+      if (!(await hasKindColumn())) throw new ComplaintError('Guest requests are not set up on this database yet.')
+      if (c.kind === to) throw new ComplaintError(to === 'request' ? 'Already a guest request.' : 'Already a complaint.')
+      await prisma.$executeRaw`UPDATE ops_complaints SET kind = ${to}, updatedAt = ${now} WHERE id = ${c.id}`
+      break
+    }
     case 'note': {
       if (!note) throw new ComplaintError('Write a note first.')
       await prisma.$executeRaw`UPDATE ops_complaints SET updatedAt = ${now} WHERE id = ${c.id}`
@@ -397,7 +456,9 @@ export async function applyComplaintAction(input: ActionInput): Promise<{ compla
   }
 
   await addEvent(c.id, input.action, user.id, user.name, note,
-    input.action === 'assign' ? { from: c.team, to: input.team ?? null } : alertSynced === false ? { alertSync: 'failed' } : null)
+    input.action === 'assign' ? { from: c.team, to: input.team ?? null }
+      : input.action === 'kind' ? { from: c.kind, to: input.kind === 'request' ? 'request' : 'complaint' }
+      : alertSynced === false ? { alertSync: 'failed' } : null)
   const next = await getComplaint(c.id)
   return { complaint: next!, alertSynced }
 }
@@ -408,7 +469,7 @@ export async function pendingNotifications(limit = 20): Promise<Complaint[]> {
   // No team alert for a test booking's complaint (it stays 'pending', unsent, and is hidden on the board).
   const tests = testsSql('exclude', await testComplaintRefs()) ?? Prisma.sql`1 = 1`
   const rows = await prisma.$queryRaw<Row[]>`
-    SELECT ${COLS} FROM ops_complaints WHERE notifyState = 'pending' AND ${NOT_ALLOWED_SQL} AND ${tests} ORDER BY raisedAt ASC LIMIT ${limit}`
+    SELECT ${await colsSql()} FROM ops_complaints WHERE notifyState = 'pending' AND ${NOT_ALLOWED_SQL} AND ${tests} ORDER BY raisedAt ASC LIMIT ${limit}`
   return rows.map(toPublic)
 }
 

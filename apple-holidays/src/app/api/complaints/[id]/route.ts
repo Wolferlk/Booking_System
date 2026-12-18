@@ -1,6 +1,6 @@
 /**
  * GET  /api/complaints/:id   — one complaint + timeline + context (WhatsApp thread around it).
- * POST /api/complaints/:id   — { action: ack|resolve|reopen|assign|note|notify, note?, team? }
+ * POST /api/complaints/:id   — { action: ack|resolve|reopen|assign|note|notify|kind, note?, team?, kind? }
  */
 import { NextRequest } from 'next/server'
 import { prisma } from '@/lib/prisma'
@@ -66,7 +66,7 @@ export async function GET(_req: NextRequest, { params }: { params: { id: string 
 export async function POST(req: NextRequest, { params }: { params: { id: string } }) {
   const viewer = await complaintViewer()
   if (viewer instanceof Response) return viewer
-  const body = (await req.json().catch(() => null)) as { action?: string; note?: string; team?: string | null } | null
+  const body = (await req.json().catch(() => null)) as { action?: string; note?: string; team?: string | null; kind?: string } | null
   const action = body?.action
   const note = typeof body?.note === 'string' && body.note.trim() ? body.note.trim().slice(0, 2000) : null
   const user = { id: viewer.id, name: viewer.name }
@@ -90,6 +90,12 @@ export async function POST(req: NextRequest, { params }: { params: { id: string 
       const team = body?.team ? String(body.team) : null
       if (team && !s.teams.some(t => t.id === team)) throw new ComplaintError('Unknown team')
       const r = await applyComplaintAction({ id: c.id, action: 'assign', note, team, user })
+      return buildApiSuccess(r)
+    }
+
+    if (action === 'kind') {
+      // Move between Complaints and Guest requests.
+      const r = await applyComplaintAction({ id: c.id, action: 'kind', note, user, kind: body?.kind === 'request' ? 'request' : 'complaint' })
       return buildApiSuccess(r)
     }
 

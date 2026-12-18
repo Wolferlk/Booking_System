@@ -213,6 +213,43 @@ function phoneCandidates(booking: Props['booking']): PhoneCandidate[] {
   return out
 }
 
+/**
+ * True when a digits-only number carries no country code — a local 0… number,
+ * or 10 digits or fewer (an Indian mobile typed without 91, a VN/SL national
+ * number). Meta refuses those with 131026 (VN19872, VN44003, VN41880 — Dec
+ * 2026). Singapore is the one country whose full number is 10 digits (65 + 8).
+ */
+function lacksCountryCode(digits: string): boolean {
+  if (!digits) return false
+  if (digits.startsWith('0')) return true
+  if (digits.length === 10 && digits.startsWith('65') && /^65[3689]/.test(digits)) return false
+  return digits.length <= 10
+}
+
+type CallNumberCheck =
+  | { ok: true; phone: string; swappedFrom?: string; label?: string }
+  | { ok: false; message: string }
+
+/**
+ * The number the AI service may be given. A number without a country code is
+ * swapped for the booking's own number that ends in the same digits (the
+ * WhatsApp field usually has 91…); with no such match it is refused.
+ */
+function resolveCallNumber(raw: string, options: PhoneCandidate[]): CallNumberCheck {
+  const typed = digitsOnly(raw)
+  if (!typed) return { ok: false, message: 'Phone number is required' }
+  if (!lacksCountryCode(typed)) return { ok: true, phone: typed }
+  const national = typed.replace(/^0+/, '')
+  const match = national.length >= 8
+    ? options.find(c => !lacksCountryCode(c.value) && c.value !== national && c.value.endsWith(national))
+    : undefined
+  if (match) return { ok: true, phone: match.value, swappedFrom: typed, label: match.label }
+  return {
+    ok: false,
+    message: `${typed} has no country code — WhatsApp will refuse it. Enter it in international format (e.g. 91${national} for India, 94… for Sri Lanka, 84… for Vietnam).`,
+  }
+}
+
 const STATUS_STYLES: Record<string, string> = {
   active:    'bg-emerald-100 text-emerald-700 border-emerald-200',
   completed: 'bg-slate-100 text-slate-500 border-slate-200',
@@ -662,7 +699,8 @@ export default function TravellerExperiencePanel({ bookingRef, booking }: Props)
   // Every number the booking knows about, best first — WhatsApp beats phone
   // beats a passenger's own contact. The first one seeds the forms below.
   const phoneOptions = useMemo(() => phoneCandidates(booking), [booking])
-  const defaultPhone = phoneOptions[0]?.value ?? ''
+  // …but a number WITH a country code beats one without, whatever its field.
+  const defaultPhone = (phoneOptions.find(c => !lacksCountryCode(c.value)) ?? phoneOptions[0])?.value ?? ''
 
   // ── Intake form ───────────────────────────────────────────────────────────
   const [intakeForm, setIntakeForm] = useState({ phone: defaultPhone, mode: 'agenda' as 'agenda' | 'interval', call_time: DEFAULT_AI_CALL_TIME, interval_count: '10', interval_unit: 'minute' as 'minute' | 'hour' | 'day', retry_gap_min: '15' })
@@ -796,7 +834,13 @@ export default function TravellerExperiencePanel({ bookingRef, booking }: Props)
 
   // ── Register ──────────────────────────────────────────────────────────────
   async function registerBooking() {
-    if (!intakeForm.phone) { toast.error('Phone number is required'); return }
+    const checked = resolveCallNumber(intakeForm.phone, phoneOptions)
+    if (!checked.ok) { toast.error(checked.message); return }
+    if (checked.swappedFrom) {
+      phoneTouched.current = true
+      setIntakeForm(f => ({ ...f, phone: checked.phone }))
+      toast.info(`${checked.swappedFrom} had no country code — using ${checked.label} ${checked.phone}`)
+    }
     // On-demand placement (exact time / right away) only exists once the TE API
     // supports it; otherwise every plan registers on its automatic slot.
     const whenOf = (kind: SpecialKind): WhenDraft['mode'] => {
@@ -829,7 +873,7 @@ export default function TravellerExperiencePanel({ bookingRef, booking }: Props)
       scheduleBody.post_tour = postTourPlan.enabled && whenOf('post_tour') === 'auto'
         ? { enabled: true, days_after: Number(postTourPlan.days_after) || 3, ...(postTourPlan.call_time && { call_time: postTourPlan.call_time }) }
         : { enabled: false }
-      const phone = intakeForm.phone.replace(/\D/g, '')
+      const phone = checked.phone
       const body: Record<string, unknown> = { bookingRef, phone, schedule: scheduleBody }
       const res = await teProxy('intake', 'POST', body)
       if (res.ok === false && !res.service) throw new Error(res.message ?? 'Registration failed')
@@ -907,10 +951,20 @@ export default function TravellerExperiencePanel({ bookingRef, booking }: Props)
   }
 
   async function saveEdit() {
+    let editPhone = ''
+    if (editForm.phone) {
+      const checked = resolveCallNumber(editForm.phone, phoneOptions)
+      if (!checked.ok) { toast.error(checked.message); return }
+      if (checked.swappedFrom) {
+        setEditForm(f => ({ ...f, phone: checked.phone }))
+        toast.info(`${checked.swappedFrom} had no country code — using ${checked.label} ${checked.phone}`)
+      }
+      editPhone = checked.phone
+    }
     setEditLoading(true)
     try {
       const body: Record<string, unknown> = { call_time: editForm.call_time, mode: editForm.mode, retry_gap_min: Number(editForm.retry_gap_min) }
-      if (editForm.phone) body.phone = editForm.phone.replace(/\D/g, '')
+      if (editPhone) body.phone = editPhone
       if (editForm.mode === 'interval') { body.interval_count = Number(editForm.interval_count); body.interval_unit = editForm.interval_unit; body.start_at = 'now' }
       const res = await teProxy(`services/${bookingRef}`, 'PATCH', body)
       if (!res.service && res.ok === false) throw new Error(res.message ?? 'Update failed')
@@ -1392,9 +1446,16 @@ export default function TravellerExperiencePanel({ bookingRef, booking }: Props)
                       </div>
                     )}
                     <p className="text-[10px] text-slate-400 mt-1">International format without + (e.g. 94 = Sri Lanka · 91 = India)</p>
-                    {intakeForm.phone.trim().startsWith('0') && (
-                      <p className="text-[10px] text-amber-600 mt-1 flex items-center gap-1"><AlertCircle className="w-3 h-3" /> Looks like a local number — replace the leading 0 with the country code.</p>
-                    )}
+                    {lacksCountryCode(digitsOnly(intakeForm.phone)) && (() => {
+                      const r = resolveCallNumber(intakeForm.phone, phoneOptions)
+                      return (
+                        <p className="text-[10px] text-amber-600 mt-1 flex items-center gap-1"><AlertCircle className="w-3 h-3" />
+                          {r.ok
+                            ? <>No country code — Register will use {r.label} <span className="font-mono">{r.phone}</span> instead.</>
+                            : <>No country code — WhatsApp will refuse this number. Add the country code (91… India, 94… Sri Lanka, 84… Vietnam).</>}
+                        </p>
+                      )
+                    })()}
                   </div>
 
                   <div>

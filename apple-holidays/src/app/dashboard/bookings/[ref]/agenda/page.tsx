@@ -54,6 +54,7 @@ import { countryLabel, type OperationCountry } from '@/lib/country-detection'
 import FlightTimeFillPanel, { type LocalFill } from '@/components/agenda/flight-time-fill-panel'
 import AgendaSealCard from '@/components/agenda/agenda-seal-card'
 import AgendaReleaseCard from '@/components/agenda/agenda-release-card'
+import AgendaPagePdfStrip from '@/components/agenda/agenda-page-pdf-strip'
 import { rowKey as flightTimeRowKey } from '@/lib/agenda-flight-time-plan'
 import { useVnServices } from '@/components/agenda/vn-services/use-vn-services'
 import MovementServices from '@/components/agenda/vn-services/movement-services'
@@ -2366,6 +2367,15 @@ export default function AgendaPage() {
             {/* Guest delivery — the confirmed agenda goes to the guest from D-3;
                 nothing goes before TE confirms (lib/agenda-release). */}
             <AgendaReleaseCard bookingRef={ref} refreshKey={`${agendaLoads}:${agendaSealed}`} />
+
+            {/* The guest PDF = this page's "Download with all details", drawn here
+                in the background so automatic sends attach the same document
+                (lib/agenda-page-pdf.ts). */}
+            <AgendaPagePdfStrip
+              bookingRef={ref}
+              refreshKey={`${agendaLoads}:${agendaSealed}`}
+              enabled={!!role && role !== 'CLIENT' && items.length > 0}
+            />
 
             {/* Vehicle & Driver — same card as the booking page: the vehicle quoted
                 (AppleSystem) / sold (Aahaas store) and the drivers assigned. */}

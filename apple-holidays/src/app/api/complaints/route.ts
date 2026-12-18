@@ -17,12 +17,15 @@
  *    the current day instead of only under the day it was raised. `windowStart`
  *    lets the board tag those "Pending since …"; `carried` is then empty.
  *  - range=all: every complaint, no date limit (from/to ignored).
+ *  - kind=request: the "Guest requests" section (AI WhatsApp asks: change,
+ *    arrange, send…) instead of complaints. `kindCounts` gives both totals for
+ *    the switch; `requestsReady` is false until the kind column exists.
  */
 import { NextRequest } from 'next/server'
 import { buildApiSuccess } from '@/lib/utils'
 import { DEFAULT_REPORT_TZ, dateInTz, shiftDate, zonedDayStart } from '@/lib/reports/report-window'
 import { complaintError, complaintViewer } from '@/lib/complaints/session'
-import { computeStats, isMissingComplaintsTable, listCarriedOpen, listComplaints } from '@/lib/complaints/store'
+import { computeStats, hasKindColumn, isMissingComplaintsTable, listCarriedOpen, listComplaints } from '@/lib/complaints/store'
 import { getComplaintSettings } from '@/lib/complaints/settings'
 import {
   COMPLAINT_COUNTRY_PICKS, COMPLAINT_SOURCES, countryPickOf, type ComplaintCountryPick, type ComplaintSeverity, type ComplaintSource, type ComplaintStatus,
@@ -69,18 +72,26 @@ export async function GET(req: NextRequest) {
       pickCountry,
       tests: (sp.get('tests') === 'include' ? 'include' : 'exclude') as 'include' | 'exclude',
       withPending,
+      kind: (sp.get('kind') === 'request' ? 'request' : 'complaint') as 'request' | 'complaint',
     }
     // Stats describe the whole window for the viewer's scope and picked country, whatever chip is picked.
     const tests = filters.tests
-    const [items, everyCountry, carried, testItems] = await Promise.all([
+    const kind = filters.kind
+    const requestsReady = await hasKindColumn()
+    const [items, everyCountry, carried, testItems, otherKind] = await Promise.all([
       listComplaints(filters, allDates || withPending ? 2000 : 500),
       // Country chip counts match the board (pending from earlier days included).
-      listComplaints({ start: filters.start, end: filters.end, countries: viewer.countries, tests, withPending }, allDates ? 5000 : 2000),
+      listComplaints({ start: filters.start, end: filters.end, countries: viewer.countries, tests, withPending, kind }, allDates ? 5000 : 2000),
       // Merged into the board → no separate "still open from earlier days" list.
       withPending || allDates
         ? Promise.resolve([])
-        : listCarriedOpen({ start: filters.start, end: filters.end, countries: viewer.countries, pickCountry, tests }, 100),
-      listComplaints({ start: filters.start, end: filters.end, countries: viewer.countries, pickCountry, tests: 'only', withPending }, 2000),
+        : listCarriedOpen({ start: filters.start, end: filters.end, countries: viewer.countries, pickCountry, tests, kind }, 100),
+      listComplaints({ start: filters.start, end: filters.end, countries: viewer.countries, pickCountry, tests: 'only', withPending, kind }, 2000),
+      // The other section's count, for the Complaints / Guest requests switch.
+      requestsReady
+        ? listComplaints({ start: filters.start, end: filters.end, countries: viewer.countries, pickCountry, tests, withPending,
+            kind: kind === 'request' ? 'complaint' : 'request' }, allDates ? 5000 : 2000)
+        : Promise.resolve([]),
     ])
     const byCountry: Record<ComplaintCountryPick, number> = { VIETNAM: 0, SRILANKA: 0, SGMY: 0, NONE: 0 }
     for (const c of everyCountry) byCountry[countryPickOf(c.country)]++
@@ -97,6 +108,11 @@ export async function GET(req: NextRequest) {
       windowStart: filters.start.toISOString(),
       pendingMerged: withPending,
       pendingCount,
+      kind,
+      requestsReady,
+      kindCounts: kind === 'request'
+        ? { complaint: otherKind.length, request: picked.length }
+        : { complaint: picked.length, request: otherKind.length },
       items,
       carried,
       stats: computeStats(all, carried.length || pendingCount, tz),

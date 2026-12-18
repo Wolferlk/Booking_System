@@ -102,6 +102,8 @@ export interface ReleaseSend {
   whatsapp: ReleaseWa[]
   /** Channels deliberately not used, with why ("already sent by hand", "switched off"…). */
   skipped: string[]
+  /** Which PDF went: the agenda page's "Download with all details" copy, or server-made. */
+  pdfSource?: 'page' | 'system' | 'system-no-drivers'
 }
 
 /** A staff send of the agenda from the Send Movement Chart modal. */

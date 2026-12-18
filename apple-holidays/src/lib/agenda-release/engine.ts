@@ -16,6 +16,7 @@ import { prisma } from '@/lib/prisma'
 import { agendaSealFor, chartFingerprint, noteHeld } from '@/lib/agenda-confirm'
 import { AGENDA_INCLUDE, buildAgendaEmailHtml, buildAgendaFileName } from '@/lib/agenda-mailer'
 import { generateAgendaPdf } from '@/lib/generate-agenda-pdf'
+import { agendaPdfForSend } from '@/lib/agenda-page-pdf'
 import { sendMailViaGraph } from '@/lib/send-mail'
 import { sendBookingDocTemplate } from '@/lib/booking-details-template'
 import { resolveFallbackRecipients } from '@/lib/reconfirmation/fallback'
@@ -190,9 +191,21 @@ export async function deliverRelease(ref: string, trigger: ReleaseTrigger, by: s
     }
 
     // ── 4. The PDF (one render for every channel) ──
-    const showDrivers = settings.drivers === 'ALL' || (settings.drivers === 'VIETNAM' && booking.operationCountry === 'VIETNAM')
+    // The same document as the agenda page's "Download with all details"
+    // (user, 18 Dec 2026): the page copy drawn in the browser when current,
+    // else the server-made PDF with all details (lib/agenda-page-pdf). Only an
+    // explicit Drivers = None setting still sends a copy without drivers.
     const items = booking.tourAgenda?.items ?? []
-    const pdf = await generateAgendaPdf(booking.bookingRef, booking as never, items as never, showDrivers)
+    let pdfSource: ReleaseSend['pdfSource']
+    let pdf: Buffer
+    if (settings.drivers === 'NONE') {
+      pdf = await generateAgendaPdf(booking.bookingRef, booking as never, items as never, false)
+      pdfSource = 'system-no-drivers'
+    } else {
+      const picked = await agendaPdfForSend(booking.bookingRef, booking, items)
+      pdf = picked.buffer
+      pdfSource = picked.source
+    }
     const filename = buildAgendaFileName(booking)
     const isUpdate = trigger === 'update'
     const refLabel = booking.isNumber?.trim() || booking.bookingRef
@@ -247,7 +260,7 @@ export async function deliverRelease(ref: string, trigger: ReleaseTrigger, by: s
     const send: ReleaseSend = {
       at: new Date().toISOString(), by, trigger,
       fingerprint: seal.fingerprint, confirmedBy: seal.by?.name ?? null, confirmedAt: seal.at,
-      items: fp.count, email, whatsapp, skipped,
+      items: fp.count, email, whatsapp, skipped, pdfSource,
     }
     const reached = !!email?.ok || whatsapp.some(w => w.ok)
     const fresh = await readRecord(ref) // pick up a manual send recorded meanwhile

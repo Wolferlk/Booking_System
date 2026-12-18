@@ -27,7 +27,7 @@ import { testBookingGuestBlockRefs } from '@/lib/test-bookings'
 import { dateInTz, shiftDate, zonedDayStart, DEFAULT_REPORT_TZ } from '@/lib/reports/report-window'
 import { getComplaintSettings, routeTeam } from './settings'
 import {
-  bumpRepeat, findRecentOpenByPhone, insertComplaint, isMissingComplaintsTable, sourceKeysExisting, NOT_ALLOWED_TITLE_PREFIX,
+  bumpRepeat, findRecentOpenByPhone, hasKindColumn, insertComplaint, isMissingComplaintsTable, sourceKeysExisting, NOT_ALLOWED_TITLE_PREFIX,
   type NewComplaint,
 } from './store'
 import { normaliseCategory, type ComplaintSeverity, type ComplaintSettings } from './types'
@@ -208,16 +208,33 @@ const SMALL_TALK = /^(ok(ay)?|k|thanks?|thank you|thx|ty|yes|yeah|yep|no|nope|su
 
 interface WaItem { phone: string; ref: string | null; ids: string[]; firstAt: Date; text: string; sender: string | null }
 
-interface AiVerdict { i: number; complaint: boolean; severity?: string; category?: string; title?: string; summary?: string; quote?: string }
+interface AiVerdict {
+  i: number
+  /** complaint = something went wrong / unhappy; request = asks the team to do something; none = neither. */
+  kind?: 'complaint' | 'request' | 'none'
+  /** Older answer shape — read when `kind` is missing. */
+  complaint?: boolean
+  severity?: string; category?: string; title?: string; summary?: string; quote?: string
+}
+
+/** The verdict's kind, tolerant of the old {complaint:true|false} shape. */
+function verdictKind(v: AiVerdict): 'complaint' | 'request' | null {
+  if (v.kind === 'complaint' || v.kind === 'request') return v.kind
+  if (v.kind === 'none') return null
+  return v.complaint ? 'complaint' : null
+}
 
 async function classify(items: WaItem[]): Promise<AiVerdict[]> {
   const prompt = `You review WhatsApp messages that travellers (guests on tours in Vietnam, Sri Lanka, Singapore, Malaysia) sent to the tour operator's operations desk.
-For each item decide if it is a COMPLAINT: the guest is unhappy, reports a problem, a failure, a delay, poor service, a missing/late pick-up, a bad hotel/room/food/vehicle/driver/guide, being overcharged, or asks urgently for something that went wrong.
-NOT complaints: thanks, greetings, confirmations, questions about plans, flight details, photos, routine requests ("can we change pickup to 9?"), messages from drivers/vendors/staff about logistics.
+For each item decide its KIND:
+- "complaint": something went WRONG on our side or the guest is unhappy — a problem, a failure, poor service, a missing/late pick-up ("we are waiting, nobody came"), a bad hotel/room/food/vehicle/driver/guide, a wrong itinerary/booking/name/flight time we sent, a missing service they paid for, being overcharged, no answer from us.
+- "request": the guest ASKS the team to do, change, arrange, confirm, send or help with something, and does not say anything went wrong — e.g. "my flight is delayed, please arrange the pickup accordingly", "can you send the driver's number", "when will the driver come", "change my hotel", "add a transfer", "please confirm tomorrow's pickup", "help me with the airline check-in", "send my vouchers".
+- "none": thanks, greetings, confirmations, plain information (flight details, photos, "we reached the hotel"), small talk, messages from drivers/vendors/staff about logistics.
+If a message both reports a failure and asks for a fix, it is a "complaint".
 
-Return JSON {"results":[{"i":<index>,"complaint":true|false,"severity":"high|medium|low","category":"hotel|transport|driver|food|activity|schedule|payment|service|general","title":"<max 8 words, English>","summary":"<one or two sentences in English>","quote":"<the guest's key words, original language, max 200 chars>"}]}
-Severity: high = safety, guest stranded, missed transfer/flight, very angry, demands refund; medium = clear service failure; low = mild dissatisfaction.
-Only fill severity/category/title/summary/quote when complaint is true.
+Return JSON {"results":[{"i":<index>,"kind":"complaint|request|none","severity":"high|medium|low","category":"hotel|transport|driver|food|activity|schedule|payment|service|general","title":"<max 8 words, English>","summary":"<one or two sentences in English>","quote":"<the guest's key words, original language, max 200 chars>"}]}
+Severity: high = safety, guest stranded, missed transfer/flight, very angry, demands refund, or a request needed within hours (pickup today); medium = clear service failure, or a request for the next days; low = mild dissatisfaction, or a request with no time pressure.
+Only fill severity/category/title/summary/quote when kind is not "none".
 
 Items:
 ${items.map((it, i) => `#${i} ${it.sender ? `(${it.sender}) ` : ''}${it.text.slice(0, 1200).replace(/\s+/g, ' ')}`).join('\n')}`
@@ -234,6 +251,30 @@ ${items.map((it, i) => `#${i} ${it.sender ? `(${it.sender}) ` : ''}${it.text.sli
   await logAiUsage({ callType: 'complaint_detect', model: 'gpt-4o-mini', usage: res.usage, source: 'complaints' })
   const parsed = JSON.parse(res.choices[0]?.message?.content ?? '{}') as { results?: AiVerdict[] }
   return Array.isArray(parsed.results) ? parsed.results : []
+}
+
+/**
+ * Re-read WhatsApp items already filed as complaints and say which are only
+ * requests — the "Sort existing WhatsApp items" preview (2026-12-18). Same
+ * prompt as the sweep; reads title + summary + the guest's words. Throws on AI
+ * failure (nothing is moved then).
+ */
+export async function classifyFiledKinds(
+  rows: { id: string; title: string; details: string | null; quote: string | null }[],
+): Promise<Map<string, 'complaint' | 'request' | null>> {
+  const out = new Map<string, 'complaint' | 'request' | null>()
+  for (let i = 0; i < rows.length; i += 25) {
+    const chunk = rows.slice(i, i + 25)
+    const verdicts = await classify(chunk.map(r => ({
+      phone: '', ref: null, ids: [r.id], firstAt: new Date(), sender: null,
+      text: (r.quote || r.details || r.title || '').slice(0, 1200),
+    })))
+    for (const v of verdicts) {
+      const r = chunk[v.i]
+      if (r) out.set(r.id, verdictKind(v))
+    }
+  }
+  return out
 }
 
 async function sweepWhatsApp(s: ComplaintSettings, cur: Cursor, blocked: Set<string>): Promise<number> {
@@ -277,16 +318,17 @@ async function sweepWhatsApp(s: ComplaintSettings, cur: Cursor, blocked: Set<str
       const filed = await sourceKeysExisting(chunk.map(c => `wa:${c.ids[0]}`))
       for (const v of verdicts) {
         const it = chunk[v.i]
-        if (!it || !v.complaint || filed.has(`wa:${it.ids[0]}`)) continue
+        const kind = verdictKind(v)
+        if (!it || !kind || filed.has(`wa:${it.ids[0]}`)) continue
         const sev = (['high', 'medium', 'low'].includes(String(v.severity)) ? v.severity : 'medium') as ComplaintSeverity
         const category = normaliseCategory(v.category)
-        const prior = await findRecentOpenByPhone(it.phone, category)
+        const prior = await findRecentOpenByPhone(it.phone, category, 12, kind)
         if (prior) {
           await bumpRepeat(prior.id, v.summary || it.text, sev, prior.severity)
           continue
         }
         const b = it.ref ? info.get(it.ref) : undefined
-        const id = await insertComplaint(decide(s, {
+        const decided = decide(s, {
           sourceKey: `wa:${it.ids[0]}`,
           source: 'WHATSAPP',
           bookingRef: it.ref,
@@ -295,11 +337,16 @@ async function sweepWhatsApp(s: ComplaintSettings, cur: Cursor, blocked: Set<str
           country: b?.country ?? (it.ref ? detectCountryFromRef(it.ref) : null),
           category,
           severity: sev,
-          title: (v.title || 'WhatsApp complaint').slice(0, 200),
+          title: (v.title || (kind === 'request' ? 'WhatsApp request' : 'WhatsApp complaint')).slice(0, 200),
           details: v.summary ?? null,
           quote: (v.quote || it.text).slice(0, 1000),
           raisedAt: it.firstAt,
-        }))
+        })
+        // A request is not a complaint: it goes to "Guest requests" and raises no
+        // complaint alert (the team answers it in the WhatsApp chat). Until the
+        // kind column exists it is filed as before — a complaint, alert included.
+        const asRequest = kind === 'request' && await hasKindColumn()
+        const id = await insertComplaint(asRequest ? { ...decided, kind: 'request', notifyState: 'skipped' } : decided)
         if (id) added++
       }
     }

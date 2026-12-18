@@ -37,6 +37,11 @@ interface Payload {
   /** Pending complaints from earlier days are on the board (window ends today). */
   pendingMerged?: boolean
   pendingCount?: number
+  /** Which section this payload is: complaints or guest requests. */
+  kind?: 'complaint' | 'request'
+  /** False until the database has the kind column (requests then read as complaints). */
+  requestsReady?: boolean
+  kindCounts?: { complaint: number; request: number }
   items: Complaint[]
   carried: Complaint[]
   stats: ComplaintStats | null
@@ -62,6 +67,8 @@ export default function ComplaintsBoard() {
   const [preset, setPreset] = useState<Preset>(params.get('date') ? 'custom' : 'today')
   const [customFrom, setCustomFrom] = useState(params.get('date') ?? '')
   const [customTo, setCustomTo] = useState(params.get('date') ?? '')
+  // Complaints, or guest requests from the AI WhatsApp chat (2026-12-18).
+  const [kind, setKind] = useState<'complaint' | 'request'>(params.get('kind') === 'request' ? 'request' : 'complaint')
   const [source, setSource] = useState<ComplaintSource | 'ALL'>('ALL')
   const [status, setStatus] = useState<StatusFilter>('ALL')
   const [severity, setSeverity] = useState<'' | 'high' | 'medium' | 'low'>('')
@@ -82,6 +89,7 @@ export default function ComplaintsBoard() {
   const [scanning, setScanning] = useState(false)
   const [openId, setOpenId] = useState<string | null>(params.get('open'))
   const [settingsOpen, setSettingsOpen] = useState(false)
+  const [sortOpen, setSortOpen] = useState(false)
   const [showCarried, setShowCarried] = useState(false)
   const [busyId, setBusyId] = useState<string | null>(null)
   const [now, setNow] = useState(Date.now())
@@ -106,6 +114,7 @@ export default function ComplaintsBoard() {
   const load = useCallback(async (quiet = false) => {
     if (!quiet) setLoading(true)
     const sp = range.from === 'all' ? new URLSearchParams({ range: 'all' }) : new URLSearchParams({ from: range.from, to: range.to })
+    if (kind === 'request') sp.set('kind', 'request')
     if (source !== 'ALL') sp.set('source', source)
     if (status !== 'ALL') sp.set('status', status)
     if (severity) sp.set('severity', severity)
@@ -136,7 +145,7 @@ export default function ComplaintsBoard() {
     } finally {
       setLoading(false)
     }
-  }, [range.from, range.to, source, status, severity, team, country, showTests, qDebounced])
+  }, [range.from, range.to, kind, source, status, severity, team, country, showTests, qDebounced])
 
   useEffect(() => { known.current = null; void load() }, [load])
   useEffect(() => {
@@ -198,11 +207,18 @@ export default function ComplaintsBoard() {
   const pendingSince = (c: Complaint): boolean =>
     !allDates && !!data?.pendingMerged && windowStartMs !== null && c.status !== 'RESOLVED' && Date.parse(c.raisedAt) < windowStartMs
 
-  const columns: { id: ComplaintStatus; label: string; hint: string; icon: React.ComponentType<{ className?: string }> }[] = [
-    { id: 'OPEN', label: 'Needs attention', hint: 'Nobody has picked these up', icon: Flame },
-    { id: 'ACKNOWLEDGED', label: 'In progress', hint: 'Acknowledged — being fixed', icon: Eye },
-    { id: 'RESOLVED', label: 'Resolved', hint: 'Closed with a resolution', icon: CheckCircle2 },
-  ]
+  const isRequests = kind === 'request'
+  const columns: { id: ComplaintStatus; label: string; hint: string; icon: React.ComponentType<{ className?: string }> }[] = isRequests
+    ? [
+        { id: 'OPEN', label: 'New requests', hint: 'Nobody has picked these up', icon: Inbox },
+        { id: 'ACKNOWLEDGED', label: 'In progress', hint: 'Someone is arranging it', icon: Eye },
+        { id: 'RESOLVED', label: 'Done', hint: 'Arranged / answered', icon: CheckCircle2 },
+      ]
+    : [
+        { id: 'OPEN', label: 'Needs attention', hint: 'Nobody has picked these up', icon: Flame },
+        { id: 'ACKNOWLEDGED', label: 'In progress', hint: 'Acknowledged — being fixed', icon: Eye },
+        { id: 'RESOLVED', label: 'Resolved', hint: 'Closed with a resolution', icon: CheckCircle2 },
+      ]
 
   return (
     <div className="space-y-5">
@@ -355,6 +371,43 @@ export default function ComplaintsBoard() {
         })}
       </div>
 
+      {/* ── Complaints | Guest requests ──────────────────────────────────── */}
+      <div className="flex flex-wrap items-center gap-2">
+        <div className="inline-flex items-center gap-1 rounded-2xl border border-slate-200 bg-white p-1 shadow-sm">
+          {([
+            ['complaint', 'Complaints', Flame, 'Something went wrong or the guest is unhappy'],
+            ['request', 'Guest requests', Inbox, 'The guest asks us to arrange, change or send something (AI WhatsApp chat)'],
+          ] as const).map(([k, label, Icon, hint]) => {
+            const n = data?.kindCounts?.[k]
+            const off = k === 'request' && data?.requestsReady === false
+            return (
+              <button key={k} type="button" disabled={off} title={off ? 'Needs a one-time database step — ask your admin' : hint}
+                onClick={() => { setKind(k); setStatus('ALL') }}
+                className={cn('inline-flex items-center gap-1.5 rounded-xl px-3.5 py-1.5 text-sm font-bold transition disabled:cursor-not-allowed disabled:opacity-40',
+                  kind === k
+                    ? (k === 'request' ? 'bg-sky-600 text-white shadow' : 'bg-rose-600 text-white shadow')
+                    : 'text-slate-600 hover:bg-slate-100')}>
+                <Icon className="h-4 w-4" />{label}
+                {n !== undefined && !off && (
+                  <span className={cn('rounded-full px-1.5 py-0.5 text-[10px] font-black', kind === k ? 'bg-white/25' : 'bg-slate-100 text-slate-700')}>{n}</span>
+                )}
+              </button>
+            )
+          })}
+        </div>
+        {isRequests && (
+          <span className="text-xs text-slate-500">Requests guests made in the AI WhatsApp chat — arrange, change, send. Not counted as complaints.</span>
+        )}
+        {!isRequests && data?.requestsReady && data.canManage && (
+          <button type="button" onClick={() => setSortOpen(true)}
+            title="Let the AI re-read WhatsApp items filed as complaints and move the ones that are only requests"
+            className="ml-auto inline-flex items-center gap-1.5 rounded-xl border border-sky-200 bg-sky-50 px-3 py-1.5 text-xs font-semibold text-sky-700 hover:bg-sky-100">
+            <Inbox className="h-3.5 w-3.5" /> Sort existing WhatsApp items
+          </button>
+        )}
+      </div>
+      {sortOpen && <SortRequestsDialog onClose={() => setSortOpen(false)} onMoved={() => load(true)} />}
+
       {/* ── Toolbar ──────────────────────────────────────────────────────── */}
       <div className="flex flex-wrap items-center gap-2 rounded-2xl border border-slate-200 bg-white p-2.5 shadow-sm">
         <div className="flex items-center gap-1 rounded-xl bg-slate-100 p-1">
@@ -483,7 +536,7 @@ export default function ComplaintsBoard() {
       {loading && !data ? (
         <div className="grid gap-4 lg:grid-cols-3">{[0, 1, 2].map(i => <div key={i} className="h-72 animate-pulse rounded-2xl bg-slate-100" />)}</div>
       ) : !items.length ? (
-        <EmptyState filtered={source !== 'ALL' || status !== 'ALL' || !!severity || !!team || !!country || !!q} />
+        <EmptyState requests={isRequests} filtered={source !== 'ALL' || status !== 'ALL' || !!severity || !!team || !!country || !!q} />
       ) : view === 'board' ? (
         <div className="grid gap-4 lg:grid-cols-3">
           {columns.map(col => {
@@ -627,7 +680,101 @@ function ComplaintCard({
   )
 }
 
-function EmptyState({ filtered }: { filtered: boolean }) {
+type SortCandidate = { id: string; title: string; quote: string | null; bookingRef: string | null; raisedAt: string; status: string }
+
+/**
+ * "Sort existing WhatsApp items": the AI re-reads WhatsApp items filed as
+ * complaints (unresolved), lists the ones that are only requests, and moves
+ * the ticked ones to Guest requests. Nothing moves before "Move".
+ */
+function SortRequestsDialog({ onClose, onMoved }: { onClose: () => void; onMoved: () => void }) {
+  const [phase, setPhase] = useState<'checking' | 'ready' | 'moving' | 'error'>('checking')
+  const [checked, setChecked] = useState(0)
+  const [list, setList] = useState<SortCandidate[]>([])
+  const [pick, setPick] = useState<Set<string>>(new Set())
+  const [error, setError] = useState('')
+
+  useEffect(() => {
+    let alive = true
+    void (async () => {
+      try {
+        const res = await fetch('/api/complaints/sort-requests', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' })
+        const json = await res.json()
+        if (!json.success) throw new Error(json.error)
+        if (!alive) return
+        const c = json.data.candidates as SortCandidate[]
+        setChecked(json.data.checked as number); setList(c); setPick(new Set(c.map(x => x.id))); setPhase('ready')
+      } catch (e) {
+        if (alive) { setError(e instanceof Error ? e.message : 'Check failed'); setPhase('error') }
+      }
+    })()
+    return () => { alive = false }
+  }, [])
+
+  const move = async () => {
+    setPhase('moving')
+    try {
+      const res = await fetch('/api/complaints/sort-requests', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ apply: true, ids: Array.from(pick) }),
+      })
+      const json = await res.json()
+      if (!json.success) throw new Error(json.error)
+      toast.success(`${json.data.moved} moved to Guest requests`)
+      onMoved(); onClose()
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : 'Move failed'); setPhase('ready')
+    }
+  }
+
+  return (
+    <div className="fixed inset-0 z-[70] flex items-center justify-center bg-slate-900/50 p-4" onClick={onClose}>
+      <div className="flex max-h-[85vh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl bg-white shadow-2xl" onClick={e => e.stopPropagation()}>
+        <div className="border-b border-slate-100 px-5 py-4">
+          <div className="text-base font-bold text-slate-900">Sort existing WhatsApp items</div>
+          <div className="text-xs text-slate-500">
+            {phase === 'checking' ? 'The AI is re-reading the unresolved WhatsApp complaints…'
+              : phase === 'error' ? error
+              : `${checked} checked · ${list.length} look like requests, not complaints. Untick any that is a real complaint.`}
+          </div>
+        </div>
+        <div className="flex-1 overflow-y-auto px-3 py-2">
+          {phase === 'checking' && <div className="flex items-center justify-center gap-2 py-12 text-sm text-slate-500"><Loader2 className="h-4 w-4 animate-spin" /> Checking…</div>}
+          {phase !== 'checking' && !list.length && phase !== 'error' && <div className="py-12 text-center text-sm text-slate-500">Nothing to move — every one reads as a complaint.</div>}
+          {list.map(c => (
+            <label key={c.id} className="flex cursor-pointer items-start gap-2.5 rounded-xl px-2 py-2 hover:bg-slate-50">
+              <input type="checkbox" className="mt-1" checked={pick.has(c.id)}
+                onChange={e => setPick(p => { const n = new Set(p); if (e.target.checked) n.add(c.id); else n.delete(c.id); return n })} />
+              <div className="min-w-0">
+                <div className="text-sm font-semibold text-slate-900">{c.title}</div>
+                <div className="text-[11px] text-slate-500">{[c.bookingRef, new Date(c.raisedAt).toLocaleDateString('en-GB', { day: '2-digit', month: 'short' })].filter(Boolean).join(' · ')}</div>
+                {c.quote && <div className="mt-0.5 line-clamp-2 text-xs italic text-slate-600">“{c.quote}”</div>}
+              </div>
+            </label>
+          ))}
+        </div>
+        <div className="flex items-center gap-2 border-t border-slate-100 px-5 py-3">
+          <button type="button" onClick={onClose} className="rounded-xl border border-slate-200 px-3.5 py-2 text-sm font-semibold text-slate-600 hover:bg-slate-50">Cancel</button>
+          <button type="button" onClick={move} disabled={phase !== 'ready' || !pick.size}
+            className="ml-auto flex items-center gap-1.5 rounded-xl bg-sky-600 px-4 py-2 text-sm font-semibold text-white shadow hover:bg-sky-700 disabled:opacity-50">
+            {phase === 'moving' ? <Loader2 className="h-4 w-4 animate-spin" /> : <Inbox className="h-4 w-4" />} Move {pick.size} to Guest requests
+          </button>
+        </div>
+      </div>
+    </div>
+  )
+}
+
+function EmptyState({ filtered, requests }: { filtered: boolean; requests?: boolean }) {
+  if (requests && !filtered) {
+    return (
+      <div className="flex flex-col items-center justify-center rounded-3xl border border-dashed border-slate-300 bg-white py-16 text-center">
+        <div className="flex h-16 w-16 items-center justify-center rounded-full bg-sky-100 text-3xl">📨</div>
+        <div className="mt-3 text-base font-bold text-slate-800">No guest requests</div>
+        <div className="mt-1 max-w-sm text-sm text-slate-500">Asks from the AI WhatsApp chat — change a pickup, send the driver&apos;s number, arrange a transfer — land here, apart from complaints.</div>
+      </div>
+    )
+  }
   return (
     <div className="flex flex-col items-center justify-center rounded-3xl border border-dashed border-slate-300 bg-white py-16 text-center">
       <div className="flex h-16 w-16 items-center justify-center rounded-full bg-gradient-to-br from-emerald-100 to-cyan-100 text-3xl">{filtered ? '🔎' : '🌤️'}</div>

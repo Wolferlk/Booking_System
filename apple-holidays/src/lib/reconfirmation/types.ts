@@ -114,6 +114,8 @@ export interface CaseFallback {
   by: string
   reason: FallbackReason
   pdfName: string | null
+  /** 'page' = the agenda page's own "Download with all details" PDF; 'system' = server-made (lib/agenda-page-pdf). */
+  pdfSource?: 'page' | 'system'
   email: FallbackEmailResult | null
   whatsapp: FallbackWaResult[]
   tries: number

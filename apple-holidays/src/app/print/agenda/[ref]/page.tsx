@@ -256,6 +256,9 @@ export default function PrintAgendaPage() {
   const { ref }      = useParams<{ ref: string }>()
   const searchParams = useSearchParams()
   const showDrivers  = searchParams.get('drivers') !== 'false'
+  // ?snapshot=1 — drawn into a PDF by the agenda page for automatic sends
+  // (lib/agenda-page-pdf.ts): no print dialog, just flag when ready.
+  const snapshot     = searchParams.get('snapshot') === '1'
 
   const [items,   setItems]   = useState<AgendaItem[]>([])
   const [booking, setBooking] = useState<BookingInfo | null>(null)
@@ -309,15 +312,19 @@ export default function PrintAgendaPage() {
   useEffect(() => {
     if (!ready) return
     const images = tickets.filter(t => ticketFileKind(t) === 'image')
+    const done = () => {
+      if (snapshot) document.documentElement.dataset.agendaReady = booking ? '1' : 'error'
+      else window.print()
+    }
     if (images.length === 0) {
-      const t = setTimeout(() => window.print(), 600)
+      const t = setTimeout(done, 600)
       return () => clearTimeout(t)
     }
 
     let printed = false
     let loaded  = 0
     const fire = () => {
-      if (!printed) { printed = true; window.print() }
+      if (!printed) { printed = true; done() }
     }
     const onSettled = () => {
       loaded++
@@ -331,7 +338,7 @@ export default function PrintAgendaPage() {
     })
     const fallback = setTimeout(fire, 6000)
     return () => clearTimeout(fallback)
-  }, [ready, tickets])
+  }, [ready, tickets, snapshot, booking])
 
   if (!ready || !booking) {
     return (
