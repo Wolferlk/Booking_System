@@ -104,6 +104,7 @@ import { ClipboardCheck, PhoneCall, AudioLines } from 'lucide-react'
 // Light / dark mode for this page — both only apply under `html.bk-dark`.
 import './booking-dark.generated.css'
 import './booking-theme.css'
+import { BookingOriginBadge, useBookingOrigins } from '@/components/bookings/booking-sales-source'
 
 /**
  * Who holds the hotel reservation — the guest/agent, or us.
@@ -197,6 +198,8 @@ const CAN_CANCEL_ROLES: string[] = ['BT_USER', 'TE_USER', 'GT_VN_USER', 'SUPER_A
 export default function BookingDetailPage() {
   const { ref } = useParams<{ ref: string }>()
   const router = useRouter()
+  // Booking source: Apple New AI System / Old Apple System, or the Aahaas channel.
+  const { origins: bookingOrigins, loading: bookingOriginLoading } = useBookingOrigins(ref ? [ref] : [])
   const { data: session } = useSession()
   const role = (session?.user?.role ?? '') as UserRole
   // Each user's own light/dark choice for this page.
@@ -1858,6 +1861,7 @@ Wishing you a wonderful trip! ✈️
                   departureDate={booking.departureDate as string}
                   hasCustomerReview={hasGuestFeedback}
                 />
+                <BookingOriginBadge origin={bookingOrigins[ref]} loading={bookingOriginLoading} size="md" />
                 {hotelOnly && <HotelOnlyChip />}
                 {flightOnly && <FlightOnlyChip />}
                 {activityOnly && <ActivityOnlyChip />}

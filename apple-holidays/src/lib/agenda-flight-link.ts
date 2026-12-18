@@ -39,6 +39,9 @@ export interface LinkableAgendaItem {
   location?: string | null
   details?: string | null
   serviceType?: string | null
+  /** Tells apart two flights from the same airport on one day. */
+  meetingTime?: string | null
+  timeFrom?: string | null
 }
 
 /** How the movement relates to the flight it was matched with. */
@@ -128,6 +131,36 @@ function mentionsAirport(text: string | null | undefined, apt: string | null | u
     if (named && needleCodes.includes(named)) return true
   }
   return false
+}
+
+/**
+ * Several flights fit one airport row — same day, same airport. A single
+ * candidate is returned as is. Otherwise the row's own time picks: a drop-off
+ * belongs to the first flight leaving after it, a pickup to the last flight
+ * landed by it. No time, or no flight on the right side of it, is still
+ * ambiguous and gives null — a wrong flight in a guest's PDF is worse than none.
+ */
+function pickByTime(
+  candidates: LinkableFlight[],
+  item: LinkableAgendaItem,
+  role: 'departure' | 'arrival',
+): LinkableFlight | null {
+  if (candidates.length === 1) return candidates[0]
+  const rowTime = flightClock(item.meetingTime ?? item.timeFrom)
+  if (!rowTime || !/^\d{2}:\d{2}$/.test(rowTime)) return null
+  const clockOf = (f: LinkableFlight) => {
+    const t = flightClock(role === 'departure' ? f.depTime : f.arrTime)
+    return t && /^\d{2}:\d{2}$/.test(t) ? t : null
+  }
+  const timed = candidates
+    .map(f => ({ f, t: clockOf(f) }))
+    .filter((x): x is { f: LinkableFlight; t: string } => x.t !== null)
+  if (role === 'departure') {
+    const after = timed.filter(x => x.t > rowTime).sort((a, b) => a.t.localeCompare(b.t))
+    return after[0]?.f ?? null
+  }
+  const before = timed.filter(x => x.t <= rowTime).sort((a, b) => b.t.localeCompare(a.t))
+  return before[0]?.f ?? null
 }
 
 /** "PQC Airport", "Noi Bai", "Da Nang International Airport", "HAN". */
@@ -270,15 +303,26 @@ export function linkFlight(
   const sector = sameDay.find(f => mentionsAirport(from, f.fromApt) && mentionsAirport(to, f.toApt))
   if (sector) return build(sector, 'sector')
 
-  // 3. Drop-off at the departure airport — a flight leaving that day.
-  const departure = departing.find(f => mentionsAirport(to, f.fromApt))
-  if (departure) return build(departure, 'departure')
+  // 3. Drop-off at the departure airport — a flight leaving that day. Two
+  //    flights out of the same airport on one day (16864: TR 644 SIN 12:00 and
+  //    AI 2108 SIN 19:40) used to both land on the first one, so the 08:00 and
+  //    15:40 drop-offs showed the same flight. The row's own time decides.
+  const departures = departing.filter(f => mentionsAirport(to, f.fromApt))
+  if (departures.length > 0) {
+    const departure = pickByTime(departures, item, 'departure')
+    return departure ? build(departure, 'departure') : null
+  }
 
   // 4. Pickup from the arrival airport — a flight landing that day first, then
   //    one dated that day (rows typed with the arrival date as the flight date).
-  const arrival = landing.find(f => mentionsAirport(from, f.toApt))
-    ?? departing.find(f => mentionsAirport(from, f.toApt))
-  if (arrival) return build(arrival, 'arrival')
+  const landingHere = landing.filter(f => mentionsAirport(from, f.toApt))
+  const arrivals = landingHere.length > 0
+    ? landingHere
+    : departing.filter(f => mentionsAirport(from, f.toApt))
+  if (arrivals.length > 0) {
+    const arrival = pickByTime(arrivals, item, 'arrival')
+    return arrival ? build(arrival, 'arrival') : null
+  }
 
   // 5. One flight, one airport row, no ambiguity left to resolve.
   if (sameDay.length === 1) {

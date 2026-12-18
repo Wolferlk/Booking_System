@@ -909,6 +909,7 @@ ${tqDocumentText
       date: String(item.date ?? ''),
       fromPoint: item.fromPoint, toPoint: item.toPoint,
       location: item.location, details: item.details, serviceType: item.serviceType,
+      meetingTime: item.meetingTime,
     }
     const link = linkFlight(row, flightRows, pickupRules)
     const untimed = isUntimedAirportTransfer(row, flightRows, pickupRules)

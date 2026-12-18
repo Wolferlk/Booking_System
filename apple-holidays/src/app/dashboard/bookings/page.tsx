@@ -40,6 +40,7 @@ import {
   ConfirmOriginBadge, ConfirmOriginCreatedNote, ConfirmOriginStrip, useConfirmOrigins,
   type ConfirmOriginFilter,
 } from '@/components/bookings/confirm-origin'
+import { BookingOriginBadge, useBookingOrigins } from '@/components/bookings/booking-sales-source'
 import type { InvoicePaymentSummary } from '@/lib/accounts-invoice-db'
 import {
   BAR_QUICK_FILTER_LABELS, BAR_QUICK_FILTERS, isQuickFilter, QUICK_FILTER_LABELS,
@@ -869,6 +870,8 @@ function BookingsPageInner({ seed }: { seed: URLSearchParams }) {
   const allRefs      = bookings.map(b => b.bookingRef)
   // NEW vs RE-CONFIRMED (Apple quote history) for recent rows on this page.
   const { origins: confirmOrigins, loading: confirmLoading } = useConfirmOrigins(bookings)
+  // Booking source: Apple New AI System / Old Apple System, or the Aahaas channel.
+  const { origins: bookingOrigins, loading: bookingOriginsLoading } = useBookingOrigins(allRefs)
   const [originFilter, setOriginFilter] = useState<ConfirmOriginFilter>(null)
   const visibleBookings = originFilter
     ? bookings.filter(b => confirmOrigins[b.bookingRef]?.kind === originFilter)
@@ -1765,6 +1768,7 @@ function BookingsPageInner({ seed }: { seed: URLSearchParams }) {
                     <th>Booking / Numbers</th>
                     <th>Country</th>
                     <th>Lead Passenger</th>
+                    <th title="Where the booking came from: Apple (New AI System / Old Apple System) or the Aahaas channel (AI WhatsApp Chat, AI Call, TravelQuoteGPT B2B / B2C, App, Website)">Source</th>
                     <th>Agent</th>
                     {/* Client money: what the booking was invoiced and how much
                         of it is in. Green paid, amber part paid, red owing. */}
@@ -1979,6 +1983,11 @@ function BookingsPageInner({ seed }: { seed: URLSearchParams }) {
 
                         {/* Lead passenger */}
                         <td>{lead?.name ?? '—'}</td>
+
+                        {/* Booking source */}
+                        <td>
+                          <BookingOriginBadge origin={bookingOrigins[b.bookingRef]} loading={bookingOriginsLoading} showSystem />
+                        </td>
 
                         {/* Agent */}
                         <td className="text-slate-500 text-xs">{b.agent ?? '—'}</td>
