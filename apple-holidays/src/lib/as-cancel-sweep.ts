@@ -6,7 +6,7 @@
  * on. This module is the dependable daily pass the desk asked for:
  *
  *   • **Daily** — at the configured hour (Asia/Colombo), list every quotation
- *     *created* in the last N days (default 2) that AppleSystem now shows at
+ *     *created* in the last N days (default 14) that AppleSystem now shows at
  *     status 3, and send each booking we hold for one of them to accounts as
  *     "requested to cancel" (PENDING_CANCELLATION).
  *   • **Range** — a person picks a from/to window (by create date or arrival
@@ -68,7 +68,7 @@ export interface CancelDailyConfig {
 export const DEFAULT_DAILY: CancelDailyConfig = {
   enabled: true,
   hour: 7,
-  lookbackDays: 2,
+  lookbackDays: 14,
   autoRequest: true,
 }
 

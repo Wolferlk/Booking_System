@@ -236,7 +236,7 @@ export default function CancellationsTab() {
             </h2>
             <p className="mt-1.5 text-sm text-slate-300 max-w-2xl leading-relaxed">
               Every day the system asks AppleSystem which quotations created in the last{' '}
-              <strong className="text-white">{cfg?.lookbackDays ?? 2} days</strong> are now cancelled (status 3),
+              <strong className="text-white">{cfg?.lookbackDays ?? 14} days</strong> are now cancelled (status 3),
               checks each one twice, and moves the booking to <strong className="text-orange-300">Requested to cancel</strong>.
               Nothing is ever cancelled outright — accounts decide.
             </p>

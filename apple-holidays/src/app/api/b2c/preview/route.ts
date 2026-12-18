@@ -17,6 +17,7 @@ import {
   fetchOrderHeaders,
   fetchOrderProducts,
   fetchOrderTransportLegs,
+  fetchQuotationTrips,
   isB2cConfigured,
 } from '@/lib/b2c-db'
 import { mapB2cOrder } from '@/lib/b2c-booking-map'
@@ -49,11 +50,12 @@ export async function GET(req: NextRequest) {
       return buildApiSuccess({ upcomingFrom, orders: [], skipped: [], counts: zeroCounts() })
     }
 
-    const [products, customers, flightRows, transportLegs] = await Promise.all([
+    const [products, customers, flightRows, transportLegs, quoteTrips] = await Promise.all([
       fetchOrderProducts(orderIds),
       fetchOrderCustomers(orderIds),
       fetchFlightBookings(orderIds),
       fetchOrderTransportLegs(orderIds).catch(() => []),
+      fetchQuotationTrips(orderIds),
     ])
 
     const productsByOrder = groupBy(products, (p) => Number(p.order_id))
@@ -85,6 +87,7 @@ export async function GET(req: NextRequest) {
         customer: customerByOrder.get(id),
         flights: flightsByOrder.get(id) ?? [],
         transportLegs: transportByOrder.get(id) ?? [],
+        quoteTrip: quoteTrips.get(id) ?? null,
       })
 
       if (!result.ok) {

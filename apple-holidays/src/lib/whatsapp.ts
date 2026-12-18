@@ -1086,6 +1086,12 @@ export interface BriefingMovement {
    * VN43244's guest we would collect them at 08:00 on a day we had no transfer.
    */
   freeDay?:     boolean
+  /**
+   * Leisure / Hotel Only with no driver, guide, vendor or ticket of ours: the
+   * service happens but someone else runs it (VN43244 14 Dec airport drop by
+   * the agent's own supplier). Listed with its time, never as our "Pick-up".
+   */
+  notArranged?: boolean
 }
 
 /**
@@ -1208,13 +1214,15 @@ export function formatCustomerDailyBriefingMessage(params: {
     services.forEach((m, idx) => {
       const route = [m.fromPoint, m.toPoint].filter(Boolean).join(' → ') || m.location
       const window = m.timeFrom ? `${m.timeFrom}${m.timeTo ? `–${m.timeTo}` : ''}` : null
-      const own = m.serviceType === 'OWN_ARRANGEMENT'
+      const ownType = m.serviceType === 'OWN_ARRANGEMENT'
+      const own = ownType || !!m.notArranged
       lines.push(`${multi ? `*${idx + 1}. ` : `*`}${route}*`)
       // Own arrangement = booked by the guest or another vendor: we do not pick
       // them up, so a time is shown as a time, never as "Pick-up".
       if (m.meetingTime) lines.push(own ? `   ⏰ ${m.meetingTime}` : `   ⏰ Pick-up: *${m.meetingTime}*`)
       else if (window)   lines.push(`   ⏰ ${window}`)
-      if (own) lines.push(`   🧭 Own arrangement — not arranged by our team`)
+      if (ownType) lines.push(`   🧭 Own arrangement — not arranged by our team`)
+      else if (own) lines.push(`   🧭 Arranged separately — no driver from our team`)
       const svc = SERVICE_LABEL[m.serviceType]
       if (svc && !own) lines.push(`   🚐 ${svc}`)
       if (m.mealPlan) lines.push(`   🍽 Meals: ${m.mealPlan}`)

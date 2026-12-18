@@ -21,6 +21,7 @@ import {
   fetchOrderHeaders,
   fetchOrderProducts,
   fetchOrderTransportLegs,
+  fetchQuotationTrips,
   isB2cConfigured,
   type B2cOrderProduct,
   type B2cTransportLeg,
@@ -312,7 +313,7 @@ export async function runB2cImport(opts: RunB2cImportOptions = {}): Promise<B2cI
   const orderIds = headers.map((h) => Number(h.order_id))
 
   // Three bulk reads rather than per-order queries — one round trip each.
-  const [products, customers, flightRows, travellers, transportLegs] = await Promise.all([
+  const [products, customers, flightRows, travellers, transportLegs, quoteTrips] = await Promise.all([
     fetchOrderProducts(orderIds),
     fetchOrderCustomers(orderIds),
     fetchFlightBookings(orderIds),
@@ -323,6 +324,8 @@ export async function runB2cImport(opts: RunB2cImportOptions = {}): Promise<B2cI
       summary.warnings!.push(`Transport legs unavailable, imported without them: ${err instanceof Error ? err.message : String(err)}`)
       return []
     }),
+    // Travel Quote GPT trips: the quoted dates and leisure days. Never throws.
+    fetchQuotationTrips(orderIds),
   ])
   if (travellers.error) {
     summary.warnings!.push(`Traveller names unavailable, used store account names: ${travellers.error}`)
@@ -350,6 +353,7 @@ export async function runB2cImport(opts: RunB2cImportOptions = {}): Promise<B2cI
         flights: flightsByOrder.get(orderId) ?? [],
         travellers: travellers.byOrder.get(orderId),
         transportLegs: transportByOrder.get(orderId) ?? [],
+        quoteTrip: quoteTrips.get(orderId) ?? null,
       })
 
       if (!result.ok) {

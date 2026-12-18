@@ -35,7 +35,7 @@ import { testBookingRefs, isTestBookingForGuestMessages, TEST_BOOKING_GUEST_SKIP
 import { sentViaTempWhatsApp } from '@/lib/temp-wa/dedupe'
 import { contactCandidateOr, messageTargetsFor } from '@/lib/guest-route'
 import { emailGuestCopy, guestEmailDue, emailMutedFilter, emailCandidateOr } from '@/lib/guest-email-automation'
-import { isGuestFreeDay } from '@/lib/leisure-day'
+import { isGuestFreeDay, resolveIsLeisure } from '@/lib/leisure-day'
 import { dailyPlanHeld, GATE_HELD_REASON } from '@/lib/agenda-gate'
 
 // Same fixed-offset convention as /api/cron/driver-notify (UTC+7 Vietnam default)
@@ -404,6 +404,22 @@ async function sendDailyBriefingForBookingInner(
     !(i.assignment?.driverName?.trim() || i.assignment?.driver?.name?.trim()),
   ).map(i => i.id))
 
+  // Leisure / Hotel Only = "no driver from us". With nobody of ours on the row
+  // (no driver, guide, vendor or ticket) it is arranged elsewhere — VN43244
+  // 10/11/14 Dec were MakeMyTrip's own supplier, yet the plan said
+  // "Pick-up 07:00 · Private transfer" and the guest waited for our car.
+  // Still listed (the guest has that service), never as our pick-up.
+  const notArrangedIds = new Set(agendaItems.filter(i => {
+    if (freeDayIds.has(i.id)) return false
+    if (!(i.isHotelOnly === true || resolveIsLeisure(i))) return false
+    if (dayTickets.some(t => t.agendaItemId === i.id)) return false
+    const a = i.assignment
+    return !(a && (
+      a.driverName?.trim() || a.driver?.name?.trim() || a.driverPhone?.trim() ||
+      a.guideName?.trim() || a.guide?.name?.trim() || a.guidePhone?.trim() ||
+      a.tourVendorName?.trim() || a.tourVendor?.name?.trim() || a.tourVendorPhone?.trim()))
+  }).map(i => i.id))
+
   const hasContent = agendaItems.some(i => !freeDayIds.has(i.id)) || flights.length > 0 ||
     checkIns.length > 0 || checkOuts.length > 0 || isDeparting
   if (!hasContent && !opts.allowEmpty) {
@@ -452,6 +468,7 @@ async function sendDailyBriefingForBookingInner(
         hasImage:  Boolean(t.fileUrl),
       })),
     freeDay: freeDayIds.has(item.id),
+    notArranged: notArrangedIds.has(item.id),
   }))
 
   // Ticket/voucher files to send as media right after the text. fileUrl is a

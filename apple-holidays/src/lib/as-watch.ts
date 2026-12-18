@@ -60,6 +60,7 @@ import {
   getCancelActionEnabled,
   listCancelEntries,
   AS_CANCELLED_STATUSES,
+  CANCEL_WATCH_MIN_DAYS,
   type CancelSweepSummary,
   type CancelEntry,
 } from '@/lib/as-watch-cancel'
@@ -371,8 +372,24 @@ export async function runAsWatch(
       })
 
       const confirmed = items.filter((it) => String(it.status ?? '') === '2')
-      const cancelled = items.filter((it) =>
+      let cancelled = items.filter((it) =>
         (AS_CANCELLED_STATUSES as readonly string[]).includes(String(it.status ?? '')))
+
+      // Cancellations are watched over at least CANCEL_WATCH_MIN_DAYS, even when
+      // the import window is shorter: one extra list call, cancelled rows only.
+      const cancelWin = watchWindow(CANCEL_WATCH_MIN_DAYS)
+      if (cancelWin.from < from) {
+        const { items: older } = await listByCreateDate({
+          fromCreateDate: cancelWin.from,
+          toCreateDate: to,
+          statuses: [...AS_CANCELLED_STATUSES],
+        })
+        const key = (it: ASBookingListItem) => String(it.id ?? it.quotation_no ?? '')
+        const seen = new Set(cancelled.map(key))
+        cancelled = cancelled.concat(older.filter((it) =>
+          (AS_CANCELLED_STATUSES as readonly string[]).includes(String(it.status ?? '')) &&
+          !seen.has(key(it))))
+      }
 
       check.found = confirmed.length
 

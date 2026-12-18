@@ -186,7 +186,7 @@ export default function CancelSweepCard({ onRan }: { onRan?: () => void }) {
           </div>
           <p className="text-xs text-slate-500 mt-1.5 leading-relaxed max-w-2xl">
             Once a day it lists every quotation <span className="font-medium">created in the last{' '}
-            {cfg?.lookbackDays ?? 2} days</span> that AppleSystem now shows as cancelled (status 3).
+            {cfg?.lookbackDays ?? 14} days</span> that AppleSystem now shows as cancelled (status 3).
             Each booking we hold for one is double-checked with AppleSystem, then moved to{' '}
             <span className="font-medium text-orange-700">Requested to cancel</span> for accounts to approve.
             It shows on the MC Report and Ops Board, drivers and vendors are locked, and tickets can still be issued.

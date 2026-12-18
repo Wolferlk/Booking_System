@@ -23,6 +23,7 @@ import type {
   B2cOrderCustomer,
   B2cOrderHeader,
   B2cOrderProduct,
+  B2cQuoteTrip,
   B2cTransportLeg,
 } from './b2c-db'
 
@@ -438,6 +439,40 @@ export function distinguishRepeatedRows<T extends { date: string; title: string;
   return out
 }
 
+/**
+ * "Day at leisure" rows for the quoted days that have nothing on them.
+ *
+ * A Travel Quote GPT trip can hold a day with no product (16914 / AH519404:
+ * Hanoi · Mon 04 Jan — At leisure). The store has no line for it, so without
+ * this the booking's itinerary and agenda simply stop a day early. A day gets
+ * a row only when the quotation planned nothing on it AND no booked line or
+ * transfer falls on it; the title matches the agenda's leisure rule
+ * (agenda-service-type LEISURE_TITLE_RE). Pure.
+ */
+export function quoteLeisureRows(
+  trip: B2cQuoteTrip | null | undefined,
+  booked: { date: string }[],
+  arrival: string,
+  departure: string,
+): MappedB2cItineraryItem[] {
+  if (!trip) return []
+  const bookedDays = new Set(booked.map((r) => r.date))
+  const seen = new Set<string>()
+  const rows: MappedB2cItineraryItem[] = []
+  for (const d of trip.days) {
+    if (d.lines > 0 || bookedDays.has(d.date) || seen.has(d.date)) continue
+    if (d.date < arrival || d.date > departure) continue
+    seen.add(d.date)
+    rows.push({
+      dayNo: Math.max(1, dayOffset(arrival, d.date) + 1),
+      date: d.date,
+      title: d.city ? `Day at leisure in ${d.city}` : 'Day at leisure',
+      description: `Free day — nothing booked (Travel Quote GPT ${trip.quotationRef} v${trip.version})`,
+    })
+  }
+  return rows
+}
+
 // ─── Main mapping ─────────────────────────────────────────────────────────────
 
 export function mapB2cOrder(input: {
@@ -449,6 +484,13 @@ export function mapB2cOrder(input: {
   travellers?: OrderTravellers
   /** Chauffeur legs of the order's Transport (category 7) lines. */
   transportLegs?: B2cTransportLeg[]
+  /**
+   * The trip as saved on Travel Quote GPT (b2c-db `fetchQuotationTrips`).
+   * Widens the dates to the quoted trip and adds the quoted days that have
+   * nothing booked as "Day at leisure" rows. Absent for store orders not
+   * placed from a quotation.
+   */
+  quoteTrip?: B2cQuoteTrip | null
 }): MapResult {
   const { header: storeHeader, products, customer, flights, travellers } = input
   const transportRows = transportItineraryRows(input.transportLegs ?? [])
@@ -464,12 +506,22 @@ export function mapB2cOrder(input: {
   // The header only knows `checkouts_more_data` dates. Transport often runs a
   // day past the last hotel/activity (the departure airport drop), so the trip
   // is widened to cover it.
-  const transportDates = transportRows.map((r) => r.date).sort()
-  const header: B2cOrderHeader = transportDates.length === 0 ? storeHeader : {
+  //
+  // The quotation the desk built on Travel Quote GPT knows the whole trip,
+  // including days with nothing booked (a day at leisure, the departure day),
+  // which never reach the store's service dates — 16914 / AH519404 AMD5 was
+  // quoted 01→04 Jan but its lines only cover 01→03 Jan. Widened only: a
+  // booked line outside the quoted span still counts.
+  const quoteTrip = input.quoteTrip ?? null
+  const spanDates = [
+    ...transportRows.map((r) => r.date),
+    ...(quoteTrip ? [quoteTrip.start, quoteTrip.end] : []),
+  ].sort()
+  const header: B2cOrderHeader = spanDates.length === 0 ? storeHeader : {
     ...storeHeader,
-    arrival: transportDates[0] < storeHeader.arrival ? transportDates[0] : storeHeader.arrival,
-    departure: transportDates[transportDates.length - 1] > storeHeader.departure
-      ? transportDates[transportDates.length - 1]
+    arrival: spanDates[0] < storeHeader.arrival ? spanDates[0] : storeHeader.arrival,
+    departure: spanDates[spanDates.length - 1] > storeHeader.departure
+      ? spanDates[spanDates.length - 1]
       : storeHeader.departure,
   } as B2cOrderHeader
 
@@ -532,7 +584,7 @@ export function mapB2cOrder(input: {
 
   // Transport legs slot in by date after the day's products (stable sort), so an
   // order without transport keeps exactly the rows it always had.
-  const itineraryItems: MappedB2cItineraryItem[] = [
+  const bookedRows: MappedB2cItineraryItem[] = [
     ...distinguishRepeatedRows(productItems),
     ...transportRows.map((r) => ({
       dayNo: Math.max(1, dayOffset(header.arrival, r.date) + 1),
@@ -540,6 +592,10 @@ export function mapB2cOrder(input: {
       title: r.title,
       description: r.description,
     })),
+  ]
+  const itineraryItems: MappedB2cItineraryItem[] = [
+    ...bookedRows,
+    ...quoteLeisureRows(quoteTrip, bookedRows, header.arrival, header.departure),
   ].sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0))
 
   const pnlLines: MappedB2cPnlLine[] = products.map((p, i) => {
@@ -616,6 +672,9 @@ export function mapB2cOrder(input: {
       source: {
         channel: 'AAHAAS_B2C',
         orderId,
+        quotationTrip: quoteTrip
+          ? { ref: quoteTrip.quotationRef, version: quoteTrip.version, start: quoteTrip.start, end: quoteTrip.end }
+          : null,
         bookedDate: header.bookedDate,
         checkoutDate: customer?.checkout_date ?? null,
         checkoutStatus: customer?.checkout_status ?? null,

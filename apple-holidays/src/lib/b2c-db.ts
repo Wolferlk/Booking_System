@@ -1373,3 +1373,134 @@ function sanitizeIds(ids: number[]): string {
   })
   return clean.join(',')
 }
+
+// ─── Travel Quote GPT: the quotation's own trip ───────────────────────────────
+
+/** One day of the saved quotation (`trip_snapshot.days[]`). */
+export interface B2cQuoteTripDay {
+  date: string
+  city: string | null
+  /** Planned lines on the day; 0 = a day with nothing booked (at leisure). */
+  lines: number
+}
+
+/** The trip as the desk last saved it on Travel Quote GPT. */
+export interface B2cQuoteTrip {
+  quotationRef: string
+  version: number
+  start: string
+  end: string
+  days: B2cQuoteTripDay[]
+}
+
+const YMD_RE = /^\d{4}-\d{2}-\d{2}$/
+
+function ymd(v: unknown): string | null {
+  const s = String(v ?? '').slice(0, 10)
+  return YMD_RE.test(s) ? s : null
+}
+
+function parseTripDays(raw: unknown): B2cQuoteTripDay[] {
+  let days: unknown = raw
+  if (typeof raw === 'string') {
+    try { days = JSON.parse(raw) } catch { return [] }
+  }
+  if (!Array.isArray(days)) return []
+  const out: B2cQuoteTripDay[] = []
+  for (const d of days) {
+    if (!d || typeof d !== 'object') continue
+    const rec = d as Record<string, unknown>
+    const date = ymd(rec.date)
+    if (!date) continue
+    const city = rec.overnight && typeof rec.overnight === 'object'
+      ? (rec.overnight as Record<string, unknown>).name
+      : rec.city && typeof rec.city === 'object' ? (rec.city as Record<string, unknown>).name : null
+    out.push({
+      date,
+      city: typeof city === 'string' && city.trim() ? city.trim() : null,
+      lines: Array.isArray(rec.lines) ? rec.lines.length : 0,
+    })
+  }
+  return out
+}
+
+/**
+ * The trip each order was quoted for on Travel Quote GPT, keyed by order id.
+ *
+ * The store only knows dates of booked lines, so a day with nothing on it —
+ * a day at leisure, the departure day — never reaches `MIN/MAX(service_date)`
+ * (16914 / AH519404 AMD5: quoted 01→04 Jan, store lines 01→03 Jan). The
+ * quotation register keeps the whole trip. Same lookup as the ERP's
+ * `B2cQuotationTripDates`, so the booking and the invoice agree:
+ *
+ *   order → quotation_ref by `confirmed_order_id`, else through the checkout
+ *   session's cart (`travel_ai_checkout_sessions.cart_id` = version `cart_id`)
+ *   → the LATEST saved version of that quotation with a trip snapshot.
+ *
+ * Read-only; only the start/end dates and the days array are lifted out of
+ * the snapshot. Orders not placed from a quotation are simply absent. Never
+ * throws — an unreadable register returns what it has (or nothing).
+ */
+export async function fetchQuotationTrips(orderIds: number[]): Promise<Map<number, B2cQuoteTrip>> {
+  const out = new Map<number, B2cQuoteTrip>()
+  if (orderIds.length === 0) return out
+  try {
+    const ids = sanitizeIds(orderIds)
+    const refs = new Map<number, string>()
+    const direct = await b2cQuery<mysql.RowDataPacket & { order_id: number; quotation_ref: string }>(
+      `SELECT confirmed_order_id AS order_id, quotation_ref
+         FROM tbl_future_travel_quotation
+        WHERE confirmed_order_id IN (${ids})
+        ORDER BY version`,
+    )
+    for (const r of direct) if (r.quotation_ref) refs.set(Number(r.order_id), String(r.quotation_ref))
+
+    const missing = orderIds.filter((id) => !refs.has(id))
+    if (missing.length) {
+      const viaCart = await b2cQuery<mysql.RowDataPacket & { order_id: number; quotation_ref: string }>(
+        `SELECT s.order_id, q.quotation_ref
+           FROM travel_ai_checkout_sessions s
+           JOIN tbl_future_travel_quotation q ON q.cart_id = s.cart_id
+          WHERE s.order_id IN (${sanitizeIds(missing)})
+          ORDER BY s.id`,
+      ).catch(() => [] as (mysql.RowDataPacket & { order_id: number; quotation_ref: string })[])
+      for (const r of viaCart) if (r.quotation_ref) refs.set(Number(r.order_id), String(r.quotation_ref))
+    }
+    if (refs.size === 0) return out
+
+    const refList = Array.from(new Set(refs.values()))
+    const rows = await b2cQuery<mysql.RowDataPacket & {
+      quotation_ref: string; version: number; start_date: string | null; end_date: string | null; days: unknown
+    }>(
+      `SELECT quotation_ref, version,
+              JSON_UNQUOTE(JSON_EXTRACT(trip_snapshot, '$.trip.start_date')) AS start_date,
+              JSON_UNQUOTE(JSON_EXTRACT(trip_snapshot, '$.trip.end_date'))   AS end_date,
+              JSON_EXTRACT(trip_snapshot, '$.days') AS days
+         FROM tbl_future_travel_quotation
+        WHERE quotation_ref IN (?) AND trip_snapshot IS NOT NULL AND JSON_VALID(trip_snapshot)
+        ORDER BY version`,
+      [refList],
+    )
+    // ORDER BY version: the last row per quotation is its latest saved version.
+    const latest = new Map<string, B2cQuoteTrip>()
+    for (const r of rows) {
+      const start = ymd(r.start_date)
+      if (!start) continue
+      const end = ymd(r.end_date) ?? start
+      latest.set(String(r.quotation_ref), {
+        quotationRef: String(r.quotation_ref),
+        version: Number(r.version),
+        start,
+        end: end < start ? start : end,
+        days: parseTripDays(r.days),
+      })
+    }
+    refs.forEach((ref, orderId) => {
+      const trip = latest.get(ref)
+      if (trip) out.set(orderId, trip)
+    })
+  } catch (err) {
+    console.warn('[b2c-db] quotation trips not read (store dates used):', err instanceof Error ? err.message : err)
+  }
+  return out
+}

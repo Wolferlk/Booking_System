@@ -90,6 +90,30 @@ export const AS_CANCELLED_STATUSES = ['3'] as const
  */
 export const AS_CANCEL_ACTOR = 'AppleSystem'
 
+/**
+ * How far back AppleSystem cancellations are watched, by quotation create date.
+ * The Live Watch sweeps cancelled rows over at least this window even when its
+ * import window is shorter, and the daily check defaults to it.
+ */
+export const CANCEL_WATCH_MIN_DAYS = 14
+
+/**
+ * A tour whose arrival has passed is normally held for a person (see the
+ * on-ground guard). It is still sent for approval automatically when nothing has
+ * been operated: the booking never left DRAFT, or it was imported after its own
+ * arrival date (a back-dated file such as VN44060) — and only while the arrival
+ * is within this many days.
+ */
+const PAST_ARRIVAL_AUTO_DAYS = 14
+
+function neverOperated(b: { status: BookingStatus; arrivalDate: Date | null; createdAt: Date }, now: Date): boolean {
+  if (!b.arrivalDate) return false
+  if (now.getTime() - b.arrivalDate.getTime() > PAST_ARRIVAL_AUTO_DAYS * 86_400_000) return false
+  if (b.status === 'DRAFT') return true
+  // Imported on or after the arrival day: OPS never ran this tour.
+  return b.createdAt.toISOString().slice(0, 10) >= b.arrivalDate.toISOString().slice(0, 10)
+}
+
 /** Ledger retention — read whole on every tick, so keep it small. */
 const MAX_ENTRIES = 60
 /** `system_settings.value` is MySQL TEXT; stay far below the 65,535-byte ceiling. */
@@ -197,7 +221,7 @@ const BOOKING_SELECT = {
   id: true, bookingRef: true, status: true, isNumber: true, agent: true,
   agentBookingId: true, fileHandler: true, arrivalDate: true, departureDate: true,
   paxAdults: true, paxChildren: true, paxInfants: true, quotedTotal: true,
-  currency: true, operationCountry: true, cancelRequestedAt: true,
+  currency: true, operationCountry: true, cancelRequestedAt: true, createdAt: true,
   passengers: { where: { isLead: true }, take: 1, select: { name: true } },
 } as const
 
@@ -783,8 +807,10 @@ export async function sweepCancellations(
       // A tour that has already started is not an automation's to suspend.
       // PENDING_CANCELLATION locks the file and stops the guest messaging, which
       // is the last thing a running tour needs. It is raised loudly instead.
+      // A file OPS never operated (still DRAFT, or imported after its arrival)
+      // is not on the ground in any sense that matters — it goes the normal way.
       const onGround = booking.arrivalDate ? booking.arrivalDate.getTime() <= now.getTime() : false
-      if (onGround) {
+      if (onGround && !neverOperated(booking, now)) {
         summary.awaiting++
         const note =
           'The tour has already started. Suspending a booking on the ground stops the guest ' +

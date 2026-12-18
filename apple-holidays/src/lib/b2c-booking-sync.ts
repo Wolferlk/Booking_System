@@ -59,6 +59,7 @@ import {
   fetchOrderHeaderById,
   fetchOrderProducts,
   fetchOrderTransportLegs,
+  fetchQuotationTrips,
   isB2cConfigured,
   type B2cOrderProduct,
   type B2cTransportLeg,
@@ -448,6 +449,10 @@ export async function syncB2cBooking(bookingRef: string, opts: B2cSyncOptions): 
     throw new B2cSyncError(`Store order ${orderId} has no dated travel lines any more. Nothing was changed.`, 422)
   }
 
+  // Travel Quote GPT trip (quoted dates + leisure days). Never throws; an
+  // unreadable register just leaves the store's own dates.
+  const quoteTrip = (await fetchQuotationTrips([orderId])).get(orderId) ?? null
+
   const mappedResult = mapB2cOrder({
     header,
     products,
@@ -455,6 +460,7 @@ export async function syncB2cBooking(bookingRef: string, opts: B2cSyncOptions): 
     flights: flightRows.map((r) => parseFlightBooking(r)),
     travellers: travellers.byOrder.get(orderId),
     transportLegs,
+    quoteTrip,
   })
   if (!mappedResult.ok) {
     throw new B2cSyncError(`Store order ${orderId} cannot be mapped (${mappedResult.detail}). Nothing was changed.`, 422)
