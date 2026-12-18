@@ -25,7 +25,7 @@ import { createPortal } from 'react-dom'
 import { motion, AnimatePresence, useReducedMotion } from 'framer-motion'
 import {
   X, Loader2, Download, Search, CalendarRange, Globe2, ArrowUpDown,
-  PlaneLanding, PlaneTakeoff, ExternalLink, CircleAlert, Info,
+  PlaneLanding, PlaneTakeoff, ExternalLink, CircleAlert, Info, Filter, UserRound, HelpCircle,
 } from 'lucide-react'
 import { toast } from 'sonner'
 import { cn, formatDate } from '@/lib/utils'
@@ -34,7 +34,7 @@ import type { ReadinessState } from '@/lib/booking-readiness'
 import {
   CountUp, ProgressRing, SegmentBar, StatePill, STATE_STYLE, FOCUS_META,
   ReconfirmFacetBar, stateForFocus, textForFocus, detailForFocus, inFocus,
-  callDetail, qcTick,
+  callDetail, qcTick, pendingReason, PENDING_REASON_ORDER,
   type FocusKey,
 } from './ops-board-parts'
 import {
@@ -94,6 +94,10 @@ export default function OpsDrilldown({
   anchorEnd,
   countryFilter,
   initialBoard,
+  boardFilter,
+  boardFilterLabels = [],
+  boardSearch = '',
+  boardFetchParams = {},
   onClose,
 }: {
   focus: FocusKey
@@ -105,6 +109,19 @@ export default function OpsDrilldown({
   countryFilter: string
   /** The board's already-loaded single-day data, shown until a range is chosen. */
   initialBoard: OpsDayBoard | null
+  /**
+   * The board's own row filter (tab, channel, country, status, outstanding
+   * checks, reconfirmation chips). Applied here by default so the drill-down
+   * counts exactly what the tile it opened from counts (QA 18 Dec 2026: tile 9
+   * pending vs drill-down 144 — the drill-down ignored the Arrivals tab).
+   */
+  boardFilter?: (r: OpsDayRow) => boolean
+  /** Human labels of the board filters in force, for the banner. */
+  boardFilterLabels?: string[]
+  /** The board's search box — server-side, so passed on range refetches. */
+  boardSearch?: string
+  /** Extra query params the board loads with (cancelled / test exclusion). */
+  boardFetchParams?: Record<string, string>
   onClose: () => void
 }) {
   const reduce = useReducedMotion()
@@ -119,6 +136,11 @@ export default function OpsDrilldown({
   const [facets, setFacets] = useState<Set<ReconfirmFacet>>(new Set())
   const [search, setSearch] = useState('')
   const [sort, setSort] = useState<SortKey>('state')
+  /** Apply the board's filters (default) — off = everything in the range. */
+  const [useBoardFilters, setUseBoardFilters] = useState(true)
+  const [agent, setAgent] = useState<string>('ALL')
+  const [reasons, setReasons] = useState<Set<string>>(new Set())
+  const hasReasons = focus === 'reconfirm' || focus === 'calls'
   const [mounted, setMounted] = useState(false)
 
   // The first render reuses the board's data, so skip the initial fetch and only
@@ -142,7 +164,8 @@ export default function OpsDrilldown({
   const load = useCallback(async () => {
     setLoading(true)
     try {
-      const params = new URLSearchParams({ from, to })
+      const params = new URLSearchParams({ from, to, ...boardFetchParams })
+      if (boardSearch.trim()) params.set('search', boardSearch.trim())
       if (countryFilter && countryFilter !== 'ALL') params.set('country', countryFilter)
       const res = await fetch(`/api/accounts/report/ops?${params}`)
       const json = await res.json()
@@ -153,7 +176,8 @@ export default function OpsDrilldown({
     } finally {
       setLoading(false)
     }
-  }, [from, to, countryFilter])
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [from, to, countryFilter, boardSearch])
 
   useEffect(() => {
     if (skipFirst.current) { skipFirst.current = false; return }
@@ -163,10 +187,35 @@ export default function OpsDrilldown({
   // ── Filtering ──────────────────────────────────────────────────────────────
 
   /** Every row this focus is about, before the in-browser filters. */
+  const applyBoard = useBoardFilters && boardFilter != null
   const scoped = useMemo(
-    () => (board?.rows ?? []).filter(r => inFocus(focus, r)),
-    [board, focus],
+    () => (board?.rows ?? []).filter(r =>
+      inFocus(focus, r)
+      // Check gauges never count a cancelled file (the board's liveVisible);
+      // callState has no cancelled rule, so without this they read as pending.
+      && (meta.kind === 'movement' || !r.cancelled)
+      && (!applyBoard || boardFilter!(r))),
+    [board, focus, meta.kind, applyBoard, boardFilter],
   )
+
+  /** Agents in the scoped rows, with how many are still open for each. */
+  const agentOptions = useMemo(() => {
+    const m = new Map<string, { total: number; open: number }>()
+    for (const r of scoped) {
+      const k = r.agent?.trim() || '— no agent'
+      const e = m.get(k) ?? { total: 0, open: 0 }
+      e.total += 1
+      const st = stateForFocus(focus, r)
+      if (st === 'PENDING' || st === 'PARTIAL') e.open += 1
+      m.set(k, e)
+    }
+    return Array.from(m.entries()).sort((a, b) => b[1].open - a[1].open || b[1].total - a[1].total || a[0].localeCompare(b[0]))
+  }, [scoped, focus])
+
+  // A chosen agent that left the range falls back to All.
+  useEffect(() => {
+    if (agent !== 'ALL' && !agentOptions.some(([k]) => k === agent)) setAgent('ALL')
+  }, [agent, agentOptions])
 
   const countryOptions = useMemo(() => {
     const map = new Map<string, { country: string; label: string; total: number; done: number; partial: number; pending: number; na: number }>()
@@ -194,11 +243,28 @@ export default function OpsDrilldown({
     const q = search.trim().toLowerCase()
     return scoped.filter(r => {
       if (countries.size && !countries.has(r.country)) return false
+      if (agent !== 'ALL' && (r.agent?.trim() || '— no agent') !== agent) return false
       if (!q) return true
       return [r.bookingRef, r.leadPassenger, r.agent, r.fileHandler, r.destination]
         .some(v => (v ?? '').toLowerCase().includes(q))
     })
-  }, [scoped, countries, search])
+  }, [scoped, countries, search, agent])
+
+  /** Why the open rows are open — counted over preState, like the chips. */
+  const reasonCounts = useMemo(() => {
+    const m = new Map<string, { label: string; count: number }>()
+    if (!hasReasons) return [] as { key: string; label: string; count: number }[]
+    for (const r of preState) {
+      const why = pendingReason(focus, r)
+      if (!why) continue
+      const e = m.get(why.key) ?? { label: why.label, count: 0 }
+      e.count += 1
+      m.set(why.key, e)
+    }
+    return Array.from(m.entries())
+      .map(([key, v]) => ({ key, ...v }))
+      .sort((a, b) => PENDING_REASON_ORDER.indexOf(a.key) - PENDING_REASON_ORDER.indexOf(b.key))
+  }, [preState, focus, hasReasons])
 
   const facetCounts = useMemo(() => countFacets(preState), [preState])
 
@@ -207,6 +273,7 @@ export default function OpsDrilldown({
       ? preState.filter(r => states.has(stateForFocus(focus, r)))
       : preState.slice()
     if (facets.size) out = out.filter(r => matchesFacets(facets, r))
+    if (reasons.size) out = out.filter(r => { const w = pendingReason(focus, r); return w != null && reasons.has(w.key) })
 
     return out.sort((a, b) => {
       if (sort === 'state') {
@@ -217,7 +284,7 @@ export default function OpsDrilldown({
       if (sort === 'pax') return b.pax - a.pax
       return a.arrivalDate.localeCompare(b.arrivalDate) || a.bookingRef.localeCompare(b.bookingRef)
     })
-  }, [preState, states, facets, sort, focus])
+  }, [preState, states, facets, reasons, sort, focus])
 
   // ── Headline numbers ───────────────────────────────────────────────────────
 
@@ -282,7 +349,7 @@ export default function OpsDrilldown({
     const headers = [
       'Booking Ref', 'Booking Type', 'Lead Passenger', 'Agent', 'File Handler', 'Country', 'Destination',
       'Status', 'Arrival', 'Departure', 'Days', 'Pax',
-      `${meta.label} — State`, `${meta.label} — Detail`,
+      `${meta.label} — State`, `${meta.label} — Detail`, 'Why pending',
       'Client Confirmed', 'Pre-Tour Call', 'Call Outcome', 'Reconfirmed By (Desk)', 'Desk Reconfirmed On',
       'WhatsApp Call Request', 'Request Sent', 'Accepted On', 'Call Scheduled', 'Call Schedule Status',
       'Driver / Vendor Allocation', 'Tickets', 'QC1', 'QC2', 'Outstanding',
@@ -293,7 +360,7 @@ export default function OpsDrilldown({
       r.leadPassenger ?? '', r.agent ?? '', r.fileHandler ?? '',
       r.countryLabel, r.destination ?? '', r.statusLabel,
       r.arrivalDate, r.departureDate, r.totalDays, r.pax,
-      STATE_STYLE[stateForFocus(focus, r)].label, detailForFocus(focus, r),
+      STATE_STYLE[stateForFocus(focus, r)].label, detailForFocus(focus, r), pendingReason(focus, r)?.text ?? '',
       r.clientConfirmed ? 'Yes' : 'No',
       r.preTourCall ? `Yes (${r.preTourCall.at})` : 'No',
       r.preTourCall?.outcome ?? '',
@@ -325,7 +392,7 @@ export default function OpsDrilldown({
     return a === from && b === to
   })?.key
 
-  const filtersOn = countries.size > 0 || states.size > 0 || facets.size > 0 || search.trim().length > 0
+  const filtersOn = countries.size > 0 || states.size > 0 || facets.size > 0 || reasons.size > 0 || agent !== 'ALL' || search.trim().length > 0
 
   function toggleFacet(key: ReconfirmFacet) {
     setFacets(prev => {
@@ -494,6 +561,23 @@ export default function OpsDrilldown({
                 )
               })}
 
+              {agentOptions.length > 0 && (
+                <label className="inline-flex items-center gap-1.5 text-[11px] text-slate-500">
+                  <UserRound className="w-3.5 h-3.5 text-slate-400" />
+                  <select
+                    className="form-input py-1 text-[11px] w-52"
+                    value={agent}
+                    onChange={e => setAgent(e.target.value)}
+                    title="Filter by agent — open = not done yet"
+                  >
+                    <option value="ALL">All agents ({agentOptions.length})</option>
+                    {agentOptions.map(([k, v]) => (
+                      <option key={k} value={k}>{k} — {v.open} open / {v.total}</option>
+                    ))}
+                  </select>
+                </label>
+              )}
+
               <div className="relative ml-auto">
                 <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-slate-400" />
                 <input
@@ -513,7 +597,7 @@ export default function OpsDrilldown({
               </button>
               {filtersOn && (
                 <button
-                  onClick={() => { setCountries(new Set()); setStates(new Set()); setFacets(new Set()); setSearch('') }}
+                  onClick={() => { setCountries(new Set()); setStates(new Set()); setFacets(new Set()); setReasons(new Set()); setAgent('ALL'); setSearch('') }}
                   className="px-2.5 py-1 rounded-lg text-[11px] font-semibold text-slate-500 hover:text-slate-800 hover:bg-slate-200 transition-colors"
                 >
                   Clear
@@ -538,6 +622,60 @@ export default function OpsDrilldown({
                   <div className="flex items-start gap-2 mx-5 sm:mx-7 mt-4 rounded-xl border border-amber-200 bg-amber-50 px-4 py-2.5 text-[11px] text-amber-800">
                     <Info className="w-3.5 h-3.5 flex-shrink-0 mt-0.5" />
                     <span>This range hit the row limit — narrow the dates for a complete picture.</span>
+                  </div>
+                )}
+
+                {/* Which board filters this view is using — the reason the
+                    numbers match (or, when switched off, differ from) the tile. */}
+                {boardFilter && (
+                  <div className={cn(
+                    'flex flex-wrap items-center gap-2 mx-5 sm:mx-7 mt-4 rounded-xl border px-4 py-2.5 text-[11px]',
+                    applyBoard ? 'border-sky-200 bg-sky-50 text-sky-900' : 'border-slate-200 bg-slate-50 text-slate-600',
+                  )}>
+                    <Filter className="w-3.5 h-3.5 flex-shrink-0" />
+                    {applyBoard ? (
+                      <span>
+                        Same rows as the board tile
+                        {boardFilterLabels.length > 0 && <>: <strong>{boardFilterLabels.join(' · ')}</strong></>}
+                        {' '}· cancelled files left out
+                      </span>
+                    ) : (
+                      <span>Showing <strong>every</strong> {focus === 'reconfirm' ? 'arrival' : 'tour'} in the range — the board&apos;s filters are switched off, so this will not match the tile.</span>
+                    )}
+                    <button
+                      onClick={() => setUseBoardFilters(v => !v)}
+                      className="ml-auto px-2 py-0.5 rounded-md font-semibold border border-current/20 hover:bg-white/70 transition-colors"
+                    >
+                      {applyBoard ? 'Show everything' : 'Use board filters'}
+                    </button>
+                  </div>
+                )}
+
+                {/* Why the open files are open (Reconfirmation / Call Requests). */}
+                {hasReasons && reasonCounts.length > 0 && (
+                  <div className="px-5 sm:px-7 pt-4">
+                    <h3 className="text-[10px] font-bold uppercase tracking-wide text-slate-400 mb-2 flex items-center gap-1.5">
+                      <HelpCircle className="w-3 h-3" /> Why they are pending
+                      <span className="font-medium normal-case tracking-normal">— click to filter</span>
+                    </h3>
+                    <div className="flex flex-wrap gap-1.5">
+                      {reasonCounts.map(rc => {
+                        const on = reasons.has(rc.key)
+                        return (
+                          <button
+                            key={rc.key}
+                            onClick={() => toggle(reasons, rc.key, setReasons)}
+                            className={cn(
+                              'inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11px] font-semibold border transition-colors',
+                              on ? 'bg-rose-600 text-white border-rose-600' : 'bg-white text-slate-600 border-slate-200 hover:border-rose-300',
+                            )}
+                          >
+                            {rc.label}
+                            <span className={cn('font-bold', on ? 'text-white/70' : 'text-rose-500')}>{rc.count}</span>
+                          </button>
+                        )
+                      })}
+                    </div>
                   </div>
                 )}
 
@@ -747,6 +885,22 @@ export default function OpsDrilldown({
                                 </span>
                               )}
                             </div>
+
+                            {/* Why this file is still open — the first blocker. */}
+                            {(() => {
+                              const why = pendingReason(focus, r)
+                              if (!why) return null
+                              return (
+                                <div className={cn(
+                                  'ml-2.5 mt-1.5 rounded-md border px-2 py-1 text-[11px] flex items-start gap-1.5',
+                                  state === 'PENDING' ? 'border-rose-200 bg-rose-50 text-rose-800' : 'border-amber-200 bg-amber-50 text-amber-900',
+                                )}>
+                                  <HelpCircle className="w-3 h-3 mt-0.5 flex-shrink-0" />
+                                  <span><span className="font-bold">Why pending: </span>{why.text}</span>
+                                  {r.agent && <span className="ml-auto whitespace-nowrap text-[10px] opacity-70">Agent: {r.agent}</span>}
+                                </div>
+                              )
+                            })()}
 
                             {/* The recorded explanation, in the desk's own
                                 words. Printed in full on the reconfirmation

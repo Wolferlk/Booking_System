@@ -22,7 +22,7 @@ import { FLIGHT_ONLY_LABEL } from '@/lib/flight-only'
 
 /** Which reduced-checklist mark a row carries — `hotelOnly` covers both. */
 const markLabel = (r: { flightOnly?: boolean }) => (r.flightOnly ? FLIGHT_ONLY_LABEL : HOTEL_ONLY_LABEL)
-import { reconfirmState, callState, qcRoundState } from '@/lib/reports/ops-board-states'
+import { reconfirmState, callState, callApplies, qcRoundState } from '@/lib/reports/ops-board-states'
 import { RECONFIRM_DUE_DAYS, delaySummary } from '@/lib/reconfirm-delay-shared'
 import { deskDetailText, deskShortText } from '@/lib/reconfirmation/desk-done-shared'
 
@@ -403,6 +403,109 @@ export function detailForFocus(focus: FocusKey, r: OpsDayRow): string {
   }
 }
 
+// ─── Why is it pending? ─────────────────────────────────────────────────────
+// QA 18 Dec 2026: the Reconfirmation / Call Request drill-downs must say *why*
+// each open file is open, not just that it is. One reason per row (the first
+// blocker in the order the work actually happens), with a stable key so the
+// drill-down can count and filter by it.
+
+export interface PendingReason {
+  /** Stable group key for counting / filtering. */
+  key: string
+  /** Short group label (the chip). */
+  label: string
+  /** The sentence printed on the row. */
+  text: string
+}
+
+export const PENDING_REASON_ORDER: string[] = [
+  'desk_working', 'no_number', 'not_registered', 'request_not_sent', 'awaiting_accept',
+  'no_call_scheduled', 'call_scheduled', 'call_not_written', 'not_due', 'reason_recorded', 'unknown',
+]
+
+function ago(iso: string | null): string {
+  if (!iso) return ''
+  const days = Math.floor((Date.now() - Date.parse(iso)) / 86_400_000)
+  if (isNaN(days)) return ''
+  return days <= 0 ? ' today' : days === 1 ? ' yesterday' : ` ${days} days ago`
+}
+
+/** Why the call-permission half is stuck — shared by both focuses. */
+function callBlocker(r: OpsDayRow): PendingReason | null {
+  const c = r.call
+  if (c.approval === 'not_requested') {
+    if (!r.contact.whatsapp && !c.phone) {
+      return { key: 'no_number', label: 'No WhatsApp number', text: 'No WhatsApp number on file — the call request cannot be sent. Get the guest\'s number from the agent.' }
+    }
+    if (!c.registered) {
+      return { key: 'not_registered', label: 'Not registered for AI calls', text: 'Not registered with the AI call service yet, so no WhatsApp call request has gone out.' }
+    }
+    return { key: 'request_not_sent', label: 'Call request not sent', text: 'Registered, but the WhatsApp call request was never sent (or the send failed) — use "Send call requests" on the board.' }
+  }
+  if (c.approval === 'pending') {
+    return {
+      key: 'awaiting_accept', label: 'Waiting for guest to accept',
+      text: `WhatsApp call request sent${ago(c.approvalRequestedAt)} — the guest has not accepted it yet.`,
+    }
+  }
+  return null
+}
+
+/**
+ * The reason a row is not done on this focus, or null when it is done / N/A
+ * or the focus has no reason model (only Reconfirmation and Call Requests do).
+ */
+export function pendingReason(focus: FocusKey, r: OpsDayRow): PendingReason | null {
+  if (focus === 'calls') {
+    const s = callState(r)
+    if (s === 'DONE' || s === 'NA') return null
+    return callBlocker(r) ?? { key: 'unknown', label: 'Permission unknown', text: 'Approval ledger unavailable — cannot tell whether the guest allowed calls.' }
+  }
+  if (focus !== 'reconfirm') return null
+  const s = reconfirmState(r)
+  if (s === 'DONE' || s === 'NA') return null
+
+  // Partial = one of the two signals is in, or a D-10 reason is on record.
+  if (s === 'PARTIAL') {
+    if (r.reconfirmBreached && r.reconfirmDelay && !r.clientConfirmed && !r.preTourCall) {
+      return { key: 'reason_recorded', label: 'Delay reason recorded', text: `Past D-${RECONFIRM_DUE_DAYS}, reason on record: ${r.reconfirmDelay.reasonLabel}.` }
+    }
+    return {
+      key: 'call_not_written', label: 'Half done',
+      text: r.clientConfirmed
+        ? 'Client has confirmed, but no pre-tour call is logged and the Reconfirmation desk has not closed it.'
+        : 'Pre-tour call logged, but the client has not confirmed the booking yet.',
+    }
+  }
+
+  // PENDING — walk the work in order.
+  if (r.deskProgress) {
+    return { key: 'desk_working', label: 'Desk working on it', text: `Reconfirmation desk: ${r.deskProgress.text}.` }
+  }
+  const blocked = callBlocker(r)
+  if (blocked) {
+    return { ...blocked, text: `${blocked.text} Until then the bot cannot reconfirm by call.` }
+  }
+  const c = r.call
+  if (c.approval === 'approved') {
+    if (c.completed) {
+      return { key: 'call_not_written', label: 'Call done, not closed', text: 'The AI call ran, but the Reconfirmation desk has not marked the case reconfirmed — check the call outcome.' }
+    }
+    if (c.scheduledAt) {
+      return {
+        key: 'call_scheduled', label: 'Call scheduled',
+        text: `Guest allowed calls — reconfirmation call ${c.scheduleStatus ?? 'scheduled'} for ${formatDate(c.scheduledAt.slice(0, 10))}`
+          + (c.attempts > 0 ? ` (${c.attempts} attempt${c.attempts === 1 ? '' : 's'} so far).` : '.'),
+      }
+    }
+    return { key: 'no_call_scheduled', label: 'Allowed, no call scheduled', text: 'Guest allowed calls, but no reconfirmation call is scheduled.' }
+  }
+  if (!r.reconfirmBreached && r.reconfirmStanding.daysToDue > 0) {
+    return { key: 'not_due', label: `Before D-${RECONFIRM_DUE_DAYS}`, text: `Not due yet — D-${RECONFIRM_DUE_DAYS} is ${formatDate(r.reconfirmStanding.dueAt)}.` }
+  }
+  return { key: 'unknown', label: 'No signal', text: 'No client confirmation, no pre-tour call and no desk activity recorded.' }
+}
+
 /** Does this row belong in the focus's row set at all? */
 export function inFocus(focus: FocusKey, r: OpsDayRow): boolean {
   if (focus === 'arrivals') return r.isArrival
@@ -415,6 +518,10 @@ export function inFocus(focus: FocusKey, r: OpsDayRow): boolean {
   // weeks ago on the gauge as "Not reconfirmed" (112 SL tours vs 35 arriving,
   // 15 Dec 2026). Arrivals only — the same rows as the daily report tile.
   if (focus === 'reconfirm') return r.isArrival
+  // Call Requests: only bookings a call request applies to. Flight bookings and
+  // Hotel / Flight Only files are not listed or counted at all (QA 18 Dec 2026)
+  // — the gauge already left them out of its X / Y.
+  if (focus === 'calls') return callApplies(r)
   return true
 }
 

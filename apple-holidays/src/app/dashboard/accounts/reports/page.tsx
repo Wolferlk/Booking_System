@@ -624,7 +624,7 @@ export default function OperationsBoardPage() {
    * counts read from here, so narrowing to "not confirmed" leaves the other
    * chips still describing the whole day rather than collapsing to themselves.
    */
-  const preFacet = useMemo(() => (board?.rows ?? []).filter(r => {
+  const passesBoardFilters = useCallback((r: OpsDayRow): boolean => {
     if (segment === 'ARRIVALS' && !r.isArrival) return false
     if (segment === 'DEPARTURES' && !r.isDeparture) return false
     if (onlyOutstanding && r.ready) return false
@@ -634,7 +634,9 @@ export default function OperationsBoardPage() {
     if (countryRowFilter !== 'ALL' && r.country !== countryRowFilter) return false
     if (channel !== 'ALL' && bookingSourceOf(r.agent) !== channel) return false
     return outstandingCheck(r)
-  }), [board, segment, onlyOutstanding, cancelOnly, amendFilter, amendOpts, statusFilter, countryRowFilter, channel, outstandingCheck])
+  }, [segment, onlyOutstanding, cancelOnly, amendFilter, amendOpts, statusFilter, countryRowFilter, channel, outstandingCheck])
+
+  const preFacet = useMemo(() => (board?.rows ?? []).filter(passesBoardFilters), [board, passesBoardFilters])
 
   /** Amended-after-confirmation counts for the filter, over the current tab. */
   const amendCounts = useMemo(() => {
@@ -672,6 +674,17 @@ export default function OperationsBoardPage() {
   const visible = useMemo(
     () => facets.size ? preFacet.filter(r => matchesFacets(facets, r)) : preFacet,
     [preFacet, facets],
+  )
+
+  /**
+   * Exactly the rows the gauges count (board filters + reconfirmation chips),
+   * handed to the drill-down so the expanded view and its tile agree (QA 18 Dec
+   * 2026: Call Request tile 9 pending vs drill-down 144 — the drill-down ignored
+   * the Arrivals tab the board opens on).
+   */
+  const drillFilter = useCallback(
+    (r: OpsDayRow) => passesBoardFilters(r) && (!facets.size || matchesFacets(facets, r)),
+    [passesBoardFilters, facets],
   )
 
   const filtersActive =
@@ -2496,9 +2509,26 @@ export default function OperationsBoardPage() {
             anchorDate={from}
             anchorEnd={to}
             countryFilter={countryFilter}
-            // Reuse the loaded window only when the board is unfiltered; otherwise
-            // the modal would open showing a search the user did not type in it.
-            initialBoard={search.trim() ? null : board}
+            // Same rows as the board (search included), so the first view needs no fetch.
+            initialBoard={board}
+            boardFilter={drillFilter}
+            boardSearch={search}
+            boardFetchParams={{
+              ...(includeCancelled ? {} : { cancelled: 'exclude' }),
+              ...(includeTest ? {} : { test: 'exclude' }),
+            }}
+            boardFilterLabels={[
+              `${SEGMENTS.find(x => x.key === segment)?.label ?? segment} tab`,
+              channel !== 'ALL' ? channel : null,
+              checkFilter !== 'ALL' ? CHECK_FILTERS.find(x => x.key === checkFilter)?.label ?? checkFilter : null,
+              statusFilter !== 'ALL' ? statusOptions.find(x => x.value === statusFilter)?.label ?? statusFilter : null,
+              countryRowFilter !== 'ALL' ? countryOptions.find(x => x.value === countryRowFilter)?.label ?? countryRowFilter : null,
+              onlyOutstanding ? 'outstanding only' : null,
+              cancelOnly ? 'awaiting cancellation' : null,
+              amendFilter !== 'ALL' ? 'amended filter' : null,
+              facets.size ? `${facets.size} reconfirmation chip${facets.size === 1 ? '' : 's'}` : null,
+              search.trim() ? `search “${search.trim()}”` : null,
+            ].filter((x): x is string => Boolean(x))}
             onClose={() => setFocus(null)}
           />
         )}

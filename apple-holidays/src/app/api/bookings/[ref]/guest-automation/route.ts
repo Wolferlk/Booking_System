@@ -98,7 +98,7 @@ export async function POST(req: NextRequest, { params }: { params: { ref: string
   const body = await req.json().catch(() => ({})) as Record<string, unknown>
 
   if (body.action === 'start') {
-    const r = await autoEngageGuest({ bookingRef: booking.bookingRef, actor, trigger: 'manual', force: true })
+    const r = await autoEngageGuest({ bookingRef: booking.bookingRef, actor, trigger: 'manual', force: true, allowFlightBooking: true })
     if (r.status === 'skipped') return buildApiError(r.reason ?? 'Could not start')
     await logActivity({
       userId: session.user.id, action: ACTION.BOOKING_UPDATED, entityType: 'Booking', entityId: booking.bookingRef,

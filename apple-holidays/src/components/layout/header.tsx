@@ -9,9 +9,8 @@ import { getInitials } from '@/lib/utils'
 import { useSidebar } from '@/hooks/use-sidebar'
 import NotificationsBell from '@/components/layout/notifications-bell'
 import LastMinuteAlert from '@/components/layout/last-minute-alert'
-import LastMinutePanel from '@/components/layout/last-minute-panel'
+import LateFilesPanel from '@/components/layout/late-files-panel'
 import D7AmendmentAlert from '@/components/layout/d7-amendment-alert'
-import D7AmendmentPanel from '@/components/layout/d7-amendment-panel'
 import B2cAmendmentChip from '@/components/layout/b2c-amendment-chip'
 import NotesHeaderButton from '@/components/notes/notes-header-button'
 import { FestiveChip, FestiveLights } from '@/components/festive/festive-decor'
@@ -79,18 +78,14 @@ export default function Header({ title, subtitle, actions, toolbar }: HeaderProp
               recurring alarm dialog with it. */}
           <LastMinuteAlert />
 
-          {/* The permanent way in to the same D-4 rule. The chip above vanishes
-              the moment everything is acknowledged — this icon does not, so the
-              week's late files stay reachable after the alarm has been answered. */}
-          <LastMinutePanel />
-
           {/* Bookings amended inside D-7 (or on tour) that nobody has picked up
               yet — same chip + recurring popup as the last-minute alert. */}
           <D7AmendmentAlert />
 
-          {/* Permanent way in to the same D-7 rule — stays after everything is
-              acknowledged, like the last-minute board beside it. */}
-          <D7AmendmentPanel />
+          {/* ONE permanent icon for both late boards (merged 2026-12-18):
+              tabs All · Last minute (sold inside D-4) · Amendments (D-7).
+              Stays after the alarms above are acknowledged. */}
+          <LateFilesPanel />
 
           {/* Aahaas B2C bookings amended in the store (old bookings re-opened)
               that nobody has checked yet. Renders nothing when there are none. */}

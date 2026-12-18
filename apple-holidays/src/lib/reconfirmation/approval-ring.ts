@@ -15,15 +15,20 @@
  *  - Desk case open (QUEUED / CALLING): the desk engine checks, every tick,
  *    `approvedSince()` for a case whose last try was "not approved". On a yes
  *    the waiting tries are marked `waived` (they no longer count) and the gap
- *    is cleared, so the same tick rings inside the call window. Nothing here
+ *    is cleared, so the same tick rings, even outside the call window. Nothing here
  *    touches the case — the engine owns it.
  *  - No open desk case: the call server's own reconfirm row is still waiting
  *    for approval. `ringReconfirmAfterApproval()` — called by the inbox sync the
  *    moment an answer settles as approved — dials that row now with the same
  *    guards the desk uses: trip within the desk's lead days, not reconfirmed
  *    yet, not cancelled / test, calls on for the booking, agenda confirmed
- *    (when the desk setting asks for it), guest's local time inside the window.
- *    Outside the window it is left to the server's own retry.
+ *    (when the desk setting asks for it).
+ *
+ * 2026-12-18: the Allow rings the call even when the right time has passed —
+ * outside the call window, after the last call time / last call day, or after
+ * the desk already stopped calling for "not approved" (final agenda pending, or
+ * sent and waiting for the guest's YES). Only an Allow older than 60 min (the
+ * engine was down) waits for the normal call window.
  */
 import { prisma } from '@/lib/prisma'
 import { checkLivePermissions } from '@/lib/te/call-approvals'
@@ -32,7 +37,7 @@ import { isGuestAutoOff } from '@/lib/guest-auto-switches'
 import { teBaseRef, teRefsOf } from '@/lib/guest-extra-numbers'
 import { isTestBookingForGuestMessages } from '@/lib/test-bookings'
 import { agendaSealFor } from '@/lib/agenda-confirm'
-import { daysBetween, getCase, getSettings, localDate, localHour, tzOffsetMin } from './store'
+import { daysBetween, getCase, getSettings, localDate, tzOffsetMin } from './store'
 
 /** Same labels the inbox sync writes for a call-request answer (kept in step by hand: no import cycle). */
 const APPROVED_BODY = '✅ Approved WhatsApp call request'
@@ -111,8 +116,9 @@ export async function ringReconfirmAfterApproval(phones: string[]): Promise<void
         const rowKey = String(row.id)
         if ((rung.get(rowKey) ?? 0) > Date.now()) continue
 
-        // A desk case decides for itself: open → its tick rings within ~2 min
-        // (approvedSince); paused / done / fallback → no call from here.
+        // A desk case decides for itself: open, final agenda pending or waiting
+        // for the YES → its tick rings within ~2 min (approvedSince, even past
+        // the call times); paused / done → no call from here.
         // Only a booking staff took off the desk is back on the server's plan.
         const c = await getCase(ref)
         if (c && c.stage !== 'EXCLUDED') continue
@@ -127,12 +133,9 @@ export async function ringReconfirmAfterApproval(phones: string[]): Promise<void
 
         const off = tzOffsetMin(b.operationCountry, ref)
         const d = daysBetween(localDate(off, now), b.arrivalDate.toISOString().slice(0, 10))
-        if (d < 1 || d > settings.leadDays) continue
-        const h = localHour(off, now)
-        if (h < settings.windowStart || h >= settings.windowEnd - 0.25) {
-          console.info(`${tag}: guest allowed calls outside the call window — the call server's own retry rings later`)
-          continue
-        }
+        if (d < 0 || d > settings.leadDays) continue
+        // No call-window check: the guest just tapped Allow, so the call goes
+        // now even when the call times / window have passed (2026-12-18).
         const refs = await teRefsOf(ref).catch(() => [ref])
         const done = await prisma.tbl_te_reconfirmation.findFirst({
           where: { booking_ref: { in: refs }, created_at: { gte: new Date(b.arrivalDate.getTime() - 21 * 86_400_000) } },
@@ -146,7 +149,7 @@ export async function ringReconfirmAfterApproval(phones: string[]): Promise<void
 
         rung.set(rowKey, Date.now() + RUNG_TTL_MS)
         // force: the tries that only waited for the Allow must not block the
-        // real call (the call window was checked above in the guest's time).
+        // real call, whatever the time.
         await tePost(`schedule/${rowKey}/call`, { force: true })
         console.info(`${tag}: guest allowed WhatsApp calls — reconfirmation call placed now (row ${rowKey})`)
       } catch (err) {

@@ -82,6 +82,18 @@ function callSlotDue(c: ReconfirmCase, settings: ReconfirmSettings, off: number,
 }
 
 const ACTIVE: CaseStage[] = ['QUEUED', 'CALLING']
+/**
+ * Stages where a guest's Allow brings the reconfirmation call back: still
+ * calling, calls stopped with the final agenda not sent yet, or the agenda
+ * sent and waiting for the guest's WhatsApp YES.
+ */
+const ALLOW_RING_STAGES: CaseStage[] = ['QUEUED', 'CALLING', 'FALLBACK_PENDING', 'AWAITING_REPLY']
+/**
+ * An Allow this recent rings the reconfirmation call straight away, even when
+ * the call times, the call window or the last call day have passed. An older
+ * one (engine was down) waits for the normal call window.
+ */
+const ALLOW_RING_FRESH_MS = 60 * 60_000
 const STALE_CALLING_MS = 10 * 60_000
 const MAX_OPEN_PER_TICK = 80
 const MAX_CALLS_PER_TICK = 5
@@ -265,6 +277,23 @@ function toFallback(c: ReconfirmCase, reason: FallbackReason, by: string): void 
   c.reason = reason
   c.nextAttemptAt = null
   addEvent(c, by, 'fallback', `AI calls stopped — ${reasonText(reason)}. Final agenda to go by email + WhatsApp.`)
+}
+
+/**
+ * Calls are over for this case. Normally → final agenda (toFallback). When the
+ * final agenda already went and the guest's WhatsApp YES is still awaited (the
+ * call only came back because the guest tapped Allow late), go back to waiting
+ * for that YES — the agenda is not sent twice.
+ */
+function stopCalls(c: ReconfirmCase, reason: FallbackReason, by: string): void {
+  if (c.waReply?.state === 'waiting' && c.fallback) {
+    c.stage = 'AWAITING_REPLY'
+    c.reason = reason
+    c.nextAttemptAt = null
+    addEvent(c, by, 'note', `AI call after the Allow did not reconfirm (${reasonText(reason)}) — final agenda already sent, waiting for the guest's WhatsApp YES again`)
+    return
+  }
+  toFallback(c, reason, by)
 }
 
 // ─── Needs attention ─────────────────────────────────────────────────────────
@@ -841,32 +870,50 @@ export async function runReconfirmEngine(opts: { by?: string; force?: boolean } 
               }
             }
           }
-          if (b && ACTIVE.includes(c.stage)) {
-            const ringing = c.attempts.some(a => a.result === 'ringing')
-            const lastCallEnd = localInstant(shiftDate(c.arrival, -1), settings.windowEnd, off)
-            // Guest tapped Allow after a try that waited for it → ring now: the
-            // waiting tries don't count and the gap is cleared (QA #22/#38).
+          // Guest tapped Allow after a try that waited for it → ring the
+          // reconfirmation call now (QA #22/#38): the waiting tries don't count
+          // and the gap is cleared. Also when the call times / call window /
+          // last call day have passed, or the calls had already stopped for
+          // "not approved" (final agenda pending or sent, waiting for YES).
+          if (b && ALLOW_RING_STAGES.includes(c.stage) && !c.attempts.some(a => a.result === 'ringing')) {
             const lastTry = c.attempts[c.attempts.length - 1]
-            if (!ringing && lastTry?.result === 'not_approved' && !lastTry.waived) {
+            if (lastTry?.result === 'not_approved' && !lastTry.waived) {
               const allowedAt = await approvedSince(c.ref, new Date(lastTry.at), [await callDigitsFor(c.ref, b).catch(() => null)])
               if (allowedAt) {
                 const waiting = c.attempts.filter(a => a.result === 'not_approved' && !a.waived)
                 for (const a of waiting) a.waived = true
                 c.nextAttemptAt = null
+                c.allowedAt = allowedAt.toISOString()
+                const from = c.stage
+                if (from === 'FALLBACK_PENDING' || from === 'AWAITING_REPLY') {
+                  c.stage = 'CALLING'; c.reason = null; c.attention = null
+                }
+                const fresh = now.getTime() - allowedAt.getTime() <= ALLOW_RING_FRESH_MS
                 addEvent(c, 'call approval', 'note',
                   `Guest allowed WhatsApp calls (${allowedAt.toISOString().slice(11, 16)} UTC) — ` +
-                  `${settings.enabled ? 'the reconfirmation call goes now (inside the call window)' : 'Automatic is off, press Call now'}; ` +
+                  `${!settings.enabled ? 'Automatic is off, press Call now'
+                    : fresh ? 'the reconfirmation call goes now, even outside the call times'
+                    : 'the reconfirmation call goes in the next call window'}` +
+                  `${from === 'FALLBACK_PENDING' ? ' (final agenda held while it rings)' : from === 'AWAITING_REPLY' ? ' (final agenda already sent — a YES reply still closes it)' : ''}; ` +
                   `the ${waiting.length === 1 ? 'try' : `${waiting.length} tries`} that waited for the Allow ${waiting.length === 1 ? 'does' : 'do'} not count`)
                 changed = true
               }
             }
-            if (!ringing && countedTries(c.attempts) >= settings.maxAttempts) {
-              toFallback(c, reasonFromAttempts(c), by); changed = true
-            } else if (!ringing && now >= lastCallEnd) {
-              toFallback(c, c.attempts.length ? reasonFromAttempts(c) : 'OUT_OF_TIME', by); changed = true
+          }
+          if (b && ACTIVE.includes(c.stage)) {
+            const ringing = c.attempts.some(a => a.result === 'ringing')
+            const lastCallEnd = localInstant(shiftDate(c.arrival, -1), settings.windowEnd, off)
+            const lastTry = c.attempts[c.attempts.length - 1]
+            // A fresh Allow rings past the call window / last call day / try cap.
+            const lateAllow = !ringing && !!lastTry?.waived && !!c.allowedAt &&
+              now.getTime() - Date.parse(c.allowedAt) <= ALLOW_RING_FRESH_MS
+            if (!ringing && !lateAllow && countedTries(c.attempts) >= settings.maxAttempts) {
+              stopCalls(c, reasonFromAttempts(c), by); changed = true
+            } else if (!ringing && !lateAllow && now >= lastCallEnd) {
+              stopCalls(c, c.attempts.length ? reasonFromAttempts(c) : 'OUT_OF_TIME', by); changed = true
             } else if (settings.enabled && !ringing && out.called < MAX_CALLS_PER_TICK) {
               const h = localHour(off, now)
-              const inWindow = h >= settings.windowStart && h < settings.windowEnd - 0.25
+              const inWindow = lateAllow || (h >= settings.windowStart && h < settings.windowEnd - 0.25)
               // nextAttemptAt only holds back a retry after a failed placement
               // (30 min); the try times themselves come from the call times.
               const gapOk = (!c.nextAttemptAt || Date.parse(c.nextAttemptAt) <= now.getTime()) &&

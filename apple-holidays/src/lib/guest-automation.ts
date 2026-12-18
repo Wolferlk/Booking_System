@@ -31,6 +31,7 @@ import { normalisePhone } from '@/lib/whatsapp'
 import { callsGoToAgent, pickCallDigits } from '@/lib/guest-route'
 import { isTestBookingForGuestMessages } from '@/lib/test-bookings'
 import { FLIGHT_ONLY_SKIP, isB2bFlightOnly } from '@/lib/b2b-flight-only'
+import { isFlightBookingForCalls, FLIGHT_BOOKING_CALL_SKIP } from '@/lib/flight-booking-calls'
 import {
   SETTING_ENGAGE_ON_ASSIGN, ENGAGE_PREFIX, getGuestAutoSwitches, writeGuestAutoSwitches, getEngageJourney,
   writeEngageJourney, openEngageJourneys,
@@ -100,6 +101,9 @@ export async function autoEngageGuest(p: {
   actor: string
   trigger: 'number-assigned' | 'manual' | 'calls-turned-on' | 'arrival-sweep'
   force?: boolean
+  /** Only the booking page's own "Start now" button sets this: a deliberate
+   *  staff start may still reach a flight booking. Everything else skips them. */
+  allowFlightBooking?: boolean
 }): Promise<EngageOutcome> {
   const skip = (reason: string): EngageOutcome => ({ status: 'skipped', reason })
   // Automatic starts (number saved, or the arrival catch-up sweep) obey the
@@ -113,6 +117,10 @@ export async function autoEngageGuest(p: {
   // Special B2B flight-only booking: never engaged automatically. Staff can
   // still start it by hand (Send Allow request / turning AI calls back on).
   if (automatic && await isB2bFlightOnly(p.bookingRef)) return skip(FLIGHT_ONLY_SKIP)
+  // Any flight booking (manual Flight Only mark, B2B mark, B2C flight-only
+  // store order): no call request goes out unless staff pressed Start on the
+  // booking page itself (QA 18 Dec 2026).
+  if (!p.allowFlightBooking && await isFlightBookingForCalls(p.bookingRef)) return skip(FLIGHT_BOOKING_CALL_SKIP)
 
   const b = await prisma.booking.findUnique({
     where: { bookingRef: p.bookingRef },

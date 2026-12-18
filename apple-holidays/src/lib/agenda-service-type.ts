@@ -239,6 +239,9 @@ function headingOnlyDays(items: ItinerarySource[], stays: OwnStay[]): Map<string
 const ROUTE_BOILERPLATE_RE = /^.{2,60}\bto\b.{2,60}\btransfers? on private basis in a\/c\.?$/i
 /** A line that IS a transfer: "Da Nang Hotel to Da Nang Airport Transfer". */
 const TRANSFER_LINE_RE = /\b(hotel|airport|station|pier|terminal)\b.*\bto\b.*\b(hotel|airport|station|pier|terminal)\b/i
+/** A run the file spells out: "Pick up from Noi Bai International Airport",
+ *  "Da Nang( City Center) -> Drop Off to Da Nang International Airport". */
+const NAMED_AIRPORT_RUN_RE = /\b(pick[\s-]?up|drop[\s-]?off)\b.*\b(airport|airfield|aerodrome|terminal)\b/i
 /** A package that brings the guests back another day: "Sapa 2D1N from Hanoi". */
 const PACKAGE_RE = /\b(\d+\s*d(?:ays?)?\s*\/?\s*\d+\s*n(?:ights?)?|\d+\s*n(?:ights?)?\s*\/?\s*\d+\s*d(?:ays?)?|overnight|round[\s-]?trip|return|two[\s-]?way|2[\s-]?way|both ways)\b/i
 
@@ -432,7 +435,10 @@ export function applyOwnArrangementDays<T extends {
   const lines = headings.size ? soldLines(sources, opts.inclusions) : []
   // A file that names none of its transfers (only tours and headings) proves
   // nothing by staying silent: VN42558's airport runs were all ours.
-  if (!lines.some(l => TRANSFER_LINE_RE.test(l))) headings.clear()
+  // "Drop off to Da Nang International Airport" names a run too (VN44063, 18 Dec:
+  // its one sold run was written that way, so the rule switched itself off and
+  // the own-hotel arrival + Hanoi -> Da Nang day stayed Private Transfers).
+  if (!lines.some(l => TRANSFER_LINE_RE.test(l) || NAMED_AIRPORT_RUN_RE.test(l))) headings.clear()
   const airportDays = new Set<string>()
   if (headings.size) for (const it of sources) {
     if (!AIRPORT_ROW_RE.test(String(it.title ?? ''))) continue

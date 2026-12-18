@@ -167,17 +167,24 @@ export interface DescribableLine {
   product_name: string | null
   service_date: string | null
   line_label?: string | null
+  /** 1 = the n8n gateway sold this line as a shared (SIC) ride — `tbl_lifestyle_bookings.shared_ride`. */
+  shared_ride?: number | null
 }
 
 interface IndexEntry { date: string | null; keys: string[]; description: string }
 
 export interface ProductDescriptionIndex {
   entries: IndexEntry[]
+  /**
+   * Lifestyle lines the store saved as a shared (SIC) ride, known by the same
+   * two titles as `entries` — whether or not they have an admin description.
+   */
+  shared?: { date: string | null; keys: string[] }[]
   /** Store order the descriptions were read from — for logs. */
   orderId: number | null
 }
 
-export const EMPTY_PRODUCT_DESCRIPTIONS: ProductDescriptionIndex = { entries: [], orderId: null }
+export const EMPTY_PRODUCT_DESCRIPTIONS: ProductDescriptionIndex = { entries: [], shared: [], orderId: null }
 
 /** Hotel descriptions: Aahaas `hotels` rows by id, Ratehawk stays by checkout line. */
 export interface HotelDescriptionSources {
@@ -198,8 +205,13 @@ export function buildProductDescriptionIndex(
   hotels: HotelDescriptionSources = {},
 ): ProductDescriptionIndex {
   const entries: IndexEntry[] = []
+  const shared: { date: string | null; keys: string[] }[] = []
   for (const l of lines) {
     const category = Number(l.category_id)
+    if (category === LIFESTYLE_CATEGORY_ID && Number(l.shared_ride) === 1) {
+      const keys = Array.from(new Set([normKey(l.line_label), normKey(l.product_name)].filter(Boolean)))
+      if (keys.length) shared.push({ date: l.service_date ? String(l.service_date).slice(0, 10) : null, keys })
+    }
     let html: string | undefined
     if (category === LIFESTYLE_CATEGORY_ID) {
       html = htmlByLifestyleId.get(Number(l.product_id))
@@ -216,7 +228,24 @@ export function buildProductDescriptionIndex(
     if (keys.length === 0) continue
     entries.push({ date: l.service_date ? String(l.service_date).slice(0, 10) : null, keys, description })
   }
-  return { entries, orderId }
+  return { entries, shared, orderId }
+}
+
+/**
+ * The store saved this itinerary row's line as a shared (SIC) ride — the n8n
+ * gateway's `shared_ride` flag. Matched like {@link productDescriptionFor}: by
+ * the row's title (twin suffix dropped). The gateway sets the flag from the
+ * product itself, so every line of a flagged product counts, whatever its date.
+ */
+export function isSharedRideFor(
+  index: ProductDescriptionIndex,
+  row: { title?: string | null },
+): boolean {
+  const shared = index.shared ?? []
+  if (shared.length === 0) return false
+  const key = normKey(String(row.title ?? '').replace(TWIN_SUFFIX_RE, ''))
+  if (!key) return false
+  return shared.some((e) => e.keys.includes(key))
 }
 
 /**

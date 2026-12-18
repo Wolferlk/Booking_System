@@ -30,7 +30,7 @@ import { splitRouteLabel } from '@/lib/b2c-booking-map'
 import { arrangeTransferChains, matchLegRows, transferLegsOf, type TransferLeg } from '@/lib/agenda-transfer-chain'
 import { isB2cBooking } from '@/lib/booking-source'
 import { cityForDate, isTripCity, loadDestinationPlan } from '@/lib/b2c-destination-ai'
-import { EMPTY_PRODUCT_DESCRIPTIONS, productDescriptionFor, withProductDescriptions } from '@/lib/b2c-product-description'
+import { EMPTY_PRODUCT_DESCRIPTIONS, isSharedRideFor, productDescriptionFor, withProductDescriptions } from '@/lib/b2c-product-description'
 import { loadB2cProductDescriptions } from '@/lib/b2c-product-description-server'
 import { fixSameDayTimes, fixToursBeforeArrival } from '@/lib/agenda-same-day-times'
 import { airportCoveredSources, untimedAirportDetails } from '@/lib/agenda-airport-coverage'
@@ -134,7 +134,7 @@ export async function generateAgendaForBooking(
     ? await Promise.all([loadDestinationPlan(booking.bookingRef), loadB2cProductDescriptions(booking)])
     : [null, EMPTY_PRODUCT_DESCRIPTIONS]
   if (isB2c) {
-    console.log(`[agenda/generate] ${ref}: ${adminDescriptions.entries.length} admin product description(s) from store order ${adminDescriptions.orderId ?? '—'}`)
+    console.log(`[agenda/generate] ${ref}: ${adminDescriptions.entries.length} admin product description(s), ${adminDescriptions.shared?.length ?? 0} shared-ride line(s) from store order ${adminDescriptions.orderId ?? '—'}`)
   }
   /** What a movement built from this itinerary row should say. */
   const detailTextOf = (row: { title?: string | null; date?: unknown; description?: string | null }): string | null =>
@@ -764,8 +764,53 @@ ${tqDocumentText
     console.warn(`[agenda/generate] ${ref}: appended ${missing.length + missingLegs.length} itinerary item(s) the model dropped (${missingLegs.length} transfer leg(s))`)
   }
 
+  // ── Shared rides saved by the store (n8n gateway, 2026-12-18) ────────────
+  // `tbl_lifestyle_bookings.shared_ride = 1`: the line was sold as a shared
+  // (SIC) ride — no hotel pickup. Its movement is a SIC Transfer even when the
+  // product name says neither SIC nor shared, so the agenda page offers it to
+  // the "No SIC pickup" hotel mark (lib/no-sic-stays.ts) like any SIC line.
+  const sharedSrc = new Set<number>(isB2c
+    ? structuredData.itineraryItems.flatMap((src, i) => (isSharedRideFor(adminDescriptions, src) ? [i] : []))
+    : [])
+  const normKeyOf = (v: unknown) => String(v ?? '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim()
+  /** Row → is it built from a shared-ride line? Its own leg, else a same-day title match. */
+  const fromSharedRide = (row: GeneratedItem, rowIdx: number | null): boolean => {
+    if (sharedSrc.size === 0) return false
+    const leg = rowIdx === null ? undefined : legOfRow.get(rowIdx)
+    if (leg) return sharedSrc.has(leg.src)
+    const date = String(row.date ?? '').slice(0, 10)
+    const key = normKeyOf(row.toPoint)
+    if (!key) return false
+    return Array.from(sharedSrc).some(i => {
+      const src = structuredData.itineraryItems[i]
+      if (src.date !== date || legSources.has(i)) return false
+      const t = normKeyOf(String(src.title ?? '').replace(/\s*\((outbound|return|\d+ of \d+)\)\s*$/i, ''))
+      return !!t && (t === key || t.includes(key) || key.includes(t))
+    })
+  }
+  /** Types that already say shared, or are no movement at all, stay as they are. */
+  const KEEP_ON_SHARED = new Set(['SIC_TRANSFER', 'SIC_TOUR', 'PVT_TRANSFER_SIC_TOUR', 'FLIGHT', 'ACCOMMODATION'])
+  const sharedRideKeys = new Set<string>()
+  const rowKeyOf = (it: GeneratedItem) => `${String(it.date ?? '').slice(0, 10)}|${normKeyOf(it.fromPoint)}|${normKeyOf(it.toPoint)}`
+  const asSharedRide = (it: GeneratedItem): GeneratedItem => {
+    sharedRideKeys.add(rowKeyOf(it))
+    if (KEEP_ON_SHARED.has(it.serviceType) || PRIVATE_SERVICE_RE.test(String(it.toPoint ?? ''))) return it
+    const meet = it.meetingTime ? String(it.meetingTime) : null
+    return {
+      ...it,
+      serviceType: 'SIC_TRANSFER',
+      // SIC join window: 30 min up to the meeting time, as for any SIC row.
+      timeFrom: meet ? subtractMinutes(meet, 30) : it.timeFrom ?? null,
+      timeTo:   meet ?? it.timeTo ?? null,
+    }
+  }
+  const sharedSourceAware = sourceAware.map((row, i) => (fromSharedRide(row, i) ? asSharedRide(row) : row))
+  if (sharedRideKeys.size) {
+    console.log(`[agenda/generate] ${ref}: ${sharedRideKeys.size} movement(s) from shared-ride store line(s) → SIC Transfer`)
+  }
+
   const items: GeneratedItem[] = [
-    ...sourceAware,
+    ...sharedSourceAware,
     ...missingLegs.map(leg => {
       const src = structuredData.itineraryItems[leg.src]
       // A single departure time ("Time: 18:30"), not an opening window ("10:00-17:00").
@@ -781,12 +826,14 @@ ${tqDocumentText
         meetingTime: time ? time.padStart(5, '0') : '08:00',
         timeFrom:    null,
         timeTo:      null,
-        serviceType: leg.basis === 'SIC' ? 'SIC_TRANSFER' : 'PVT_TRANSFER',
+        serviceType: leg.basis === 'SIC' || sharedSrc.has(leg.src) ? 'SIC_TRANSFER' : 'PVT_TRANSFER',
       } as GeneratedItem
     }),
     ...missing.map(src => {
       const title = String(src.title)
-      const sic   = SHARED_SERVICE_RE.test(title) && !PRIVATE_SERVICE_RE.test(title)
+      // Shared by its wording, or saved as a shared ride by the store.
+      const sic   = (SHARED_SERVICE_RE.test(title) && !PRIVATE_SERVICE_RE.test(title)) ||
+        (isB2c && isSharedRideFor(adminDescriptions, src) && !PRIVATE_SERVICE_RE.test(title))
       const moves = /\b(transfer|transport|pick[\s-]?up|drop[\s-]?off|by (car|coach|bus|van|vehicle)|private basis)\b/i.test(title)
       const own   = !moves && /own arrangement|own basis|at leisure|free day|leisure|free time/i.test(title)
       const serviceType = sic ? 'SIC_TRANSFER' : own ? 'OWN_ARRANGEMENT' : 'PVT_TRANSFER'
@@ -835,7 +882,8 @@ ${tqDocumentText
   const forcePrivateIfAirport = (it: GeneratedItem): GeneratedItem => {
     if (KEEP_TYPES.has(it.serviceType)) return it
     const isAirport = AIRPORT_ROAD_RE.test(String(it.fromPoint ?? '')) || AIRPORT_ROAD_RE.test(String(it.toPoint ?? ''))
-    if (!isAirport || isSharedTitle(it)) return it
+    // A shared ride saved by the store stays SIC, whatever its title says.
+    if (!isAirport || isSharedTitle(it) || sharedRideKeys.has(rowKeyOf(it))) return it
     return { ...it, serviceType: 'PVT_TRANSFER', timeFrom: null, timeTo: null }
   }
 

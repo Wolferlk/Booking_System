@@ -99,6 +99,30 @@ async function hasLifestyleLabelColumn(): Promise<boolean> {
   }
 }
 
+/**
+ * `tbl_lifestyle_bookings.shared_ride` — 1 when the n8n gateway sold the line as
+ * a shared (SIC / seat-in-coach) ride: no hotel pickup, the guest goes to the
+ * shared pick-up point (aahaas_dev_backend migration 2026_12_15, see
+ * n8n-project/docs/shared-ride-note.md). NULL = not shared, or booked before the
+ * column existed. Probed like {@link hasLifestyleLabelColumn}.
+ */
+let lifestyleSharedRideColumn: { at: number; present: boolean } | null = null
+
+async function hasLifestyleSharedRideColumn(): Promise<boolean> {
+  const ttl = lifestyleSharedRideColumn?.present ? 30 * 60_000 : 5 * 60_000
+  if (lifestyleSharedRideColumn && Date.now() - lifestyleSharedRideColumn.at < ttl) return lifestyleSharedRideColumn.present
+  try {
+    const rows = await b2cQuery<mysql.RowDataPacket & { n: number }>(
+      `SELECT COUNT(*) AS n FROM information_schema.COLUMNS
+        WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'tbl_lifestyle_bookings' AND COLUMN_NAME = 'shared_ride'`,
+    )
+    lifestyleSharedRideColumn = { at: Date.now(), present: Number(rows[0]?.n ?? 0) > 0 }
+    return lifestyleSharedRideColumn.present
+  } catch {
+    return false
+  }
+}
+
 /** Keeps `checkouts_more_data` rows of lines still on the order. `alias` is a constant at every call. */
 async function liveLineClause(alias: string): Promise<string> {
   if (!(await hasLineVersionColumn())) return ''
@@ -251,6 +275,11 @@ export interface B2cOrderProduct extends mysql.RowDataPacket {
    * non-Lifestyle lines and stores without the column.
    */
   line_label?: string | null
+  /**
+   * `tbl_lifestyle_bookings.shared_ride`: 1 = sold as a shared (SIC) ride by the
+   * n8n gateway. Null for non-Lifestyle lines, unflagged lines and older stores.
+   */
+  shared_ride?: number | null
 }
 
 export interface B2cOrderCustomer extends mysql.RowDataPacket {
@@ -586,11 +615,15 @@ export async function fetchOrdersBookedBetween(opts: {
 export async function fetchOrderProducts(orderIds: number[]): Promise<B2cOrderProduct[]> {
   if (orderIds.length === 0) return []
   const ids = sanitizeIds(orderIds)
-  const [liveLines, withLabel] = await Promise.all([liveLineClause('m'), hasLifestyleLabelColumn()])
-  // One booked line's own label (see hasLifestyleLabelColumn). Both hops are
-  // primary keys, and the category guard stops a hotel/education id colliding.
+  const [liveLines, withLabel, withShared] = await Promise.all([
+    liveLineClause('m'), hasLifestyleLabelColumn(), hasLifestyleSharedRideColumn(),
+  ])
+  // One booked line's own label (see hasLifestyleLabelColumn) and its shared-ride
+  // flag (hasLifestyleSharedRideColumn). Both hops are primary keys, and the
+  // category guard stops a hotel/education id colliding.
   const labelCol = withLabel ? 'lb.display_label AS line_label' : 'NULL AS line_label'
-  const labelJoin = withLabel
+  const sharedCol = withShared ? 'lb.shared_ride AS shared_ride' : 'NULL AS shared_ride'
+  const labelJoin = withLabel || withShared
     ? `LEFT JOIN tbl_checkouts          lc ON lc.id = m.checkout_id AND lc.main_category_id = 3
        LEFT JOIN tbl_lifestyle_bookings lb ON lb.lifestyle_booking_id = lc.related_order_id`
     : ''
@@ -610,7 +643,8 @@ export async function fetchOrderProducts(orderIds: number[]): Promise<B2cOrderPr
             COALESCE(l.country, h.country)      AS product_country,
             COALESCE(l.lifestyle_city, h.city)  AS product_city,
             h.hotel_address                     AS hotel_address,
-            ${labelCol}
+            ${labelCol},
+            ${sharedCol}
        FROM checkouts_more_data m
        LEFT JOIN tbl_lifestyle    l  ON l.lifestyle_id = m.product_id
                                     AND m.category_id = ${LIFESTYLE_CATEGORY_ID}

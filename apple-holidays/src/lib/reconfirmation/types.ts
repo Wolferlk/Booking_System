@@ -207,6 +207,12 @@ export interface ReconfirmCase {
   confirmMail?: CallConfirmMail | null
   /** WhatsApp "reply YES" reconfirmation, when the setting is on. */
   waReply?: CaseWaReply | null
+  /**
+   * When the guest last tapped Allow on the WhatsApp call request after a try
+   * that waited for it. A fresh Allow rings at once, even past the call times /
+   * call window / last call day (engine ALLOW_RING_FRESH_MS).
+   */
+  allowedAt?: string | null
   events: CaseEvent[]
   updatedAt: string
 }

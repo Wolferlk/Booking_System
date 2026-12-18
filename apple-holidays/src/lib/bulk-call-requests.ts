@@ -21,6 +21,7 @@ import { autoEngageGuest } from '@/lib/guest-automation'
 import { getApprovalEntry } from '@/lib/te/call-approvals'
 import { callDigitsFor } from '@/lib/guest-route'
 import { isB2bFlightOnly, FLIGHT_ONLY_SKIP } from '@/lib/b2b-flight-only'
+import { isFlightBookingForCalls, FLIGHT_BOOKING_CALL_SKIP } from '@/lib/flight-booking-calls'
 import { isInCountryScope } from '@/lib/country-detection'
 
 export const MAX_BULK_CALL_REQUESTS = 40
@@ -56,6 +57,7 @@ async function sendOne(ref: string, actor: string, scope: string | null): Promis
   if (scope && scope !== 'ALL' && !isInCountryScope(b.operationCountry, scope)) return out('skipped', 'Outside your country')
   if (b.cancelledAt || b.status === 'CANCELLED' || b.status === 'PENDING_CANCELLATION') return out('skipped', 'Booking is cancelled')
   if (await isB2bFlightOnly(ref)) return out('skipped', FLIGHT_ONLY_SKIP)
+  if (await isFlightBookingForCalls(ref)) return out('skipped', FLIGHT_BOOKING_CALL_SKIP)
 
   const phone = await callDigitsFor(ref, b)
   if (!phone) return out('skipped', 'No WhatsApp number with a country code')
