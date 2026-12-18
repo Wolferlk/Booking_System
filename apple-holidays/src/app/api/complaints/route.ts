@@ -10,6 +10,13 @@
  * Complaints raised in the window (default: today, Asia/Colombo), the window's
  * stats, and what is still open from before it. `ready: false` until the
  * ops_complaints tables exist.
+ *
+ * 2026-12-18:
+ *  - A window that ends today also lists every complaint raised before it that
+ *    is still not resolved (`pendingMerged`), so a pending complaint shows under
+ *    the current day instead of only under the day it was raised. `windowStart`
+ *    lets the board tag those "Pending since …"; `carried` is then empty.
+ *  - range=all: every complaint, no date limit (from/to ignored).
  */
 import { NextRequest } from 'next/server'
 import { buildApiSuccess } from '@/lib/utils'
@@ -24,6 +31,8 @@ import {
 export const dynamic = 'force-dynamic'
 
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/
+/** "All" on the board: before the hub existed (2026-12-03). */
+const ALL_DATES_FROM = '2026-01-01'
 
 export async function GET(req: NextRequest) {
   const viewer = await complaintViewer()
@@ -31,10 +40,13 @@ export async function GET(req: NextRequest) {
   const sp = req.nextUrl.searchParams
   const tz = DEFAULT_REPORT_TZ
   const today = dateInTz(new Date(), tz)
-  let from = DATE_RE.test(sp.get('from') ?? '') ? sp.get('from')! : today
-  let to = DATE_RE.test(sp.get('to') ?? '') ? sp.get('to')! : from
+  const allDates = sp.get('range') === 'all'
+  let from = allDates ? ALL_DATES_FROM : DATE_RE.test(sp.get('from') ?? '') ? sp.get('from')! : today
+  let to = allDates ? today : DATE_RE.test(sp.get('to') ?? '') ? sp.get('to')! : from
   if (from > to) [from, to] = [to, from]
-  if (from < shiftDate(to, -92)) from = shiftDate(to, -92)
+  if (!allDates && from < shiftDate(to, -92)) from = shiftDate(to, -92)
+  // Pending complaints from earlier days belong to the current day too.
+  const withPending = !allDates && to >= today
 
   const source = COMPLAINT_SOURCES.includes(sp.get('source') as ComplaintSource) ? (sp.get('source') as ComplaintSource) : null
   const statusRaw = sp.get('status')
@@ -56,24 +68,38 @@ export async function GET(req: NextRequest) {
       countries: viewer.countries,
       pickCountry,
       tests: (sp.get('tests') === 'include' ? 'include' : 'exclude') as 'include' | 'exclude',
+      withPending,
     }
     // Stats describe the whole window for the viewer's scope and picked country, whatever chip is picked.
     const tests = filters.tests
     const [items, everyCountry, carried, testItems] = await Promise.all([
-      listComplaints(filters),
-      listComplaints({ start: filters.start, end: filters.end, countries: viewer.countries, tests }, 2000),
-      listCarriedOpen({ start: filters.start, end: filters.end, countries: viewer.countries, pickCountry, tests }, 100),
-      listComplaints({ start: filters.start, end: filters.end, countries: viewer.countries, pickCountry, tests: 'only' }, 2000),
+      listComplaints(filters, allDates || withPending ? 2000 : 500),
+      // Country chip counts match the board (pending from earlier days included).
+      listComplaints({ start: filters.start, end: filters.end, countries: viewer.countries, tests, withPending }, allDates ? 5000 : 2000),
+      // Merged into the board → no separate "still open from earlier days" list.
+      withPending || allDates
+        ? Promise.resolve([])
+        : listCarriedOpen({ start: filters.start, end: filters.end, countries: viewer.countries, pickCountry, tests }, 100),
+      listComplaints({ start: filters.start, end: filters.end, countries: viewer.countries, pickCountry, tests: 'only', withPending }, 2000),
     ])
     const byCountry: Record<ComplaintCountryPick, number> = { VIETNAM: 0, SRILANKA: 0, SGMY: 0, NONE: 0 }
     for (const c of everyCountry) byCountry[countryPickOf(c.country)]++
-    const all = pick ? everyCountry.filter(c => countryPickOf(c.country) === pick.id) : everyCountry
+    const startMs = filters.start.getTime()
+    const isPending = (c: { raisedAt: string }) => Date.parse(c.raisedAt) < startMs
+    const picked = pick ? everyCountry.filter(c => countryPickOf(c.country) === pick.id) : everyCountry
+    // Hero stats describe complaints RAISED in the window; the pending ones are counted apart.
+    const all = picked.filter(c => !isPending(c))
+    const pendingCount = picked.length - all.length
     return buildApiSuccess({
       ready: true,
       from, to, today, timezone: tz,
+      allDates,
+      windowStart: filters.start.toISOString(),
+      pendingMerged: withPending,
+      pendingCount,
       items,
       carried,
-      stats: computeStats(all, carried.length, tz),
+      stats: computeStats(all, carried.length || pendingCount, tz),
       byCountry,
       testCount: testItems.length,
       showTests: tests === 'include',

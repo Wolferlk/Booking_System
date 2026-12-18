@@ -170,6 +170,12 @@ export interface ListFilters {
    * every reader: board, carried-over, digest, daily report) · 'include' · 'only'.
    */
   tests?: 'exclude' | 'include' | 'only'
+  /**
+   * Also list complaints raised BEFORE the window that are still not resolved
+   * (the board's "today" view: a pending complaint belongs to the current day,
+   * not only to the day it was raised — 2026-12-18).
+   */
+  withPending?: boolean
 }
 
 /**
@@ -207,7 +213,11 @@ function whereSql(f: ListFilters, testRefs: string[], withWindow = true): Prisma
   const parts: Prisma.Sql[] = [NOT_ALLOWED_SQL]
   const tests = testsSql(f.tests ?? 'exclude', testRefs)
   if (tests) parts.push(tests)
-  if (withWindow) parts.push(Prisma.sql`raisedAt >= ${f.start} AND raisedAt < ${f.end}`)
+  if (withWindow) {
+    parts.push(f.withPending
+      ? Prisma.sql`((raisedAt >= ${f.start} AND raisedAt < ${f.end}) OR (raisedAt < ${f.start} AND status <> 'RESOLVED'))`
+      : Prisma.sql`raisedAt >= ${f.start} AND raisedAt < ${f.end}`)
+  }
   if (f.source) parts.push(Prisma.sql`source = ${f.source}`)
   if (f.status === 'ACTIVE') parts.push(Prisma.sql`status <> 'RESOLVED'`)
   else if (f.status) parts.push(Prisma.sql`status = ${f.status}`)

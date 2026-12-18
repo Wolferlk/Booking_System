@@ -30,6 +30,13 @@ interface Payload {
   from: string
   to: string
   today: string
+  /** "All" chip: every date. */
+  allDates?: boolean
+  /** Window start (ISO): a complaint raised before it is a pending one from an earlier day. */
+  windowStart?: string
+  /** Pending complaints from earlier days are on the board (window ends today). */
+  pendingMerged?: boolean
+  pendingCount?: number
   items: Complaint[]
   carried: Complaint[]
   stats: ComplaintStats | null
@@ -41,7 +48,7 @@ interface Payload {
   digest?: { enabled: boolean; hour: number; minute: number }
 }
 
-type Preset = 'today' | 'yesterday' | '7d' | '30d' | 'custom'
+type Preset = 'today' | 'yesterday' | '7d' | '30d' | 'all' | 'custom'
 type StatusFilter = 'ALL' | 'ACTIVE' | ComplaintStatus
 
 const shift = (d: string, n: number) => {
@@ -90,6 +97,7 @@ export default function ComplaintsBoard() {
       case 'yesterday': return { from: shift(today, -1), to: shift(today, -1) }
       case '7d': return { from: shift(today, -6), to: today }
       case '30d': return { from: shift(today, -29), to: today }
+      case 'all': return { from: 'all', to: today }
       case 'custom': return { from: customFrom || today, to: customTo || customFrom || today }
       default: return { from: today, to: today }
     }
@@ -97,7 +105,7 @@ export default function ComplaintsBoard() {
 
   const load = useCallback(async (quiet = false) => {
     if (!quiet) setLoading(true)
-    const sp = new URLSearchParams({ from: range.from, to: range.to })
+    const sp = range.from === 'all' ? new URLSearchParams({ range: 'all' }) : new URLSearchParams({ from: range.from, to: range.to })
     if (source !== 'ALL') sp.set('source', source)
     if (status !== 'ALL') sp.set('status', status)
     if (severity) sp.set('severity', severity)
@@ -179,10 +187,16 @@ export default function ComplaintsBoard() {
   const teamsById = useMemo(() => new Map((data?.teams ?? []).map(t => [t.id, t])), [data?.teams])
   const items = data?.items ?? []
   const rate = stats?.total ? Math.round((stats.resolved / stats.total) * 100) : 100
-  const singleDay = range.from === range.to
-  const rangeLabel = singleDay
+  const allDates = preset === 'all'
+  const singleDay = !allDates && range.from === range.to
+  const rangeLabel = allDates ? 'All dates'
+    : singleDay
     ? (range.from === data?.today ? `Today · ${nice(range.from)}` : nice(range.from))
     : `${nice(range.from)} → ${nice(range.to)}`
+  /** Raised before the window and still not resolved — shown under the current day. */
+  const windowStartMs = data?.windowStart ? Date.parse(data.windowStart) : null
+  const pendingSince = (c: Complaint): boolean =>
+    !allDates && !!data?.pendingMerged && windowStartMs !== null && c.status !== 'RESOLVED' && Date.parse(c.raisedAt) < windowStartMs
 
   const columns: { id: ComplaintStatus; label: string; hint: string; icon: React.ComponentType<{ className?: string }> }[] = [
     { id: 'OPEN', label: 'Needs attention', hint: 'Nobody has picked these up', icon: Flame },
@@ -344,10 +358,10 @@ export default function ComplaintsBoard() {
       {/* ── Toolbar ──────────────────────────────────────────────────────── */}
       <div className="flex flex-wrap items-center gap-2 rounded-2xl border border-slate-200 bg-white p-2.5 shadow-sm">
         <div className="flex items-center gap-1 rounded-xl bg-slate-100 p-1">
-          {(['today', 'yesterday', '7d', '30d'] as Preset[]).map(p => (
+          {(['today', 'yesterday', '7d', '30d', 'all'] as Preset[]).map(p => (
             <button key={p} type="button" onClick={() => setPreset(p)}
               className={cn('rounded-lg px-2.5 py-1 text-xs font-semibold transition', preset === p ? 'bg-white text-slate-900 shadow' : 'text-slate-500 hover:text-slate-800')}>
-              {p === 'today' ? 'Today' : p === 'yesterday' ? 'Yesterday' : p === '7d' ? '7 days' : '30 days'}
+              {p === 'today' ? 'Today' : p === 'yesterday' ? 'Yesterday' : p === '7d' ? '7 days' : p === '30d' ? '30 days' : 'All'}
             </button>
           ))}
           <label className={cn('flex items-center gap-1 rounded-lg px-2 py-1 text-xs font-semibold', preset === 'custom' ? 'bg-white shadow' : 'text-slate-500')}>
@@ -452,6 +466,19 @@ export default function ComplaintsBoard() {
         </div>
       )}
 
+      {/* ── Pending from earlier days, now on the board ────────────────────── */}
+      {!allDates && !!data?.pendingMerged && !!data.pendingCount && (
+        <div className="flex items-center gap-2 rounded-2xl border border-orange-200 bg-orange-50/70 px-4 py-2.5 text-sm">
+          <AlarmClock className="h-4 w-4 text-orange-600" />
+          <b className="text-orange-900">{data.pendingCount} pending from earlier days</b>
+          <span className="text-orange-700/80">— still not resolved, so they are listed under today (tagged “Pending since”)</span>
+          <button type="button" onClick={() => { setPreset('all'); setStatus('ACTIVE') }}
+            className="ml-auto rounded-lg bg-white px-2.5 py-1 text-xs font-semibold text-orange-800 ring-1 ring-orange-200 hover:bg-orange-100">
+            All pending →
+          </button>
+        </div>
+      )}
+
       {/* ── Board / list ─────────────────────────────────────────────────── */}
       {loading && !data ? (
         <div className="grid gap-4 lg:grid-cols-3">{[0, 1, 2].map(i => <div key={i} className="h-72 animate-pulse rounded-2xl bg-slate-100" />)}</div>
@@ -475,7 +502,7 @@ export default function ComplaintsBoard() {
                   {list.map(c => (
                     <ComplaintCard key={c.id} c={c} now={now} team={c.team ? teamsById.get(c.team) : undefined}
                       fresh={fresh.has(c.id)} onOpen={() => setOpenId(c.id)} onAck={() => quickAck(c)} busy={busyId === c.id}
-                      showDate={!singleDay} />
+                      showDate={!singleDay || pendingSince(c)} pending={pendingSince(c)} />
                   ))}
                   {!list.length && (
                     <div className="flex flex-1 items-center justify-center rounded-xl border border-dashed border-slate-200 py-8 text-xs text-slate-400">
@@ -513,7 +540,9 @@ export default function ComplaintsBoard() {
                     <td className="px-3 py-2.5"><Pill className={SOURCE_STYLE[c.source].chip}><Icon className="h-3 w-3" />{SOURCE_META[c.source].short}</Pill></td>
                     <td className="px-3 py-2.5 text-xs">{t ? <span className="flex items-center gap-1.5"><i className="h-2 w-2 rounded-full" style={{ background: t.color }} />{t.name}</span> : <span className="text-slate-400">—</span>}</td>
                     <td className="px-3 py-2.5"><Pill className={STATUS_STYLE[c.status].pill}>{c.status === 'ACKNOWLEDGED' ? 'In progress' : c.status === 'OPEN' ? 'Open' : 'Resolved'}</Pill></td>
-                    <td className="px-3 py-2.5 text-right text-xs text-slate-500">{ago(c.raisedAt, now)} ago</td>
+                    <td className="px-3 py-2.5 text-right text-xs text-slate-500">
+                      {pendingSince(c) && <PendingTag raisedAt={c.raisedAt} />} {ago(c.raisedAt, now)} ago
+                    </td>
                   </tr>
                 )
               })}
@@ -532,10 +561,22 @@ export default function ComplaintsBoard() {
   )
 }
 
+/** "Pending since 16 Dec" — raised on an earlier day, still not resolved. */
+function PendingTag({ raisedAt }: { raisedAt: string }) {
+  return (
+    <span title="Raised on an earlier day and still not resolved — listed under today"
+      className="inline-flex items-center gap-1 rounded-full border border-orange-200 bg-orange-50 px-1.5 py-0.5 text-[10px] font-bold text-orange-700">
+      <AlarmClock className="h-3 w-3" />Pending since {new Date(raisedAt).toLocaleDateString('en-GB', { day: '2-digit', month: 'short' })}
+    </span>
+  )
+}
+
 function ComplaintCard({
-  c, now, team, onOpen, onAck, busy, fresh, showDate,
+  c, now, team, onOpen, onAck, busy, fresh, showDate, pending,
 }: {
   c: Complaint; now: number; team?: Team; onOpen: () => void; onAck: () => void; busy: boolean; fresh?: boolean; showDate?: boolean
+  /** Raised on an earlier day, still not resolved — shown under today. */
+  pending?: boolean
 }) {
   const Icon = SOURCE_ICON[c.source]
   const sev = SEV_STYLE[c.severity]
@@ -553,6 +594,7 @@ function ComplaintCard({
           {showDate ? new Date(c.raisedAt).toLocaleDateString('en-GB', { day: '2-digit', month: 'short' }) + ' · ' : ''}{ago(c.raisedAt, now)}
         </span>
       </div>
+      {pending && <div className="mt-1.5"><PendingTag raisedAt={c.raisedAt} /></div>}
       <div className="mt-2 line-clamp-2 text-sm font-semibold leading-snug text-slate-900">{c.title}</div>
       <div className="mt-1 flex items-center gap-1.5 text-xs text-slate-500">
         {c.country && <CountryFlag country={c.country as never} className="h-3 w-4 rounded-sm" />}
