@@ -216,6 +216,10 @@ Rules:
    common English city name ("Ho Chi Minh City", not a street, ward or district; "Da Nang" not
    "Hai Chau"). Day trips from a base (Ninh Binh from Hanoi, Ba Na Hills from Da Nang) do NOT
    become stops — the base city stays the stop.
+   An order with NO hotel (only activities, tickets, meals or transfers) still has stops: the
+   city where those services happen ("Merlion Park to Hotel" → Singapore; "Hanoi Airport to
+   Hanoi Centre" → Hanoi), with "nights": 0. Leave stops empty ONLY when no line names a place
+   at all (e.g. the order is nothing but flights).
  - dayCities: one entry per date from arrival to departure inclusive — the city the guest is
    based in that day; on a moving day, the city they arrive in.
  - lineCities: one entry for EVERY line ref given — the city where that service happens
@@ -351,12 +355,6 @@ export function validatePlan(raw: unknown, evidence: DestinationEvidence, model:
       nights: Number.isFinite(nights) && nights >= 0 && nights < 60 ? Math.round(nights) : null,
     })
   }
-  if (stops.length === 0) return fail('AI returned no usable cities')
-  // A trip filed under a country must actually stop there.
-  if (country && !stops.some((s) => s.country === country || s.country === null)) {
-    return fail(`AI country ${country} matches none of its own stops`)
-  }
-
   const refs = new Set(evidence.lines.map((l) => l.ref))
   const lineCities: DestinationPlan['lineCities'] = []
   for (const l of Array.isArray(r.lineCities) ? r.lineCities : []) {
@@ -373,6 +371,28 @@ export function validatePlan(raw: unknown, evidence: DestinationEvidence, model:
     if (date && city && !dayCities.some((x) => x.date === date)) dayCities.push({ date, city })
   }
   dayCities.sort((a, b) => a.date.localeCompare(b.date))
+
+  // An order with no hotel (a transfer, a ticket, a meal) has no "stay", and
+  // the model then often leaves stops empty while still naming each line's
+  // city. Build the stops from those cities so such bookings get a destination.
+  if (stops.length === 0) {
+    const seen = new Set<string>()
+    const add = (city: string, country: DestCountry | null, date: string | null) => {
+      const k = normKey(city)
+      if (seen.has(k)) return
+      seen.add(k)
+      stops.push({ city, country: country ?? knownCountry(city), from: date, to: date, nights: 0 })
+    }
+    for (const l of lineCities) add(l.city, l.country, null)
+    for (const d of dayCities) add(d.city, null, d.date)
+    const primaryOnly = cityOf(r.primaryCity)
+    if (primaryOnly) add(primaryOnly, null, null)
+  }
+  if (stops.length === 0) return fail('AI returned no usable cities')
+  // A trip filed under a country must actually stop there.
+  if (country && !stops.some((s) => s.country === country || s.country === null)) {
+    return fail(`AI country ${country} matches none of its own stops`)
+  }
 
   for (const c of Array.isArray(r.conflicts) ? r.conflicts : []) {
     const issue = String(c?.issue ?? '').trim().slice(0, 300)
