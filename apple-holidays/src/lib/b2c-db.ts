@@ -1391,6 +1391,52 @@ export interface B2cQuoteTrip {
   start: string
   end: string
   days: B2cQuoteTripDay[]
+  /** Stays the customer books themselves ("Own arrangement" on Travel Quote GPT). */
+  ownStays: B2cQuoteOwnStay[]
+}
+
+/**
+ * A stay marked "Customer's own arrangement" on Travel Quote GPT. It has no
+ * rate and so no store line, so nothing else would ever put it on the booking
+ * (16914 / AH519404 AMD5: erdtfghudtfy, Hanoi 01→04 Jan, never reached OPS).
+ */
+export interface B2cQuoteOwnStay {
+  name: string
+  city: string | null
+  address: string | null
+  checkIn: string
+  nights: number
+}
+
+function parseOwnStays(raw: unknown): B2cQuoteOwnStay[] {
+  let stays: unknown = raw
+  if (typeof raw === 'string') {
+    try { stays = JSON.parse(raw) } catch { return [] }
+  }
+  if (!Array.isArray(stays)) return []
+  const out: B2cQuoteOwnStay[] = []
+  for (const s of stays) {
+    if (!s || typeof s !== 'object') continue
+    const rec = s as Record<string, unknown>
+    const own = rec.own_arrangement
+    // A stay we book carries `hotel`; only the customer's own stays are lifted.
+    if (!own || typeof own !== 'object' || (rec.hotel && typeof rec.hotel === 'object')) continue
+    const o = own as Record<string, unknown>
+    const name = typeof o.name === 'string' ? o.name.trim() : ''
+    const checkIn = ymd(rec.check_in)
+    const nights = Math.trunc(Number(rec.nights))
+    if (!name || !checkIn || !Number.isFinite(nights) || nights < 1) continue
+    const place = rec.place && typeof rec.place === 'object' ? (rec.place as Record<string, unknown>).name : null
+    const address = typeof o.address === 'string' && o.address.trim() ? o.address.trim() : null
+    out.push({
+      name,
+      city: typeof place === 'string' && place.trim() ? place.trim() : null,
+      address,
+      checkIn,
+      nights,
+    })
+  }
+  return out
 }
 
 const YMD_RE = /^\d{4}-\d{2}-\d{2}$/
@@ -1470,12 +1516,13 @@ export async function fetchQuotationTrips(orderIds: number[]): Promise<Map<numbe
 
     const refList = Array.from(new Set(refs.values()))
     const rows = await b2cQuery<mysql.RowDataPacket & {
-      quotation_ref: string; version: number; start_date: string | null; end_date: string | null; days: unknown
+      quotation_ref: string; version: number; start_date: string | null; end_date: string | null; days: unknown; stays: unknown
     }>(
       `SELECT quotation_ref, version,
               JSON_UNQUOTE(JSON_EXTRACT(trip_snapshot, '$.trip.start_date')) AS start_date,
               JSON_UNQUOTE(JSON_EXTRACT(trip_snapshot, '$.trip.end_date'))   AS end_date,
-              JSON_EXTRACT(trip_snapshot, '$.days') AS days
+              JSON_EXTRACT(trip_snapshot, '$.days') AS days,
+              JSON_EXTRACT(trip_snapshot, '$.stays') AS stays
          FROM tbl_future_travel_quotation
         WHERE quotation_ref IN (?) AND trip_snapshot IS NOT NULL AND JSON_VALID(trip_snapshot)
         ORDER BY version`,
@@ -1493,6 +1540,7 @@ export async function fetchQuotationTrips(orderIds: number[]): Promise<Map<numbe
         start,
         end: end < start ? start : end,
         days: parseTripDays(r.days),
+        ownStays: parseOwnStays(r.stays),
       })
     }
     refs.forEach((ref, orderId) => {

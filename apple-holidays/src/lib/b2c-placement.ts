@@ -28,7 +28,7 @@
  */
 import { prisma } from '@/lib/prisma'
 import {
-  fetchFlightBookings, fetchHotelStayBlobs, fetchOrderProducts, isB2cConfigured,
+  fetchFlightBookings, fetchHotelStayBlobs, fetchOrderProducts, fetchQuotationTrips, isB2cConfigured,
   type B2cFlightBooking, type B2cOrderProduct,
 } from '@/lib/b2c-db'
 import { toPnlCategory } from '@/lib/b2c-booking-map'
@@ -60,7 +60,8 @@ const HOTEL_CATEGORY_ID = 4
 export interface PlacementReport {
   orderId: number
   tickets: { created: number; skipped: number; storeBooked: number }
-  hotels: { created: number; skipped: number; locked: boolean }
+  /** `own`: of `created`, stays the customer books themselves (from the Travel Quote GPT quotation). */
+  hotels: { created: number; skipped: number; locked: boolean; own: number }
   flights: { created: number; skipped: number; locked: boolean }
   passengers: { created: number; locked: boolean }
   warnings: string[]
@@ -249,7 +250,7 @@ export async function placeB2cOrder(bookingRef: string): Promise<PlacementReport
   const report: PlacementReport = {
     orderId,
     tickets: { created: 0, skipped: 0, storeBooked: 0 },
-    hotels: { created: 0, skipped: 0, locked: guard.isLocked('accommodations') },
+    hotels: { created: 0, skipped: 0, locked: guard.isLocked('accommodations'), own: 0 },
     flights: { created: 0, skipped: 0, locked: guard.isLocked('flights') },
     passengers: { created: 0, locked: guard.isLocked('passengers') },
     warnings,
@@ -304,6 +305,32 @@ export async function placeB2cOrder(bookingRef: string): Promise<PlacementReport
       })
       booking.accommodations.push({ hotel, checkIn: new Date(`${checkIn}T00:00:00Z`) })
       report.hotels.created++
+    }
+
+    // Own-arrangement stays from the Travel Quote GPT quotation. They have no
+    // rate, so no store line, and nothing above ever saw them (16914 / AH519404
+    // AMD5: "erdtfghudtfy", Hanoi 01→04 Jan, never reached OPS — the desk typed
+    // every earlier one in by hand). Skipped when that check-in night already
+    // has any hotel row, so a stay a person typed in is never doubled.
+    const quoteTrip = (await fetchQuotationTrips([orderId])).get(orderId) ?? null
+    for (const s of quoteTrip?.ownStays ?? []) {
+      if (booking.accommodations.some(a => day(a.checkIn) === s.checkIn)) { report.hotels.skipped++; continue }
+      const hotel = s.name.slice(0, 191)
+      await prisma.accommodation.create({
+        data: {
+          bookingId: booking.id,
+          hotel,
+          city: (s.city ?? cityFromAddress(s.address) ?? '').slice(0, 191),
+          checkIn: new Date(`${s.checkIn}T00:00:00Z`),
+          checkOut: new Date(`${addDays(s.checkIn, s.nights)}T00:00:00Z`),
+          nights: s.nights,
+          address: s.address,
+          ownArrangement: true,
+        },
+      })
+      booking.accommodations.push({ hotel, checkIn: new Date(`${s.checkIn}T00:00:00Z`) })
+      report.hotels.created++
+      report.hotels.own++
     }
   }
 
@@ -391,7 +418,7 @@ function personKey(name: string | null | undefined): string {
 export function describePlacement(r: PlacementReport): string {
   const parts: string[] = []
   if (r.tickets.created) parts.push(`${r.tickets.created} ticket${r.tickets.created === 1 ? '' : 's'}${r.tickets.storeBooked ? ` (${r.tickets.storeBooked} already booked by the store)` : ''}`)
-  if (r.hotels.created) parts.push(`${r.hotels.created} hotel${r.hotels.created === 1 ? '' : 's'}`)
+  if (r.hotels.created) parts.push(`${r.hotels.created} hotel${r.hotels.created === 1 ? '' : 's'}${r.hotels.own ? ` (${r.hotels.own} own arrangement)` : ''}`)
   if (r.flights.created) parts.push(`${r.flights.created} flight${r.flights.created === 1 ? '' : 's'}`)
   if (r.passengers.created) parts.push(`${r.passengers.created} traveller${r.passengers.created === 1 ? '' : 's'}`)
   const locked = [r.flights.locked && 'flights', r.hotels.locked && 'hotels', r.passengers.locked && 'passengers'].filter(Boolean)
