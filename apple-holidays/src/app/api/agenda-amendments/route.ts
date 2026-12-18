@@ -19,6 +19,7 @@ import { canSealAgenda } from '@/lib/agenda-confirm'
 import { listOpenAmendmentFeed } from '@/lib/agenda-amendment-alert'
 import type { AmendFeedItem } from '@/lib/agenda-amendments-shared'
 import { getPendingUpdates } from '@/lib/as-update-log'
+import { testBookingWhere } from '@/lib/test-bookings'
 import type { UserRole } from '@prisma/client'
 
 export const dynamic = 'force-dynamic'
@@ -39,9 +40,18 @@ export async function GET() {
   const scope = canSeeAllCountries(role, (userCountry ?? 'ALL') as never) ? null : countryScope(userCountry)
 
   const refs = feed.map(f => f.ref)
+  // Bookings on the test register stay out, as on All Bookings (fail-open:
+  // an unreadable register hides nothing).
+  const { clause: notTest } = await testBookingWhere('exclude')
   const [bookings, pending] = await Promise.all([
     prisma.booking.findMany({
-      where: { bookingRef: { in: refs }, ...(scope ? { operationCountry: { in: scope as never[] } } : {}) },
+      where: {
+        AND: [
+          { bookingRef: { in: refs } },
+          ...(scope ? [{ operationCountry: { in: scope as never[] } }] : []),
+          ...(notTest ? [notTest] : []),
+        ],
+      },
       select: {
         bookingRef: true, isNumber: true, agent: true, operationCountry: true, status: true,
         arrivalDate: true, departureDate: true,
