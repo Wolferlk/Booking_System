@@ -124,7 +124,7 @@ function createdSection(d: ReportData): string {
       note: `${num(b2b)} B2B + ${num(b2c)} B2C<br>${trend(c.total, c.previousTotal)}`,
       color: C.brand,
     },
-    { label: 'B2B', value: num(b2b), note: sp.available ? `${num(sp.todayCount)} new + ${num(sp.oldCount)} amended` : `${pct(b2b)}% of confirmations`, color: C.b2b },
+    { label: 'B2B', value: num(b2b), note: sp.available ? `${num(sp.todayCount)} new &amp; same-day + ${num(sp.oldCount)} old amendments` : `${pct(b2b)}% of confirmations`, color: C.b2b },
     {
       label: 'B2C',
       value: num(b2c),
@@ -2337,8 +2337,16 @@ function summaryStrip(d: ReportData): string {
   // it. No B2B + B2C total: the two are different businesses and the desk
   // reads them apart (Nov 2026).
   const bc = d.b2cDay?.available ? d.b2cDay : null
-  const b2bNew = sp.files.filter(f => f.pass === 'New' && f.type === 'New').length
-  const b2bSame = sp.files.filter(f => f.pass === 'New' && f.type === 'Updated').length
+  // "Amended" = re-issued the same day AND the confirmation actually changed
+  // (amount / currency). The automatic same-amount `_R2` most new VN files get
+  // minutes after the R0 is a re-issue, not an amendment: on 18 Dec 2026 it
+  // put 33 of 37 new bookings under "amended" when ~5 had changed. Stored data
+  // from before the `changed` flag falls back to the old type rule.
+  const sameDayFiles = sp.files.filter(f => f.pass === 'New')
+  const isAmended = (f: (typeof sameDayFiles)[number]) => f.type === 'Updated' && (f.changed ?? true)
+  const b2bSame = sameDayFiles.filter(isAmended).length
+  const b2bNew = sameDayFiles.length - b2bSame
+  const b2bReissued = sameDayFiles.filter(f => f.type === 'Updated' && f.changed === false).length
   // Short labels + a B2B / B2C chip: the long "B2B new & same-day amended"
   // wrapped to two lines and the four cards read alike. One-line subs keep
   // the cards one height.
@@ -2350,6 +2358,9 @@ function summaryStrip(d: ReportData): string {
       sub: sp.available
         ? (sp.files.length ? `${num(b2bNew)} new · ${num(b2bSame)} amended` : 'this period’s own')
         : 'accounts unreachable',
+      note: sp.available && sp.files.length
+        ? `Booked in the period. Amended = re-issued the same day with a changed amount${b2bReissued ? ` · ${num(b2bReissued)} re-issued at the same amount count as new` : ''}`
+        : undefined,
     },
     {
       channel: 'B2B',
@@ -2433,12 +2444,14 @@ function summaryStrip(d: ReportData): string {
           value: ratio(ac.confirmed, ac.total),
           sub: ac.pending
             ? [
-                `${num(ac.pending)} pending`,
+                // Same three reasons as the Ops Board card ("139 waiting for TE ·
+                // 6 unlocked"): "145 pending · 6 unlocked" read as 151 open.
+                `${num(Math.max(0, ac.pending - ac.released - ac.noAgenda))} waiting for TE`,
                 ac.released ? `${num(ac.released)} unlocked` : '',
                 ac.noAgenda ? `${num(ac.noAgenda)} no agenda` : '',
               ].filter(Boolean).join(' · ')
             : 'all confirmed',
-          note: `TE seal · arrivals ${formatReportDate(ac.fromDate)} → ${formatReportDate(ac.toDate)}`,
+          note: `Agendas TE confirmed & locked (Movement Chart seal) · arrivals ${formatReportDate(ac.fromDate)} → ${formatReportDate(ac.toDate)} · same count as the Ops Board & Agenda Confirmation desk · draft, cancelled, hotel / flight only & test left out`,
           tone: ratioTone(ac.confirmed, ac.total),
           ratio: { done: ac.confirmed, of: ac.total },
         }
@@ -2524,6 +2537,11 @@ function lookAheadRow(d: ReportData): string {
   const tone = ratioTone(r.completed, r.total)
   const edge = HERO[tone]
   const pct = r.total ? Math.round((r.completed / r.total) * 100) : 100
+  // Partly done = the Ops Board's amber PARTIAL. The board ring counts it as
+  // done, so spell out how the two numbers meet (59 here, 133 there, 19 Dec).
+  const partial = r.partial ?? null
+  const partPct = partial != null && r.total ? Math.min(100 - pct, Math.round((partial / r.total) * 100)) : 0
+  const restPct = 100 - pct - partPct
   const reconTile = `<td width="50%" valign="top" style="padding:5px;">
     <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="background:${HERO.tile};border-top:3px solid ${edge};border-radius:10px;border-collapse:separate;">
       <tr><td style="padding:11px 12px 10px 12px;">
@@ -2539,12 +2557,14 @@ function lookAheadRow(d: ReportData): string {
         </tr></table>
         <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="margin-top:10px;border-collapse:separate;border-radius:999px;overflow:hidden;"><tr>${
           pct > 0 ? `<td width="${pct}%" style="background:${edge};height:8px;line-height:8px;font-size:0;">&nbsp;</td>` : ''
-        }${pct < 100 ? `<td style="background:${HERO.track};height:8px;line-height:8px;font-size:0;">&nbsp;</td>` : ''}</tr></table>
+        }${partPct > 0 ? `<td width="${partPct}%" style="background:${HERO.warn};height:8px;line-height:8px;font-size:0;">&nbsp;</td>` : ''
+        }${restPct > 0 ? `<td style="background:${HERO.track};height:8px;line-height:8px;font-size:0;">&nbsp;</td>` : ''}</tr></table>
         <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="margin-top:10px;"><tr>
-          <td style="font:400 11px/1.5 ${FONT};color:${HERO.soft};"><span style="color:${HERO.good};font-size:12px;">&#9679;</span> <strong style="color:#ffffff;">${num(r.completed)}</strong> completed</td>
-          <td align="right" style="font:400 11px/1.5 ${FONT};color:${HERO.soft};"><span style="color:${r.pending ? HERO.bad : HERO.good};font-size:12px;">&#9679;</span> <strong style="color:#ffffff;">${num(r.pending)}</strong> to reconfirm</td>
+          <td style="font:400 11px/1.5 ${FONT};color:${HERO.soft};"><span style="color:${HERO.good};font-size:12px;">&#9679;</span> <strong style="color:#ffffff;">${num(r.completed)}</strong> reconfirmed</td>
+          ${partial != null ? `<td align="center" style="font:400 11px/1.5 ${FONT};color:${HERO.soft};"><span style="color:${HERO.warn};font-size:12px;">&#9679;</span> <strong style="color:#ffffff;">${num(partial)}</strong> partly done</td>` : ''}
+          <td align="right" style="font:400 11px/1.5 ${FONT};color:${HERO.soft};"><span style="color:${(r.notStarted ?? r.pending) ? HERO.bad : HERO.good};font-size:12px;">&#9679;</span> <strong style="color:#ffffff;">${num(r.notStarted ?? r.pending)}</strong> ${partial != null ? 'not started' : 'to reconfirm'}</td>
         </tr></table>
-        <div style="font:400 10px/1.4 ${FONT};color:${HERO.dim};padding-top:4px;">Arrivals ${esc(formatReportDate(r.fromDate))} → ${esc(formatReportDate(r.toDate))} · same count as the Ops Board · cancelled, hotel / flight only, draft &amp; test left out</div>
+        <div style="font:400 10px/1.4 ${FONT};color:${HERO.dim};padding-top:4px;">Reconfirmed = closed by the Reconfirmation desk, or client confirmed AND pre-tour call. ${partial != null ? `Partly done = only one of the two, or late with a reason — the Ops Board ring counts these as done (${num(r.completed + partial)} / ${num(r.total)}). ` : ''}Arrivals ${esc(formatReportDate(r.fromDate))} → ${esc(formatReportDate(r.toDate))} · cancelled, hotel / flight only, draft &amp; test left out</div>
       </td></tr>
     </table>
   </td>`
@@ -2670,7 +2690,9 @@ export function renderReportSubject(d: ReportData, opts: { prefix?: string; test
   // invoice mail prints them ("29 new + 16 amended" adds up to the tile's 45).
   const parts = [
     d.split.available
-      ? `${d.split.todayCount} new${d.split.oldCount ? ` + ${d.split.oldCount} amended` : ''}`
+      // todayCount is new + same-day; oldCount is older bookings re-opened —
+      // said so, because "37 new + 29 amended" read as 29 of today's 37 amended.
+      ? `B2B ${d.split.todayCount} new & same-day${d.split.oldCount ? ` + ${d.split.oldCount} old amendments` : ''}`
       : `${newBookingsCount(d)} new`,
     ...(d.b2cDay?.available ? [`B2C ${d.b2cDay.newCount} new + ${d.b2cDay.amendedCount} amended`] : []),
     `${d.onGround.total} on ground`,

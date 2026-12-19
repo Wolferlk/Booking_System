@@ -592,7 +592,18 @@ export interface ReconfirmSection {
    * guest reconfirmation, and how many are done. Same rule and exclusions as
    * `status`, counted on the uncapped list.
    */
-  d6: { days: number; fromDate: string; toDate: string; total: number; completed: number; pending: number }
+  d6: {
+    days: number; fromDate: string; toDate: string; total: number; completed: number; pending: number
+    /**
+     * Of `pending`: one signal only (client confirmed OR pre-tour call), or
+     * late with a recorded reason — the board's PARTIAL. The Ops Board ring
+     * counts these as done, so ring = completed + partial. Optional: stored
+     * data from before 19 Dec 2026 has none.
+     */
+    partial?: number
+    /** Of `pending`: nothing in yet — the board's PENDING. */
+    notStarted?: number
+  }
   /**
    * TE agenda confirmation (the Movement Chart "slide to confirm" seal) over the
    * arrivals tomorrow through D-7 that `needsAgendaConfirm` keeps (no DRAFT,
@@ -1604,6 +1615,8 @@ async function collectReconfirm(w: ReportWindow, countries: string[], maxRows: n
   // scope, so now the same count.
   const d6Lines = statusLines.filter(l => l.daysToArrival >= 1 && l.daysToArrival <= RECONFIRM_D6_DAYS)
   const d6Done = d6Lines.filter(l => l.deskMethod != null || (l.clientConfirmed && l.preTourCalled)).length
+  const d6Partial = d6Lines.filter(l => l.deskMethod == null && !(l.clientConfirmed && l.preTourCalled) && (
+    l.clientConfirmed || l.preTourCalled || (l.stage === 'OVERDUE' && !!l.delay))).length
   const d6 = {
     days: RECONFIRM_D6_DAYS,
     fromDate: shiftDate(w.today, 1),
@@ -1611,6 +1624,11 @@ async function collectReconfirm(w: ReportWindow, countries: string[], maxRows: n
     total: d6Lines.length,
     completed: d6Done,
     pending: d6Lines.length - d6Done,
+    // The board's PARTIAL (reconfirmState): not desk-closed, and one signal
+    // only, or no signal but late with a reason. On 19 Dec 2026 the mail said
+    // 59/181 and the Ops Board ring 133/181 — the ring counts these 74 as done.
+    partial: d6Partial,
+    notStarted: d6Lines.length - d6Done - d6Partial,
   }
 
   // Agenda confirmation over the D-7 arrivals (tomorrow → today + 7), counted

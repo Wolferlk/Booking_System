@@ -128,6 +128,15 @@ export interface SplitLine {
   amountChange: number | null
   /** Documents this booking had raised inside the window (R13, R14, R15 the same day → 3). */
   issuesInWindow: number
+  /**
+   * For a booking opened in the window: did a re-issue up to the window's end
+   * actually change it (another currency, or an amount more than a rounding
+   * unit off the opening confirmation)? Most new VN files get an automatic
+   * `_R2` seconds to minutes after the R0 at the very same amount (33 of 37 on
+   * 18 Dec 2026, only ~5 real changes), and the ribbon's "N amended" counted
+   * them all. Always equals `type === 'Updated'` for an older booking.
+   */
+  changed: boolean
 }
 
 export interface ActivitySplitSide {
@@ -171,6 +180,25 @@ function revisionNumberOf(row: DocRow): number {
 /** `InvoiceReportService::sequenceOf()`. */
 function sequenceOf(row: DocRow): number {
   return Math.max(1, Number(row.revision_seq ?? 0) || revisionNumberOf(row) || 1)
+}
+
+/**
+ * A booking opened in the window really amended by its re-issues: some later
+ * non-cancellation document raised before `end` carries another currency, or
+ * an amount more than 1 unit (or 0.1%) away from the opening document's. The
+ * automatic same-amount `_R2` is not a change, nor is a 53,393.86 → 53,392.93
+ * INR rounding drift.
+ */
+function changedSinceOpening(chain: DocRow[], origin: DocRow, end: Date): boolean {
+  const baseCur = String(origin.currency ?? '').trim().toUpperCase()
+  const baseAmt = money(origin)
+  const tolerance = Math.max(1, Math.abs(baseAmt) * 0.001)
+  const endMs = end.getTime()
+  return chain.some(r =>
+    Number(r.id) !== Number(origin.id)
+    && !Number(r.is_cancellation ?? 0)
+    && at(r.created_at).getTime() < endMs
+    && (String(r.currency ?? '').trim().toUpperCase() !== baseCur || Math.abs(money(r) - baseAmt) > tolerance))
 }
 
 /** `InvoiceReportService::looksRevised()`. */
@@ -389,6 +417,7 @@ export async function collectActivitySplit(window: ReportWindow): Promise<Activi
           ? Math.round((amount - previousAmount) * 100) / 100
           : null,
         issuesInWindow: 1,
+        changed: carried ? updated : updated && changedSinceOpening(chain, origin, window.end),
       }
 
       // Only a revision re-opens an older confirmation; an R0 raised today on

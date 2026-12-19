@@ -124,7 +124,7 @@ interface OpsPreviewData {
   reconfirm: {
     total: number; breached: number; explained: number; unexplained: number
     status: { completed: number; pending: number; overdue: number }
-    d6?: { days: number; total: number; completed: number; pending: number }
+    d6?: { days: number; total: number; completed: number; pending: number; partial?: number; notStarted?: number }
     agendaConfirm?: { days: number; total: number; confirmed: number; pending: number }
   }
   complaints: { total: number; open: number; available: boolean }
@@ -205,7 +205,7 @@ function opsStats(d: OpsPreviewData): StatTile[] {
     // Same rule as `todayNewAndUpdated()` (server-only module): the accounts
     // invoice mail's new + same-day-amended plus order confirmations edited.
     d.split?.available
-      ? { label: newLabel, value: d.split.todayCount + d.split.oldCount, sub: `${d.split.todayCount} new + ${d.split.oldCount} amended` }
+      ? { label: newLabel, value: d.split.todayCount + d.split.oldCount, sub: `${d.split.todayCount} new & same-day + ${d.split.oldCount} old amendments` }
       : { label: newLabel, value: d.split?.appleCount || d.created.total, sub: `${d.created.channel.b2b} B2B · ${d.created.channel.b2c} B2C` },
     { label: 'On ground', value: d.onGround.total, sub: `${d.onGround.pax} guests` },
     {
@@ -228,7 +228,9 @@ function opsStats(d: OpsPreviewData): StatTile[] {
     ...(d.reconfirm.d6 ? [{
       label: `D-${d.reconfirm.d6.days} reconfirmed`,
       value: d.reconfirm.d6.completed,
-      sub: `of ${d.reconfirm.d6.total} · ${d.reconfirm.d6.pending} to reconfirm`,
+      sub: d.reconfirm.d6.partial != null
+        ? `of ${d.reconfirm.d6.total} · ${d.reconfirm.d6.partial} partly done · ${d.reconfirm.d6.notStarted ?? 0} not started`
+        : `of ${d.reconfirm.d6.total} · ${d.reconfirm.d6.pending} to reconfirm`,
     }] : []),
     ...(d.reconfirm.agendaConfirm ? [{
       label: 'Agenda confirms',
