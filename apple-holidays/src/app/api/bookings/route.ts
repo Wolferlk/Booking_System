@@ -11,7 +11,7 @@ import { bookingListSourceWhere, flightPortalRefs } from '@/lib/b2c-flight-porta
 import { isQuickFilter, quickFilterWhere } from '@/lib/booking-quick-filters'
 import { explicitDateRange, isBookingDateFilter, periodDateRange } from '@/lib/booking-date-window'
 import { fetchDetailedPnlAvailability, normaliseRef } from '@/lib/detailed-pnl'
-import { fetchInvoicePaymentSummaries, type InvoicePaymentSummary } from '@/lib/accounts-invoice-db'
+import { b2cInvoiceAliases, fetchInvoicePaymentSummaries, type InvoicePaymentSummary } from '@/lib/accounts-invoice-db'
 import { cohortBookingRefs } from '@/lib/reports/created-reconcile'
 import { testBookingWhere } from '@/lib/test-bookings'
 import { allSealedRefs, readAgendaSeals, type AgendaSeal } from '@/lib/agenda-confirm'
@@ -657,6 +657,10 @@ export async function GET(req: NextRequest) {
       return null
     })
 
+  // B2C version links are read first (one exact-key read): an amended Aahaas
+  // order is invoiced on its chain's AHS number, so the invoice lookup needs them.
+  const versionLinksPromise = getVersionLinks(bookings.map(b => b.bookingRef)).catch(() => new Map())
+
   const [pnlAvailable, invoiceSummaries] = await Promise.all([
     settled(
       fetchDetailedPnlAvailability(
@@ -666,18 +670,19 @@ export async function GET(req: NextRequest) {
       'Detailed P&L availability lookup',
     ),
     settled(
-      fetchInvoicePaymentSummaries(bookings.map(b => ({
+      versionLinksPromise.then(links => fetchInvoicePaymentSummaries(bookings.map(b => ({
         reference: b.bookingRef,
         isNumber: b.isNumber,
         controlNumber: b.cntlNumber,
-      }))),
+        aliases: b2cInvoiceAliases(b.bookingRef, links.get(b.bookingRef)?.chainId),
+      })))),
       INVOICE_PAYMENT_DECORATE_BUDGET_MS,
       'Invoice payment lookup',
     ),
   ])
 
   const [versionLinks, breakdown] = await Promise.all([
-    getVersionLinks(bookings.map(b => b.bookingRef)).catch(() => new Map()),
+    versionLinksPromise,
     breakdownPromise,
   ])
 

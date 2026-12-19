@@ -18,7 +18,8 @@ import { authOptions } from '@/lib/auth'
 import { prisma } from '@/lib/prisma'
 import { buildApiError, buildApiSuccess } from '@/lib/utils'
 import { hasPermission } from '@/lib/rbac'
-import { fetchInvoiceLedger } from '@/lib/accounts-invoice-db'
+import { b2cInvoiceAliases, fetchInvoiceLedger } from '@/lib/accounts-invoice-db'
+import { getVersionLinks } from '@/lib/b2c-version-links'
 import type { UserRole } from '@prisma/client'
 
 export const dynamic = 'force-dynamic'
@@ -39,10 +40,13 @@ export async function GET(_req: NextRequest, { params }: { params: { ref: string
   if (!booking) return buildApiError('Booking not found', 404)
 
   try {
+    // Aahaas B2C: invoiced as AHS-{order}, an amendment on its chain's number.
+    const chainId = (await getVersionLinks([booking.bookingRef]).catch(() => new Map())).get(booking.bookingRef)?.chainId
     const ledger = await fetchInvoiceLedger({
       reference: booking.bookingRef,
       isNumber: booking.isNumber,
       controlNumber: booking.cntlNumber,
+      aliases: b2cInvoiceAliases(booking.bookingRef, chainId),
     })
 
     if (!ledger) {

@@ -89,12 +89,39 @@ export interface InvoiceLookup {
   isNumber?: string | null
   /** The control number. Matched against `tour_ref` only — see the header. */
   controlNumber?: string | null
+  /**
+   * Other invoice numbers this booking is billed under. Aahaas B2C orders are
+   * invoiced as `AHS-{order}` (and an amended order on its chain's number), so
+   * the bare OPS ref `16928` never meets `AHS-16928` — see `b2cInvoiceAliases`.
+   */
+  aliases?: (string | null | undefined)[]
+}
+
+/** An Aahaas B2C OPS ref is the bare store order id: `16928`. */
+export function isB2cOrderRef(ref: string | null | undefined): boolean {
+  return /^\d{3,9}$/.test(String(ref ?? '').trim())
+}
+
+/**
+ * The accounts invoice numbers an Aahaas B2C booking can sit under.
+ *
+ * Mirrors `B2cInvoiceService` in the accounts app: `AHS-{checkout_id}`, and an
+ * amendment (a new store order on the same booking) is a revision of its
+ * chain's number, `AHS-{chainId}R{n}`, whose `base_invoice_number` is
+ * `AHS-{chainId}`. Both the order's own number and the chain's are offered —
+ * the AHS prefix means neither can ever meet a B2B IS-numbered invoice.
+ */
+export function b2cInvoiceAliases(ref: string, chainId?: number | null): string[] {
+  if (!isB2cOrderRef(ref)) return []
+  const out = [`AHS-${ref.trim()}`]
+  if (chainId && chainId > 0 && String(chainId) !== ref.trim()) out.push(`AHS-${chainId}`)
+  return out
 }
 
 /** Keys allowed to match the invoice number (and the tour ref). */
 function strongKeys(l: InvoiceLookup): string[] {
   return Array.from(new Set(
-    [l.reference, l.isNumber]
+    [l.reference, l.isNumber, ...(l.aliases ?? [])]
       .flatMap(v => [invoiceKey(v), invoiceBaseKey(v)])
       .filter(Boolean),
   ))

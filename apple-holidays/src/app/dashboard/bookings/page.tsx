@@ -1996,7 +1996,7 @@ function BookingsPageInner({ seed }: { seed: URLSearchParams }) {
                         {/* Nothing in the cell is clickable, so the row's own
                             navigation is left intact. */}
                         <td>
-                          <PaymentStateCell summary={b.invoicePayment} checked={invoiceChecked} />
+                          <PaymentStateCell summary={b.invoicePayment} checked={invoiceChecked} bookingRef={b.flightPortal ? null : b.bookingRef} />
                         </td>
 
                         {/* Arrival */}
