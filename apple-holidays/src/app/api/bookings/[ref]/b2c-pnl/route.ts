@@ -50,9 +50,18 @@ export async function GET(req: NextRequest, { params }: { params: { ref: string 
   const accountsUrl = `${accountsAppUrl()}/b2c/pnl?search=${booking.baseOrderId}`
 
   try {
-    const result = await loadB2cAccountsPnl(booking.baseOrderId, {
+    let result = await loadB2cAccountsPnl(booking.baseOrderId, {
       fresh: req.nextUrl.searchParams.get('fresh') === '1',
     })
+    // Priced from an older version than the booking is on now (AHS-16968:
+    // amended into #16969, P&L still on #16968). A cached copy may simply be
+    // old, so ask Accounts once more before showing it.
+    const pricedFrom = (r: typeof result) =>
+      r.status === 'none' ? null : (r.data.detail.live_order_id || r.data.detail.order_id || booking.baseOrderId)
+    const before = pricedFrom(result)
+    if (before != null && before < booking.orderId && req.nextUrl.searchParams.get('fresh') !== '1') {
+      result = await loadB2cAccountsPnl(booking.baseOrderId, { fresh: true })
+    }
     if (result.status === 'none') {
       return buildApiSuccess({ b2c: true, available: false, orderId: booking.baseOrderId, message: result.message, accountsUrl })
     }
@@ -61,6 +70,7 @@ export async function GET(req: NextRequest, { params }: { params: { ref: string 
       available: true,
       orderId: booking.baseOrderId,
       liveOrderId: booking.orderId,
+      pricedOrderId: pricedFrom(result) ?? booking.baseOrderId,
       accountsUrl,
       ...result.data,
     })

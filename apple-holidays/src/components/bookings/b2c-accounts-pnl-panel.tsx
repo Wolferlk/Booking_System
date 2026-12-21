@@ -24,7 +24,33 @@ import type { B2cAccountsPnl, B2cStatement, B2cStatementRow } from '@/lib/b2c-ac
 type Payload =
   | { b2c: false }
   | { b2c: true; available: false; orderId: number; message: string; accountsUrl: string }
-  | ({ b2c: true; available: true; orderId: number; liveOrderId: number; accountsUrl: string } & B2cAccountsPnl)
+  | ({ b2c: true; available: true; orderId: number; liveOrderId: number; pricedOrderId?: number; accountsUrl: string } & B2cAccountsPnl)
+
+type OkPayload = Extract<Payload, { available: true }>
+
+/** The order version the Accounts figures were priced from (older servers: assume the booking's own). */
+function pricedFrom(ok: OkPayload): number {
+  return ok.pricedOrderId ?? ok.detail.live_order_id ?? ok.liveOrderId
+}
+
+/**
+ * Accounts still holds an older version than the booking is on (AHS-16968:
+ * amended into #16969 at 10:29, P&L stayed on #16968 until the next sweep).
+ */
+function StaleNotice({ ok, compact }: { ok: OkPayload; compact?: boolean }) {
+  const priced = pricedFrom(ok)
+  if (!(priced < ok.liveOrderId)) return null
+  const text = `These figures are from order #${priced}, before the amendment. This booking is now order #${ok.liveOrderId} — Accounts has not re-priced it yet (usually within 15 minutes). Press Refresh to check again.`
+  return compact ? (
+    <p className="mt-3 text-[11px] text-red-700 flex items-center gap-1 justify-center">
+      <AlertTriangle className="w-3 h-3" /> Out of date: from order #{priced}, booking is now #{ok.liveOrderId}.
+    </p>
+  ) : (
+    <div className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-800 flex items-center gap-2">
+      <AlertTriangle className="w-3.5 h-3.5 shrink-0" /> {text}
+    </div>
+  )
+}
 
 // One request per booking per page, shared by the summary and the full panel.
 const inflight = new Map<string, { at: number; promise: Promise<Payload> }>()
@@ -136,6 +162,7 @@ function SummaryCard({ bookingRef, data, error, loading }: {
                 sub={`${paidSt ? `${money(paidSt.totals.profit, paidSt.code)} · ` : ''}${fmt(base.totals.margin_pct)}% margin`}
               />
             </div>
+            <StaleNotice ok={ok} compact />
             {ok.notice && (
               <p className="mt-3 text-[11px] text-amber-700 flex items-center gap-1 justify-center">
                 <AlertTriangle className="w-3 h-3" /> {ok.notice}
@@ -196,7 +223,7 @@ function FullCard({ data, error, loading, reload }: {
           <Table2 className="w-4 h-4 text-indigo-600" />
           <h3 className="font-semibold text-slate-900">Detailed P&amp;L</h3>
           <span className="text-xs text-slate-500">Accounts · Aahaas B2C P&amp;L</span>
-          {ok && <Badge color="blue">AHS-{ok.orderId}{ok.liveOrderId !== ok.orderId ? ` · order #${ok.liveOrderId}` : ''}</Badge>}
+          {ok && <Badge color="blue">AHS-{ok.orderId}{pricedFrom(ok) !== ok.orderId ? ` · order #${pricedFrom(ok)}` : ''}</Badge>}
           {ok?.detail.is_cancelled && <Badge color="red">Cancelled</Badge>}
         </div>
       </CardHeader>
@@ -239,6 +266,8 @@ function FullCard({ data, error, loading, reload }: {
 
             {/* Figures */}
             <Kpis ok={ok} st={st} />
+
+            <StaleNotice ok={ok} />
 
             {ok.notice && (
               <div className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800 flex items-center gap-2">

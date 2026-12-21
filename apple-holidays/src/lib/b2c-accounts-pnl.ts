@@ -94,6 +94,8 @@ export interface B2cPnlAdjust {
 export interface B2cPnlDetail {
   id: number
   order_id: number
+  /** The order version these figures were priced from (ERP chainRef); = order_id until amended. */
+  live_order_id?: number
   invoice_no: string | null
   customer: string | null
   category: string | null
@@ -404,6 +406,7 @@ function detailFromRow(row: PnlRow, policy: { all: boolean; flights: boolean }):
   const d: B2cPnlDetail = {
     id: row.id,
     order_id: parseInt(row.control_number, 10),
+    live_order_id: Number(data.checkout_id) || parseInt(row.control_number, 10),
     invoice_no: row.is_number,
     customer,
     category: row.category,
