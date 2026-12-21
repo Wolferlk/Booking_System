@@ -314,6 +314,17 @@ export function normTime(v: Cell | string | undefined | null): string | null {
 }
 
 const REF_RE = /\bVN\s?-?\d{4,6}\b/gi
+/** B2C (Aahaas store) rows: the desk writes the invoice form "AHS16905" / "AHS-16905" /
+ *  "AHS-16905R2", but the OPS booking is the bare order number "16905". */
+const AHS_REF_RE = /\bAHS\s?-?(\d{4,6})(?:R\d{1,2})?\b/gi
+
+/** Booking refs in a Code cell, normalised to how OPS stores them. */
+export function sheetRefsOf(codeText: string | null): string[] {
+  const s = codeText ?? ''
+  const vn = s.match(REF_RE)?.map(x => x.replace(/[\s-]/g, '').toUpperCase()) ?? []
+  const ahs = Array.from(s.matchAll(AHS_REF_RE), m => m[1])
+  return Array.from(new Set([...vn, ...ahs]))
+}
 
 /** The desk writes "PVT Transfer", "Own Arr.", "Ticket" — map them to the system's service codes. */
 export function sheetServiceCode(raw: string | null): string | null {
@@ -474,7 +485,7 @@ function parseMovementGrids(wb: WorkbookGrids): Omit<SheetRead, 'hash' | 'source
       const line = grid[r] ?? []
       const at = (i: number) => (i >= 0 ? line[i] : null)
       const codeText = text(at(cols.code))
-      const refsHere = Array.from(new Set((codeText ?? '').match(REF_RE)?.map(x => x.replace(/[\s-]/g, '').toUpperCase()) ?? []))
+      const refsHere = sheetRefsOf(codeText)
       const dateHere = toIsoDate(at(cols.date))
       const details = text(at(cols.details))
       const vendor = text(at(cols.vendor))
