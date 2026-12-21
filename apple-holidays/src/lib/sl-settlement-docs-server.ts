@@ -35,6 +35,7 @@ import {
 } from './sl-settlement-docs'
 import { TOUR_TICKET_CATALOG, matchTicket, normaliseTicketName } from './sl-tour-tickets'
 import { rateLookup } from './sl-tour-rate-card'
+import { pnlForSettlement, type PnlForSettlement } from './sl-settlement-pnl'
 
 /** `yyyy-mm-dd` from a stored midnight-UTC calendar day. */
 const day = (d: Date | null | undefined): string | null =>
@@ -44,7 +45,7 @@ const clean = (v: string | null | undefined): string => (v ?? '').trim()
 
 const BOOKING_SELECT = {
   id: true, bookingRef: true, isNumber: true, cntlNumber: true,
-  agent: true, fileHandler: true, status: true, operationCountry: true,
+  agent: true, agentBookingId: true, fileHandler: true, status: true, operationCountry: true,
   arrivalDate: true, departureDate: true, paxAdults: true, paxChildren: true,
   chauffeurContact: true,
   passengers: {
@@ -77,6 +78,11 @@ const BOOKING_SELECT = {
         select: { activity: true, category: true, adEntrance: true, chEntrance: true },
       },
     },
+  },
+  tickets: {
+    where: { activated: true },
+    orderBy: { createdAt: 'asc' } as const,
+    select: { type: true, category: true, qty: true, costPerUnit: true, totalCost: true },
   },
   slDriverAllocation: {
     select: {
@@ -248,6 +254,7 @@ function tourLines(
   adults: number,
   children: number,
   rates: RateCard,
+  pnlTickets: PnlForSettlement['tickets'] = [],
 ): TourLine[] {
   const lines = TOUR_TICKET_CATALOG.map((item, i) => catalogLine(item, i + 1))
   const byKey = new Map(lines.map(l => [normaliseTicketName(l.name), l]))
@@ -283,8 +290,20 @@ function tourLines(
     l.childRate = r.childRate
   }
 
-  // 2 — the booking's own P&L: the adult / child split, and what was taken.
   const split = new Set<string>()
+
+  // 2a — the Apple System P&L's attractions: per-head adult and child prices,
+  // and the pax they were costed for. The same rows the booking page shows.
+  for (const t of pnlTickets) {
+    const line = lineFor(t.name)
+    if (!line) continue
+    line.active = true
+    if (t.adultRate !== null) { line.perPersonRate = t.adultRate; line.count = t.adultCount ?? (adults || null) }
+    if (t.childRate !== null) { line.childRate = t.childRate; line.childCount = t.childCount ?? (children || null) }
+    split.add(line.id)
+  }
+
+  // 2b — the booking's own P&L: the adult / child split, and what was taken.
   for (const item of b.pnl?.lineItems ?? []) {
     if (!TOUR_PNL_CATEGORIES.has(String(item.category))) continue
     const adult = rateOf(item.adEntrance)
@@ -317,6 +336,32 @@ function tourLines(
         line.perPersonRate = Math.round((amount / pax) * 100) / 100
         line.count = pax
       }
+    }
+  }
+
+  // 4 — the Tickets & Vouchers page: an entrance the desk has already raised a
+  // ticket for is one this tour takes. Its cost fills a line nothing above
+  // priced; it never overrides a per-head split.
+  for (const t of b.tickets) {
+    const cat = String(t.category ?? '').toUpperCase()
+    if (cat && cat !== 'TICKETS' && cat !== 'OTHER') continue
+    const line = lineFor(t.type)
+    if (!line) continue
+    line.active = true
+    if (split.has(line.id) || line.totalCost !== null) continue
+    if (line.perPersonRate !== null) {
+      // Priced off the rate card: it only needs the heads it is charged for.
+      if (line.count === null) line.count = adults || null
+      if (line.childRate !== null && line.childCount === null) line.childCount = children || null
+      continue
+    }
+    const unit  = rateOf(t.costPerUnit)
+    const total = rateOf(t.totalCost)
+    if (unit !== null) {
+      line.perPersonRate = unit
+      line.count = t.qty || null
+    } else if (total !== null) {
+      line.totalCost = total
     }
   }
 
@@ -379,6 +424,16 @@ export async function derivePack(bookingRef: string): Promise<DerivedPack | null
     notices.push('The accounts database could not be read, so the costed figures are blank on these sheets.')
   }
 
+  // The Apple System P&L — km, per-km rate, batta, the other transport charges
+  // and the entrance tickets, exactly as the booking page's costing shows them.
+  const pnlRes = await pnlForSettlement({
+    isNumber: b.isNumber, bookingRef: b.bookingRef, agentBookingId: b.agentBookingId,
+    lkrRateHint: detail?.lkr?.rate ?? null,
+  })
+  const pnl = pnlRes.ok ? pnlRes.data : null
+  if (!pnlRes.ok) notices.push(pnlRes.reason)
+  const pt = pnl?.transport ?? null
+
   // The P&L's own split is preferred where it exists: Accounts reconcile the
   // gate prices against that count, and the sheet has to agree with the money.
   const adults   = b.pnl?.paxAdults || b.paxAdults || 0
@@ -420,14 +475,27 @@ export async function derivePack(bookingRef: string): Promise<DerivedPack | null
     showReference: true,
   }
 
+  // With the P&L itemised onto the sheet — mileage, batta and the other charged
+  // lines — the accounts system's lump transport total is left off: the sheet
+  // adds the package cost to everything below it, and printing both would pay
+  // the driver twice.
   pack.transport = {
-    vehicleType: clean(driver?.vehicleType),
-    perKmRate:   null,
+    vehicleType: clean(driver?.vehicleType) || clean(pt?.vehicle),
+    perKmRate:   pt?.perKmRate ?? null,
     maxMileage:  null,
-    km:          null,
-    packageCost: packageCost(detail),
-    lines:       transportLines(b),
-    totals:      { ...emptyTransportTotals(), tourAdvance: tourAdvance(detail) },
+    km:          pt?.km ?? null,
+    packageCost: pt ? null : packageCost(detail),
+    lines:       [...transportLines(b), ...(pt?.lines ?? [])],
+    totals: {
+      ...emptyTransportTotals(),
+      totalMileageRate:   pt?.perKmRate ?? null,
+      totalMileageAmount: pt?.mileageAmount ?? null,
+      battaRate:          pt?.battaRate ?? null,
+      battaCount:         pt?.battaDays ?? null,
+      battaAmount:        pt?.battaAmount ?? null,
+      highwayTickets:     pt?.highway ?? null,
+      tourAdvance:        tourAdvance(detail),
+    },
     chequeFavour: clean(driver?.bank?.holder) || clean(driver?.name),
     bankDetails:  bankText(driver?.bank ?? null),
     idNo: '',
@@ -442,7 +510,7 @@ export async function derivePack(bookingRef: string): Promise<DerivedPack | null
   pack.tour = {
     guideName:     guide,
     chauffeurName: clean(driver?.name),
-    lines:         tourLines(b, detail, adults, children, rates),
+    lines:         tourLines(b, detail, adults, children, rates, pnl?.tickets ?? []),
     showUnusedOnPrint: false,
     note: '',
   }

@@ -318,7 +318,7 @@ function transportHtml(pack: SettlementDocPack, marks: Marks): string {
         <th>Vehicle Type &amp; Per KM Rate</th>
         <td>${esc([t.vehicleType, t.perKmRate !== null ? `LKR ${money(t.perKmRate)} / km` : ''].filter(Boolean).join(' — '))}</td>
         <th>Max Mileage</th><td>${esc(t.maxMileage === null ? '' : money(t.maxMileage))}</td>
-        <th>Km</th><td>${esc(t.km === null ? '' : money(t.km))}</td>
+        <th>Km</th><td>${esc(t.km === null ? '' : t.km.toLocaleString('en-US'))}</td>
         <th>Package Cost</th><td class="strong">${esc(money(t.packageCost))}</td>
       </tr>
     </table>

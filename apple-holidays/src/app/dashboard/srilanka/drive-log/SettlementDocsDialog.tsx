@@ -695,14 +695,72 @@ function NameBoardEditor({ pack, patch, canWrite }: { pack: SettlementDocPack; p
   )
 }
 
-function TransportEditor({ pack, patch }: { pack: SettlementDocPack; patch: Patch }) {
+/** a × b to the cent, or null when either side is blank. */
+const times = (a: number | null, b: number | null): number | null =>
+  a !== null && b !== null ? Math.round(a * b * 100) / 100 : null
+
+/**
+ * Keep the rate × count boxes multiplied out.
+ *
+ * Only when a *factor* changes — typing straight into an amount box is an
+ * override and is left alone until one of its factors is touched again.
+ */
+function multiplyOut(tr: SettlementDocPack['transport'], changed: string): SettlementDocPack['transport'] {
+  const t = { ...tr.totals }
+  if (changed === 'km' || changed === 'totalMileageRate') {
+    const amt = times(tr.km, t.totalMileageRate)
+    if (amt !== null) t.totalMileageAmount = amt
+  }
+  if (changed === 'battaRate' || changed === 'battaCount') {
+    const amt = times(t.battaRate, t.battaCount)
+    if (amt !== null) t.battaAmount = amt
+  }
+  return { ...tr, totals: t }
+}
+
+function TransportEditor({ pack, derived, patch }: { pack: SettlementDocPack; derived: SettlementDocPack | null; patch: Patch }) {
   const t = pack.transport
   const totals = useMemo(() => transportTotals(t), [t])
 
   const set = <K extends keyof typeof t>(k: K, v: (typeof t)[K]) =>
-    patch(p => ({ ...p, transport: { ...p.transport, [k]: v } }))
+    patch(p => ({ ...p, transport: multiplyOut({ ...p.transport, [k]: v }, String(k)) }))
   const setTotal = <K extends keyof typeof t.totals>(k: K, v: (typeof t.totals)[K]) =>
-    patch(p => ({ ...p, transport: { ...p.transport, totals: { ...p.transport.totals, [k]: v } } }))
+    patch(p => ({ ...p, transport: multiplyOut({ ...p.transport, totals: { ...p.transport.totals, [k]: v } }, String(k)) }))
+
+  /**
+   * Refresh only what the P&L decides — km, the per-km rate, batta, highway and
+   * the P&L's own charge lines — and keep everything the desk wrote: the
+   * itinerary extras, advances, parking, bank details and note.
+   */
+  const pd = derived?.transport ?? null
+  const pnlLines = pd?.lines.filter(l => l.id.startsWith('pnl-')) ?? []
+  const hasPnl = !!pd && (pd.km !== null || pd.totals.battaRate !== null || pnlLines.length > 0)
+  const fillFromPnl = () => {
+    if (!pd) return
+    patch(p => ({
+      ...p,
+      transport: {
+        ...p.transport,
+        vehicleType: p.transport.vehicleType || pd.vehicleType,
+        perKmRate: pd.perKmRate,
+        km: pd.km,
+        // The P&L itemises the package; a lump package figure on top of it would
+        // be counted twice.
+        packageCost: pd.packageCost,
+        lines: [...p.transport.lines.filter(l => !l.id.startsWith('pnl-')), ...pnlLines],
+        totals: {
+          ...p.transport.totals,
+          totalMileageRate:   pd.totals.totalMileageRate,
+          totalMileageAmount: pd.totals.totalMileageAmount,
+          battaRate:          pd.totals.battaRate,
+          battaCount:         pd.totals.battaCount,
+          battaAmount:        pd.totals.battaAmount,
+          highwayTickets:     pd.totals.highwayTickets ?? p.transport.totals.highwayTickets,
+        },
+      },
+    }))
+    toast.success('Mileage, batta and charges filled from the P&L')
+  }
 
   const setLine = (id: string, field: 'date' | 'description' | 'amount', v: string | number | null) =>
     patch(p => ({
@@ -715,7 +773,7 @@ function TransportEditor({ pack, patch }: { pack: SettlementDocPack; patch: Patc
 
   return (
     <div className="space-y-4">
-      <Section title="Vehicle & package" hint="The package cost comes from the accounts system's transport lines; the rest is agreed with the driver.">
+      <Section title="Vehicle & package" hint="Km, the per-km rate and the vehicle come from the Apple System P&L. A package cost is added on top of everything below it — leave it blank when the P&L figures are itemised.">
         <div className="grid grid-cols-2 gap-3">
           <Text label="Vehicle type" value={t.vehicleType} onChange={v => set('vehicleType', v)} />
           <Money label="Per km rate" value={t.perKmRate} onChange={v => set('perKmRate', v)} />
@@ -782,7 +840,24 @@ function TransportEditor({ pack, patch }: { pack: SettlementDocPack; patch: Patc
         </div>
       </Section>
 
-      <Section title="Totals" hint="Written exactly as the paper form does — a rate and an amount side by side. Total cost and total amount are added up for you.">
+      <Section title="Totals" hint="Written exactly as the paper form does — a rate and an amount side by side. Change a rate, the km or the days and the amount follows; total cost and total amount are added up for you.">
+        {hasPnl ? (
+          <div className="mb-3 flex items-center justify-between gap-3 rounded-lg border border-amber-400/25 bg-amber-400/5 px-3 py-2">
+            <div className="min-w-0 text-[11px] text-slate-300 leading-relaxed">
+              <p className="text-[10px] uppercase tracking-wider text-amber-300/90 font-bold">From the P&amp;L</p>
+              <p className="tabular-nums">
+                {[
+                  pd!.km !== null ? `${pd!.km.toLocaleString('en-US')} km × ${money(pd!.totals.totalMileageRate) || '—'}` : null,
+                  pd!.totals.battaRate !== null ? `Batta ${money(pd!.totals.battaRate)} × ${pd!.totals.battaCount ?? '—'} days` : null,
+                  pnlLines.length ? `${pnlLines.length} other charge${pnlLines.length === 1 ? '' : 's'}` : null,
+                ].filter(Boolean).join(' · ')}
+              </p>
+            </div>
+            <RowButton onClick={fillFromPnl}>
+              <RefreshCw className="w-3 h-3" /> Fill from P&amp;L
+            </RowButton>
+          </div>
+        ) : null}
         <div className="grid grid-cols-2 gap-3">
           <Money label="Total mileage rate" value={t.totals.totalMileageRate} onChange={v => setTotal('totalMileageRate', v)} />
           <Money label="Total mileage amount" value={t.totals.totalMileageAmount} onChange={v => setTotal('totalMileageAmount', v)} />
@@ -2143,7 +2218,7 @@ export function SettlementDocsDialog({
               ) : (
                 <>
                   <HeaderEditor pack={pack} patch={patch} />
-                  {tab === 'transport'   ? <TransportEditor  pack={pack} patch={patch} /> : null}
+                  {tab === 'transport'   ? <TransportEditor  pack={pack} derived={state?.derived ?? null} patch={patch} /> : null}
                   {tab === 'local_visit' ? <LocalVisitEditor pack={pack} patch={patch} /> : null}
                   {tab === 'tour'        ? <TourEditor       pack={pack} patch={patch} canWrite={canWrite} /> : null}
                   {tab === 'feedback_form' ? <FeedbackFormEditor pack={pack} patch={patch} /> : null}

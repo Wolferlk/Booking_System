@@ -439,7 +439,7 @@ function transportPage(doc: Doc, pack: SettlementDocPack, marks: Marks): void {
     { text: 'Max Mileage', bold: true, fill: SOFT, size: 7 },
     { text: t.maxMileage === null ? '' : money(t.maxMileage), align: 'right' },
     { text: 'Km', bold: true, fill: SOFT, size: 7 },
-    { text: t.km === null ? '' : money(t.km), align: 'right' },
+    { text: t.km === null ? '' : t.km.toLocaleString('en-US'), align: 'right' },
     { text: 'Package Cost', bold: true, fill: SOFT, size: 7 },
     { text: money(t.packageCost), align: 'right', bold: true },
   ], 17)
