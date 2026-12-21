@@ -9,13 +9,13 @@
 import { useEffect, useMemo, useState } from 'react'
 import { useParams } from 'next/navigation'
 import {
-  BedDouble, Bus, CalendarDays, Check, CheckCircle2, Clock, Loader2, Ship, Ticket, Users, UtensilsCrossed, X, XCircle,
+  BedDouble, Bus, BusFront, CalendarDays, Check, CheckCircle2, Clock, Loader2, Ship, Ticket, Users, UtensilsCrossed, X, XCircle,
   type LucideIcon,
 } from 'lucide-react'
 import type { PartAnswer, PublicRequestView, ServiceKind } from '@/lib/vn-services/shared'
 
 const ICON: Record<ServiceKind, LucideIcon> = {
-  TRANSPORT: Bus, RESTAURANT: UtensilsCrossed, HOTEL: BedDouble, DAY_CRUISE: Ship, TICKET: Ticket,
+  SIC: BusFront, TRANSPORT: Bus, RESTAURANT: UtensilsCrossed, HOTEL: BedDouble, DAY_CRUISE: Ship, TICKET: Ticket,
 }
 
 const dateLabel = (iso: string | null) => {

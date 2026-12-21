@@ -198,6 +198,25 @@ export function waFreeText(f: MailFacts, urgent: boolean): string {
   ].join('\n')
 }
 
+/**
+ * WhatsApp "thank you, received" after the guest filled the form or replied.
+ * Free text only (sent inside the 24-hour window); says what is still open.
+ */
+export function waAckText(f: MailFacts): string {
+  const name = firstName(f.leadName) || 'there'
+  const got = Array.from(new Set(f.received.map(k => `• ✅ ${MISSING_META[k].label}`)))
+  const open = Array.from(new Set(f.missing.map(i => `• ${MISSING_META[i.key].icon} ${i.key === 'own_hotel' ? `Hotel name — ${i.city}` : MISSING_META[i.key].label}`)))
+  return [
+    `Thank you ${name}, we have received your details for trip *${f.bookingRef}* and updated your booking.`,
+    ...(got.length ? ['', ...got] : []),
+    ...(open.length
+      ? ['', 'Still needed:', ...open, '', 'You can add them on the same link:', f.link]
+      : ['', 'Nothing else is needed from you. Our team will share your updated itinerary.']),
+    '',
+    `— ${f.signature}`,
+  ].join('\n')
+}
+
 /** Template params: one line each (Meta rejects new lines / tabs / 4+ spaces). */
 export function waTemplateParams(f: MailFacts, nameOverride?: string): string[] {
   const one = (s: string) => s.replace(/[\n\t]+/g, ' ').replace(/\s{4,}/g, '   ').trim().slice(0, 900)

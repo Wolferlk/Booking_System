@@ -159,7 +159,7 @@ function QuickMenu({ anchor, bookingRef, movement, suggested, hasServices, toAsk
         </button>
       </div>
 
-      <div className="grid grid-cols-5 gap-1.5 p-2.5">
+      <div className="grid grid-cols-3 gap-1.5 p-2.5">
         {SERVICE_KINDS.map((k, i) => {
           const Icon = KIND_ICON[k]
           const cfg = KIND_CONFIG[k]

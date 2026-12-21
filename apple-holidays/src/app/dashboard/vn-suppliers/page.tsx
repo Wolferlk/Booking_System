@@ -6,22 +6,25 @@
  *              agendas by lane: need supplier → to request → waiting →
  *              confirmed, and declined → reassign (with the AI's reading of replies).
  *   Suppliers  the directory (SharePoint workbook, synced daily, + added here).
+ *   SIC Templates  saved seat-in-coach tours the service editor fills from.
  *   Settings   on/off on agendas, Aahaas / Asia Charm logo, CC, AI, alerts.
- * URL: ?tab=requests|suppliers|settings&status=declined|waiting|need|request|confirmed
+ * URL: ?tab=requests|suppliers|sic|settings&status=declined|waiting|need|request|confirmed
  */
 import { Suspense, useEffect, useState } from 'react'
 import { usePathname, useRouter, useSearchParams } from 'next/navigation'
-import { LayoutGrid, Settings2, Store } from 'lucide-react'
+import { LayoutGrid, Layers, Settings2, Store } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import RequestsBoard from '@/components/vn-suppliers/requests-board'
 import SupplierDirectory from '@/components/vn-suppliers/directory'
 import SettingsPanel from '@/components/vn-suppliers/settings-panel'
+import SicTemplates from '@/components/vn-suppliers/sic-templates'
 import type { VnServicesSettings } from '@/lib/vn-services/settings-shared'
 
-type Tab = 'requests' | 'suppliers' | 'settings'
+type Tab = 'requests' | 'suppliers' | 'sic' | 'settings'
 const TABS: { id: Tab; label: string; icon: typeof Store }[] = [
   { id: 'requests', label: 'Requests', icon: LayoutGrid },
   { id: 'suppliers', label: 'Suppliers', icon: Store },
+  { id: 'sic', label: 'SIC Templates', icon: Layers },
   { id: 'settings', label: 'Settings', icon: Settings2 },
 ]
 
@@ -30,7 +33,7 @@ function VnSuppliersPage() {
   const router = useRouter()
   const pathname = usePathname()
   const initial = sp.get('tab')
-  const [tab, setTab] = useState<Tab>(initial === 'suppliers' || initial === 'settings' ? initial : 'requests')
+  const [tab, setTab] = useState<Tab>(initial === 'suppliers' || initial === 'sic' || initial === 'settings' ? initial : 'requests')
   const [enabled, setEnabled] = useState<boolean | null>(null)
 
   useEffect(() => {
@@ -52,7 +55,7 @@ function VnSuppliersPage() {
             <p className="text-[11px] font-semibold uppercase tracking-[0.25em] text-teal-200">Vietnam · Nhà cung cấp</p>
             <h1 className="mt-1 text-2xl font-black tracking-tight md:text-3xl">VN Suppliers</h1>
             <p className="mt-1 max-w-2xl text-sm text-teal-100/80">
-              Every transport, restaurant, hotel, day cruise and ticket on Vietnam agendas — who it&apos;s with, whether they confirmed, and what needs a new supplier.
+              Every SIC tour, transport, restaurant, hotel, day cruise and ticket on Vietnam agendas — who it&apos;s with, whether they confirmed, and what needs a new supplier.
             </p>
           </div>
           {enabled !== null && (
@@ -76,6 +79,7 @@ function VnSuppliersPage() {
 
       {tab === 'requests' && <RequestsBoard initialLane={sp.get('status')} />}
       {tab === 'suppliers' && <SupplierDirectory />}
+      {tab === 'sic' && <SicTemplates />}
       {tab === 'settings' && <SettingsPanel onSaved={(s: VnServicesSettings) => setEnabled(s.enabled)} />}
     </div>
   )

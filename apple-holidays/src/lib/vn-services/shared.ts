@@ -16,7 +16,13 @@ import { parse12h, to12h } from '@/lib/clock-time'
 
 // ── Kinds ────────────────────────────────────────────────────────────────────
 
-export const SERVICE_KINDS = ['TRANSPORT', 'RESTAURANT', 'HOTEL', 'DAY_CRUISE', 'TICKET'] as const
+/**
+ * SIC = a seat-in-coach (shared / join-in) tour bought from one operator as a
+ * package — the coach, the meals, a day cruise, entrance tickets and a guide
+ * can all be inside it, so it is booked as ONE service with an "Includes" list
+ * rather than as separate transport / restaurant / cruise parts.
+ */
+export const SERVICE_KINDS = ['SIC', 'TRANSPORT', 'RESTAURANT', 'HOTEL', 'DAY_CRUISE', 'TICKET'] as const
 export type ServiceKind = (typeof SERVICE_KINDS)[number]
 
 export function isServiceKind(v: unknown): v is ServiceKind {
@@ -50,6 +56,12 @@ export interface KindConfig {
 }
 
 export const KIND_CONFIG: Record<ServiceKind, KindConfig> = {
+  SIC: {
+    label: 'SIC', plural: 'SIC tours', vi: 'Tour ghép (SIC)',
+    providerLabel: 'SIC operator', titleLabel: 'SIC tour', titlePlaceholder: 'e.g. Full-Day Vung Tau Tour with Lunch (SIC)',
+    catalogCodes: ['SIC', 'Tour', 'Day Tour'],
+    tone: { chip: 'bg-fuchsia-50 text-fuchsia-700 border-fuchsia-200', tile: 'bg-fuchsia-100', icon: 'text-fuchsia-600', bar: 'bg-gradient-to-r from-fuchsia-500 to-violet-500', soft: 'bg-fuchsia-50/60', ring: 'ring-fuchsia-200' },
+  },
   TRANSPORT: {
     label: 'Transport', plural: 'Transport', vi: 'Xe / Vận chuyển',
     providerLabel: 'Transport company', titleLabel: 'Service', titlePlaceholder: 'e.g. Airport pickup — Noi Bai → Hanoi Old Quarter',
@@ -101,16 +113,39 @@ export function nextStatus(s: ServiceStatus): ServiceStatus | null {
 export interface MetaField {
   key: string
   label: string
-  type: 'text' | 'select' | 'chips' | 'toggle'
+  /** 'multi' = several chips at once, stored as "A, B, C". */
+  type: 'text' | 'select' | 'chips' | 'toggle' | 'multi'
   options?: string[]
   placeholder?: string
   /** Grid width on a wide screen — 1 (third), 2 (two thirds) or 3 (full). */
   span?: 1 | 2 | 3
+  /** Kept on the service but not drawn as a field nor sent to the supplier. */
+  hidden?: boolean
 }
+
+/** What a SIC tour can include — one ticked chip each. */
+export const SIC_INCLUDES = ['Transport', 'Breakfast', 'Lunch', 'Dinner', 'Day cruise', 'Entrance tickets', 'Guide', 'Water'] as const
+export const SIC_GUIDE_LANGS = ['English', 'Vietnamese', 'Hindi', 'Chinese', 'No guide']
+
+/** "Transport, Lunch" ⇄ ['Transport', 'Lunch'] */
+export const splitMulti = (v: unknown): string[] =>
+  String(v ?? '').split(',').map(x => x.trim()).filter(Boolean)
+export const joinMulti = (list: string[]): string | null => (list.length ? Array.from(new Set(list)).join(', ') : null)
 
 export const VEHICLE_OPTIONS = ['4 seater', '7 seater', '16 seater', '29 seater', '35 seater', '45 seater', 'Limousine 9', 'Limousine 11']
 
 export const KIND_FIELDS: Record<ServiceKind, MetaField[]> = {
+  SIC: [
+    { key: 'includes',     label: 'Includes',      type: 'multi',  options: [...SIC_INCLUDES], span: 3 },
+    { key: 'pickupPoint',  label: 'Pickup point',  type: 'text',   placeholder: 'Hotel lobby / meeting point', span: 3 },
+    { key: 'dropPoint',    label: 'Drop point',    type: 'text',   placeholder: 'Back to the hotel / city centre', span: 3 },
+    { key: 'itinerary',    label: 'Itinerary',     type: 'text',   placeholder: 'Jesus Statue → lunch → Bach Dinh → return', span: 3 },
+    { key: 'guideLanguage', label: 'Guide',        type: 'chips',  options: SIC_GUIDE_LANGS, span: 2 },
+    { key: 'dietary',      label: 'Dietary notes', type: 'text',   placeholder: 'Vegetarian ×1…' },
+    { key: 'rateAdult',    label: 'Rate / adult',  type: 'text',   placeholder: '0' },
+    { key: 'rateChild',    label: 'Rate / child',  type: 'text',   placeholder: '0' },
+    { key: 'templateId',   label: 'Template',      type: 'text',   hidden: true },
+  ],
   TRANSPORT: [
     { key: 'transferType', label: 'Type',          type: 'chips',  options: ['Private', 'SIC / Shared'] },
     { key: 'vehicleType',  label: 'Vehicle',       type: 'chips',  options: VEHICLE_OPTIONS, span: 2 },
@@ -273,6 +308,7 @@ function movementText(m: MovementContext): string {
 }
 
 const RE = {
+  sic:      /\b(sic|seat in coach|join(ed)?[- ]in|join tour|shared tour|group tour)\b/,
   cruise:   /\b(cruise|du thuyen|halong bay|ha long bay|lan ha|bai tu long|junk|boat trip|yacht)\b/,
   ticket:   /\b(ticket|entrance|admission|vinwonders?|vinpearl|safari|grand world|sun world|ba na|cable car|water park|aquatopia|show|museum|hoa lu|trang an|tam coc|ve )\b/,
   meal:     /\b(lunch|dinner|breakfast|meal|restaurant|buffet|set menu|food tour|bbq)\b/,
@@ -293,6 +329,7 @@ export function suggestKinds(m: MovementContext, present: ServiceKind[] = []): K
   const add = (kind: ServiceKind, reason: string) => {
     if (!present.includes(kind) && !out.some(o => o.kind === kind)) out.push({ kind, reason })
   }
+  if (/SIC/.test(String(m.serviceType ?? '')) || has(t, RE.sic)) add('SIC', 'Shared / join-in tour — book it as one SIC package')
   if (has(t, RE.cruise)) add('DAY_CRUISE', 'The movement mentions a cruise')
   if (has(t, RE.ticket)) add('TICKET', 'Entrance / attraction in the movement')
   const meal = String(m.mealPlan ?? '').toLowerCase()
@@ -343,6 +380,27 @@ export function prefillService(kind: ServiceKind, m: MovementContext, b: Booking
   const activity = String(m.toPoint ?? '').trim()
 
   switch (kind) {
+    case 'SIC': {
+      const t = movementText(m)
+      const inc: string[] = ['Transport']
+      const meal = `${t} ${String(m.mealPlan ?? '').toLowerCase()}`
+      if (/breakfast/.test(meal)) inc.push('Breakfast')
+      if (/lunch/.test(meal)) inc.push('Lunch')
+      if (/dinner/.test(meal)) inc.push('Dinner')
+      if (RE.cruise.test(t)) inc.push('Day cruise')
+      if (RE.ticket.test(t)) inc.push('Entrance tickets')
+      if (/guide/.test(t)) inc.push('Guide')
+      return {
+        ...base,
+        title: activity.slice(0, 300),
+        meta: {
+          includes: joinMulti(inc),
+          pickupPoint: stay?.hotel || m.fromPoint || null,
+          dropPoint: stay?.hotel ? `Back to ${stay.hotel}` : null,
+          guideLanguage: 'English',
+        },
+      }
+    }
     case 'TRANSPORT': {
       const flight = (b.flights ?? []).find(f => day(f.date) === date)
       return {
@@ -438,6 +496,7 @@ function cleanMeta(kind: ServiceKind, raw: unknown): ServiceMeta {
   for (const [k, v] of Object.entries(raw as Record<string, unknown>)) {
     if (!allowed.has(k)) continue
     if (typeof v === 'boolean') out[k] = v
+    else if (Array.isArray(v)) out[k] = joinMulti(v.map(x => String(x).trim()).filter(Boolean))?.slice(0, 500) ?? null
     else if (v === null || v === undefined || v === '') out[k] = null
     else out[k] = String(v).slice(0, 500)
   }
@@ -583,6 +642,11 @@ export function supplierRequestDoc(s: RequestService, b: BookingContext, opts: {
   if (!b.paxAges) row('Tuổi trẻ em', 'Child age', b.childAges || null)
   if (s.kind === 'TICKET') row('Số lượng vé', 'Tickets', s.quantity)
   switch (s.kind) {
+    case 'SIC':
+      row('Loại', 'Type', t('Tour ghép (SIC)', 'SIC / Shared tour'))
+      row('Bao gồm', 'Includes', m.includes); row('Điểm đón', 'Pickup', m.pickupPoint); row('Điểm trả', 'Drop-off', m.dropPoint)
+      row('Lịch trình', 'Itinerary', m.itinerary); row('Hướng dẫn viên', 'Guide', m.guideLanguage); row('Ăn kiêng', 'Dietary', m.dietary)
+      break
     case 'TRANSPORT':
       row('Loại', 'Type', m.transferType); row('Loại xe', 'Vehicle', m.vehicleType)
       row('Điểm đón', 'Pickup', m.pickupPoint); row('Điểm trả', 'Drop-off', m.dropPoint); row('Chuyến bay', 'Flight', m.flight)
@@ -655,6 +719,7 @@ export function scheduleLine(s: Pick<VnService, 'kind' | 'title' | 'serviceDate'
     s.kind !== 'HOTEL' && s.timeFrom ? `${to12h(s.timeFrom)}${s.timeTo ? `–${to12h(s.timeTo)}` : ''}` : null,
     `${KIND_CONFIG[s.kind].vi}: ${s.title}`,
   ]
+  if (s.kind === 'SIC') bits.push(m.includes ? `gồm / incl.: ${m.includes}` : null, m.pickupPoint ? `đón / pickup: ${m.pickupPoint}` : null)
   if (s.kind === 'TRANSPORT') bits.push(m.pickupPoint && m.dropPoint ? `${m.pickupPoint} → ${m.dropPoint}` : null, m.vehicleType as string, m.flight as string)
   if (s.kind === 'DAY_CRUISE') bits.push(m.cruiseType as string, m.pickupPoint ? `đón / pickup: ${m.pickupPoint}` : null)
   if (s.kind === 'RESTAURANT') bits.push(m.mealType as string, m.menu as string)
@@ -730,7 +795,11 @@ export const META_VI: Record<string, string> = {
   address: 'Địa chỉ', roomType: 'Loại phòng', rooms: 'Số phòng', mealPlan: 'Bữa ăn', cruiseType: 'Loại',
   route: 'Lịch trình', transferIncluded: 'Bao gồm xe đưa đón', mealIncluded: 'Bao gồm ăn trưa',
   venue: 'Địa điểm', delivery: 'Hình thức vé',
+  includes: 'Bao gồm', itinerary: 'Lịch trình', guideLanguage: 'Hướng dẫn viên',
 }
+
+/** Supplier-facing never: our buying rates and the template link. */
+const INTERNAL_META = new Set(['rateAdult', 'rateChild', 'templateId'])
 
 export interface DetailLine { vi: string; en: string; value: string }
 
@@ -738,6 +807,7 @@ export interface DetailLine { vi: string; en: string; value: string }
 export function detailLines(s: Pick<VnService, 'kind' | 'meta'>): DetailLine[] {
   const out: DetailLine[] = []
   for (const f of KIND_FIELDS[s.kind]) {
+    if (f.hidden || INTERNAL_META.has(f.key)) continue
     const v = s.meta?.[f.key]
     if (v === null || v === undefined || v === '' || v === false) continue
     out.push({ vi: META_VI[f.key] ?? f.label, en: f.label, value: v === true ? 'Có / Yes' : String(v) })
@@ -896,6 +966,7 @@ export interface SupplierSyncMeta {
 export function kindFromText(text: string | null | undefined): ServiceKind | null {
   const t = String(text ?? '').normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/đ/gi, 'd').toLowerCase()
   if (!t.trim()) return null
+  if (/\bsic\b|seat in coach|tour ghep|join(ed)?[- ]in tour/.test(t)) return 'SIC'
   if (/cruise|du thuyen|junk|boat|tau/.test(t)) return 'DAY_CRUISE'
   if (/restaur|f ?& ?b|food|meal|nha hang|an uong|dining/.test(t)) return 'RESTAURANT'
   if (/hotel|resort|khach san|accommodation|homestay|villa/.test(t)) return 'HOTEL'

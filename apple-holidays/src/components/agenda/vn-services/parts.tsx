@@ -1,10 +1,11 @@
 'use client'
 
-import { BedDouble, Bus, Check, CheckCircle2, Ship, Ticket, UtensilsCrossed, X, XCircle, type LucideIcon } from 'lucide-react'
+import { BedDouble, Bus, BusFront, Check, CheckCircle2, Ship, Ticket, UtensilsCrossed, X, XCircle, type LucideIcon } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { KIND_CONFIG, STATUS_CONFIG, type PartResponse, type ServiceKind, type ServiceStatus } from '@/lib/vn-services/shared'
 
 export const KIND_ICON: Record<ServiceKind, LucideIcon> = {
+  SIC: BusFront,
   TRANSPORT: Bus,
   RESTAURANT: UtensilsCrossed,
   HOTEL: BedDouble,

@@ -32,6 +32,8 @@ import {
   type ServiceMeta, type ServiceStatus, type VnService,
 } from '@/lib/vn-services/shared'
 import { KIND_ICON, KindTile, StatusStepper } from './parts'
+import { MultiChips, SaveTemplateBox, SicTemplatePicker, markTemplateUsed, saveSicTemplate, useSicTemplates, type SaveTemplateChoice } from './sic-templates-ui'
+import { sicCost, templateMeta, type SicTemplate } from '@/lib/vn-services/sic-templates-shared'
 import type { VnServicesState } from './use-vn-services'
 
 export type EditorTarget =
@@ -359,6 +361,11 @@ export default function ServiceEditor({ target, onClose, booking, state, canEdit
   const chooseLang = (l: RequestLang) => { setReqLang(l); try { localStorage.setItem(REQ_LANG_KEY, l) } catch { /* ignore */ } }
   const chooseView = (v: 'email' | 'text') => { setReqView(v); try { localStorage.setItem(REQ_VIEW_KEY, v) } catch { /* ignore */ } }
   const ticketKey = useRef(1)
+  // SIC: the template it was filled from, and "save as template".
+  const isSicForm = form?.kind === 'SIC'
+  const sicTemplates = useSicTemplates(!!target && (target.type === 'create' ? true : target.service.kind === 'SIC'))
+  const [saveTpl, setSaveTpl] = useState<SaveTemplateChoice>({ on: false, name: '', mode: 'new' })
+  const lastAutoCost = useRef<string | null>(null)
 
   const movement: MovementContext | null = target?.type === 'create' ? target.movement : target?.movement ?? null
 
@@ -378,6 +385,8 @@ export default function ServiceEditor({ target, onClose, booking, state, canEdit
 
   useEffect(() => {
     setConfirmDelete(false)
+    setSaveTpl({ on: false, name: '', mode: 'new' })
+    lastAutoCost.current = null
     if (!target) { setForm(null); return }
     if (target.type === 'create') reset(target.kind)
     else { setForm(toForm(target.service)); setTickets([]) }
@@ -385,6 +394,58 @@ export default function ServiceEditor({ target, onClose, booking, state, canEdit
 
   const set = <K extends keyof Form>(k: K, v: Form[K]) => setForm(f => (f ? { ...f, [k]: v } : f))
   const setMeta = (k: string, v: string | boolean | null) => setForm(f => (f ? { ...f, meta: { ...f.meta, [k]: v } } : f))
+
+  // SIC cost follows the per-pax rates × pax, until someone types their own cost.
+  const sicAuto = isSicForm && form ? sicCost(form.meta.rateAdult, form.meta.rateChild, s2n(form.adults), s2n(form.children)) : null
+  useEffect(() => {
+    if (sicAuto === null) return
+    const next = String(Math.round(sicAuto * 100) / 100)
+    setForm(f => {
+      if (!f || f.kind !== 'SIC') return f
+      const typed = f.costAmount.trim()
+      if (typed && typed !== lastAutoCost.current) return f
+      lastAutoCost.current = next
+      return typed === next ? f : { ...f, costAmount: next }
+    })
+  }, [sicAuto, form?.costAmount === '']) // eslint-disable-line react-hooks/exhaustive-deps
+
+  const appliedTemplate: SicTemplate | null = isSicForm && form?.meta.templateId
+    ? sicTemplates.list.find(t => t.id === form.meta.templateId) ?? null : null
+
+  function applyTemplate(t: SicTemplate) {
+    lastAutoCost.current = null
+    setForm(f => f ? {
+      ...f,
+      title: t.title || t.name,
+      providerName: t.providerName ?? f.providerName,
+      contactName: t.contactName ?? f.contactName,
+      contactPhone: t.contactPhone ?? f.contactPhone,
+      contactEmail: t.contactEmail ?? f.contactEmail,
+      timeFrom: t.timeFrom ?? f.timeFrom,
+      timeTo: t.timeTo ?? f.timeTo,
+      currency: t.currency || f.currency,
+      notes: f.notes || t.notes || '',
+      costAmount: '',
+      meta: templateMeta(t, f.meta),
+    } : f)
+    setSaveTpl({ on: false, name: t.name, mode: 'update' })
+    toast.success(`Filled from “${t.name}”`)
+  }
+
+  /** The form as a template body. */
+  function templateBody(f: Form, name: string): Record<string, unknown> {
+    return {
+      name, title: f.title.trim() || name,
+      providerName: f.providerName, contactName: f.contactName, contactPhone: f.contactPhone, contactEmail: f.contactEmail,
+      includes: f.meta.includes ?? '', timeFrom: f.timeFrom, timeTo: f.timeTo,
+      pickupPoint: f.meta.pickupPoint, dropPoint: f.meta.dropPoint, itinerary: f.meta.itinerary, guideLanguage: f.meta.guideLanguage,
+      rateAdult: f.meta.rateAdult, rateChild: f.meta.rateChild, currency: f.currency,
+      city: movement?.location ?? appliedTemplate?.city ?? null,
+      keywords: appliedTemplate?.keywords ?? null,
+      notes: appliedTemplate?.notes ?? null,
+      isActive: true,
+    }
+  }
 
   const multiTickets = isCreate && form?.kind === 'TICKET'
   const readOnly = !canEdit
@@ -441,6 +502,7 @@ export default function ServiceEditor({ target, onClose, booking, state, canEdit
           if (!res || res.held.length) return
         }
       }
+      if (form.kind === 'SIC') await afterSicSave(form)
       if (after === 'request') {
         await navigator.clipboard.writeText(preview).catch(() => undefined)
         const emailed = await emailSupplier(savedIds)
@@ -450,6 +512,19 @@ export default function ServiceEditor({ target, onClose, booking, state, canEdit
     } finally {
       setSaving(false)
     }
+  }
+
+  /** SIC: count the template's use; save / update a template when ticked. Never blocks the service save. */
+  async function afterSicSave(f: Form) {
+    const usedId = typeof f.meta.templateId === 'string' ? f.meta.templateId : null
+    if (usedId && isCreate) markTemplateUsed(usedId)
+    if (!saveTpl.on) return
+    const name = saveTpl.name.trim() || f.title.trim()
+    if (!name) { toast.error('Template not saved — give it a name'); return }
+    const updateId = saveTpl.mode === 'update' && appliedTemplate ? appliedTemplate.id : null
+    const res = await saveSicTemplate(templateBody(f, name), updateId)
+    if (res.ok) toast.success(updateId ? `Template “${res.template.name}” updated` : `Saved as SIC template “${res.template.name}”`)
+    else toast.error(`Service saved, template not: ${res.error}`)
   }
 
   /** Email the request from OPS (Confirm link, replies read by AI). False when it could not go. */
@@ -565,6 +640,10 @@ export default function ServiceEditor({ target, onClose, booking, state, canEdit
                 </div>
               </Section>
             ) : (
+              <>
+              {isSicForm && !readOnly && (
+                <SicTemplatePicker movement={movement} appliedId={(form.meta.templateId as string) ?? null} onApply={applyTemplate} />
+              )}
               <Section icon={KindIcon} title={k.titleLabel}>
                 <CatalogTitle kind={form.kind} value={form.title} disabled={readOnly} autoFocus={isCreate}
                   placeholder={k.titlePlaceholder}
@@ -573,7 +652,13 @@ export default function ServiceEditor({ target, onClose, booking, state, canEdit
                     ...f, title: p.name,
                     costAmount: f.costAmount || (p.minPriceVnd !== null ? String(Math.round(p.minPriceVnd * (form.kind === 'TICKET' ? (s2n(f.quantity) ?? 1) : 1))) : ''),
                   } : f)} />
+                {isSicForm && (
+                  <p className="mt-2 text-[11px] text-fuchsia-700/80">
+                    One SIC = one operator&apos;s shared tour. Tick what it includes below (coach, meals, day cruise, tickets, guide) instead of adding them one by one.
+                  </p>
+                )}
               </Section>
+              </>
             )}
 
             <Section icon={Store} title="Supplier">
@@ -626,9 +711,9 @@ export default function ServiceEditor({ target, onClose, booking, state, canEdit
               {booking.childAges && <p className="mt-2 text-[11px] text-slate-400"><Users className="mr-1 inline h-3 w-3" />Child age: {booking.childAges}</p>}
             </Section>
 
-            <Section icon={Sparkles} title={`${k.label} details`}>
+            <Section icon={Sparkles} title={isSicForm ? 'What the SIC tour includes' : `${k.label} details`}>
               <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
-                {KIND_FIELDS[form.kind].map(f => (
+                {KIND_FIELDS[form.kind].filter(f => !f.hidden).map(f => (
                   <div key={f.key} className={cn(f.span === 3 ? 'md:col-span-3' : f.span === 2 ? 'md:col-span-2' : '')}>
                     {f.type !== 'toggle' && <Label>{f.label}</Label>}
                     {f.type === 'text' && (
@@ -637,6 +722,9 @@ export default function ServiceEditor({ target, onClose, booking, state, canEdit
                     )}
                     {f.type === 'chips' && (
                       <Chips options={f.options ?? []} disabled={readOnly} value={(form.meta[f.key] as string) ?? null} onChange={v => setMeta(f.key, v)} />
+                    )}
+                    {f.type === 'multi' && (
+                      <MultiChips options={f.options ?? []} disabled={readOnly} value={(form.meta[f.key] as string) ?? null} onChange={v => setMeta(f.key, v)} />
                     )}
                     {f.type === 'select' && (
                       <select value={String(form.meta[f.key] ?? '')} disabled={readOnly} onChange={e => setMeta(f.key, e.target.value || null)} className={inputCls}>
@@ -669,6 +757,16 @@ export default function ServiceEditor({ target, onClose, booking, state, canEdit
                         {CURRENCIES.map(c => <option key={c}>{c}</option>)}
                       </select>
                     </div>
+                    {sicAuto !== null && (
+                      <p className="mt-1 text-[10.5px] text-slate-500">
+                        {s2n(form.adults) ?? 0} × {formatMoneyShort(form.meta.rateAdult)}
+                        {(s2n(form.children) ?? 0) > 0 && ` + ${s2n(form.children)} × ${formatMoneyShort(form.meta.rateChild ?? form.meta.rateAdult)}`}
+                        {form.costAmount !== lastAutoCost.current && (
+                          <button type="button" onClick={() => { lastAutoCost.current = null; set('costAmount', '') }}
+                            className="ml-1.5 font-semibold text-fuchsia-700 hover:underline">use rates</button>
+                        )}
+                      </p>
+                    )}
                   </div>
                 )}
                 <div className={multiTickets ? 'sm:col-span-2' : ''}>
@@ -685,6 +783,11 @@ export default function ServiceEditor({ target, onClose, booking, state, canEdit
                 </p>
               )}
             </Section>
+
+            {isSicForm && canEdit && (
+              <SaveTemplateBox value={saveTpl} applied={appliedTemplate} disabled={saving}
+                onChange={v => setSaveTpl(v.on && !v.name.trim() ? { ...v, name: v.mode === 'update' && appliedTemplate ? appliedTemplate.name : form.title } : v)} />
+            )}
           </div>
 
           {/* ── Live supplier request ── */}
@@ -794,6 +897,11 @@ export default function ServiceEditor({ target, onClose, booking, state, canEdit
     </div>,
     document.body,
   )
+}
+
+const formatMoneyShort = (v: unknown) => {
+  const n = s2n(String(v ?? ''))
+  return n === null ? '0' : n.toLocaleString('en-US')
 }
 
 const REQ_LANG_KEY = 'vn-services:request-lang'

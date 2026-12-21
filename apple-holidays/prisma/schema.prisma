@@ -542,7 +542,7 @@ model AgendaItemService {
   itemServiceType String?   @db.VarChar(64)
   itemLocation    String?
   itemActivity    String?   @db.Text
-  /// 'TRANSPORT' | 'RESTAURANT' | 'HOTEL' | 'DAY_CRUISE' | 'TICKET'
+  /// 'SIC' | 'TRANSPORT' | 'RESTAURANT' | 'HOTEL' | 'DAY_CRUISE' | 'TICKET'
   kind            String    @db.VarChar(24)
   /// 'PLANNED' | 'REQUESTED' | 'CONFIRMED' | 'CANCELLED'
   status          String    @default("PLANNED") @db.VarChar(16)
@@ -629,7 +629,7 @@ model AgendaServiceRequest {
 /// Created by prisma/sql/2026-12-08-vn-suppliers.sql — never `db push`.
 model VnSupplier {
   id            String    @id @default(cuid())
-  /// 'TRANSPORT' | 'RESTAURANT' | 'HOTEL' | 'DAY_CRUISE' | 'TICKET'
+  /// 'SIC' | 'TRANSPORT' | 'RESTAURANT' | 'HOTEL' | 'DAY_CRUISE' | 'TICKET'
   kind          String    @db.VarChar(24)
   name          String
   contactName   String?

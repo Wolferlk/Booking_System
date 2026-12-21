@@ -18,6 +18,8 @@ import { prisma } from './prisma'
 import { isB2cConfigured } from './b2c-db'
 import { appendRunLog, getB2cImportSettings, runB2cImport } from './b2c-import'
 import type { B2cImportSummary } from './b2c-import'
+import { sweepB2cCancellations } from './b2c-cancel-watch'
+import { getAutomationUserId } from './as-booking-import'
 
 export const WATCH_ENABLED = 'auto_b2c_watch_enabled'
 export const WATCH_MINUTES = 'auto_b2c_watch_minutes'
@@ -110,6 +112,14 @@ export async function runB2cWatch(opts: {
         (amended.length ? ` — amended: ${amended.map((a) => `${a.bookingRef}←${a.orderId} ${a.action}`).join(', ')}` : ''),
       )
     }
+    // TravelQuoteGPT cancellations last, so an order confirmed and cancelled in
+    // the same window is imported first. Never allowed to fail the tick.
+    try {
+      await sweepB2cCancellations(await getAutomationUserId())
+    } catch (err) {
+      console.error('[B2cWatch] cancellation sweep failed:', err instanceof Error ? err.message : err)
+    }
+
     return { ran: true, summary }
   } finally {
     running = false

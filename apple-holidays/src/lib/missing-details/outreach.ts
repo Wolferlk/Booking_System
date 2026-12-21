@@ -24,7 +24,7 @@ import { isB2bFlightOnly } from '@/lib/b2b-flight-only'
 import { logBookingEvent } from '@/lib/booking-logs'
 import { loadMdBooking, detectFor, extraNumbersOf, todayIn, type MdBooking } from './collect'
 import { resolveMdRecipients, type MdRecipients } from './recipients'
-import { aiIntro, fallbackIntro, mailSubject, renderMailHtml, waFreeText, waTemplateParams, type MailFacts, type MailKind } from './render'
+import { aiIntro, fallbackIntro, mailSubject, renderMailHtml, waAckText, waFreeText, waTemplateParams, type MailFacts, type MailKind } from './render'
 import { addOutreachEvent, event, getMdConfig, getOutreachState, missingDetailsUrl, mutateOutreachState } from './store'
 import { dayDiff, ymd, type MissingDetailsConfig, type MissingItem, type MissingKey, type OutreachState } from './shared'
 
@@ -316,13 +316,51 @@ export async function sendAck(ref: string, receivedKeys: MissingKey[], by: strin
   const cfg = await getMdConfig()
   if (!cfg.replyAi.ackReply) return false
   const state = await getOutreachState(ref)
-  if (!state?.conversationId) return false
+  if (!state) return false
   const b = await loadMdBooking(ref)
   if (!b) return false
   const extra = await extraNumbersOf(ref)
   const { missing } = detectFor(b, cfg, extra)
   const received = Array.from(new Set([...receivedKeys, ...receivedSince(state, missing)])).filter(k => !missing.some(m => m.key === k))
   const facts = factsFor(b, missing, received, state, cfg, todayIn(cfg.timezone))
+
+  // WhatsApp thank-you — the request often went out on WhatsApp only (no guest
+  // email yet, e.g. VN42289), so there is no mail thread and the guest heard nothing back.
+  const waOk = state.whatsapps > 0 ? await sendWhatsAppAck(b, facts, cfg, extra, by).catch(() => false) : false
+  const mailOk = state.conversationId ? await sendMailAck(b, state, missing, facts, cfg, by) : false
+  if (!mailOk && waOk) {
+    await mutateOutreachState(ref, s => ({
+      ...s, lastMissing: missing.map(m => m.key), resolvedAt: missing.length ? null : new Date().toISOString(),
+    })).catch(() => null)
+  }
+  return mailOk || waOk
+}
+
+/** Thank-you on WhatsApp, free text inside the 24-hour window only (no template for it). */
+async function sendWhatsAppAck(b: MdBooking, facts: MailFacts, cfg: MissingDetailsConfig, extra: string[], by: string | null): Promise<boolean> {
+  if (!cfg.channels.whatsapp) return false
+  if (await isGuestAutoOff(b.bookingRef, 'messages').catch(() => false)) return false
+  const body = waAckText(facts)
+  const lines: string[] = []
+  let sent = 0
+  for (const t of await waTargets(b, cfg, extra)) {
+    const phone = normalisePhone(t.phone)
+    if (!phone) continue
+    if (!(await isWithin24hWindow(phone).catch(() => false))) { lines.push(`${t.who} +${phone} — outside 24h window, not sent`); continue }
+    const ok = await sendWhatsAppText(phone, body, facts.leadName ?? undefined, { audience: t.who === 'agent' ? 'agent' : 'guest' }).catch(() => false)
+    lines.push(`${t.who} +${phone} ${ok ? '✓' : '✗'}`)
+    if (!ok) continue
+    sent++
+    await prisma.whatsAppMessage.create({
+      data: { bookingRef: b.bookingRef, phone, direction: 'outbound', body, status: 'sent', senderName: `${WA_TAG} ${t.who === 'agent' ? 'Agent' : 'Guest'} · thank-you` },
+    }).catch(() => undefined)
+  }
+  if (lines.length) await addOutreachEvent(b.bookingRef, event('ack', `WhatsApp thank-you: ${lines.join(' · ')}`, by, sent > 0)).catch(() => null)
+  return sent > 0
+}
+
+async function sendMailAck(b: MdBooking, state: OutreachState, missing: MissingItem[], facts: MailFacts, cfg: MissingDetailsConfig, by: string | null): Promise<boolean> {
+  const ref = b.bookingRef
   const rcpt = await resolveMdRecipients(b, cfg)
   if (!rcpt.to.length) return false
   try {
