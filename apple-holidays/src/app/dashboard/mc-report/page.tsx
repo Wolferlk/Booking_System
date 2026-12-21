@@ -45,6 +45,9 @@ import AutomateButton from '@/components/mc-report/auto-report-studio'
 import { rowMatchesDeep } from '@/lib/mc-report-deep-search'
 import { SupplierPicker, type PickedSupplier } from '@/components/suppliers/supplier-picker'
 import MovementTicketsDrawer, { type DrawerMovement } from '@/components/tickets/movement-tickets-drawer'
+import VnServicesCell from '@/components/mc-report/vn-services-cell'
+import VnServicesDesk, { type VnDeskAction, type VnDeskTarget } from '@/components/mc-report/vn-services-desk'
+import type { VnService } from '@/lib/vn-services/shared'
 import type { MovementTicketStat } from '@/lib/ticket-days-match'
 import {
   DEFAULT_CONFIG, describeFilters,
@@ -702,7 +705,7 @@ type OptionalCol =
   | 'driverVendor' | 'guide' | 'tourVendor' | 'supplier' | 'flights' | 'vehicle' | 'ticketsControl' | 'tickets'
   | 'budgetKm' | 'actualKm' | 'packageCost' | 'budgetTransfer'
   | 'meal' | 'mealPref' | 'specialRequest'
-  | 'whatsappDaily'
+  | 'whatsappDaily' | 'vnServices'
 type ColDef = { key: OptionalCol; label: string; hint: string }
 
 const COL_GROUPS: { title: string; cols: ColDef[] }[] = [
@@ -718,6 +721,7 @@ const COL_GROUPS: { title: string; cols: ColDef[] }[] = [
   ]},
   { title: 'Operations', cols: [
     { key: 'tickets',        label: 'Tickets',         hint: 'Uploaded / total per movement' },
+    { key: 'vnServices',     label: 'VN Services',     hint: 'Vietnam · transport, restaurant, hotel, cruise, tickets' },
     { key: 'driverVendor',   label: 'Driver / Vendor', hint: '' },
     { key: 'guide',          label: 'Guide',           hint: 'Where guides are used' },
     { key: 'tourVendor',     label: 'Tour Vendor',     hint: 'Where tour vendors are used' },
@@ -1755,6 +1759,8 @@ export default function MCReportPage() {
   const showGuideCol          = guideColAvailable && colOn('guide')
   const showTourVendorCol     = tourVendorColAvailable && colOn('tourVendor')
   const showTicketsControlCol = ticketsControlColAvailable && colOn('ticketsControl')
+  // VN Services — same Vietnam rule as Tickets Control.
+  const showVnServicesCol     = ticketsControlColAvailable && colOn('vnServices')
   const showFlightsCol     = flightsColAvailable && colOn('flights')
   const showVehicleCol     = hasSlRows && colOn('vehicle')
   const showBudgetKmCol    = hasSlRows && colOn('budgetKm')
@@ -1772,7 +1778,7 @@ export default function MCReportPage() {
        showMeetTimeCol, showServiceCol, showTicketsCol, showDriverVendorCol,
        showGuideCol, showTourVendorCol, showTicketsControlCol, showFlightsCol, showVehicleCol,
        showBudgetKmCol, showActualKmCol, showPackageCostCol, showBudgetTransferCol,
-       showMealPrefCol, showSpecialReqCol, showSupplierCol, showWhatsappDailyCol].filter(Boolean).length
+       showMealPrefCol, showSpecialReqCol, showSupplierCol, showWhatsappDailyCol, showVnServicesCol].filter(Boolean).length
 
   // What the Columns picker reports: a column whose country is not in view is
   // "not in view here" rather than silently absent.
@@ -1781,6 +1787,7 @@ export default function MCReportPage() {
     meal: true, meetTime: true, service: true, tickets: true, driverVendor: true, supplier: true,
     mealPref: true, specialRequest: true,
     guide: guideColAvailable, tourVendor: tourVendorColAvailable, ticketsControl: ticketsControlColAvailable,
+    vnServices: ticketsControlColAvailable,
     flights: flightsColAvailable, vehicle: hasSlRows, budgetKm: hasSlRows, actualKm: hasSlRows,
     packageCost: hasSlRows, budgetTransfer: hasSgMyRows,
     whatsappDaily: true,
@@ -1852,6 +1859,37 @@ export default function MCReportPage() {
     })
   }, [])
   const closeTicketsDrawer = useCallback(() => setTicketsDrawer(null), [])
+
+  // ── VN Services (Vietnam movements) ─────────────────────────────────────────
+  // Read for every Vietnam file in view in one call; added / edited through the
+  // agenda's own editor, request panel and Several-days dialog (VnServicesDesk).
+  const [vnSvc, setVnSvc] = useState<Record<string, VnService[]>>({})
+  const [vnDesk, setVnDesk] = useState<VnDeskTarget | null>(null)
+  const vnRefsKey = useMemo(() => showVnServicesCol
+    ? Array.from(new Set(displayedRows
+        .filter(r => r.operationCountry === 'VIETNAM' && !r.isHotelOnlyBooking)
+        .map(r => r.vnCode))).sort().join(',')
+    : '', [displayedRows, showVnServicesCol])
+  useEffect(() => {
+    if (!vnRefsKey) return
+    let live = true
+    fetch(`/api/mc-report/vn-services?refs=${encodeURIComponent(vnRefsKey)}`)
+      .then(r => r.json())
+      .then(j => { if (live && j.success) setVnSvc(j.data.byItem ?? {}) })
+      .catch(() => { /* column just stays empty */ })
+    return () => { live = false }
+  }, [vnRefsKey, loadSeq])
+  const applyVnServices = useCallback((ref: string, byItem: Record<string, VnService[]>) => {
+    setVnSvc(cur => {
+      const next = { ...cur }
+      for (const r of rows) if (r.vnCode === ref) delete next[r.id]
+      Object.assign(next, byItem)
+      return next
+    })
+  }, [rows])
+  const openVnDesk = useCallback((row: MCRow, action: VnDeskAction) => {
+    setVnDesk({ bookingRef: row.vnCode, movementId: row.id, action, nonce: Date.now() })
+  }, [])
   // The drawer re-counts the whole booking after every change; every row of
   // that booking takes its new numbers without reloading the chart.
   const applyTicketStats = useCallback((ref: string, byItem: Record<string, MovementTicketStat>, unplaced: number) => {
@@ -3006,6 +3044,11 @@ export default function MCReportPage() {
                           Tickets
                         </th>
                       )}
+                      {showVnServicesCol && (
+                        <th className="text-left px-3 py-2.5 font-semibold text-indigo-500 uppercase tracking-wide text-[10px] whitespace-nowrap" title="Vietnam: transport, restaurant, hotel, day cruise and tickets booked on the movement — click + to add">
+                          VN Services
+                        </th>
+                      )}
                       {showGuideCol && (
                         <th className="text-left px-3 py-2.5 font-semibold text-slate-500 uppercase tracking-wide text-[10px] whitespace-nowrap">
                           {PARTNER_CONFIG.guide.label}
@@ -3370,6 +3413,25 @@ export default function MCReportPage() {
                             {showTicketsCol && (
                               <td className="px-3 py-2.5 whitespace-nowrap">
                                 <MovementTicketsCell row={row} onOpen={openTicketsDrawer} />
+                              </td>
+                            )}
+
+                            {/* VN Services — Vietnam movements: beads per service + quick add */}
+                            {showVnServicesCol && (
+                              <td className="px-3 py-2.5 whitespace-nowrap">
+                                {row.operationCountry === 'VIETNAM' && !row.isHotelOnlyBooking ? (
+                                  <VnServicesCell
+                                    bookingRef={row.vnCode}
+                                    movement={{
+                                      id: row.id, date: row.date.slice(0, 10), location: row.location,
+                                      fromPoint: row.fromPoint, toPoint: row.toPoint, details: row.details,
+                                      mealPlan: row.mealPlan, meetingTime: row.meetingTime, serviceType: row.serviceType,
+                                    }}
+                                    services={vnSvc[row.id]}
+                                    canEdit={canAssign && !isCancelledRow(row)}
+                                    onAction={a => openVnDesk(row, a)}
+                                  />
+                                ) : <span className="text-slate-300 text-[10px]">—</span>}
                               </td>
                             )}
 
@@ -3824,6 +3886,8 @@ export default function MCReportPage() {
       )}
 
       <MovementTicketsDrawer movement={ticketsDrawer} onClose={closeTicketsDrawer} onStatsChange={applyTicketStats} />
+
+      <VnServicesDesk target={vnDesk} canEdit={canAssign} myEmail={session?.user?.email ?? null} onServices={applyVnServices} />
 
       {assignRow && (
         <AssignMovementModal

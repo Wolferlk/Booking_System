@@ -122,6 +122,56 @@ export async function loadServices(bookingRef: string, items: ChartItemRef[]): P
   return { byItem, unplaced, installed: true }
 }
 
+/**
+ * The services of many bookings at once, keyed by the movement each sits on —
+ * for the MC Report's VN Services column. Read-only. Unplaced services (no
+ * movement on their day any more) are left out: the agenda's board lists them.
+ */
+export async function loadServicesForRefs(refs: string[]): Promise<{ installed: boolean; byItem: Record<string, VnService[]> }> {
+  const wanted = Array.from(new Set(refs.map(r => r.trim()).filter(Boolean)))
+  if (!wanted.length) return { installed: true, byItem: {} }
+  let rows: Row[]
+  try {
+    rows = await prisma.agendaItemService.findMany({
+      where: { bookingRef: { in: wanted } },
+      orderBy: [{ itemDate: 'asc' }, { position: 'asc' }, { createdAt: 'asc' }],
+      take: 5000,
+    })
+  } catch (err) {
+    if (isMissingTable(err)) return { installed: false, byItem: {} }
+    throw err
+  }
+  if (!rows.length) return { installed: true, byItem: {} }
+
+  const withServices = Array.from(new Set(rows.map(r => r.bookingRef)))
+  const items = await prisma.agendaItem.findMany({
+    where: { agenda: { booking: { bookingRef: { in: withServices } } } },
+    select: {
+      id: true, date: true, location: true, toPoint: true, serviceType: true, sortOrder: true,
+      agenda: { select: { booking: { select: { bookingRef: true } } } },
+    },
+    orderBy: [{ date: 'asc' }, { sortOrder: 'asc' }],
+  })
+  const itemsByRef = new Map<string, ChartItemRef[]>()
+  for (const i of items) {
+    const ref = i.agenda?.booking?.bookingRef
+    if (!ref) continue
+    const list = itemsByRef.get(ref) ?? []
+    list.push({ id: i.id, date: i.date, location: i.location, toPoint: i.toPoint, serviceType: i.serviceType, sortOrder: i.sortOrder })
+    itemsByRef.set(ref, list)
+  }
+  const idsByRef = new Map<string, Set<string>>()
+  itemsByRef.forEach((list, ref) => idsByRef.set(ref, new Set(list.map(i => i.id))))
+
+  const byItem: Record<string, VnService[]> = {}
+  for (const r of rows) {
+    const list = itemsByRef.get(r.bookingRef) ?? []
+    const target = placeOn(r, list, idsByRef.get(r.bookingRef) ?? new Set())
+    if (target) (byItem[target] ??= []).push({ ...toService(r), agendaItemId: target })
+  }
+  return { installed: true, byItem }
+}
+
 export interface MovementSnapshot {
   id: string
   date: Date
