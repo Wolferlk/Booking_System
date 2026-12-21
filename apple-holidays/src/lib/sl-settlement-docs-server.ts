@@ -30,7 +30,7 @@ import { prisma } from './prisma'
 import { fetchDriverAdvanceDetail } from './accounts-driver-advance-db'
 import type { DriverAdvanceDetail } from './driver-advance'
 import {
-  catalogLine, defaultLocalVisit, emptyPack, emptyTransportTotals, parsePack, rowId,
+  applyLkrRate, catalogLine, defaultLocalVisit, emptyPack, emptyTransportTotals, parsePack, rowId,
   type SettlementDocPack, type SettlementDocState, type TourLine, type TransportLine,
 } from './sl-settlement-docs'
 import { TOUR_TICKET_CATALOG, matchTicket, normaliseTicketName } from './sl-tour-tickets'
@@ -82,7 +82,7 @@ const BOOKING_SELECT = {
   tickets: {
     where: { activated: true },
     orderBy: { createdAt: 'asc' } as const,
-    select: { type: true, category: true, qty: true, costPerUnit: true, totalCost: true },
+    select: { type: true, category: true, qty: true, costPerUnit: true, totalCost: true, currency: true },
   },
   slDriverAllocation: {
     select: {
@@ -294,10 +294,12 @@ function tourLines(
 
   // 2a — the Apple System P&L's attractions: per-head adult and child prices,
   // and the pax they were costed for. The same rows the booking page shows.
+  // Kept in dollars with their basis here; `applyLkrRate` prices them in rupees.
   for (const t of pnlTickets) {
     const line = lineFor(t.name)
     if (!line) continue
     line.active = true
+    line.usd = { adult: t.adultRate, child: t.childRate, total: null }
     if (t.adultRate !== null) { line.perPersonRate = t.adultRate; line.count = t.adultCount ?? (adults || null) }
     if (t.childRate !== null) { line.childRate = t.childRate; line.childCount = t.childCount ?? (children || null) }
     split.add(line.id)
@@ -357,11 +359,16 @@ function tourLines(
     }
     const unit  = rateOf(t.costPerUnit)
     const total = rateOf(t.totalCost)
+    // A ticket already in rupees is printed as it stands; any other currency is
+    // the P&L's dollars and is priced in rupees with the rest of the sheet.
+    const inLkr = String(t.currency ?? '').toUpperCase() === 'LKR'
     if (unit !== null) {
       line.perPersonRate = unit
       line.count = t.qty || null
+      if (!inLkr) line.usd = { adult: unit, child: null, total: null }
     } else if (total !== null) {
       line.totalCost = total
+      if (!inLkr) line.usd = { adult: null, child: null, total }
     }
   }
 
@@ -481,21 +488,18 @@ export async function derivePack(bookingRef: string): Promise<DerivedPack | null
   // the driver twice.
   pack.transport = {
     vehicleType: clean(driver?.vehicleType) || clean(pt?.vehicle),
-    perKmRate:   pt?.perKmRate ?? null,
+    perKmRate:   null,
     maxMileage:  null,
     km:          pt?.km ?? null,
     packageCost: pt ? null : packageCost(detail),
     lines:       [...transportLines(b), ...(pt?.lines ?? [])],
     totals: {
       ...emptyTransportTotals(),
-      totalMileageRate:   pt?.perKmRate ?? null,
-      totalMileageAmount: pt?.mileageAmount ?? null,
-      battaRate:          pt?.battaRate ?? null,
+      // Rates and amounts are priced in rupees by `applyLkrRate` below.
       battaCount:         pt?.battaDays ?? null,
-      battaAmount:        pt?.battaAmount ?? null,
-      highwayTickets:     pt?.highway ?? null,
       tourAdvance:        tourAdvance(detail),
     },
+    pnl: pt?.basis ?? null,
     chequeFavour: clean(driver?.bank?.holder) || clean(driver?.name),
     bankDetails:  bankText(driver?.bank ?? null),
     idNo: '',
@@ -515,7 +519,11 @@ export async function derivePack(bookingRef: string): Promise<DerivedPack | null
     note: '',
   }
 
-  return { pack, notices }
+  // The P&L is costed in dollars; the sheets are paid in rupees. Every figure
+  // that came off the P&L carries its dollar basis, and is priced here at the
+  // rate the quotation was built at — which the desk can change in the editor.
+  const rate = pnl?.lkrRate ?? (detail?.lkr?.rate && detail.lkr.rate > 1 ? detail.lkr.rate : null)
+  return { pack: rate ? applyLkrRate(pack, rate) : pack, notices }
 }
 
 // ── Saved packs ───────────────────────────────────────────────────────────────

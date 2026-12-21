@@ -153,12 +153,36 @@ export interface SettlementDocHeader {
   vehiclePlate: string
 }
 
+/**
+ * Where a line's figure came from on the P&L, in the P&L's own currency.
+ *
+ * The Apple System P&L is costed in dollars and the sheets are paid in rupees,
+ * so a P&L figure is kept with its dollar basis and re-priced whenever the
+ * desk changes the exchange rate. Never printed — the sheet shows rupees only.
+ */
+export interface PnlLineBasis {
+  label: string
+  count: number | null
+  unit: string
+  usdRate: number | null
+  usdTotal: number
+}
+
 /** One line of the Transport sheet's itinerary — a day, what was driven, what it cost. */
 export interface TransportLine {
   id: string
   date: string
   description: string
   amount: number | null
+  /** Set on lines the P&L wrote; null on itinerary days and the desk's own lines. */
+  pnl?: PnlLineBasis | null
+}
+
+/** The P&L's per-unit transport prices, in dollars, behind the rupee boxes. */
+export interface TransportPnlBasis {
+  perKmUsd: number | null
+  battaUsd: number | null
+  highwayUsd: number | null
 }
 
 /**
@@ -179,6 +203,13 @@ export interface TransportTotals {
   parkingTickets: number | null
   fuelAdvance: number | null
   tourAdvance: number | null
+  /**
+   * Typed over the added-up figures when the desk settles on a different one.
+   * Null means "use the sum". They need not tie to the lines above them — a
+   * settlement is sometimes agreed as a round figure, and the sheet says so.
+   */
+  totalCostOverride: number | null
+  totalAmountOverride: number | null
 }
 
 export interface TransportDoc {
@@ -189,6 +220,8 @@ export interface TransportDoc {
   packageCost: number | null
   lines: TransportLine[]
   totals: TransportTotals
+  /** The dollar prices the P&L figures were converted from. Null when none were. */
+  pnl?: TransportPnlBasis | null
   /** Who the cheque is made out to, and where the transfer goes. */
   chequeFavour: string
   bankDetails: string
@@ -241,6 +274,8 @@ export interface TourLine {
   /** Left null to mean adults + children priced out; typed in to override. */
   totalCost: number | null
   active: boolean
+  /** The P&L's dollar prices behind this line's rupees, when the P&L priced it. */
+  usd?: { adult: number | null; child: number | null; total: number | null } | null
 }
 
 export interface TourDoc {
@@ -256,6 +291,8 @@ export interface TourDoc {
    */
   showUnusedOnPrint: boolean
   note: string
+  /** Typed over the sheet's sum when the tour is settled at another figure. */
+  totalOverride?: number | null
 }
 
 /**
@@ -464,6 +501,14 @@ export interface SettlementDocPack {
   tour: TourDoc
   qrCard: QrCardDoc
   feedbackForm: FeedbackFormDoc
+  /**
+   * Rupees per dollar the P&L figures are priced at on these sheets.
+   *
+   * Recovered from the P&L when the draft is built and editable in the editor.
+   * It is a working figure, never a printed one: no sheet mentions an exchange
+   * rate or a dollar amount.
+   */
+  lkrRate?: number | null
 }
 
 /** What the API hands the editor: the pack in force, and what the systems say today. */
@@ -640,6 +685,7 @@ export function emptyTransportTotals(): TransportTotals {
     battaRate: null, battaCount: null, battaAmount: null,
     highwayTickets: null, parkingTickets: null,
     fuelAdvance: null, tourAdvance: null,
+    totalCostOverride: null, totalAmountOverride: null,
   }
 }
 
@@ -695,6 +741,11 @@ export function tourLineTotal(l: TourLine): number | null {
 
 /** The tour's cost: the lines that were actually taken. Faded rows add nothing. */
 export function tourTotal(doc: TourDoc): number | null {
+  return isNum(doc.totalOverride) ? doc.totalOverride : tourComputedTotal(doc)
+}
+
+/** The tour's lines added up, ignoring any figure typed over the total. */
+export function tourComputedTotal(doc: TourDoc): number | null {
   return sum(doc.lines.filter(l => l.active).map(tourLineTotal))
 }
 
@@ -717,20 +768,98 @@ export function transportTotals(doc: TransportDoc): {
   totalCost: number | null
   advances: number | null
   balance: number | null
+  /** The two totals as the lines add up, before anything typed over them. */
+  computedTotalCost: number | null
+  computedBalance: number | null
 } {
   const t = doc.totals
   const extras = sum(doc.lines.map(l => l.amount))
 
-  const totalCost = sum([
+  const computedTotalCost = sum([
     doc.packageCost, extras,
     t.totalMileageAmount, t.battaAmount, t.highwayTickets, t.parkingTickets,
   ])
+  const totalCost = isNum(t.totalCostOverride) ? t.totalCostOverride : computedTotalCost
   const advances = sum([t.fuelAdvance, t.tourAdvance])
-  const balance = isNum(totalCost)
+  const computedBalance = isNum(totalCost)
     ? Math.round((totalCost - (advances ?? 0)) * 100) / 100
     : null
+  const balance = isNum(t.totalAmountOverride) ? t.totalAmountOverride : computedBalance
 
-  return { extras, totalCost, advances, balance }
+  return { extras, totalCost, advances, balance, computedTotalCost, computedBalance }
+}
+
+// ── Rupees from the P&L's dollars ─────────────────────────────────────────────
+
+const lkrOf = (usd: number | null | undefined, rate: number): number | null =>
+  isNum(usd) ? Math.round(usd * rate * 100) / 100 : null
+
+const fmt2 = (v: number) => v.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
+
+/** "Driver Accommodation — 2 nights × 2,640.00": the description a P&L line prints with. */
+export function pnlLineText(b: PnlLineBasis, rate: number): string {
+  const unitRate = lkrOf(b.usdRate, rate)
+  const total = lkrOf(b.usdTotal, rate)
+  const c = b.count
+  const u = b.unit && b.unit !== 'NA' ? b.unit.toLowerCase() : ''
+  const parts: string[] = []
+  if (c && u) parts.push(`${c} ${c === 1 ? u.replace(/s$/, '') : u}`)
+  else if (c && unitRate !== null && unitRate !== total) parts.push(String(c))
+  if (unitRate !== null && unitRate !== total) parts.push(`× ${fmt2(unitRate)}`)
+  return [b.label, parts.join(' ')].filter(Boolean).join(' — ')
+}
+
+/**
+ * Re-price every P&L figure on the pack at `rate` rupees to the dollar.
+ *
+ * Only figures that carry a dollar basis move: the per-km rate, batta and
+ * highway on the Transport sheet, the P&L's own charge lines, and the tour
+ * lines the P&L priced. Everything the desk typed — itinerary extras, advances,
+ * parking, a ticket nobody costed — is left exactly as it was. Amounts are
+ * multiplied back out from the new rates so the sheet still adds up, and any
+ * total typed over the sum stays typed over it.
+ */
+export function applyLkrRate(pack: SettlementDocPack, rate: number): SettlementDocPack {
+  if (!isNum(rate) || rate <= 0) return pack
+  const tr = pack.transport
+  const b = tr.pnl
+  const totals = { ...tr.totals }
+  let perKmRate = tr.perKmRate
+
+  if (b) {
+    if (isNum(b.perKmUsd)) {
+      perKmRate = lkrOf(b.perKmUsd, rate)
+      totals.totalMileageRate = perKmRate
+      totals.totalMileageAmount = isNum(tr.km) && isNum(perKmRate) ? Math.round(tr.km * perKmRate * 100) / 100 : null
+    }
+    if (isNum(b.battaUsd)) {
+      totals.battaRate = lkrOf(b.battaUsd, rate)
+      totals.battaAmount = isNum(totals.battaCount) && isNum(totals.battaRate)
+        ? Math.round(totals.battaCount * totals.battaRate * 100) / 100 : null
+    }
+    if (isNum(b.highwayUsd) && b.highwayUsd > 0) totals.highwayTickets = lkrOf(b.highwayUsd, rate)
+  }
+
+  const lines = tr.lines.map(l => l.pnl
+    ? { ...l, amount: lkrOf(l.pnl.usdTotal, rate), description: pnlLineText(l.pnl, rate) }
+    : l)
+
+  const tourLines = pack.tour.lines.map(l => {
+    if (!l.usd) return l
+    return {
+      ...l,
+      perPersonRate: l.usd.adult !== null ? lkrOf(l.usd.adult, rate) : l.perPersonRate,
+      childRate:     l.usd.child !== null ? lkrOf(l.usd.child, rate) : l.childRate,
+      totalCost:     l.usd.total !== null ? lkrOf(l.usd.total, rate) : l.totalCost,
+    }
+  })
+
+  return {
+    ...pack,
+    lkrRate: Math.round(rate * 10000) / 10000,
+    transport: { ...tr, perKmRate, totals, lines },
+    tour: { ...pack.tour, lines: tourLines },
+  }
 }
 
 // ── Formatting ────────────────────────────────────────────────────────────────
@@ -772,6 +901,47 @@ function figure(v: unknown): number | null {
 }
 
 const MAX_LINES = 200
+
+/** A dollar figure, kept to four places — 0.2727… × 330 has to come back to 90. */
+function usdFigure(v: unknown): number | null {
+  if (v === null || v === undefined || v === '') return null
+  const n = typeof v === 'number' ? v : Number(String(v).replace(/,/g, '').trim())
+  return Number.isFinite(n) ? Math.round(n * 1e6) / 1e6 : null
+}
+
+/** An exchange rate: positive, and inside any rate a rupee has ever traded at. */
+function rateFigure(v: unknown): number | null {
+  const n = usdFigure(v)
+  return n !== null && n > 0 && n < 100000 ? Math.round(n * 10000) / 10000 : null
+}
+
+function lineBasis(v: unknown): PnlLineBasis | null {
+  if (!v || typeof v !== 'object') return null
+  const o = v as Record<string, unknown>
+  const usdTotal = usdFigure(o.usdTotal)
+  if (usdTotal === null) return null
+  return {
+    label: str(o.label, 160),
+    count: figure(o.count),
+    unit: str(o.unit, 20),
+    usdRate: usdFigure(o.usdRate),
+    usdTotal,
+  }
+}
+
+function transportBasis(v: unknown): TransportPnlBasis | null {
+  if (!v || typeof v !== 'object') return null
+  const o = v as Record<string, unknown>
+  const b = { perKmUsd: usdFigure(o.perKmUsd), battaUsd: usdFigure(o.battaUsd), highwayUsd: usdFigure(o.highwayUsd) }
+  return b.perKmUsd === null && b.battaUsd === null && b.highwayUsd === null ? null : b
+}
+
+function tourUsd(v: unknown): TourLine['usd'] {
+  if (!v || typeof v !== 'object') return null
+  const o = v as Record<string, unknown>
+  const u = { adult: usdFigure(o.adult), child: usdFigure(o.child), total: usdFigure(o.total) }
+  return u.adult === null && u.child === null && u.total === null ? null : u
+}
 
 /**
  * Rebuild a pack from untrusted JSON.
@@ -834,6 +1004,7 @@ export function parsePack(raw: unknown, fallback: SettlementDocPack): Settlement
       date:        str(l?.date, 40),
       description: str(l?.description, 600),
       amount:      figure(l?.amount),
+      pnl:         lineBasis(l?.pnl),
     })),
     totals: {
       totalMileageRate:   figure(trTotals.totalMileageRate),
@@ -845,7 +1016,10 @@ export function parsePack(raw: unknown, fallback: SettlementDocPack): Settlement
       parkingTickets:     figure(trTotals.parkingTickets),
       fuelAdvance:        figure(trTotals.fuelAdvance),
       tourAdvance:        figure(trTotals.tourAdvance),
+      totalCostOverride:  figure(trTotals.totalCostOverride),
+      totalAmountOverride: figure(trTotals.totalAmountOverride),
     },
+    pnl: transportBasis(tr.pnl),
     chequeFavour: str(tr.chequeFavour, 200),
     bankDetails:  str(tr.bankDetails, 400),
     idNo:         str(tr.idNo, 60),
@@ -883,6 +1057,7 @@ export function parsePack(raw: unknown, fallback: SettlementDocPack): Settlement
     // actually settled, so a missing flag means active — never faded, which
     // would drop a figure out of a total somebody has already signed.
     active:        typeof l?.active === 'boolean' ? l.active : true,
+    usd:           tourUsd(l?.usd),
   }))
   const tour: TourDoc = {
     guideName:     str(to.guideName, 120),
@@ -891,6 +1066,7 @@ export function parsePack(raw: unknown, fallback: SettlementDocPack): Settlement
     lines: tourLines.length ? tourLines : base.tour.lines,
     showUnusedOnPrint: to.showUnusedOnPrint === true,
     note: str(to.note, 1000),
+    totalOverride: figure(to.totalOverride),
   }
 
   const qr = (src.qrCard ?? {}) as Record<string, unknown>
@@ -942,6 +1118,7 @@ export function parsePack(raw: unknown, fallback: SettlementDocPack): Settlement
   return {
     version: 1, bookingRef: fallback.bookingRef, isNumber: fallback.isNumber,
     header, layout, nameBoard, transport, localVisit, tour, qrCard, feedbackForm,
+    lkrRate: rateFigure(src.lkrRate),
   }
 }
 

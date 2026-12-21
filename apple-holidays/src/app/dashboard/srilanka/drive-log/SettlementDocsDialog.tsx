@@ -42,7 +42,7 @@ import { SendDocsWhatsAppDialog } from './SendDocsWhatsAppDialog'
 import {
   BUILTIN_LOGOS, DEFAULT_LOGO, DEFAULT_ORIENTATION, DOC_BLURB, DOC_KINDS, DOC_LABEL,
   NAME_BOARD_ACCENTS, NAME_BOARD_THEMES, SUB_LOGOS, catalogLine, missingCatalogItems, money,
-  orientationOf, rowId, tourLineTotal, tourTotal, transportTotals,
+  applyLkrRate, orientationOf, rowId, tourComputedTotal, tourLineTotal, tourTotal, transportTotals,
   type DocOrientation, type NameBoardTheme, type SettlementDocKind, type SettlementDocPack,
   type FeedbackSection, type SettlementDocState, type TourLine,
 } from '@/lib/sl-settlement-docs'
@@ -695,6 +695,129 @@ function NameBoardEditor({ pack, patch, canWrite }: { pack: SettlementDocPack; p
   )
 }
 
+/**
+ * The rupee rate the P&L's dollars are priced at on these sheets.
+ *
+ * The P&L is costed in USD; the sheets are paid in LKR. The rate is recovered
+ * from the P&L when the draft is built and can be changed here — every figure
+ * that came off the P&L is re-priced at once, and anything the desk typed in
+ * stays put. It is a working figure for the desk only: no printed sheet carries
+ * an exchange rate or a dollar amount.
+ */
+function RupeeRate({ pack, derived, patch }: { pack: SettlementDocPack; derived: SettlementDocPack | null; patch: Patch }) {
+  const rate = pack.lkrRate ?? null
+  const pnlRate = derived?.lkrRate ?? null
+  const [open, setOpen] = useState(false)
+  if (rate === null && pnlRate === null) return null
+
+  const set = (v: number | null) => {
+    if (v === null || !(v >= 1)) return
+    patch(p => applyLkrRate(p, v))
+  }
+
+  return (
+    <div className="flex flex-wrap items-center gap-2 rounded-xl border border-sky-400/20 bg-gradient-to-r from-sky-500/[0.07] via-slate-900/40 to-emerald-500/[0.06] px-3 py-2">
+      <span className="inline-flex items-center gap-1.5 rounded-md bg-emerald-500/15 border border-emerald-400/25 px-2 py-0.5 text-[10px] font-black tracking-wider text-emerald-200">
+        LKR
+      </span>
+      <p className="text-[11px] text-slate-300 leading-snug min-w-0 flex-1">
+        Sheet prices are in rupees. P&amp;L figures are priced at{' '}
+        <span className="tabular-nums font-bold text-slate-100">{rate !== null ? rate.toLocaleString('en-US', { maximumFractionDigits: 4 }) : '—'}</span>
+        {' '}LKR per USD
+        {pnlRate !== null && rate !== null && Math.abs(pnlRate - rate) > 0.0001 ? (
+          <span className="text-amber-300/90"> · P&amp;L was costed at {pnlRate.toLocaleString('en-US', { maximumFractionDigits: 4 })}</span>
+        ) : null}
+        <span className="text-slate-500"> · not printed</span>
+      </p>
+      {open ? (
+        <div className="flex items-center gap-1.5">
+          <div className="w-28"><Money label="" value={rate} onChange={set} placeholder={pnlRate ? String(pnlRate) : '330'} /></div>
+          {pnlRate !== null && rate !== pnlRate ? (
+            <RowButton onClick={() => patch(p => applyLkrRate(p, pnlRate))}>
+              <RefreshCw className="w-3 h-3" /> P&amp;L rate
+            </RowButton>
+          ) : null}
+          <RowButton onClick={() => setOpen(false)}>Done</RowButton>
+        </div>
+      ) : (
+        <RowButton onClick={() => setOpen(true)}>Change rate</RowButton>
+      )}
+    </div>
+  )
+}
+
+/**
+ * A total the sheet adds up, which the desk may type over.
+ *
+ * Settlements are sometimes agreed at a round figure, and the sheet has to be
+ * able to say so without the lines above it being bent to match. Blank means
+ * "use the sum"; anything typed is printed as it is, and the sum stays visible
+ * underneath with a way back to it.
+ */
+function EditableTotal({
+  label, value, computed, onChange, tone = 'slate',
+}: {
+  label: string
+  value: number | null
+  computed: number | null
+  onChange: (v: number | null) => void
+  tone?: 'slate' | 'emerald'
+}) {
+  const overridden = value !== null
+  const off = overridden && computed !== null && Math.abs(value - computed) > 0.004
+  const [draft, setDraft] = useState(value === null ? '' : String(value))
+  const seen = useRef(value)
+  useEffect(() => {
+    if (seen.current !== value) { seen.current = value; setDraft(value === null ? '' : String(value)) }
+  }, [value])
+
+  const em = tone === 'emerald'
+  return (
+    <div className={cn(
+      'rounded-lg border px-3 py-2 transition-colors',
+      em ? 'bg-emerald-500/5 border-emerald-500/25' : 'bg-slate-900/70 border-slate-800',
+      overridden && 'ring-1 ring-amber-400/40',
+    )}>
+      <div className="flex items-center justify-between gap-2">
+        <p className={cn('text-[10px] uppercase tracking-wider font-bold', em ? 'text-emerald-400/80' : 'text-slate-500')}>{label}</p>
+        {overridden ? (
+          <span className="rounded bg-amber-400/15 px-1.5 py-px text-[9px] font-black uppercase tracking-wider text-amber-300">Set by hand</span>
+        ) : (
+          <span className="text-[9px] uppercase tracking-wider text-slate-600">Click to set</span>
+        )}
+      </div>
+      <input
+        type="text"
+        inputMode="decimal"
+        value={draft}
+        placeholder={money(computed) || '—'}
+        onChange={e => {
+          const raw = e.target.value
+          setDraft(raw)
+          const trimmed = raw.replace(/,/g, '').trim()
+          if (trimmed === '') { seen.current = null; onChange(null); return }
+          const n = Number(trimmed)
+          if (Number.isFinite(n)) { seen.current = n; onChange(Math.round(n * 100) / 100) }
+        }}
+        className={cn(
+          'mt-0.5 w-full bg-transparent tabular-nums font-black outline-none placeholder:font-black',
+          em ? 'text-emerald-200 placeholder:text-emerald-200' : 'text-slate-100 placeholder:text-slate-100',
+        )}
+      />
+      {overridden ? (
+        <div className="mt-1 flex items-center justify-between gap-2 text-[10px]">
+          <span className={cn('tabular-nums', off ? 'text-amber-300/80' : 'text-slate-500')}>
+            Lines add up to {money(computed) || '—'}{off && computed !== null ? ` (${value! > computed ? '+' : ''}${money(value! - computed)})` : ''}
+          </span>
+          <button type="button" onClick={() => onChange(null)} className="font-bold text-sky-300 hover:text-sky-200">
+            Use the sum
+          </button>
+        </div>
+      ) : null}
+    </div>
+  )
+}
+
 /** a × b to the cent, or null when either side is blank. */
 const times = (a: number | null, b: number | null): number | null =>
   a !== null && b !== null ? Math.round(a * b * 100) / 100 : null
@@ -722,10 +845,19 @@ function TransportEditor({ pack, derived, patch }: { pack: SettlementDocPack; de
   const t = pack.transport
   const totals = useMemo(() => transportTotals(t), [t])
 
+  // A rupee figure typed over one the P&L priced is the desk's from then on: its
+  // dollar basis is dropped so a later rate change cannot overwrite it.
+  const DETACH: Record<string, keyof NonNullable<typeof t.pnl>> = {
+    perKmRate: 'perKmUsd', totalMileageRate: 'perKmUsd', battaRate: 'battaUsd', highwayTickets: 'highwayUsd',
+  }
+  const detach = (tr: typeof t, k: string): typeof t => {
+    const f = DETACH[k]
+    return f && tr.pnl ? { ...tr, pnl: { ...tr.pnl, [f]: null } } : tr
+  }
   const set = <K extends keyof typeof t>(k: K, v: (typeof t)[K]) =>
-    patch(p => ({ ...p, transport: multiplyOut({ ...p.transport, [k]: v }, String(k)) }))
+    patch(p => ({ ...p, transport: multiplyOut(detach({ ...p.transport, [k]: v }, String(k)), String(k)) }))
   const setTotal = <K extends keyof typeof t.totals>(k: K, v: (typeof t.totals)[K]) =>
-    patch(p => ({ ...p, transport: multiplyOut({ ...p.transport, totals: { ...p.transport.totals, [k]: v } }, String(k)) }))
+    patch(p => ({ ...p, transport: multiplyOut(detach({ ...p.transport, totals: { ...p.transport.totals, [k]: v } }, String(k)), String(k)) }))
 
   /**
    * Refresh only what the P&L decides — km, the per-km rate, batta, highway and
@@ -748,6 +880,7 @@ function TransportEditor({ pack, derived, patch }: { pack: SettlementDocPack; de
         // be counted twice.
         packageCost: pd.packageCost,
         lines: [...p.transport.lines.filter(l => !l.id.startsWith('pnl-')), ...pnlLines],
+        pnl: pd.pnl ?? null,
         totals: {
           ...p.transport.totals,
           totalMileageRate:   pd.totals.totalMileageRate,
@@ -759,6 +892,8 @@ function TransportEditor({ pack, derived, patch }: { pack: SettlementDocPack; de
         },
       },
     }))
+    // …priced at the rate this sheet is on, if the desk has changed it.
+    patch(p => (p.lkrRate ? applyLkrRate(p, p.lkrRate) : { ...p, lkrRate: derived?.lkrRate ?? null }))
     toast.success('Mileage, batta and charges filled from the P&L')
   }
 
@@ -767,12 +902,14 @@ function TransportEditor({ pack, derived, patch }: { pack: SettlementDocPack; de
       ...p,
       transport: {
         ...p.transport,
-        lines: p.transport.lines.map(l => (l.id === id ? { ...l, [field]: v } : l)),
+        // Typing over a P&L line makes it the desk's line.
+        lines: p.transport.lines.map(l => (l.id === id ? { ...l, [field]: v, ...(field === 'amount' ? { pnl: null } : {}) } : l)),
       },
     }))
 
   return (
     <div className="space-y-4">
+      <RupeeRate pack={pack} derived={derived} patch={patch} />
       <Section title="Vehicle & package" hint="Km, the per-km rate and the vehicle come from the Apple System P&L. A package cost is added on top of everything below it — leave it blank when the P&L figures are itemised.">
         <div className="grid grid-cols-2 gap-3">
           <Text label="Vehicle type" value={t.vehicleType} onChange={v => set('vehicleType', v)} />
@@ -840,7 +977,7 @@ function TransportEditor({ pack, derived, patch }: { pack: SettlementDocPack; de
         </div>
       </Section>
 
-      <Section title="Totals" hint="Written exactly as the paper form does — a rate and an amount side by side. Change a rate, the km or the days and the amount follows; total cost and total amount are added up for you.">
+      <Section title="Totals" hint="Rupees, written exactly as the paper form does — a rate and an amount side by side. Change a rate, the km or the days and the amount follows. Both totals add themselves up; type over either one to settle at a different figure.">
         {hasPnl ? (
           <div className="mb-3 flex items-center justify-between gap-3 rounded-lg border border-amber-400/25 bg-amber-400/5 px-3 py-2">
             <div className="min-w-0 text-[11px] text-slate-300 leading-relaxed">
@@ -871,14 +1008,19 @@ function TransportEditor({ pack, derived, patch }: { pack: SettlementDocPack; de
         </div>
 
         <div className="mt-4 grid grid-cols-2 gap-2 text-xs">
-          <div className="rounded-lg bg-slate-900/70 border border-slate-800 px-3 py-2">
-            <p className="text-[10px] uppercase tracking-wider text-slate-500 font-bold">Total cost</p>
-            <p className="tabular-nums font-black text-slate-100">{money(totals.totalCost) || '—'}</p>
-          </div>
-          <div className="rounded-lg bg-emerald-500/5 border border-emerald-500/25 px-3 py-2">
-            <p className="text-[10px] uppercase tracking-wider text-emerald-400/80 font-bold">Total amount due</p>
-            <p className="tabular-nums font-black text-emerald-200">{money(totals.balance) || '—'}</p>
-          </div>
+          <EditableTotal
+            label="Total cost"
+            value={t.totals.totalCostOverride}
+            computed={totals.computedTotalCost}
+            onChange={v => setTotal('totalCostOverride', v)}
+          />
+          <EditableTotal
+            label="Total amount due"
+            tone="emerald"
+            value={t.totals.totalAmountOverride}
+            computed={totals.computedBalance}
+            onChange={v => setTotal('totalAmountOverride', v)}
+          />
         </div>
       </Section>
 
@@ -1260,9 +1402,10 @@ function RateCardPanel({
  * are editable, because a child who turned twelve mid-tour is charged as an
  * adult at the gate.
  */
-function TourEditor({ pack, patch, canWrite }: { pack: SettlementDocPack; patch: Patch; canWrite: boolean }) {
+function TourEditor({ pack, derived, patch, canWrite }: { pack: SettlementDocPack; derived: SettlementDocPack | null; patch: Patch; canWrite: boolean }) {
   const to = pack.tour
   const total = useMemo(() => tourTotal(to), [to])
+  const computedTotal = useMemo(() => tourComputedTotal(to), [to])
   const [q, setQ] = useState('')
   const [filter, setFilter] = useState<'all' | 'on' | 'off'>('all')
   const [rateCard, setRateCard] = useState(false)
@@ -1285,8 +1428,14 @@ function TourEditor({ pack, patch, canWrite }: { pack: SettlementDocPack; patch:
    * line out again — only the toggle does, because deactivating a line the
    * moment its last box is emptied would fight somebody retyping a rate.
    */
-  const setFigure = (l: TourLine, field: 'perPersonRate' | 'count' | 'childRate' | 'childCount' | 'totalCost', v: number | null) =>
-    setLine(l.id, { [field]: v, ...(v !== null && !l.active ? { active: true } : {}) })
+  const setFigure = (l: TourLine, field: 'perPersonRate' | 'count' | 'childRate' | 'childCount' | 'totalCost', v: number | null) => {
+    // A rate typed over one the P&L priced is the desk's: drop that half's
+    // dollar basis so a later rate change leaves it alone.
+    const usd = l.usd && (field === 'perPersonRate' || field === 'childRate' || field === 'totalCost')
+      ? { ...l.usd, [field === 'perPersonRate' ? 'adult' : field === 'childRate' ? 'child' : 'total']: null }
+      : l.usd
+    setLine(l.id, { [field]: v, usd, ...(v !== null && !l.active ? { active: true } : {}) })
+  }
 
   const toggle = (l: TourLine) => {
     // Lighting a line with no counts on it fills them from the booking, which
@@ -1333,7 +1482,11 @@ function TourEditor({ pack, patch, canWrite }: { pack: SettlementDocPack; patch:
           const next = { ...l }
           if (r.adultRate !== null && (mode === 'all' || l.perPersonRate === null)) next.perPersonRate = r.adultRate
           if (r.childRate !== null && (mode === 'all' || l.childRate === null)) next.childRate = r.childRate
-          if (next.perPersonRate !== l.perPersonRate || next.childRate !== l.childRate) touched++
+          if (next.perPersonRate !== l.perPersonRate || next.childRate !== l.childRate) {
+            touched++
+            // The rate card's price is the desk's now, not the P&L's.
+            next.usd = null
+          }
           return next
         }),
       },
@@ -1375,6 +1528,7 @@ function TourEditor({ pack, patch, canWrite }: { pack: SettlementDocPack; patch:
 
   return (
     <div className="space-y-4">
+      <RupeeRate pack={pack} derived={derived} patch={patch} />
       {rateCard ? (
         <RateCardPanel canWrite={canWrite} onFill={fillFromCard} onClose={() => setRateCard(false)} />
       ) : null}
@@ -1539,6 +1693,15 @@ function TourEditor({ pack, patch, canWrite }: { pack: SettlementDocPack; patch:
             {settled.length} settled · total{' '}
             <span className="tabular-nums font-black text-slate-100">{money(total) || '—'}</span>
           </span>
+        </div>
+        <div className="mt-3 max-w-xs">
+          <EditableTotal
+            label="Total tour cost"
+            tone="emerald"
+            value={to.totalOverride ?? null}
+            computed={computedTotal}
+            onChange={v => setDoc({ totalOverride: v })}
+          />
         </div>
       </Section>
 
@@ -2068,9 +2231,10 @@ export function SettlementDocsDialog({
       const d = state.derived
       switch (kind) {
         case 'name_board':  return { ...p, nameBoard: d.nameBoard }
-        case 'transport':   return { ...p, transport: { ...d.transport, note: p.transport.note } }
+        // Re-priced at the rate this pack is on, if the desk has changed it.
+        case 'transport':   return p.lkrRate ? applyLkrRate({ ...p, transport: { ...d.transport, note: p.transport.note } }, p.lkrRate) : { ...p, lkrRate: d.lkrRate ?? null, transport: { ...d.transport, note: p.transport.note } }
         case 'local_visit': return { ...p, localVisit: d.localVisit }
-        case 'tour':        return { ...p, tour: { ...d.tour, note: p.tour.note } }
+        case 'tour':        return p.lkrRate ? applyLkrRate({ ...p, tour: { ...d.tour, note: p.tour.note } }, p.lkrRate) : { ...p, lkrRate: d.lkrRate ?? null, tour: { ...d.tour, note: p.tour.note } }
         case 'qr_card':       return { ...p, qrCard: d.qrCard }
         case 'feedback_form': return { ...p, feedbackForm: d.feedbackForm }
       }
@@ -2220,7 +2384,7 @@ export function SettlementDocsDialog({
                   <HeaderEditor pack={pack} patch={patch} />
                   {tab === 'transport'   ? <TransportEditor  pack={pack} derived={state?.derived ?? null} patch={patch} /> : null}
                   {tab === 'local_visit' ? <LocalVisitEditor pack={pack} patch={patch} /> : null}
-                  {tab === 'tour'        ? <TourEditor       pack={pack} patch={patch} canWrite={canWrite} /> : null}
+                  {tab === 'tour'        ? <TourEditor       pack={pack} derived={state?.derived ?? null} patch={patch} canWrite={canWrite} /> : null}
                   {tab === 'feedback_form' ? <FeedbackFormEditor pack={pack} patch={patch} /> : null}
                 </>
               )}

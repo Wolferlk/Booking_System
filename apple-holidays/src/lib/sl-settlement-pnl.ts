@@ -30,7 +30,7 @@
  */
 
 import { loadDetailedPnl, isLoaded, type DetailedPnl } from './detailed-pnl'
-import { rowId, type TransportLine } from './sl-settlement-docs'
+import { rowId, type TransportLine, type TransportPnlBasis } from './sl-settlement-docs'
 
 /** Km taken off the costed distance before it is settled. Internal — never printed. */
 const SETTLEMENT_KM_ALLOWANCE = 50
@@ -70,18 +70,15 @@ export function inferLkrRate(figures: number[], bata: number, hint: number | nul
 }
 
 export interface PnlTransportFill {
-  /** Rupees per dollar the figures below were converted at. Not printed. */
+  /** Rupees per dollar the P&L was costed at, as recovered. Editable; never printed. */
   lkrRate: number
   vehicle: string
   /** Km to settle — already net of the allowance. */
   km: number | null
-  perKmRate: number | null
-  mileageAmount: number | null
-  battaRate: number | null
   battaDays: number | null
-  battaAmount: number | null
-  highway: number | null
-  /** Every other charged transport row, as an undated line on the sheet. */
+  /** The dollar prices behind the rupee boxes; `applyLkrRate` converts them. */
+  basis: TransportPnlBasis
+  /** Every other charged transport row, as an undated line carrying its dollar basis. */
   lines: TransportLine[]
 }
 
@@ -96,6 +93,8 @@ export interface PnlTicketRow {
 
 export interface PnlForSettlement {
   currency: string
+  /** The recovered rupee rate; 1 when the P&L is costed in rupees already. */
+  lkrRate: number
   transport: PnlTransportFill | null
   tickets: PnlTicketRow[]
 }
@@ -103,77 +102,75 @@ export interface PnlForSettlement {
 /** P&L transport rows settled elsewhere, or not with the driver at all. */
 const NOT_THE_DRIVERS = /^(guide fee|guide accommodation|guide transport)$/i
 
-/** "2 Nights × 2,640.00" — what a line was worked out from, for the description. */
-function basisText(count: number | string, unit: string, rate: number | null): string {
-  const c = num(count)
-  const u = unit && unit !== 'NA' ? unit.toLowerCase() : ''
-  const parts: string[] = []
-  if (c && u) parts.push(`${c} ${c === 1 ? u.replace(/s$/, '') : u}`)
-  else if (c && u === '' && rate) parts.push(String(c))
-  if (rate) parts.push(`× ${rate.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`)
-  return parts.join(' ')
+/** The vehicle rows the rate is recovered from, if the P&L has the SL shape. */
+function vehicleRows(detail: DetailedPnl) {
+  const rows = detail.tables.transport
+  const find = (desc: string, unit?: string) =>
+    rows.find(r => r.desc === desc && (!unit || r.unit === unit) && !r.info)
+  return {
+    rows,
+    drive: find('Transport', 'KM'),
+    bata: find('Bata', 'Days'),
+    paging: find('Paging'),
+    highway: find('Highway Charges'),
+  }
+}
+
+/** The rupee rate this P&L was costed at. */
+export function pnlLkrRate(detail: DetailedPnl, hintRate: number | null): number {
+  if ((detail.currency || 'USD').toUpperCase() === 'LKR') return 1
+  const v = vehicleRows(detail)
+  return inferLkrRate(
+    [num(v.drive?.rate), num(v.bata?.rate), num(v.paging?.rate), num(v.highway?.rate)],
+    num(v.bata?.rate),
+    hintRate,
+  )
 }
 
 export function transportFill(
   detail: DetailedPnl,
   vehicleName: string | null,
-  hintRate: number | null,
+  lkrRate: number,
 ): PnlTransportFill | null {
-  const rows = detail.tables.transport
+  const { rows, drive, bata, highway } = vehicleRows(detail)
   if (!rows.length) return null
-
-  const find = (desc: string, unit?: string) =>
-    rows.find(r => r.desc === desc && (!unit || r.unit === unit) && !r.info)
-  const drive  = find('Transport', 'KM')
-  const bata   = find('Bata', 'Days')
-  const paging = find('Paging')
-  const highway = find('Highway Charges')
 
   // A transfer-priced tour (one charge per leg, no per-km rate) is not the SL
   // vehicle model the sheet is drawn for; leave it to the desk.
   if (!drive && !bata) return null
 
-  const currency = (detail.currency || 'USD').toUpperCase()
-  const rate = currency === 'LKR'
-    ? 1
-    : inferLkrRate(
-        [num(drive?.rate), num(bata?.rate), num(paging?.rate), num(highway?.rate)],
-        num(bata?.rate),
-        hintRate,
-      )
-  const lkr = (v: number) => round2(v * rate)
-
-  const costedKm  = drive ? Math.round(num(drive.count)) : 0
-  const km        = drive ? Math.max(0, costedKm - SETTLEMENT_KM_ALLOWANCE) : null
-  const perKmRate = drive && num(drive.rate) ? lkr(num(drive.rate)) : null
-  const battaRate = bata && num(bata.rate) ? lkr(num(bata.rate)) : null
-  const battaDays = bata ? num(bata.count) || null : null
+  const costedKm = drive ? Math.round(num(drive.count)) : 0
 
   const lines: TransportLine[] = []
   let n = 0
   for (const r of rows) {
     if (r === drive || r === bata || r === highway) continue
     if (r.info || !r.total || NOT_THE_DRIVERS.test(r.desc)) continue
-    const unitRate = num(r.rate) ? lkr(num(r.rate)) : null
-    const basis = basisText(r.count, r.unit, unitRate !== null && lkr(r.total) !== unitRate ? unitRate : null)
     lines.push({
       id: rowId('pnl', ++n),
       date: '',
-      description: [r.desc, basis].filter(Boolean).join(' — '),
-      amount: lkr(r.total),
+      description: r.desc,
+      amount: null,
+      pnl: {
+        label: r.desc,
+        count: num(r.count) || null,
+        unit: r.unit,
+        usdRate: num(r.rate) || null,
+        usdTotal: num(r.total),
+      },
     })
   }
 
   return {
-    lkrRate: rate,
+    lkrRate,
     vehicle: (vehicleName ?? '').trim(),
-    km,
-    perKmRate,
-    mileageAmount: km !== null && perKmRate !== null ? round2(km * perKmRate) : null,
-    battaRate,
-    battaDays,
-    battaAmount: battaRate !== null && battaDays !== null ? round2(battaRate * battaDays) : null,
-    highway: highway && num(highway.total) ? lkr(num(highway.total)) : null,
+    km: drive ? Math.max(0, costedKm - SETTLEMENT_KM_ALLOWANCE) : null,
+    battaDays: bata ? num(bata.count) || null : null,
+    basis: {
+      perKmUsd: drive && num(drive.rate) ? num(drive.rate) : null,
+      battaUsd: bata && num(bata.rate) ? num(bata.rate) : null,
+      highwayUsd: highway && num(highway.total) ? num(highway.total) : null,
+    },
     lines,
   }
 }
@@ -181,9 +178,8 @@ export function transportFill(
 /**
  * The attractions, priced per head the way the P&L costed them.
  *
- * Gate prices are dollars at the gate as well as on the quotation, so these are
- * left in the P&L's own currency — the same figures the Tickets page and the
- * rate card carry. Zero-priced rows are dropped: a "without entrance" city tour
+ * Returned in the P&L's own currency; the draft converts them to rupees with
+ * the same rate as the transport figures. Zero-priced rows are dropped: a "without entrance" city tour
  * has nothing to settle at a gate.
  */
 function ticketRows(detail: DetailedPnl): PnlTicketRow[] {
@@ -195,11 +191,11 @@ function ticketRows(detail: DetailedPnl): PnlTicketRow[] {
     if (!aRate && !cRate) continue
     out.push({
       name: String(p.name ?? '').trim(),
-      adultRate: aRate ? round2(aRate) : null,
+      adultRate: aRate || null,
       adultCount: aRate && adults ? adults : null,
-      childRate: cRate ? round2(cRate) : null,
+      childRate: cRate || null,
       childCount: cRate && children ? children : null,
-      total: num(p.total) ? round2(num(p.total)) : null,
+      total: num(p.total) || null,
     })
   }
   return out.filter(r => r.name)
@@ -227,11 +223,15 @@ export async function pnlForSettlement(opts: {
     }
     return {
       ok: true,
-      data: {
-        currency: res.detail.currency,
-        transport: transportFill(res.detail, res.payload.names?.vehicle ?? null, opts.lkrRateHint),
-        tickets: ticketRows(res.detail),
-      },
+      data: (() => {
+        const rate = pnlLkrRate(res.detail, opts.lkrRateHint)
+        return {
+          currency: res.detail.currency,
+          lkrRate: rate,
+          transport: transportFill(res.detail, res.payload.names?.vehicle ?? null, rate),
+          tickets: ticketRows(res.detail),
+        }
+      })(),
     }
   } catch (err) {
     console.error('[sl-settlement-pnl] P&L read failed', err)
