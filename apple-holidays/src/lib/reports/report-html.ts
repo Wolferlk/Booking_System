@@ -1605,10 +1605,11 @@ function complaintTileSub(x: ReportData['complaints']): string {
   const inProgress = x.inProgress ?? 0
   const waiting = Math.max(0, x.open - inProgress)
   return [
+    `${num(x.total)} raised`,
     `${num(waiting)} open`,
     inProgress ? `${num(inProgress)} in progress` : '',
     x.resolved ? `${num(x.resolved)} resolved` : '',
-    x.carriedOpen.length ? `${num(x.carriedOpen.length)} older still open` : '',
+    x.carriedOpen.length ? `${num(x.carriedOpen.length)} pending from earlier days` : '',
   ].filter(Boolean).join(' · ')
 }
 
@@ -2400,8 +2401,14 @@ function summaryStrip(d: ReportData): string {
     {
       label: 'Upcoming',
       value: num(d.upcoming.total),
-      sub: `${num(d.upcoming.next7)} arriving in 7 days`,
-      note: `All arrivals from ${formatReportDate(shiftDate(d.window.today, 1))} on · ${num(d.upcoming.pax)} guests · cancelled left out`,
+      sub: d.upcoming.days2to7 != null
+        ? `${num(d.upcoming.next7)} in 7 days = ${num(d.upcoming.tomorrow ?? 0)} tomorrow + ${num(d.upcoming.days2to7)} in days 2–7`
+        : `${num(d.upcoming.next7)} arriving in 7 days`,
+      // The big number is every future arrival; All Bookings' "Upcoming" card is days 2–7 only.
+      note: `All arrivals from ${formatReportDate(shiftDate(d.window.today, 1))} on · ${num(d.upcoming.pax)} guests · `
+        + `All Bookings "Tomorrow" = ${num(d.upcoming.tomorrow ?? 0)}, "Upcoming" = days 2–7 only · cancelled`
+        + (d.upcoming.leftOut ? `, ${num(d.upcoming.leftOut.tests)} test and ${num(d.upcoming.leftOut.replaced)} replaced B2C version(s)` : '')
+        + ' left out',
     },
     {
       // Moved to cancel pending in the period — each needs accounts approval.
@@ -2458,11 +2465,15 @@ function summaryStrip(d: ReportData): string {
       : { label: 'Agenda confirms', value: '—', sub: 'not in this data' },
     {
       label: 'Complaints',
-      value: num(d.complaints.total),
+      // QA 19 Dec: complaints still pending from earlier days count in the total,
+      // as the Complaints page now lists them under today.
+      value: num(d.complaints.total + d.complaints.carriedOpen.length),
       sub: complaintTileSub(d.complaints),
       rows: complaintTileRows(d.complaints),
-      note: complaintRange,
-      tone: d.complaints.open ? 'bad' : 'good',
+      note: d.complaints.carriedOpen.length
+        ? `${complaintRange} · total = ${num(d.complaints.total)} raised in the window + ${num(d.complaints.carriedOpen.length)} still pending from earlier days`
+        : complaintRange,
+      tone: d.complaints.open || d.complaints.carriedOpen.length ? 'bad' : 'good',
     },
   ]
   const row = (eyebrow: string, tiles: RibbonTile[]) => `

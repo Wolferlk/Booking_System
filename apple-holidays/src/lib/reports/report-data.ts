@@ -57,6 +57,7 @@ import { collectOpsBoardDigest, type OpsBoardDigest } from './ops-board-digest'
 import { collectB2cDay, type B2cDaySection } from './b2c-day'
 import type { Prisma } from '@prisma/client'
 import { loadTestBookings, testBookingKey, testBookingReference, testBookingRefs } from '@/lib/test-bookings'
+import { getVersionLinks } from '@/lib/b2c-version-links'
 import { reportScope } from './report-scope'
 import { collectGuestVoice, EMPTY_GUEST_VOICE, type GuestVoiceSection } from './guest-voice'
 import { collectAiComms, type AiCommsSection } from './ai-comms'
@@ -325,6 +326,12 @@ export interface UpcomingSection {
   pax: number
   channel: ChannelSplit
   next7: number
+  /** Arriving tomorrow — All Bookings' "Tomorrow" card. */
+  tomorrow?: number
+  /** Day 2 to day 7 — All Bookings' "Upcoming" card (next7 = tomorrow + this). */
+  days2to7?: number
+  /** Left out like All Bookings does: test-register files, replaced B2C versions. */
+  leftOut?: { tests: number; replaced: number }
   next30: number
   beyond30: number
   byCountry: CountryRow[]
@@ -2041,9 +2048,20 @@ async function collectUpcoming(w: ReportWindow, countries: string[], maxRows: nu
     orderBy: { arrivalDate: 'asc' },
   })
 
-  const inScope = rows.filter(r =>
+  // Same list as All Bookings (QA 19 Dec "upcoming count is wrong"): test
+  // bookings and B2C versions replaced by a newer booking are not trips.
+  const testRefs = new Set(await testBookingRefs().then(r => r.refs).catch(() => [] as string[]))
+  const links = await getVersionLinks(rows.map(r => r.bookingRef)).catch(() => new Map())
+  let tests = 0, replaced = 0
+  const live = rows.filter(r => {
+    if (testRefs.has(r.bookingRef)) { tests++; return false }
+    if (links.get(r.bookingRef)?.state === 'superseded') { replaced++; return false }
+    return true
+  })
+  const inScope = live.filter(r =>
     inSelectedCountries(resolveCountry(r.operationCountry, r.bookingRef, r.tourDestination), countries))
   const lines = inScope.map(toLine)
+  const dayAfter = zonedDayStart(shiftDate(w.today, 2), w.timezone)
 
   const monthMap = new Map<string, { month: string; label: string; bookings: number; pax: number }>()
   for (const l of lines) {
@@ -2065,6 +2083,9 @@ async function collectUpcoming(w: ReportWindow, countries: string[], maxRows: nu
     pax: lines.reduce((s, l) => s + l.pax, 0),
     channel: channelSplit(lines),
     next7: inScope.filter(r => r.arrivalDate < in7).length,
+    tomorrow: inScope.filter(r => r.arrivalDate < dayAfter).length,
+    days2to7: inScope.filter(r => r.arrivalDate >= dayAfter && r.arrivalDate < in7).length,
+    leftOut: { tests, replaced },
     next30: inScope.filter(r => r.arrivalDate < in30).length,
     beyond30: inScope.filter(r => r.arrivalDate >= in30).length,
     byCountry: rollUpByCountry(lines),

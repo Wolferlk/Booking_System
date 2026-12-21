@@ -65,6 +65,7 @@ import B2cOrderPanel from '@/components/bookings/b2c-order-panel'
 import B2cFlowPanel from '@/components/bookings/b2c-flow-panel'
 import B2cAccountsPnlPanel from '@/components/bookings/b2c-accounts-pnl-panel'
 import { hasPermission } from '@/lib/rbac'
+import QcFastTrack from '@/components/bookings/qc-fast-track'
 import { buildEmergencyContactsBlock } from '@/lib/emergency-contacts'
 import LogoSpinner from '@/components/shared/logo-spinner'
 // Shared with the pre-checking engine, so the badge here and the queue's
@@ -2022,6 +2023,12 @@ Wishing you a wonderful trip! ✈️
                   </Button>
                 )
               })}
+
+              {/* QA 19 Dec: QC in a few clicks — runs the remaining Workflow steps
+                  (up to QC2 Pass) through their own endpoints in one go. */}
+              {!isCancelled && !isPendingCancel && (
+                <QcFastTrack bookingRef={ref} status={status} role={role} onDone={load} />
+              )}
 
               {/* Get Feedback — always visible after trip is in operational post-phase */}
               {!isVnGroundLimited && (['MSG_SENT_CUSTOMER', 'FEEDBACK_DONE', 'QC2_PASS', 'COMPLETED'] as string[]).includes(status) && (

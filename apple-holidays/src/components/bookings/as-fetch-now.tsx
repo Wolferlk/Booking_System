@@ -60,15 +60,32 @@ export default function AsFetchNow({ onImported }: { onImported?: () => void }) 
   const fetchNow = useCallback(async () => {
     setFetching(true)
     try {
-      const res  = await fetch('/api/as-bookings-v2/watch/run', { method: 'POST' })
-      const json = await readApiResponse<{ ran: boolean; check?: WatchCheck; status: WatchStatus }>(res)
+      // AppleSystem (B2B) and the Aahaas store (B2C — TravelQuoteGPT, app,
+      // website orders) are separate sources. Fetch Now used to ask only
+      // AppleSystem, so a TravelQuoteGPT order waited for the next B2C timer
+      // tick (QA 19 Dec). Ask both, in parallel.
+      const [asRes, b2cRes] = await Promise.allSettled([
+        fetch('/api/as-bookings-v2/watch/run', { method: 'POST' })
+          .then(r => readApiResponse<{ ran: boolean; check?: WatchCheck; status: WatchStatus }>(r)),
+        fetch('/api/b2c/watch', { method: 'POST' })
+          .then(r => readApiResponse<B2cWatchResult>(r)),
+      ])
 
-      if (!json.success) { toast.error(json.error ?? 'Fetch failed'); return }
-      if (json.data?.status) setStatus(json.data.status)
-      const check = json.data?.check ?? null
+      const json  = asRes.status === 'fulfilled' ? asRes.value : null
+      if (json?.data?.status) setStatus(json.data.status)
+      const check = json?.success ? (json.data?.check ?? null) : null
       setLastResult(check)
 
-      if (check?.error) {
+      const b2c = b2cRes.status === 'fulfilled' && b2cRes.value.success ? b2cRes.value.data ?? null : null
+      const b2cCreated = b2c?.summary?.created ?? []
+      const b2cAmended = (b2c?.summary?.amendments ?? [])
+        .filter(a => a.action === 'applied').map(a => a.bookingRef)
+      const b2cNote = b2c && !b2c.ran ? B2C_SKIP[b2c.reason ?? ''] ?? null : null
+
+      let changed = false
+      if (!json?.success) {
+        toast.error(`AppleSystem: ${json?.error ?? 'fetch failed'}`)
+      } else if (check?.error) {
         toast.error(`AppleSystem unreachable — ${check.error}`)
         setOpen(true)
       } else if ((check?.created ?? 0) > 0) {
@@ -76,9 +93,25 @@ export default function AsFetchNow({ onImported }: { onImported?: () => void }) 
           description: check?.refs.length ? check.refs.join(', ') : undefined,
         })
         setOpen(true)
-        onImported?.()          // refresh the list so the new rows appear
-      } else {
-        toast.info(json.message ?? 'No new confirmations — everything is already here')
+        changed = true
+      }
+
+      if (b2cCreated.length > 0 || b2cAmended.length > 0) {
+        toast.success(
+          [b2cCreated.length ? `${b2cCreated.length} Aahaas order(s) imported` : null,
+           b2cAmended.length ? `${b2cAmended.length} amendment(s) applied` : null].filter(Boolean).join(' · '),
+          { description: [...b2cCreated, ...b2cAmended].join(', ') },
+        )
+        changed = true
+      } else if (b2cRes.status === 'rejected' || (b2cRes.status === 'fulfilled' && !b2cRes.value.success)) {
+        toast.error('Aahaas store (TravelQuoteGPT) check failed — try again in a minute')
+      } else if (b2cNote) {
+        toast.info(`Aahaas store: ${b2cNote}`)
+      }
+
+      if (changed) onImported?.()   // refresh the list so the new rows appear
+      else if (json?.success && !check?.error && !b2cNote) {
+        toast.info('No new confirmations — AppleSystem and Aahaas store are both up to date')
       }
     } catch {
       toast.error('Network error during fetch')
@@ -182,6 +215,22 @@ export default function AsFetchNow({ onImported }: { onImported?: () => void }) 
       )}
     </div>
   )
+}
+
+interface B2cWatchResult {
+  ran: boolean
+  reason?: string
+  summary?: {
+    created?: string[]
+    amendments?: { bookingRef: string; action: string }[]
+  }
+}
+
+const B2C_SKIP: Record<string, string> = {
+  'too-soon':        'checked less than a minute ago — new orders are already in',
+  'already-running': 'a check is running right now — press again in a few seconds',
+  disabled:          'automatic B2C import is switched off in settings',
+  'not-configured':  'not connected on this server',
 }
 
 function Row({ label, value }: { label: string; value: string }) {

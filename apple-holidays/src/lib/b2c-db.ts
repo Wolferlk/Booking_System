@@ -280,6 +280,13 @@ export interface B2cOrderProduct extends mysql.RowDataPacket {
    * n8n gateway. Null for non-Lifestyle lines, unflagged lines and older stores.
    */
   shared_ride?: number | null
+  /**
+   * Set on the stand-in line of a TRANSPORT-ONLY order (see
+   * fetchTransportOnlyLines): it carries the order's pax, currency and total for
+   * the booking and P&L. Its legs already make the itinerary rows, so the mapper
+   * adds no itinerary row for it.
+   */
+  transport_summary?: boolean
 }
 
 export interface B2cOrderCustomer extends mysql.RowDataPacket {
@@ -443,6 +450,15 @@ export async function fetchOrderHeaders(opts: {
   for (const h of undated) {
     if (h.arrival >= upcomingFrom) byOrder.set(Number(h.order_id), h)
   }
+  // Transport-only orders (never in checkouts_more_data). Optional: a failed
+  // read costs those orders this run, never the import.
+  const transportOnly = await fetchTransportOnlyHeaders({ upcomingFrom, bookedFrom, limit: lim }).catch((err) => {
+    console.warn('[b2c-db] transport-only headers not read:', err instanceof Error ? err.message : err)
+    return [] as B2cOrderHeader[]
+  })
+  for (const h of transportOnly) {
+    if (!byOrder.has(Number(h.order_id))) byOrder.set(Number(h.order_id), h)
+  }
   return Array.from(byOrder.values())
     .sort((a, b) => (a.arrival < b.arrival ? -1 : a.arrival > b.arrival ? 1 : Number(a.order_id) - Number(b.order_id)))
     .slice(0, lim)
@@ -563,7 +579,10 @@ export async function fetchOrderHeaderById(orderId: number): Promise<B2cOrderHea
         ${liveLines}
       GROUP BY m.order_id`,
   )
-  return rows[0] ?? null
+  if (rows[0]) return rows[0]
+  // A transport-only order is dated from its legs (see fetchTransportOnlyHeaders).
+  const [transportOnly] = await fetchTransportOnlyHeaders({ orderId }).catch(() => [] as B2cOrderHeader[])
+  return transportOnly ?? null
 }
 
 /**
@@ -658,7 +677,143 @@ export async function fetchOrderProducts(orderIds: number[]): Promise<B2cOrderPr
         ${liveLines}
       ORDER BY m.order_id, m.service_date, m.id`,
   )
-  return resolveHotelPlaces(rows)
+  // Transport-only orders (a chauffeur car and nothing else) have no
+  // checkouts_more_data row at all — QA 19 Dec: TravelQuoteGPT Sri Lanka
+  // orders 16626/16722/16760 never reached ops. Give them a stand-in line.
+  const withLines = new Set(rows.map((r) => Number(r.order_id)))
+  const bare = orderIds.map(Number).filter((id) => !withLines.has(id))
+  const standIns = bare.length
+    ? await fetchTransportOnlyLines(bare).catch((err) => {
+        console.warn('[b2c-db] transport-only lines not read:', err instanceof Error ? err.message : err)
+        return [] as B2cOrderProduct[]
+      })
+    : []
+  return [...(await resolveHotelPlaces(rows)), ...standIns]
+}
+
+/** SQL for an order's live, non-cancelled Transport (category 7) line + legs. */
+async function transportOnlyFrom(): Promise<string> {
+  const liveLine = (await hasLineVersionColumn()) ? 'AND c.removed_in_version IS NULL' : ''
+  return `FROM tbl_checkouts c
+          JOIN tbl_checkout_ids     ci ON ci.id = c.checkout_id AND ci.deleted_at IS NULL
+          JOIN ai_transport_booking b  ON b.booking_id = c.related_order_id
+                                      AND b.deleted_at IS NULL AND b.booking_status <> 'cancelled'
+          JOIN ai_transport_leg     l  ON l.booking_id = b.booking_id AND l.status <> 'stale'
+         WHERE c.main_category_id = ${TRANSPORT_CATEGORY_ID}
+           AND c.deleted_at IS NULL
+           ${liveLine}
+           AND NOT EXISTS (SELECT 1 FROM checkouts_more_data m
+                            WHERE m.order_id = c.checkout_id
+                              AND m.category_id IN (${CATEGORY_LIST})
+                              ${await liveLineClause('m')})`
+}
+
+/**
+ * Headers for TRANSPORT-ONLY orders, dated from their chauffeur legs. The
+ * dated query reads checkouts_more_data, where a Transport line never appears,
+ * so an order holding only a car (Travel Quote GPT "Sri Lanka Highlights":
+ * driver + car, guest's own hotels) was invisible to the import, the watch and
+ * Update Booking. Pass `orderId` for one order, else the import's floors.
+ */
+export async function fetchTransportOnlyHeaders(opts: {
+  upcomingFrom?: string
+  bookedFrom?: string | null
+  orderId?: number
+  limit?: number
+}): Promise<B2cOrderHeader[]> {
+  const params: string[] = []
+  let scope = ''
+  if (opts.orderId != null) scope = `AND c.checkout_id = ${sanitizeIds([opts.orderId])}`
+  else {
+    // A sweep never brings in an order the store has already cancelled
+    // (Update Booking on that one order still reads it).
+    scope = "AND COALESCE(ci.checkout_status, '') <> 'Cancelled'"
+    if (opts.bookedFrom) { scope += ' AND ci.checkout_date >= ?'; params.push(opts.bookedFrom) }
+  }
+  const having = opts.orderId == null && opts.upcomingFrom ? 'HAVING MIN(l.travel_date) >= ?' : ''
+  if (having) params.push(opts.upcomingFrom!)
+  const lim = Math.max(1, Math.min(Number(opts.limit) || 500, 5000))
+  return b2cQuery<B2cOrderHeader>(
+    `SELECT c.checkout_id               AS order_id,
+            MIN(l.travel_date)          AS arrival,
+            MAX(l.travel_date)          AS departure,
+            COUNT(DISTINCT c.id)        AS productLines,
+            DATE(MIN(ci.checkout_date)) AS bookedDate
+       ${await transportOnlyFrom()}
+       ${scope}
+      GROUP BY c.checkout_id
+      ${having}
+      ORDER BY arrival ASC
+      LIMIT ${lim}`,
+    params,
+  )
+}
+
+/**
+ * One stand-in product line per transport-only order, so the booking gets its
+ * pax (ai_transport_booking adults/children), currency and selling total, and
+ * the P&L a "Private transport — Car · Budget" line. Country is left to the
+ * destination step, which reads the legs.
+ */
+export async function fetchTransportOnlyLines(orderIds: number[]): Promise<B2cOrderProduct[]> {
+  if (orderIds.length === 0) return []
+  const ids = sanitizeIds(orderIds)
+  const rows = await b2cQuery<mysql.RowDataPacket & {
+    line_id: number; order_id: number; transfer_basis: string | null; vehicle_label: string | null
+    supplier_name: string | null; adults: number | null; children: number | null
+    total_price: string | null; line_currency: string | null; booking_currency: string | null; first_date: string | null
+    places: string | null
+  }>(
+    `SELECT c.id AS line_id, c.checkout_id AS order_id, b.transfer_basis, b.vehicle_label, b.supplier_name,
+            b.adults, b.children, c.total_price, c.currency AS line_currency, b.currency AS booking_currency,
+            MIN(l.travel_date) AS first_date,
+            GROUP_CONCAT(DISTINCT l.to_label ORDER BY l.travel_date, l.seq SEPARATOR ' · ') AS places
+       ${await transportOnlyFrom()}
+        AND c.checkout_id IN (${ids})
+      GROUP BY c.id, c.checkout_id, b.transfer_basis, b.vehicle_label, b.supplier_name,
+               b.adults, b.children, c.total_price, c.currency, b.currency
+      ORDER BY c.checkout_id, c.id`,
+  )
+  return rows.map((r) => {
+    const basis = String(r.transfer_basis ?? '').trim().toLowerCase()
+    const kind = basis === 'shared' ? 'Shared transport' : basis === 'private' ? 'Private transport' : 'Transport'
+    const vehicle = String(r.vehicle_label ?? '').replace(/[^\x20-\x7E]+/g, '·').replace(/\s+/g, ' ').trim()
+    const total = r.total_price ?? null
+    return {
+      id: Number(r.line_id),
+      order_id: Number(r.order_id),
+      checkout_id: Number(r.line_id),
+      category_id: TRANSPORT_CATEGORY_ID,
+      maincat_type: 'Transport',
+      product_id: null,
+      product_name: `${kind}${vehicle ? ` — ${vehicle}` : ''}`,
+      vendor_name: r.supplier_name ?? null,
+      service_date: r.first_date ?? null,
+      time_slot: null,
+      // Where the car goes ("Kandy · Ella · Colombo") — lets the text rule and
+      // the destination step place the order when no product names a country.
+      service_location: String(r.places ?? '').replace(/\s+/g, ' ').trim().slice(0, 190) || null,
+      provider: null,
+      sku: null,
+      adult_quantity: r.adults ?? null,
+      child_quantity: r.children ?? null,
+      quantity: 1,
+      net_cost_amount: null,
+      adult_cost_amount: null,
+      child_cost_amount: null,
+      net_seling_amount: total,
+      net_total_amount: total,
+      discount_amount: null,
+      tax_amount: null,
+      base_currency: (r.line_currency || r.booking_currency || null),
+      paid_currency: null,
+      product_country: null,
+      product_city: null,
+      line_label: null,
+      shared_ride: basis === 'shared' ? 1 : null,
+      transport_summary: true,
+    } as unknown as B2cOrderProduct
+  })
 }
 
 /**

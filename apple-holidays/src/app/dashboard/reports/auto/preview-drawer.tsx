@@ -127,8 +127,8 @@ interface OpsPreviewData {
     d6?: { days: number; total: number; completed: number; pending: number; partial?: number; notStarted?: number }
     agendaConfirm?: { days: number; total: number; confirmed: number; pending: number }
   }
-  complaints: { total: number; open: number; available: boolean }
-  upcoming: { total: number; next7: number }
+  complaints: { total: number; open: number; available: boolean; carriedOpen?: unknown[] }
+  upcoming: { total: number; next7: number; tomorrow?: number; days2to7?: number }
 }
 
 interface ReconcilePreviewData {
@@ -237,8 +237,8 @@ function opsStats(d: OpsPreviewData): StatTile[] {
       value: d.reconfirm.agendaConfirm.confirmed,
       sub: `of ${d.reconfirm.agendaConfirm.total} · ${d.reconfirm.agendaConfirm.pending} pending (D-${d.reconfirm.agendaConfirm.days})`,
     }] : []),
-    { label: 'Complaints', value: d.complaints.total, sub: d.complaints.available ? `${d.complaints.open} open` : 'unavailable' },
-    { label: 'Upcoming', value: d.upcoming.total, sub: `${d.upcoming.next7} in 7 days` },
+    { label: 'Complaints', value: d.complaints.total + (d.complaints.carriedOpen?.length ?? 0), sub: d.complaints.available ? `${d.complaints.total} raised · ${d.complaints.open} open · ${d.complaints.carriedOpen?.length ?? 0} pending from earlier` : 'unavailable' },
+    { label: 'Upcoming', value: d.upcoming.total, sub: d.upcoming.days2to7 != null ? `${d.upcoming.next7} in 7 days (${d.upcoming.tomorrow ?? 0} tomorrow + ${d.upcoming.days2to7} days 2–7)` : `${d.upcoming.next7} in 7 days` },
   ]
 }
 

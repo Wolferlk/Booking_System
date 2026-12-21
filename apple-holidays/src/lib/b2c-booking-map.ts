@@ -559,7 +559,9 @@ export function mapB2cOrder(input: {
     return normKey(label) === normKey(p.product_name ?? '') ? null : label
   }
 
-  const productItems: MappedB2cItineraryItem[] = products.map((p, i) => {
+  // A transport-only order's stand-in line is there for pax / currency / P&L;
+  // its legs (transportRows) already are the itinerary.
+  const productItems: MappedB2cItineraryItem[] = products.filter((p) => !p.transport_summary).map((p, i) => {
     const flight = flightForLine(p)
     // Flight lines have no service_date; the ticket's own date is the real one.
     const date = p.service_date ?? (flight ? flightDateSpan(flight)?.first : null) ?? header.arrival
