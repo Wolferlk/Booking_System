@@ -4,7 +4,7 @@ import { useState, useRef, useEffect, useCallback, useMemo, useLayoutEffect } fr
 import {
   MessageCircle, X, Minus, Send, Phone, Edit2, Check, CheckCheck, Clock,
   Loader2, ChevronDown, RefreshCw, ExternalLink, AlertCircle, ArrowDown,
-  Search, Maximize2, Minimize2, Zap, Copy, RotateCcw, Ban, Smile,
+  Search, Maximize2, Minimize2, Zap, Copy, RotateCcw, Ban, Smile, Reply,
 } from 'lucide-react'
 import { toast } from 'sonner'
 import { cn } from '@/lib/utils'
@@ -37,6 +37,40 @@ interface WaMessage {
    *  shows the guest numbers' messages that landed under another booking or
    *  under UNKNOWN:<phone> (QA #39). */
   bookingRef?: string | null
+  /** Meta's id for the message: what a quoted reply points at. */
+  waMessageId?: string | null
+  /** The message this one replies to (WhatsApp quoted reply), when known. */
+  replyTo?: ReplyQuote | null
+}
+
+interface ReplyQuote {
+  waMessageId: string
+  direction:   string | null
+  body:        string | null
+  senderName:  string | null
+  mediaType:   string | null
+  /** False when the quoted message is older than OPS's history. */
+  found:       boolean
+}
+
+/** A quote for the message being replied to, as the composer bar and bubbles show it. */
+function quoteOf(m: WaMessage): ReplyQuote | null {
+  if (!m.waMessageId) return null
+  return { waMessageId: m.waMessageId, direction: m.direction, body: m.body, senderName: m.senderName, mediaType: m.mediaType ?? null, found: true }
+}
+
+function quoteText(q: ReplyQuote): string {
+  if (!q.found) return 'Earlier message'
+  const body = (q.body ?? '').replace(/\s+/g, ' ').trim()
+  if (body) return body.length > 140 ? body.slice(0, 140) + '…' : body
+  if (q.mediaType === 'image') return '📷 Photo'
+  if (q.mediaType) return '📎 Attachment'
+  return 'Message'
+}
+
+function quoteAuthor(q: ReplyQuote, guestName: string): string {
+  if (q.direction === 'outbound') return q.senderName ? `You · ${q.senderName}` : 'You'
+  return q.senderName || guestName || 'Guest'
 }
 
 interface Props {
@@ -59,7 +93,7 @@ const digits = (s: string | null | undefined) => (s ?? '').replace(/\D/g, '')
 // touch state at all — a fresh array re-renders every bubble and used to yank
 // the list back to the bottom every 3 s while someone was reading up.
 // mediaUrl counts too: a PDF imported before its file was saved gets its link later (QA #39).
-const fingerprint = (rows: WaMessage[]) => rows.map(m => `${m.id}:${m.status}:${m.mediaUrl ? 1 : 0}`).join('|')
+const fingerprint = (rows: WaMessage[]) => rows.map(m => `${m.id}:${m.status}:${m.mediaUrl ? 1 : 0}:${m.replyTo?.waMessageId ?? ''}`).join('|')
 
 function dayLabel(d: Date): string {
   const today = new Date(); today.setHours(0, 0, 0, 0)
@@ -104,6 +138,8 @@ export default function WhatsAppMiniChat({ bookingRef, booking }: Props) {
   const [editingPhone, setEditingPhone] = useState(false)
   const [phoneInput, setPhoneInput]     = useState('')
   const [message, setMessage]           = useState('')
+  const [replyTo, setReplyTo]           = useState<ReplyQuote | null>(null)
+  const [flashId, setFlashId]           = useState<string | null>(null)
   const [sending, setSending]           = useState(false)
   const [sendingQueued, setSendingQueued] = useState<string | null>(null)
   const [messages, setMessages]         = useState<WaMessage[]>([])
@@ -369,9 +405,10 @@ export default function WhatsAppMiniChat({ bookingRef, booking }: Props) {
   }
 
   // ── send ──────────────────────────────────────────────────────────────
-  async function send(textOverride?: string, retryId?: string) {
+  async function send(textOverride?: string, retryId?: string, quoteOverride?: ReplyQuote | null) {
     const target = phone.trim()
     const text   = (textOverride ?? message).trim()
+    const quote  = quoteOverride !== undefined ? quoteOverride : (textOverride ? null : replyTo)
     if (!target) { toast.error('Enter a phone number'); setEditingPhone(true); return }
     if (!text)   { toast.error('Enter a message'); return }
     if (digits(target).length < 8) { toast.error('That phone number looks too short'); return }
@@ -380,10 +417,11 @@ export default function WhatsAppMiniChat({ bookingRef, booking }: Props) {
     const bubble: WaMessage = {
       id: tempId, direction: 'outbound', body: text, senderName: 'You',
       status: 'sending', createdAt: new Date().toISOString(), phone: digits(target),
+      replyTo: quote,
     }
     setOptimistic(o => [...o.filter(m => m.id !== tempId), bubble])
     forceScrollRef.current = true
-    if (!textOverride) setMessage('')
+    if (!textOverride) { setMessage(''); setReplyTo(null) }
     setTray('none')
     setSending(true)
 
@@ -396,12 +434,14 @@ export default function WhatsAppMiniChat({ bookingRef, booking }: Props) {
           name:      guestName || 'Guest',
           message:   text,
           attachPdf: false,
+          ...(quote ? { replyTo: quote.waMessageId } : {}),
         }),
       })
       const json = await res.json().catch(() => ({ success: false, error: `Send failed (HTTP ${res.status})` }))
       if (!json.success) throw new Error(json.error)
       if (json.data?.queued) toast.info(json.message ?? 'Queued until the client replies', { duration: 8000 })
       else if (json.data?.channel === 'guest-template') toast.success(json.message ?? 'Sent via WhatsApp template')
+      else if (quote && json.data?.channel !== 'freeform') toast.success('Sent (without the quote: the 24h window is closed)')
       else toast.success('Sent')
       setOptimistic(o => o.filter(m => m.id !== tempId))
       forceScrollRef.current = true
@@ -451,6 +491,24 @@ export default function WhatsAppMiniChat({ bookingRef, booking }: Props) {
     )
   }
 
+  function startReply(m: WaMessage) {
+    const q = quoteOf(m)
+    if (!q) return
+    setReplyTo(q)
+    setTray('none')
+    requestAnimationFrame(() => inputRef.current?.focus())
+  }
+
+  /** Scroll to the quoted message and flash it, like tapping a quote in WhatsApp. */
+  function jumpTo(wamid: string) {
+    const target = timeline.find(r => r.type === 'msg' && r.msg.waMessageId === wamid)
+    const el = target && target.type === 'msg' ? document.getElementById(`wa-mini-${target.msg.id}`) : null
+    if (!el || !target || target.type !== 'msg') { toast.info(query ? 'That message is hidden by the search' : 'That message is older than this chat'); return }
+    el.scrollIntoView({ behavior: 'smooth', block: 'center' })
+    setFlashId(target.msg.id)
+    window.setTimeout(() => setFlashId(f => (f === target.msg.id ? null : f)), 1600)
+  }
+
   function confirmPhone() {
     const v = phoneInput.trim()
     if (v && digits(v).length < 8) { toast.error('That phone number looks too short'); return }
@@ -481,6 +539,7 @@ export default function WhatsAppMiniChat({ bookingRef, booking }: Props) {
   function handlePanelKeyDown(e: React.KeyboardEvent<HTMLDivElement>) {
     if (e.key !== 'Escape') return
     if (tray !== 'none')   { setTray('none'); return }
+    if (replyTo)           { setReplyTo(null); return }
     if (searchOpen)        { setSearchOpen(false); setQuery(''); return }
     setPanel('minimized')
   }
@@ -781,11 +840,21 @@ export default function WhatsAppMiniChat({ bookingRef, booking }: Props) {
                 const time    = at.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
                 const failed  = msg.status === 'failed' || msg.status === 'local-failed'
                 const muted   = msg.status === 'cancelled'
+                const canReply = !!msg.waMessageId && !msg.id.startsWith('tmp-') && msg.status !== 'pending' && msg.status !== 'cancelled'
 
                 return (
-                  <div key={msg.id}>
+                  <div key={msg.id} id={`wa-mini-${msg.id}`}>
                     {dayChip}
-                    <div className={cn('group flex items-end gap-1', isOut ? 'justify-end' : 'justify-start', grouped ? 'mt-0.5' : 'mt-2')}>
+                    <div className={cn('group flex items-end gap-1 rounded-lg transition-colors duration-700', isOut ? 'justify-end' : 'justify-start', grouped ? 'mt-0.5' : 'mt-2', flashId === msg.id && 'bg-green-500/15')}>
+                      {isOut && canReply && (
+                        <button
+                          onClick={() => startReply(msg)}
+                          className="opacity-0 group-hover:opacity-100 p-1 rounded-full text-slate-400 hover:text-slate-600 hover:bg-white/70 [html.bk-dark_&]:hover:text-slate-200 [html.bk-dark_&]:hover:bg-white/10 transition-opacity"
+                          title="Reply"
+                        >
+                          <Reply className="w-3 h-3" />
+                        </button>
+                      )}
                       {isOut && msg.body && !msg.id.startsWith('tmp-') && (
                         <button
                           onClick={() => copy(msg.body!)}
@@ -796,6 +865,8 @@ export default function WhatsAppMiniChat({ bookingRef, booking }: Props) {
                         </button>
                       )}
                       <div
+                        onDoubleClick={canReply ? () => startReply(msg) : undefined}
+                        title={canReply ? 'Double-click to reply' : undefined}
                         className={cn(
                           'max-w-[80%] rounded-2xl px-3 py-1.5 shadow-sm',
                           isOut ? 'bg-[#d9fdd3] [html.bk-dark_&]:bg-[#005c4b]' : 'bg-white [html.bk-dark_&]:bg-[#202c33]',
@@ -809,6 +880,24 @@ export default function WhatsAppMiniChat({ bookingRef, booking }: Props) {
                           <p className={cn('text-[10px] font-semibold mb-0.5', isOut ? 'text-green-700 [html.bk-dark_&]:text-emerald-300' : 'text-sky-700 [html.bk-dark_&]:text-sky-300')}>
                             {msg.senderName}
                           </p>
+                        )}
+                        {msg.replyTo && (
+                          <button
+                            type="button"
+                            onClick={() => jumpTo(msg.replyTo!.waMessageId)}
+                            className={cn(
+                              'mb-1 block w-full text-left rounded-md border-l-4 px-2 py-1 text-[11px] leading-snug',
+                              msg.replyTo.direction === 'outbound'
+                                ? 'border-green-500 bg-green-900/5 [html.bk-dark_&]:bg-black/20'
+                                : 'border-sky-500 bg-black/5 [html.bk-dark_&]:bg-black/20',
+                            )}
+                            title="Show the original message"
+                          >
+                            <span className={cn('block font-semibold text-[10px]', msg.replyTo.direction === 'outbound' ? 'text-green-700 [html.bk-dark_&]:text-emerald-300' : 'text-sky-700 [html.bk-dark_&]:text-sky-300')}>
+                              {quoteAuthor(msg.replyTo, guestName)}
+                            </span>
+                            <span className="block text-slate-600 [html.bk-dark_&]:text-slate-300 line-clamp-2 break-words">{quoteText(msg.replyTo)}</span>
+                          </button>
                         )}
                         {msg.mediaUrl && msg.mediaType === 'image' && (
                           <a href={msg.mediaUrl} target="_blank" rel="noopener noreferrer">
@@ -865,7 +954,7 @@ export default function WhatsAppMiniChat({ bookingRef, booking }: Props) {
                           <div className="mt-1 pt-1 border-t border-red-200 flex items-center gap-2 text-[10px] text-red-600 [html.bk-dark_&]:text-red-300 [html.bk-dark_&]:border-red-400/30">
                             <span className="flex-1">Not delivered</span>
                             <button
-                              onClick={() => send(msg.body!, msg.id.startsWith('tmp-') ? msg.id : undefined)}
+                              onClick={() => send(msg.body!, msg.id.startsWith('tmp-') ? msg.id : undefined, msg.replyTo ?? null)}
                               disabled={sending}
                               className="flex items-center gap-0.5 font-semibold hover:underline disabled:opacity-50"
                             >
@@ -882,6 +971,15 @@ export default function WhatsAppMiniChat({ bookingRef, booking }: Props) {
                           </div>
                         )}
                       </div>
+                      {!isOut && canReply && (
+                        <button
+                          onClick={() => startReply(msg)}
+                          className="opacity-0 group-hover:opacity-100 p-1 rounded-full text-slate-400 hover:text-slate-600 hover:bg-white/70 [html.bk-dark_&]:hover:text-slate-200 [html.bk-dark_&]:hover:bg-white/10 transition-opacity"
+                          title="Reply"
+                        >
+                          <Reply className="w-3 h-3" />
+                        </button>
+                      )}
                       {!isOut && msg.body && (
                         <button
                           onClick={() => copy(msg.body!)}
@@ -940,6 +1038,22 @@ export default function WhatsAppMiniChat({ bookingRef, booking }: Props) {
 
           {/* Composer */}
           <div className="flex-shrink-0 bg-white border-t border-slate-100 px-2.5 pt-2 pb-1.5">
+            {replyTo && (
+              <div className="mb-1.5 flex items-stretch gap-1.5 rounded-lg bg-slate-50 border border-slate-200 overflow-hidden">
+                <button type="button" onClick={() => jumpTo(replyTo.waMessageId)} className={cn('flex-1 min-w-0 text-left border-l-4 px-2 py-1', replyTo.direction === 'outbound' ? 'border-green-500' : 'border-sky-500')} title="Show the message you are replying to">
+                  <span className={cn('flex items-center gap-1 text-[10px] font-semibold', replyTo.direction === 'outbound' ? 'text-green-700' : 'text-sky-700')}>
+                    <Reply className="w-3 h-3" /> Replying to {quoteAuthor(replyTo, guestName)}
+                  </span>
+                  <span className="block text-[11px] text-slate-600 truncate">{quoteText(replyTo)}</span>
+                  {!windowOpen && (
+                    <span className="block text-[10px] text-amber-700">24h window closed: it will go out on the template, without the quote.</span>
+                  )}
+                </button>
+                <button type="button" onClick={() => setReplyTo(null)} className="px-2 text-slate-400 hover:text-slate-600" title="Cancel reply (Esc)">
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            )}
             <div className="flex items-end gap-1.5">
               <div className="flex-1 flex items-end bg-slate-50 rounded-2xl border border-slate-200 focus-within:ring-2 focus-within:ring-green-400/50 focus-within:border-green-300 transition-shadow">
                 <button

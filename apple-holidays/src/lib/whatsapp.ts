@@ -242,7 +242,9 @@ export async function sendViaMetaApi(params: {
   }
   /** Who reads it — guests (default) get the brand switch; 'internal' is sent as written. */
   audience?: BrandAudience
-}): Promise<{ channel: 'meta'; text: unknown; media: unknown } | null> {
+  /** wamid to quote: the text goes out as a WhatsApp reply to that message. */
+  replyTo?: string | null
+}): Promise<{ channel: 'meta'; text: unknown; media: unknown; quoted?: boolean } | null> {
   const { accessToken, phoneNumberId } = getMetaCreds()
   if (!accessToken || !phoneNumberId) return null
 
@@ -262,13 +264,25 @@ export async function sendViaMetaApi(params: {
   const baseUrl = `https://graph.facebook.com/${META_API_VERSION}/${phoneNumberId}`
 
   let textResult: unknown = null
+  let quoted = false
   if (params.message) {
-    const textRes = await postMetaMessage(`${baseUrl}/messages`, accessToken, {
+    const textPayload = {
       messaging_product: 'whatsapp',
       to:   params.to,
       type: 'text',
       text: { body: params.message },
-    })
+    }
+    let textRes = await postMetaMessage(`${baseUrl}/messages`, accessToken, params.replyTo
+      ? { ...textPayload, context: { message_id: params.replyTo } }
+      : textPayload)
+    // A quote Meta can't resolve (an old or foreign wamid) must not lose the
+    // message: a refused send delivered nothing, so send it once more unquoted.
+    if (!textRes.ok && params.replyTo && textRes.status === 400) {
+      console.warn(`[WhatsApp] reply quote refused (${textRes.body.slice(0, 160)}), sending without quote`)
+      textRes = await postMetaMessage(`${baseUrl}/messages`, accessToken, textPayload)
+    } else if (textRes.ok && params.replyTo) {
+      quoted = true
+    }
     const textBody = textRes.body
     if (!textRes.ok) throw new Error(`Meta text send failed ${textRes.status}: ${textBody.slice(0, 300)}`)
     textResult = JSON.parse(textBody)
@@ -294,7 +308,7 @@ export async function sendViaMetaApi(params: {
     mediaResult = JSON.parse(sendBody)
   }
 
-  return { channel: 'meta', text: textResult, media: mediaResult }
+  return { channel: 'meta', text: textResult, media: mediaResult, quoted }
 }
 
 /**

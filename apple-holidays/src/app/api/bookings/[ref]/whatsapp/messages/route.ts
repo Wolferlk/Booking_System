@@ -7,6 +7,7 @@ import { prisma } from '@/lib/prisma'
 import { normalisePhone, whatsappInboxCountry } from '@/lib/whatsapp'
 import { checkPhone } from '@/lib/phone-intl'
 import { getExtraNumberDigits } from '@/lib/guest-extra-numbers'
+import { attachReplyQuotes } from '@/lib/whatsapp-reply'
 import { dropDuplicateInbound, syncInboundForPhones, syncDeliveryReceiptsForPhone } from '@/lib/whatsapp-shared-inbox-sync'
 
 export const dynamic = 'force-dynamic'
@@ -148,5 +149,5 @@ export async function GET(
     orderBy: { createdAt: 'asc' },
   }))
 
-  return buildApiSuccess(messages)
+  return buildApiSuccess(await attachReplyQuotes(messages))
 }

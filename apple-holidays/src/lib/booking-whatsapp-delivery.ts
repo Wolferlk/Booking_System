@@ -23,6 +23,7 @@
  * queued before the Word option existed still flush correctly.
  */
 
+import { recordReplyLinks } from '@/lib/whatsapp-reply'
 import { prisma } from '@/lib/prisma'
 import { generateConfirmationPdf, generateFullDetailsPdf } from '@/lib/generate-booking-pdf'
 import { generateConfirmationDocx, generateFullDetailsDocx } from '@/lib/generate-booking-docx'
@@ -134,6 +135,8 @@ export interface ConfirmationSend {
   senderName: string
   /** Public base URL for the file link used by the notify-proxy fallback. */
   baseUrl:    string
+  /** wamid to quote (WhatsApp reply). Meta only; the proxy sends it unquoted. */
+  replyTo?:   string | null
 }
 
 /**
@@ -155,6 +158,7 @@ export async function deliverConfirmationNow(p: ConfirmationSend): Promise<void>
   const metaResult = await sendViaMetaApi({
     to: p.to,
     message: p.message,
+    replyTo: p.replyTo ?? null,
     ...(pdf ? { media: { buffer: pdf.buffer, filename: pdf.filename, kind: 'document' as const, caption: isFull ? 'Full tour details & vouchers' : 'Tour confirmation' } } : {}),
   })
 
@@ -172,6 +176,7 @@ export async function deliverConfirmationNow(p: ConfirmationSend): Promise<void>
   await prisma.whatsAppMessage.create({
     data: { bookingRef: p.ref, phone, direction: 'outbound', body: p.message, waMessageId, status: 'sent', senderName: p.senderName },
   })
+  if (p.replyTo && waMessageId && metaResult?.quoted) await recordReplyLinks([{ waMessageId, replyTo: p.replyTo }])
 }
 
 /**

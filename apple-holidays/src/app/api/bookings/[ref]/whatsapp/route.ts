@@ -34,6 +34,7 @@ import {
 } from '@/lib/booking-whatsapp-delivery'
 import { sendBookingDocTemplate } from '@/lib/booking-details-template'
 import { sendGuestMessageTemplate, GuestTemplateUnavailableError } from '@/lib/guest-message-template'
+import { cleanWamid } from '@/lib/whatsapp-reply'
 
 export const dynamic = 'force-dynamic'
 // Rendering the document then uploading it to Meta takes far longer than the
@@ -74,7 +75,7 @@ export async function POST(
     if (booking?.operationCountry !== scopeCountry) return buildApiError('Forbidden', 403)
   }
 
-  const { to, name, message, note, attachPdf, pdfType, fileFormat } = await req.json() as {
+  const { to, name, message, note, attachPdf, pdfType, fileFormat, replyTo: rawReplyTo } = await req.json() as {
     to:          string
     name:        string
     /** Free-form body — used only on the fallback path a template cannot cover. */
@@ -85,7 +86,10 @@ export async function POST(
     pdfType?:    PdfType
     /** 'word' attaches the .docx twin of the same document; defaults to PDF. */
     fileFormat?: FileFormat
+    /** wamid of the message being replied to (quoted reply). Free-form text only. */
+    replyTo?:    string
   }
+  const replyTo = cleanWamid(rawReplyTo)
 
   if (!to) return buildApiError('Phone number is required')
 
@@ -179,7 +183,7 @@ export async function POST(
     await deliverConfirmationNow({
       ref: params.ref, to, name: name ?? 'Guest', message,
       attachPdf: attach, pdfType: type as PdfType, fileFormat: format as FileFormat,
-      senderName, baseUrl,
+      senderName, baseUrl, replyTo,
     })
     return buildApiSuccess({ delivered: true, channel: 'freeform' }, `WhatsApp ${docLabel} sent to ${to}`)
   } catch (err) {

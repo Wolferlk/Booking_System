@@ -3,6 +3,7 @@ import { prisma } from '@/lib/prisma'
 import { findBookingByPhone, normalisePhone } from '@/lib/whatsapp'
 import { flushPendingConfirmations } from '@/lib/booking-whatsapp-delivery'
 import { putUpload } from '@/lib/storage'
+import { recordReplyLinks } from '@/lib/whatsapp-reply'
 import { applyDeliveryStatuses, type MetaDeliveryStatus } from '@/lib/whatsapp-delivery-status'
 import { applyGroupStatus, handleGroupWebhook } from '@/lib/wa-groups/chat'
 
@@ -147,6 +148,10 @@ async function processIncoming(payload: MetaWebhookPayload) {
             read: false,
           },
         })
+
+        // Guest quoted one of our messages: keep the link so the chat shows the quote.
+        const quotedId = (msg as { context?: { id?: string } }).context?.id
+        if (quotedId) await recordReplyLinks([{ waMessageId, replyTo: quotedId }])
 
         if (!booking) console.warn('[WA Webhook] no booking found for phone', phone)
         else console.log(`[WA Webhook] ✓ inbound from ${phone} → booking ${booking.bookingRef}`)

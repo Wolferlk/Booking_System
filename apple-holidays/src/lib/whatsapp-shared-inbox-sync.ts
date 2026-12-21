@@ -23,6 +23,7 @@
  * and any query failure degrades to "no new rows" — never throws.
  */
 
+import { recordReplyLinks, contextIdFromMeta } from '@/lib/whatsapp-reply'
 import mysql from 'mysql2/promise'
 import { prisma } from '@/lib/prisma'
 import { findBookingByPhone, normalisePhone } from '@/lib/whatsapp'
@@ -441,6 +442,11 @@ async function syncInboundLocked(
     }
 
     if (toCreate.length) await prisma.whatsAppMessage.createMany({ data: toCreate })
+    // Guest replies that quote a message (n8n keeps Meta's context in meta.context).
+    await recordReplyLinks(shared
+      .filter(r => r.wa_message_id && incoming.some(i => i.waMessageId === r.wa_message_id))
+      .map(r => ({ waMessageId: r.wa_message_id, replyTo: contextIdFromMeta(r.meta) }))
+      .filter(l => l.replyTo))
     console.log(`[WA SharedSync] imported ${incoming.length} inbound message(s) for ${targets.length} phone(s)` +
       (replaced ? ` (${replaced} replaced a "customer replied" placeholder)` : ''))
     return incoming.length
