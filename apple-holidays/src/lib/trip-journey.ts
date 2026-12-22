@@ -287,6 +287,16 @@ export function qcFromJourney(j: TripJourney | null | undefined): BookingReadine
   }
 }
 
+/**
+ * Just the two QC ticks, for screens that only need pass / not pass (the
+ * booking page's Operation Checklist). null when there is no journey or QC does
+ * not apply, so the caller keeps its own rule.
+ */
+export function qcPassFromJourney(j: TripJourney | null | undefined): { qc1: boolean; qc2: boolean } | null {
+  const qc = qcFromJourney(j)
+  return qc ? { qc1: !!qc.qc1Pass, qc2: !!qc.qc2Pass } : null
+}
+
 /** Put the journey's QC verdict onto a readiness result, keeping `outstanding` in step. */
 export function applyJourneyQc(readiness: BookingReadiness, j: TripJourney | null | undefined): void {
   const qc = qcFromJourney(j)

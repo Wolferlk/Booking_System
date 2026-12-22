@@ -828,9 +828,12 @@ export default function OperationsBoardPage() {
    */
   const qcFlow = useMemo(() => {
     const scoped = liveVisible.filter(r => r.qc.state !== 'NA')
-    const none   = scoped.filter(r => r.qc.stage === 'NONE').length
-    const mid    = scoped.filter(r => r.qc.stage === 'QC1').length
-    const both   = scoped.filter(r => r.qc.stage === 'QC2').length
+    // Per round, the same ticks the table shows (Trip Journey verdict).
+    const q1 = (r: OpsDayRow) => qcTick(r, 1) === 'DONE'
+    const q2 = (r: OpsDayRow) => qcTick(r, 2) === 'DONE'
+    const none   = scoped.filter(r => !q1(r)).length
+    const mid    = scoped.filter(r => q1(r) && !q2(r)).length
+    const both   = scoped.filter(r => q1(r) && q2(r)).length
     return { none, mid, both, total: scoped.length }
   }, [liveVisible])
 

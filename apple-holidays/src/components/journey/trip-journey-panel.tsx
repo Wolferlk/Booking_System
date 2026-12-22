@@ -9,7 +9,7 @@
  * system (a phone reconfirmation, an agenda sent from a personal WhatsApp …).
  * It never changes the classic status and never messages the guest.
  */
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import Link from 'next/link'
 import { toast } from 'sonner'
 import { Route, ArrowRight, RefreshCw, Undo2, Hand, AlertTriangle, UserCheck } from 'lucide-react'
@@ -31,7 +31,12 @@ const HOW_OPTIONS: Record<MarkKind, string[]> = {
   portalSent: ['WhatsApp (by hand)', 'Sent to the agent'],
 }
 
-export default function TripJourneyPanel({ bookingRef, reloadKey }: { bookingRef: string; reloadKey?: number }) {
+export default function TripJourneyPanel({ bookingRef, reloadKey, onJourney }: {
+  bookingRef: string
+  reloadKey?: number
+  /** Gets every loaded journey — the booking page's Operation Checklist reads QC1 / QC2 from it. */
+  onJourney?: (journey: TripJourney | null) => void
+}) {
   const [data, setData] = useState<Payload | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [loading, setLoading] = useState(true)
@@ -59,6 +64,9 @@ export default function TripJourneyPanel({ bookingRef, reloadKey }: { bookingRef
   useEffect(() => { void load() }, [load, reloadKey])
 
   const journey = data?.journey ?? null
+  const onJourneyRef = useRef(onJourney)
+  onJourneyRef.current = onJourney
+  useEffect(() => { if (data) onJourneyRef.current?.(data.journey ?? null) }, [data])
   // Open the step being worked on, the first time the journey arrives.
   useEffect(() => {
     if (journey && open === null) setOpen(journey.focus >= 0 ? journey.focus : null)

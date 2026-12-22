@@ -1,6 +1,6 @@
 'use client'
 
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { useParams, useRouter } from 'next/navigation'
 import { useSession } from 'next-auth/react'
 import { toast } from 'sonner'
@@ -90,6 +90,7 @@ import {
 import LastMinuteBadge from '@/components/bookings/last-minute-badge'
 import BookingOriginChip from '@/components/bookings/booking-origin-chip'
 import TripJourneyPanel from '@/components/journey/trip-journey-panel'
+import { qcPassFromJourney, type TripJourney } from '@/lib/trip-journey'
 import JourneyMap from '@/components/bookings/journey-map'
 import DriverBriefModal from '@/components/bookings/driver-brief-modal'
 import BookingVehicleCard from '@/components/bookings/booking-vehicle-card'
@@ -351,6 +352,11 @@ export default function BookingDetailPage() {
   const [contactForm, setContactForm] = useState({ agentEmail: '', agentPhone: '', agentWhatsapp: '', agentAddress: '', contactEmail: '', contactPhone: '', contactWhatsapp: '', contactAddress: '' })
   const [savingContact, setSavingContact] = useState(false)
   const [contactReachKey, setContactReachKey] = useState(0)
+  // QC1 / QC2 as the Trip Journey works them out (drivers + reconfirmed +
+  // agenda sent; tickets purchased), handed up by the panel so the Operation
+  // Checklist above it says the same thing. null until the journey loads.
+  const [journeyQc, setJourneyQc] = useState<{ qc1: boolean; qc2: boolean } | null>(null)
+  const onJourney = useCallback((j: TripJourney | null) => setJourneyQc(qcPassFromJourney(j)), [])
   // Guest's extra WhatsApp numbers (beyond contactWhatsapp) — same messages + AI calls.
   const extraWaStates = useGuestExtraNumbers(ref, contactReachKey)
   const [extraWa, setExtraWa] = useState<string[]>([])
@@ -2328,6 +2334,7 @@ Wishing you a wonderful trip! ✈️
             flightOnly={flightOnly}
             accommodationCount={accommodations.length}
             flightCount={flights.length}
+            journeyQc={journeyQc}
           />
         </Card>
         </section>
@@ -2337,7 +2344,7 @@ Wishing you a wonderful trip! ✈️
             really happened. Read-only apart from manual marks; the classic
             Workflow buttons above are untouched. */}
         <section data-nav="Trip Journey" data-nav-icon="checklist">
-          <TripJourneyPanel bookingRef={ref} />
+          <TripJourneyPanel bookingRef={ref} onJourney={onJourney} />
         </section>
 
         {/* TC Confirmation Details — always shown */}
@@ -5373,6 +5380,8 @@ interface OpChecklistProps {
   flightOnly?: boolean
   /** How many flights are loaded; a Flight Only booking with none is not started. */
   flightCount?: number
+  /** QC1 / QC2 from the Trip Journey; null (not loaded) falls back to the status. */
+  journeyQc?: { qc1: boolean; qc2: boolean } | null
 }
 
 interface ChecklistItem {
@@ -5503,8 +5512,8 @@ const CHECKLIST: ChecklistItem[] = [
     label:  'QC1 Pass',
     key:    'qc1',
     icon:   '🛡️',
-    done:   p => getCurrentStep(p.status) >= 11,
-    active: p => p.status === 'DRIVER_ALLOCATED',
+    done:   p => p.journeyQc ? p.journeyQc.qc1 : getCurrentStep(p.status) >= 11,
+    active: p => p.journeyQc ? !p.journeyQc.qc1 : p.status === 'DRIVER_ALLOCATED',
   },
   {
     // Two phases on one rung: "Tickets Activated" (n/total activated by GT)
@@ -5539,8 +5548,8 @@ const CHECKLIST: ChecklistItem[] = [
     label:  'QC2 Pass',
     key:    'qc2',
     icon:   '🔍',
-    done:   p => getCurrentStep(p.status) >= 13,
-    active: p => p.status === 'TICKETS_ISSUED',
+    done:   p => p.journeyQc ? p.journeyQc.qc2 : getCurrentStep(p.status) >= 13,
+    active: p => p.journeyQc ? !p.journeyQc.qc2 : p.status === 'TICKETS_ISSUED',
   },
   {
     label:  'Message Sent to Customer',

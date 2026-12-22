@@ -403,7 +403,12 @@ function buildCard(col: StatColumn, all: OpsDayRow[]): ColumnCard {
     case 'QC2': {
       const round = col === 'QC1' ? 1 : 2
       const pass = live.filter(r => qcTick(r, round) === 'DONE').length
-      const stage = by(live, r => r.qc.stage ?? 'NONE')
+      // Per round, the same ticks the table shows (Trip Journey verdict) —
+      // tickets can be bought before the agenda goes out, so QC2 can pass alone.
+      const stage = by(live, r => {
+        const a = qcTick(r, 1) === 'DONE', b = qcTick(r, 2) === 'DONE'
+        return a && b ? 'BOTH' : a ? 'QC1' : b ? 'QC2' : 'NONE'
+      })
       return {
         icon: ShieldCheck, title: `Quality check ${round}`,
         hero: { value: `${pct(pass, live.length)}%`, label: `passed · ${pass} of ${live.length}` },
@@ -413,9 +418,10 @@ function buildCard(col: StatColumn, all: OpsDayRow[]): ColumnCard {
             { label: 'Pending', count: live.length - pass, tone: 'rose' },
           ] },
           { title: 'Where files stand', items: [
-            { label: 'QC2 passed', count: stage.get('QC2') ?? 0, tone: 'emerald' },
+            { label: 'QC1 + QC2 passed', count: stage.get('BOTH') ?? 0, tone: 'emerald' },
             { label: 'QC1 passed only', count: stage.get('QC1') ?? 0, tone: 'amber' },
-            { label: 'No QC yet', count: live.length - (stage.get('QC2') ?? 0) - (stage.get('QC1') ?? 0), tone: 'rose' },
+            { label: 'QC2 passed only', count: stage.get('QC2') ?? 0, tone: 'amber' },
+            { label: 'No QC yet', count: stage.get('NONE') ?? 0, tone: 'rose' },
           ] },
         ],
         note: cancelledNote,
