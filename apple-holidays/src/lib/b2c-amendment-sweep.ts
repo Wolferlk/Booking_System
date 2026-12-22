@@ -21,7 +21,7 @@
 import { prisma } from './prisma'
 import { isB2cBooking } from './booking-source'
 import { syncB2cBooking, type B2cChangeKey } from './b2c-booking-sync'
-import { syncB2cOwnStays } from './b2c-placement'
+import { placeB2cOrder } from './b2c-placement'
 import { fetchOrderChainFacts, fetchRecentAmendmentIds, isLaterDay, type B2cOrderFact } from './b2c-order-chain'
 import { fetchRecentStoreVersions } from './b2c-same-order'
 import { getAmendmentNotice, recordAmendmentNotice, updateAmendmentNotice } from './b2c-amendments'
@@ -98,7 +98,18 @@ export async function handleAmendment(
   })
 
   const notice = await getAmendmentNotice(f.id, sameOrderVersion)
-  if (notice?.appliedAt) return { ...out, action: 'already-applied' }
+  if (notice?.appliedAt) {
+    // Applied before hotels were synced on amendments (AH520110 / 17018 on
+    // 22 Dec): bring its hotels in step once. Not for a duplicate (own booking).
+    if (!notice.hotelsSyncedAt && notice.appliedBy !== 'Own booking') {
+      const lines = await syncOwnStaysForAmendment(original.bookingRef)
+      await updateAmendmentNotice(f.id, {
+        hotelsSyncedAt: new Date().toISOString(),
+        ...(lines.length ? { appliedChanges: [...(notice.appliedChanges ?? []), ...lines] } : {}),
+      }, sameOrderVersion).catch(() => null)
+    }
+    return { ...out, action: 'already-applied' }
+  }
 
   // The new version already has a booking of its own (imported before versions
   // were understood): that booking IS the active version (b2c-version-links)
@@ -147,7 +158,7 @@ export async function handleAmendment(
     if (keys.length === 0) {
       await updateAmendmentNotice(f.id, {
         appliedAt: new Date().toISOString(), appliedVersion: preview.version, autoApplied: true, appliedBy: ACTOR_NAME,
-        appliedChanges: ownChanges, leftForReview, lastError: null,
+        appliedChanges: ownChanges, leftForReview, lastError: null, hotelsSyncedAt: new Date().toISOString(),
       }, sameOrderVersion)
       return { ...out, action: 'nothing-to-apply', newVersion: preview.version }
     }
@@ -163,6 +174,7 @@ export async function handleAmendment(
     await updateAmendmentNotice(f.id, {
       appliedAt: new Date().toISOString(), appliedVersion: result.newVersion ?? result.version,
       autoApplied: true, appliedBy: ACTOR_NAME, appliedChanges: applied, leftForReview, lastError: null,
+      hotelsSyncedAt: new Date().toISOString(),
     }, sameOrderVersion)
     return { ...out, action: 'applied', newVersion: result.newVersion }
   } catch (err) {
@@ -172,14 +184,21 @@ export async function handleAmendment(
   }
 }
 
-/** Bring own-arrangement hotels in step; one line per change for the notice. Never throws. */
+/**
+ * Hotels of the amended order: new store hotels added (own → company), and
+ * own-arrangement stays brought in step (rename, company → own, removed).
+ * One line per change for the notice. Never throws.
+ */
 async function syncOwnStaysForAmendment(bookingRef: string): Promise<string[]> {
   try {
-    const own = await syncB2cOwnStays(bookingRef, { apply: true, source: ACTOR_NAME, actor: { name: ACTOR_NAME }, noteAmendment: true })
-    if (!own || own.plan.locked) return []
-    const a = own.applied
-    const bits = [a.updated && `${a.updated} updated`, a.created && `${a.created} added`, a.removed && `${a.removed} removed`].filter(Boolean)
-    return bits.length ? [`Own-arrangement hotels: ${bits.join(', ')}`] : []
+    const r = await placeB2cOrder(bookingRef, { hotelsOnly: true, source: ACTOR_NAME, actor: { name: ACTOR_NAME }, noteAmendment: true })
+    if (r.hotels.locked) return []
+    const company = r.hotels.created - r.hotels.own
+    const own = [r.hotels.ownUpdated && `${r.hotels.ownUpdated} updated`, r.hotels.own && `${r.hotels.own} added`, r.hotels.ownRemoved && `${r.hotels.ownRemoved} removed`].filter(Boolean)
+    return [
+      ...(company > 0 ? [`Hotels added from the store: ${company}`] : []),
+      ...(own.length ? [`Own-arrangement / replaced hotels: ${own.join(', ')}`] : []),
+    ]
   } catch (err) {
     console.warn(`[b2c-amendment] ${bookingRef}: own stays not synced:`, err instanceof Error ? err.message : err)
     return []

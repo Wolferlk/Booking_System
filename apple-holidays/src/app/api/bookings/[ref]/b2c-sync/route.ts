@@ -183,7 +183,9 @@ export async function POST(req: NextRequest, { params }: { params: { ref: string
     let placementPart = ''
     try {
       // Own-arrangement hotels are applied below, only when ticked.
-      const placed = await placeB2cOrder(booking!.bookingRef, { ownStays: false })
+      const placed = await placeB2cOrder(booking!.bookingRef, {
+        ownStays: false, source: 'Update Booking', noteAmendment: true, actor: { id: session.user.id, name: actorName },
+      })
       if (placed.tickets.created || placed.hotels.created || placed.flights.created || placed.passengers.created) placementPart = ` ${describePlacement(placed)}`
     } catch (err) {
       console.warn('[b2c-sync] placement skipped:', err instanceof Error ? err.message : err)

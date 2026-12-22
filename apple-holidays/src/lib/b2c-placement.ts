@@ -39,6 +39,8 @@ import { loadChildGuard } from '@/lib/data-protection-server'
 import { clearNoTicketsMark } from '@/lib/no-tickets-clear'
 import { cityFromAddress, cleanCity } from '@/lib/b2c-hotel-place'
 import { cityForLine, loadDestinationPlan } from '@/lib/b2c-destination-ai'
+import { logBookingEvent } from '@/lib/booking-logs'
+import { noteAmendment } from '@/lib/agenda-amendment-alert'
 import { applyOwnStayPlan, planOwnStaySync, type OwnStayApplyResult, type OwnStayPlan } from '@/lib/b2c-own-stays'
 
 export class B2cPlacementError extends Error {
@@ -211,6 +213,12 @@ export interface PlacementOptions {
   source?: string
   /** File an "amended" alert when own-arrangement hotels changed. Default false (import). */
   noteAmendment?: boolean
+  /**
+   * Hotels only (the amendment sweep): add the store order's hotels and bring
+   * own-arrangement stays in step; tickets, flights and travellers are left to
+   * Update Booking.
+   */
+  hotelsOnly?: boolean
 }
 
 export async function placeB2cOrder(bookingRef: string, opts: PlacementOptions = {}): Promise<PlacementReport> {
@@ -268,7 +276,7 @@ export async function placeB2cOrder(bookingRef: string, opts: PlacementOptions =
 
   /* tickets */
   const pnlLines = booking.pnl?.lineItems ?? []
-  for (const p of products) {
+  for (const p of opts.hotelsOnly ? [] : products) {
     const t = ticketFromLine(p)
     if (!t) continue
     if (booking.tickets.some(x => notesHaveTag(x.notes, `${B2C_LINE_TAG}${p.id}`))) { report.tickets.skipped++; continue }
@@ -287,6 +295,9 @@ export async function placeB2cOrder(bookingRef: string, opts: PlacementOptions =
   if (report.tickets.created > 0) await clearNoTicketsMark(booking.id).catch(() => { /* a stale mark only hides a hint */ })
 
   /* hotels */
+  const storeAdded: string[] = []
+  // Every hotel the live store order books — a company row still on it is never removed.
+  const storeHotelNames = hotelLines.map(p => stays.get(Number(p.checkout_id))?.name ?? str(p.product_name) ?? '').filter(Boolean)
   if (!report.hotels.locked) {
     for (const p of hotelLines) {
       const stay = stays.get(Number(p.checkout_id)) ?? null
@@ -315,6 +326,20 @@ export async function placeB2cOrder(bookingRef: string, opts: PlacementOptions =
       })
       booking.accommodations.push({ hotel, checkIn: new Date(`${checkIn}T00:00:00Z`) })
       report.hotels.created++
+      storeAdded.push(`${hotel} (${checkIn}, ${daysBetween(checkIn, checkOut) || nights}N)`)
+    }
+    if (storeAdded.length && opts.noteAmendment) {
+      const summary = `Hotel${storeAdded.length === 1 ? '' : 's'} added from store order ${orderId}: ${storeAdded.join(', ')}`
+      await logBookingEvent({
+        bookingRef: booking.bookingRef, section: 'accommodation', action: 'b2c_hotel_create', summary,
+        changes: storeAdded.map((h) => ({ field: 'Hotel', from: null, to: h })), status: 'ok',
+        actor: opts.actor ?? null, source: opts.actor?.id ? 'user' : (opts.source ?? 'B2C placement'),
+      }).catch(() => { /* informational */ })
+      await noteAmendment(booking.bookingRef, {
+        source: opts.source ?? 'Store amendment', summary,
+        changes: storeAdded.map((h) => ({ field: 'Hotel', from: null, to: h })),
+        by: opts.actor ?? { name: opts.source ?? 'Store amendment' },
+      })
     }
 
     // Own-arrangement stays from the Travel Quote GPT quotation. They have no
@@ -323,7 +348,7 @@ export async function placeB2cOrder(bookingRef: string, opts: PlacementOptions =
     // removed when the confirmed version no longer has them — only rows that
     // came from the quotation, never one a person typed (b2c-own-stays.ts).
     if (opts.ownStays !== false) {
-      const own = await runOwnStaySync(booking, orderId, false, { apply: true, source: opts.source ?? 'B2C placement', actor: opts.actor, noteAmendment: opts.noteAmendment ?? false })
+      const own = await runOwnStaySync(booking, orderId, false, storeHotelNames, { apply: true, source: opts.source ?? 'B2C placement', actor: opts.actor, noteAmendment: opts.noteAmendment ?? false })
       report.hotels.created += own.applied.created
       report.hotels.own += own.applied.created
       report.hotels.ownUpdated = own.applied.updated
@@ -333,7 +358,7 @@ export async function placeB2cOrder(bookingRef: string, opts: PlacementOptions =
   }
 
   /* flights + travellers — the latest store row is the live booking after a reissue */
-  const latest = flightRows[flightRows.length - 1]
+  const latest = opts.hotelsOnly ? undefined : flightRows[flightRows.length - 1]
   if (latest) {
     const data = ticketDataFromRow(orderId, latest)
     if (!report.flights.locked) {
@@ -400,13 +425,28 @@ interface OwnStaySyncOptions {
   noteAmendment?: boolean
 }
 
+/** Hotel names the live store order books (stay blob name, else the line's product name). */
+async function storeHotelNamesOf(orderId: number): Promise<string[]> {
+  const lines = (await fetchOrderProducts([orderId])).filter(p => p.category_id === HOTEL_CATEGORY_ID)
+  if (!lines.length) return []
+  const names = new Map<number, string | null>()
+  try {
+    for (const row of await fetchHotelStayBlobs(lines.map(p => Number(p.checkout_id)))) {
+      names.set(Number(row.line_id), stayFromBlob(row.bookingdataset)?.name ?? null)
+    }
+  } catch { /* product names below */ }
+  return lines.map(p => names.get(Number(p.checkout_id)) ?? str(p.product_name) ?? '').filter(Boolean)
+}
+
 async function runOwnStaySync(
   booking: { id: string; bookingRef: string },
   orderId: number,
   locked: boolean | null,
+  storeHotelNames: string[] | null,
   o: OwnStaySyncOptions,
 ): Promise<{ plan: OwnStayPlan; applied: OwnStayApplyResult }> {
   const isLocked = locked ?? (await loadChildGuard(booking.id)).isLocked('accommodations')
+  const onStore = storeHotelNames ?? (await storeHotelNamesOf(orderId))
   const [rows, trip] = await Promise.all([
     prisma.accommodation.findMany({
       where: { bookingId: booking.id },
@@ -414,7 +454,7 @@ async function runOwnStaySync(
     }),
     fetchQuotationTrips([orderId]).then((m) => m.get(orderId) ?? null),
   ])
-  const plan = planOwnStaySync({ orderId, rows, trip, locked: isLocked })
+  const plan = planOwnStaySync({ orderId, rows, trip, locked: isLocked, storeHotelNames: onStore })
   const applied = o.apply
     ? await applyOwnStayPlan(booking, plan, { actor: o.actor, source: o.source, noteAmendment: o.noteAmendment ?? false })
     : { created: 0, updated: 0, removed: 0, skipped: 0 }
@@ -439,7 +479,7 @@ export async function syncB2cOwnStays(
   const baseOrderId = baseOrderIdOf(booking)
   if (!Number.isInteger(baseOrderId) || baseOrderId <= 0) return null
   const { liveOrderId } = await resolveLiveOrderId(baseOrderId)
-  return runOwnStaySync(booking, liveOrderId, null, o)
+  return runOwnStaySync(booking, liveOrderId, null, null, o)
 }
 
 export async function placeOnceForImport(bookingRef: string): Promise<{ done: boolean; message: string | null }> {

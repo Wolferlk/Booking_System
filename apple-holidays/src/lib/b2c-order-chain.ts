@@ -215,6 +215,8 @@ export interface B2cAmendmentNotice {
   /** Changes left for a person (edited here, so not overwritten). */
   leftForReview?: string[]
   autoAttempts?: number
+  /** Hotels of the amended order synced (store hotels + own arrangements) — once per notice. */
+  hotelsSyncedAt?: string | null
   lastError?: string | null
   acknowledgedBy?: string | null
   acknowledgedAt?: string | null

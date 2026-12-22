@@ -10,8 +10,16 @@
  *
  * Which OPS rows are ours: `ownArrangement` AND a hotel name that appears as an
  * own stay in some saved version of the quotation. A row a person typed, or
- * renamed, carries another name and is never touched. Nothing here touches a
- * row that is not own-arrangement.
+ * renamed, carries another name and is never touched.
+ *
+ * Company-booked rows are touched only when the switch made them stale
+ * (AH520110 / 17017 → 17018, QA 22 Dec: Hanoi own → Sunrise, Da Nang
+ * Hoang Sa company → own): the row's name was a company hotel on some version
+ * of the quotation, is no company hotel on the confirmed version, AND is no
+ * hotel line on the live store order. Such a row becomes the own stay when
+ * the quotation now has that same hotel as the customer's own arrangement on
+ * that night, else it is removed. New company hotels come from the store
+ * order (placement), never from here.
  *
  * Changes and removals only follow the version confirmed (or paid) as the
  * booking's live order — never a later unconfirmed draft. Adding a missing
@@ -41,8 +49,10 @@ export interface OwnStayRowView { id: string; hotel: string; city: string; check
 
 export type OwnStayAction =
   | { kind: 'create'; stay: B2cQuoteOwnStay }
-  | { kind: 'update'; row: OwnStayRowView; stay: B2cQuoteOwnStay; changes: LogChange[] }
-  | { kind: 'remove'; row: OwnStayRowView }
+  /** `toOwn`: the row is company-arranged today and becomes the customer's own stay. */
+  | { kind: 'update'; row: OwnStayRowView; stay: B2cQuoteOwnStay; changes: LogChange[]; toOwn?: boolean }
+  /** `company`: a company-arranged row the amendment left stale. */
+  | { kind: 'remove'; row: OwnStayRowView; company?: boolean }
 
 export interface OwnStayPlan {
   orderId: number
@@ -90,6 +100,8 @@ export function planOwnStaySync(input: {
   rows: OpsHotelRow[]
   trip: B2cQuoteTrip | null
   locked: boolean
+  /** Hotel names on the live store order — a company row still booked there is never touched. */
+  storeHotelNames?: string[]
 }): OwnStayPlan {
   const { orderId, rows, trip, locked } = input
   const plan: OwnStayPlan = {
@@ -103,13 +115,25 @@ export function planOwnStaySync(input: {
   }
   if (!trip) return plan
 
-  const known = new Set(trip.ownStayNamesEver.map(norm).filter(Boolean))
-  const ours = rows.filter((r) => r.ownArrangement && known.has(norm(r.hotel)))
+  const ownEver = new Set(trip.ownStayNamesEver.map(norm).filter(Boolean))
+  const companyEver = new Set((trip.companyStayNamesEver ?? []).map(norm).filter(Boolean))
+  const companyNow = new Set((trip.companyStays ?? []).map((c) => norm(c.name)))
+  const onStore = new Set((input.storeHotelNames ?? []).map(norm).filter(Boolean))
+  // A company row the amendment left behind: the quotation once booked it, the
+  // confirmed version and the live store order no longer do.
+  const staleCompany = (r: OpsHotelRow) => {
+    const n = norm(r.hotel)
+    return !r.ownArrangement && !!n && companyEver.has(n) && !companyNow.has(n) && !onStore.has(n)
+  }
+
+  const ours = rows.filter((r) => r.ownArrangement && ownEver.has(norm(r.hotel)))
   const used = new Set<string>()
   const removed = new Set<string>()
   // Final check-in night of every row once the plan is applied.
   const nightOf = new Map(rows.map((r) => [r.id, ymd(r.checkIn)] as const))
   const pendingCreates: B2cQuoteOwnStay[] = []
+  const blocked = (what: string) =>
+    plan.notes.push(`${what}, but no quotation version is confirmed as order ${orderId} yet — left as it is.`)
 
   const stays = [...trip.ownStays].sort((a, b) => a.checkIn.localeCompare(b.checkIn))
   for (const s of stays) {
@@ -122,12 +146,39 @@ export function planOwnStaySync(input: {
       used.add(match.id)
       const changes = diff(match, s)
       if (!changes.length) continue
-      if (!plan.fromOrder) {
-        plan.notes.push(`${match.hotel} (${ymd(match.checkIn)}) differs from the quotation, but no quotation version is confirmed as order ${orderId} yet — left as it is.`)
-        continue
-      }
+      if (!plan.fromOrder) { blocked(`${match.hotel} (${ymd(match.checkIn)}) differs from the quotation`); continue }
       plan.actions.push({ kind: 'update', row: view(match), stay: s, changes })
       nightOf.set(match.id, s.checkIn)
+      continue
+    }
+
+    // Switched from a company hotel to the customer's own on this night.
+    const company = rows.find((r) => !r.ownArrangement && !used.has(r.id) && ymd(r.checkIn) === s.checkIn)
+    if (company && norm(company.hotel) === norm(s.name) && onStore.has(norm(company.hotel))) {
+      used.add(company.id)
+      plan.notes.push(`${s.name} (${s.checkIn}) is the customer's own arrangement on the quotation, but it is still a hotel line on store order ${orderId} — left as company arranged.`)
+      continue
+    }
+    if (company && (norm(company.hotel) === norm(s.name) || staleCompany(company))) {
+      used.add(company.id)
+      if (!plan.fromOrder) { blocked(`${company.hotel} (${s.checkIn}) is now the customer's own arrangement on the quotation`); continue }
+      if (norm(company.hotel) === norm(s.name)) {
+        plan.actions.push({
+          kind: 'update', row: view(company), stay: s, toOwn: true,
+          // Same hotel: keep the street address the store gave it (the quotation's own
+          // stay often only says "Da Nang" — AH520110 Hoang Sa).
+          changes: [
+            { field: 'Arranged by', from: 'Company', to: 'Own arrangement' },
+            ...diff(company, s).filter((c) => !(c.field === 'Address' && clean(company.address)) && !(c.field === 'City' && clean(company.city))),
+          ],
+        })
+        nightOf.set(company.id, s.checkIn)
+      } else {
+        plan.actions.push({ kind: 'remove', row: view(company), company: true })
+        removed.add(company.id)
+        nightOf.delete(company.id)
+        pendingCreates.push(s)
+      }
       continue
     }
     pendingCreates.push(s)
@@ -137,11 +188,17 @@ export function planOwnStaySync(input: {
   // recognition, moved, removed, or switched to a hotel the company books.
   for (const r of ours) {
     if (used.has(r.id)) continue
-    if (!plan.fromOrder) {
-      plan.notes.push(`${r.hotel} (${ymd(r.checkIn)}) is no longer an own arrangement on the quotation, but no version is confirmed as order ${orderId} yet — left as it is.`)
-      continue
-    }
+    if (!plan.fromOrder) { blocked(`${r.hotel} (${ymd(r.checkIn)}) is no longer an own arrangement on the quotation`); continue }
     plan.actions.push({ kind: 'remove', row: view(r) })
+    removed.add(r.id)
+    nightOf.delete(r.id)
+  }
+
+  // Company hotels the amendment replaced (the new one comes from the store order).
+  for (const r of rows) {
+    if (used.has(r.id) || removed.has(r.id) || !staleCompany(r)) continue
+    if (!plan.fromOrder) { blocked(`${r.hotel} (${ymd(r.checkIn)}) is no longer booked on the quotation`); continue }
+    plan.actions.push({ kind: 'remove', row: view(r), company: true })
     removed.add(r.id)
     nightOf.delete(r.id)
   }
@@ -162,7 +219,9 @@ export function planOwnStaySync(input: {
 
 export function describeOwnStayAction(a: OwnStayAction): string {
   if (a.kind === 'create') return `Add own arrangement ${a.stay.name} · ${a.stay.checkIn} · ${a.stay.nights}N`
+  if (a.kind === 'remove' && a.company) return `Remove company hotel ${a.row.hotel} · ${a.row.checkIn} · ${a.row.nights}N (no longer booked on the quotation or the store order)`
   if (a.kind === 'remove') return `Remove own arrangement ${a.row.hotel} · ${a.row.checkIn} · ${a.row.nights}N (no longer the customer's own stay on the quotation)`
+  if (a.toOwn) return `Mark ${a.row.hotel} · ${a.row.checkIn} as the customer's own arrangement (was company arranged)`
   return `Update own arrangement ${a.row.hotel}: ${a.changes.map((c) => `${c.field} ${c.from ?? '—'} → ${c.to ?? '—'}`).join(', ')}`
 }
 
@@ -201,21 +260,23 @@ export async function applyOwnStayPlan(
       } else if (a.kind === 'update') {
         const s = a.stay
         const r = await prisma.accommodation.updateMany({
-          where: { id: a.row.id, bookingId: booking.id, ownArrangement: true, hotel: a.row.hotel },
+          where: { id: a.row.id, bookingId: booking.id, ownArrangement: !a.toOwn, hotel: a.row.hotel },
           data: {
-            hotel: s.name.slice(0, 191),
-            ...(s.city ? { city: s.city.slice(0, 191) } : {}),
+            ...(a.toOwn ? { ownArrangement: true, roomType: null, mealType: null } : {}),
+            // Same hotel by name ("Park View" vs "Parkview"): keep the row's spelling.
+            ...(a.changes.some((c) => c.field === 'Hotel') ? { hotel: s.name.slice(0, 191) } : {}),
+            ...(s.city && a.changes.some((c) => c.field === 'City') ? { city: s.city.slice(0, 191) } : {}),
             checkIn: new Date(`${s.checkIn}T00:00:00Z`),
             checkOut: new Date(`${addDaysYmd(s.checkIn, s.nights)}T00:00:00Z`),
             nights: s.nights,
-            ...(s.address ? { address: s.address } : {}),
+            ...(s.address && a.changes.some((c) => c.field === 'Address') ? { address: s.address } : {}),
           },
         })
         if (r.count !== 1) { res.skipped++; continue }
         res.updated++
       } else {
         const r = await prisma.accommodation.deleteMany({
-          where: { id: a.row.id, bookingId: booking.id, ownArrangement: true, hotel: a.row.hotel },
+          where: { id: a.row.id, bookingId: booking.id, ownArrangement: !a.company, hotel: a.row.hotel },
         })
         if (r.count !== 1) { res.skipped++; continue }
         res.removed++

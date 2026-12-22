@@ -1563,6 +1563,37 @@ export interface B2cQuoteTrip {
    * quotation; any other name was typed by a person and is never touched.
    */
   ownStayNamesEver: string[]
+  /** Stays the company books (a `hotel` on the stay), same version as `ownStays`. */
+  companyStays: B2cQuoteCompanyStay[]
+  /** Every company-booked hotel name in any saved version of the quotation. */
+  companyStayNamesEver: string[]
+}
+
+/** A stay the company books on Travel Quote GPT ("company assigned"). */
+export interface B2cQuoteCompanyStay {
+  name: string
+  checkIn: string
+  nights: number
+}
+
+function parseCompanyStays(raw: unknown): B2cQuoteCompanyStay[] {
+  let stays: unknown = raw
+  if (typeof raw === 'string') {
+    try { stays = JSON.parse(raw) } catch { return [] }
+  }
+  if (!Array.isArray(stays)) return []
+  const out: B2cQuoteCompanyStay[] = []
+  for (const s of stays) {
+    if (!s || typeof s !== 'object') continue
+    const rec = s as Record<string, unknown>
+    const hotel = rec.hotel && typeof rec.hotel === 'object' ? (rec.hotel as Record<string, unknown>) : null
+    const name = typeof hotel?.name === 'string' ? hotel.name.trim() : ''
+    const checkIn = ymd(rec.check_in)
+    const nights = Math.trunc(Number(rec.nights))
+    if (!name || !checkIn || !Number.isFinite(nights) || nights < 1) continue
+    out.push({ name, checkIn, nights })
+  }
+  return out
 }
 
 /**
@@ -1702,16 +1733,21 @@ export async function fetchQuotationTrips(orderIds: number[]): Promise<Map<numbe
     // ORDER BY version: the last row per quotation is its latest saved version.
     const latest = new Map<string, B2cQuoteTrip>()
     // Own stays of the version confirmed / paid as each order (last one wins).
-    const byOrder = new Map<number, { version: number; ownStays: B2cQuoteOwnStay[] }>()
+    const byOrder = new Map<number, { version: number; ownStays: B2cQuoteOwnStay[]; companyStays: B2cQuoteCompanyStay[] }>()
     const namesEver = new Map<string, Set<string>>()
+    const companyEver = new Map<string, Set<string>>()
     for (const r of rows) {
       const ref = String(r.quotation_ref)
       const ownStays = parseOwnStays(r.stays)
+      const companyStays = parseCompanyStays(r.stays)
       const names = namesEver.get(ref) ?? new Set<string>()
       for (const s of ownStays) names.add(s.name)
       namesEver.set(ref, names)
+      const comp = companyEver.get(ref) ?? new Set<string>()
+      for (const s of companyStays) comp.add(s.name)
+      companyEver.set(ref, comp)
       for (const id of [Number(r.confirmed_order_id), Number(r.paid_order_id)]) {
-        if (Number.isInteger(id) && id > 0) byOrder.set(id, { version: Number(r.version), ownStays })
+        if (Number.isInteger(id) && id > 0) byOrder.set(id, { version: Number(r.version), ownStays, companyStays })
       }
       const start = ymd(r.start_date)
       if (!start) continue
@@ -1726,6 +1762,8 @@ export async function fetchQuotationTrips(orderIds: number[]): Promise<Map<numbe
         ownStaysVersion: Number(r.version),
         ownStaysFromOrder: false,
         ownStayNamesEver: [],
+        companyStays,
+        companyStayNamesEver: [],
       })
     }
     refs.forEach((ref, orderId) => {
@@ -1738,6 +1776,8 @@ export async function fetchQuotationTrips(orderIds: number[]): Promise<Map<numbe
         ownStaysVersion: own ? own.version : trip.version,
         ownStaysFromOrder: !!own,
         ownStayNamesEver: Array.from(namesEver.get(ref) ?? []),
+        companyStays: own ? own.companyStays : trip.companyStays,
+        companyStayNamesEver: Array.from(companyEver.get(ref) ?? []),
       })
     })
   } catch (err) {
