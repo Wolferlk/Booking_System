@@ -39,6 +39,7 @@ import { loadChildGuard } from '@/lib/data-protection-server'
 import { clearNoTicketsMark } from '@/lib/no-tickets-clear'
 import { cityFromAddress, cleanCity } from '@/lib/b2c-hotel-place'
 import { cityForLine, loadDestinationPlan } from '@/lib/b2c-destination-ai'
+import { applyOwnStayPlan, planOwnStaySync, type OwnStayApplyResult, type OwnStayPlan } from '@/lib/b2c-own-stays'
 
 export class B2cPlacementError extends Error {
   constructor(message: string, public status = 422) { super(message) }
@@ -61,7 +62,7 @@ export interface PlacementReport {
   orderId: number
   tickets: { created: number; skipped: number; storeBooked: number }
   /** `own`: of `created`, stays the customer books themselves (from the Travel Quote GPT quotation). */
-  hotels: { created: number; skipped: number; locked: boolean; own: number }
+  hotels: { created: number; skipped: number; locked: boolean; own: number; ownUpdated?: number; ownRemoved?: number }
   flights: { created: number; skipped: number; locked: boolean }
   passengers: { created: number; locked: boolean }
   warnings: string[]
@@ -203,7 +204,16 @@ function baseOrderIdOf(b: { bookingRef: string; isNumber: string | null }): numb
   return Number(/^\d+$/.test(b.bookingRef) ? b.bookingRef : b.isNumber)
 }
 
-export async function placeB2cOrder(bookingRef: string): Promise<PlacementReport> {
+export interface PlacementOptions {
+  /** false: leave own-arrangement hotels alone (the caller syncs them itself). Default true. */
+  ownStays?: boolean
+  actor?: { id?: string | null; name?: string | null } | null
+  source?: string
+  /** File an "amended" alert when own-arrangement hotels changed. Default false (import). */
+  noteAmendment?: boolean
+}
+
+export async function placeB2cOrder(bookingRef: string, opts: PlacementOptions = {}): Promise<PlacementReport> {
   const booking = await prisma.booking.findUnique({
     where: { bookingRef },
     select: {
@@ -309,28 +319,16 @@ export async function placeB2cOrder(bookingRef: string): Promise<PlacementReport
 
     // Own-arrangement stays from the Travel Quote GPT quotation. They have no
     // rate, so no store line, and nothing above ever saw them (16914 / AH519404
-    // AMD5: "erdtfghudtfy", Hanoi 01→04 Jan, never reached OPS — the desk typed
-    // every earlier one in by hand). Skipped when that check-in night already
-    // has any hotel row, so a stay a person typed in is never doubled.
-    const quoteTrip = (await fetchQuotationTrips([orderId])).get(orderId) ?? null
-    for (const s of quoteTrip?.ownStays ?? []) {
-      if (booking.accommodations.some(a => day(a.checkIn) === s.checkIn)) { report.hotels.skipped++; continue }
-      const hotel = s.name.slice(0, 191)
-      await prisma.accommodation.create({
-        data: {
-          bookingId: booking.id,
-          hotel,
-          city: (s.city ?? cityFromAddress(s.address) ?? '').slice(0, 191),
-          checkIn: new Date(`${s.checkIn}T00:00:00Z`),
-          checkOut: new Date(`${addDays(s.checkIn, s.nights)}T00:00:00Z`),
-          nights: s.nights,
-          address: s.address,
-          ownArrangement: true,
-        },
-      })
-      booking.accommodations.push({ hotel, checkIn: new Date(`${s.checkIn}T00:00:00Z`) })
-      report.hotels.created++
-      report.hotels.own++
+    // AMD5). Kept in step with the quotation: added, renamed / re-dated, and
+    // removed when the confirmed version no longer has them — only rows that
+    // came from the quotation, never one a person typed (b2c-own-stays.ts).
+    if (opts.ownStays !== false) {
+      const own = await runOwnStaySync(booking, orderId, false, { apply: true, source: opts.source ?? 'B2C placement', actor: opts.actor, noteAmendment: opts.noteAmendment ?? false })
+      report.hotels.created += own.applied.created
+      report.hotels.own += own.applied.created
+      report.hotels.ownUpdated = own.applied.updated
+      report.hotels.ownRemoved = own.applied.removed
+      for (const n of own.plan.notes) warnings.push(n)
     }
   }
 
@@ -394,6 +392,56 @@ const PLACED_KEY = 'b2c_placed:'
  * is there for a later amendment). Bookings imported before 2026-11-10 get the
  * same one-time fill on the next run. Never throws.
  */
+interface OwnStaySyncOptions {
+  apply: boolean
+  source: string
+  actor?: { id?: string | null; name?: string | null } | null
+  /** File an "amended" alert when something changed. Default false. */
+  noteAmendment?: boolean
+}
+
+async function runOwnStaySync(
+  booking: { id: string; bookingRef: string },
+  orderId: number,
+  locked: boolean | null,
+  o: OwnStaySyncOptions,
+): Promise<{ plan: OwnStayPlan; applied: OwnStayApplyResult }> {
+  const isLocked = locked ?? (await loadChildGuard(booking.id)).isLocked('accommodations')
+  const [rows, trip] = await Promise.all([
+    prisma.accommodation.findMany({
+      where: { bookingId: booking.id },
+      select: { id: true, hotel: true, city: true, checkIn: true, checkOut: true, nights: true, address: true, ownArrangement: true },
+    }),
+    fetchQuotationTrips([orderId]).then((m) => m.get(orderId) ?? null),
+  ])
+  const plan = planOwnStaySync({ orderId, rows, trip, locked: isLocked })
+  const applied = o.apply
+    ? await applyOwnStayPlan(booking, plan, { actor: o.actor, source: o.source, noteAmendment: o.noteAmendment ?? false })
+    : { created: 0, updated: 0, removed: 0, skipped: 0 }
+  return { plan, applied }
+}
+
+/**
+ * Own-arrangement hotels only: compare the booking with its Travel Quote GPT
+ * quotation (preview) or bring them in step (apply). Null when the booking is
+ * not a live B2C booking this can read — never throws for that.
+ */
+export async function syncB2cOwnStays(
+  bookingRef: string,
+  o: OwnStaySyncOptions,
+): Promise<{ plan: OwnStayPlan; applied: OwnStayApplyResult } | null> {
+  const booking = await prisma.booking.findUnique({
+    where: { bookingRef },
+    select: { id: true, bookingRef: true, isNumber: true, agent: true, status: true },
+  })
+  if (!booking || booking.status === 'CANCELLED' || !isB2cConfigured()) return null
+  if (!(await isB2cOriginBooking(booking.id, booking.agent))) return null
+  const baseOrderId = baseOrderIdOf(booking)
+  if (!Number.isInteger(baseOrderId) || baseOrderId <= 0) return null
+  const { liveOrderId } = await resolveLiveOrderId(baseOrderId)
+  return runOwnStaySync(booking, liveOrderId, null, o)
+}
+
 export async function placeOnceForImport(bookingRef: string): Promise<{ done: boolean; message: string | null }> {
   const key = `${PLACED_KEY}${bookingRef}`
   try {
@@ -419,6 +467,8 @@ export function describePlacement(r: PlacementReport): string {
   const parts: string[] = []
   if (r.tickets.created) parts.push(`${r.tickets.created} ticket${r.tickets.created === 1 ? '' : 's'}${r.tickets.storeBooked ? ` (${r.tickets.storeBooked} already booked by the store)` : ''}`)
   if (r.hotels.created) parts.push(`${r.hotels.created} hotel${r.hotels.created === 1 ? '' : 's'}${r.hotels.own ? ` (${r.hotels.own} own arrangement)` : ''}`)
+  const ownChanged = [r.hotels.ownUpdated && `${r.hotels.ownUpdated} updated`, r.hotels.ownRemoved && `${r.hotels.ownRemoved} removed`].filter(Boolean)
+  if (ownChanged.length) parts.push(`own-arrangement hotels ${ownChanged.join(', ')}`)
   if (r.flights.created) parts.push(`${r.flights.created} flight${r.flights.created === 1 ? '' : 's'}`)
   if (r.passengers.created) parts.push(`${r.passengers.created} traveller${r.passengers.created === 1 ? '' : 's'}`)
   const locked = [r.flights.locked && 'flights', r.hotels.locked && 'hotels', r.passengers.locked && 'passengers'].filter(Boolean)

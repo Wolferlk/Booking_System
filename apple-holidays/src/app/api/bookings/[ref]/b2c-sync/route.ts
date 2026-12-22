@@ -32,7 +32,8 @@ import {
 } from '@/lib/b2c-booking-sync'
 import { applyAccountsB2c, previewAccountsB2c } from '@/lib/accounts-b2c-client'
 import { listAmendmentNotices } from '@/lib/b2c-amendments'
-import { describePlacement, placeB2cOrder } from '@/lib/b2c-placement'
+import { describePlacement, placeB2cOrder, syncB2cOwnStays } from '@/lib/b2c-placement'
+import { describeOwnStayAction } from '@/lib/b2c-own-stays'
 
 export const dynamic = 'force-dynamic'
 export const maxDuration = 60
@@ -93,6 +94,7 @@ export async function POST(req: NextRequest, { params }: { params: { ref: string
     keys?: unknown
     expectedVersion?: unknown
     accounts?: unknown
+    ownStays?: unknown
   }
   const mode = body.mode === 'apply' ? 'apply' : 'preview'
   const keys = Array.isArray(body.keys) ? (body.keys.filter((k) => typeof k === 'string') as B2cChangeKey[]) : []
@@ -108,15 +110,32 @@ export async function POST(req: NextRequest, { params }: { params: { ref: string
   try {
     if (mode === 'preview') {
       // Both sides read the store independently and in parallel.
-      const [result, accounts] = await Promise.all([
+      const [result, accounts, own] = await Promise.all([
         syncB2cBooking(booking!.bookingRef, { mode, actorId: session.user.id, actorName }),
         hasOrderId
           ? previewAccountsB2c(orderId)
           : Promise.resolve({ status: 'skipped' as const, message: 'No store order id on this booking.', data: null }),
+        // Own-arrangement hotels from the Travel Quote GPT quotation (no store line).
+        syncB2cOwnStays(booking!.bookingRef, { apply: false, source: 'Update Booking' }).catch((err) => {
+          console.warn('[b2c-sync] own stays not read:', err instanceof Error ? err.message : err)
+          return null
+        }),
       ])
+      const ownStays = own
+        ? {
+            quotationRef: own.plan.quotationRef,
+            version: own.plan.version,
+            locked: own.plan.locked,
+            actions: own.plan.actions.map((a) => ({ kind: a.kind, label: describeOwnStayAction(a) })),
+            notes: own.plan.notes,
+          }
+        : null
+      const ownCount = ownStays && !ownStays.locked ? ownStays.actions.length : 0
       return buildApiSuccess(
-        { ...result, accounts },
-        result.unchanged ? 'Already up to date with the store.' : `${result.changes.length} change(s) found in the store.`,
+        { ...result, accounts, ownStays },
+        result.unchanged && !ownCount
+          ? 'Already up to date with the store.'
+          : `${result.changes.length + (ownCount ? 1 : 0)} change(s) found in the store.`,
       )
     }
 
@@ -163,12 +182,30 @@ export async function POST(req: NextRequest, { params }: { params: { ref: string
     // a failure here never undoes the update above.
     let placementPart = ''
     try {
-      const placed = await placeB2cOrder(booking!.bookingRef)
+      // Own-arrangement hotels are applied below, only when ticked.
+      const placed = await placeB2cOrder(booking!.bookingRef, { ownStays: false })
       if (placed.tickets.created || placed.hotels.created || placed.flights.created || placed.passengers.created) placementPart = ` ${describePlacement(placed)}`
     } catch (err) {
       console.warn('[b2c-sync] placement skipped:', err instanceof Error ? err.message : err)
     }
-    return buildApiSuccess({ ...result, syncId, accounts }, `${opsPart}${accountsPart}${placementPart}`)
+    let ownPart = ''
+    if (body.ownStays === true) {
+      try {
+        const own = await syncB2cOwnStays(booking!.bookingRef, {
+          apply: true, source: 'Update Booking', noteAmendment: true,
+          actor: { id: session.user.id, name: actorName },
+        })
+        const a = own?.applied
+        const bits = a ? [a.updated && `${a.updated} updated`, a.created && `${a.created} added`, a.removed && `${a.removed} removed`].filter(Boolean) : []
+        if (own?.plan.locked) ownPart = ' Own-arrangement hotels: accommodation is locked, left as they were.'
+        else if (bits.length) ownPart = ` Own-arrangement hotels: ${bits.join(', ')}.`
+        if (a?.skipped) ownPart += ` ${a.skipped} own-arrangement row(s) changed by someone meanwhile — left as they were.`
+      } catch (err) {
+        console.warn('[b2c-sync] own stays not applied:', err instanceof Error ? err.message : err)
+        ownPart = ' Own-arrangement hotels NOT updated — try again.'
+      }
+    }
+    return buildApiSuccess({ ...result, syncId, accounts }, `${opsPart}${accountsPart}${placementPart}${ownPart}`)
   } catch (err) {
     if (err instanceof B2cSyncError) return buildApiError(err.message, err.status)
     return buildApiError(err instanceof Error ? err.message : 'Update failed', 500)

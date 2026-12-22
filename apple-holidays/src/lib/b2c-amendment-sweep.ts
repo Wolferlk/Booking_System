@@ -21,6 +21,7 @@
 import { prisma } from './prisma'
 import { isB2cBooking } from './booking-source'
 import { syncB2cBooking, type B2cChangeKey } from './b2c-booking-sync'
+import { syncB2cOwnStays } from './b2c-placement'
 import { fetchOrderChainFacts, fetchRecentAmendmentIds, isLaterDay, type B2cOrderFact } from './b2c-order-chain'
 import { fetchRecentStoreVersions } from './b2c-same-order'
 import { getAmendmentNotice, recordAmendmentNotice, updateAmendmentNotice } from './b2c-amendments'
@@ -139,10 +140,14 @@ export async function handleAmendment(
     const keys = preview.changes.filter((c) => c.recommended).map((c) => c.key) as B2cChangeKey[]
     const leftForReview = preview.changes.filter((c) => !c.recommended).map((c) => c.label)
 
+    // Own-arrangement hotels have no store line, so the store diff never sees
+    // them: a rename / switch on Travel Quote GPT is synced here (QA 22 Dec).
+    const ownChanges = await syncOwnStaysForAmendment(original.bookingRef)
+
     if (keys.length === 0) {
       await updateAmendmentNotice(f.id, {
         appliedAt: new Date().toISOString(), appliedVersion: preview.version, autoApplied: true, appliedBy: ACTOR_NAME,
-        appliedChanges: [], leftForReview, lastError: null,
+        appliedChanges: ownChanges, leftForReview, lastError: null,
       }, sameOrderVersion)
       return { ...out, action: 'nothing-to-apply', newVersion: preview.version }
     }
@@ -151,7 +156,10 @@ export async function handleAmendment(
       mode: 'apply', keys, expectedVersion: preview.version,
       syncId: crypto.randomUUID(), actorId: opts.automationUserId, actorName: ACTOR_NAME,
     })
-    const applied = preview.changes.filter((c) => result.applied.includes(c.key)).map((c) => `${c.label}: ${c.from ?? '—'} → ${c.to ?? '—'}`)
+    const applied = [
+      ...preview.changes.filter((c) => result.applied.includes(c.key)).map((c) => `${c.label}: ${c.from ?? '—'} → ${c.to ?? '—'}`),
+      ...ownChanges,
+    ]
     await updateAmendmentNotice(f.id, {
       appliedAt: new Date().toISOString(), appliedVersion: result.newVersion ?? result.version,
       autoApplied: true, appliedBy: ACTOR_NAME, appliedChanges: applied, leftForReview, lastError: null,
@@ -161,6 +169,20 @@ export async function handleAmendment(
     const error = err instanceof Error ? err.message : String(err)
     await updateAmendmentNotice(f.id, { autoAttempts: (notice?.autoAttempts ?? 0) + 1, lastError: error }, sameOrderVersion).catch(() => null)
     return { ...out, action: 'failed', error }
+  }
+}
+
+/** Bring own-arrangement hotels in step; one line per change for the notice. Never throws. */
+async function syncOwnStaysForAmendment(bookingRef: string): Promise<string[]> {
+  try {
+    const own = await syncB2cOwnStays(bookingRef, { apply: true, source: ACTOR_NAME, actor: { name: ACTOR_NAME }, noteAmendment: true })
+    if (!own || own.plan.locked) return []
+    const a = own.applied
+    const bits = [a.updated && `${a.updated} updated`, a.created && `${a.created} added`, a.removed && `${a.removed} removed`].filter(Boolean)
+    return bits.length ? [`Own-arrangement hotels: ${bits.join(', ')}`] : []
+  } catch (err) {
+    console.warn(`[b2c-amendment] ${bookingRef}: own stays not synced:`, err instanceof Error ? err.message : err)
+    return []
   }
 }
 

@@ -1546,8 +1546,23 @@ export interface B2cQuoteTrip {
   start: string
   end: string
   days: B2cQuoteTripDay[]
-  /** Stays the customer books themselves ("Own arrangement" on Travel Quote GPT). */
+  /**
+   * Stays the customer books themselves ("Own arrangement" on Travel Quote GPT),
+   * from the version confirmed (or paid) as THIS order when there is one, else
+   * the latest saved version. A later unconfirmed draft must not move OPS
+   * (AH518119: v9 = order 16947, v10 a draft saved two days later).
+   */
   ownStays: B2cQuoteOwnStay[]
+  /** The version `ownStays` came from. */
+  ownStaysVersion: number
+  /** True when `ownStays` is the version confirmed or paid as this order — only then may OPS rows be changed or removed. */
+  ownStaysFromOrder: boolean
+  /**
+   * Every own-arrangement hotel name in any saved version of the quotation.
+   * An OPS own-arrangement row with one of these names was put there from the
+   * quotation; any other name was typed by a person and is never touched.
+   */
+  ownStayNamesEver: string[]
 }
 
 /**
@@ -1672,8 +1687,9 @@ export async function fetchQuotationTrips(orderIds: number[]): Promise<Map<numbe
     const refList = Array.from(new Set(refs.values()))
     const rows = await b2cQuery<mysql.RowDataPacket & {
       quotation_ref: string; version: number; start_date: string | null; end_date: string | null; days: unknown; stays: unknown
+      confirmed_order_id: number | null; paid_order_id: number | null
     }>(
-      `SELECT quotation_ref, version,
+      `SELECT quotation_ref, version, confirmed_order_id, paid_order_id,
               JSON_UNQUOTE(JSON_EXTRACT(trip_snapshot, '$.trip.start_date')) AS start_date,
               JSON_UNQUOTE(JSON_EXTRACT(trip_snapshot, '$.trip.end_date'))   AS end_date,
               JSON_EXTRACT(trip_snapshot, '$.days') AS days,
@@ -1685,22 +1701,44 @@ export async function fetchQuotationTrips(orderIds: number[]): Promise<Map<numbe
     )
     // ORDER BY version: the last row per quotation is its latest saved version.
     const latest = new Map<string, B2cQuoteTrip>()
+    // Own stays of the version confirmed / paid as each order (last one wins).
+    const byOrder = new Map<number, { version: number; ownStays: B2cQuoteOwnStay[] }>()
+    const namesEver = new Map<string, Set<string>>()
     for (const r of rows) {
+      const ref = String(r.quotation_ref)
+      const ownStays = parseOwnStays(r.stays)
+      const names = namesEver.get(ref) ?? new Set<string>()
+      for (const s of ownStays) names.add(s.name)
+      namesEver.set(ref, names)
+      for (const id of [Number(r.confirmed_order_id), Number(r.paid_order_id)]) {
+        if (Number.isInteger(id) && id > 0) byOrder.set(id, { version: Number(r.version), ownStays })
+      }
       const start = ymd(r.start_date)
       if (!start) continue
       const end = ymd(r.end_date) ?? start
-      latest.set(String(r.quotation_ref), {
-        quotationRef: String(r.quotation_ref),
+      latest.set(ref, {
+        quotationRef: ref,
         version: Number(r.version),
         start,
         end: end < start ? start : end,
         days: parseTripDays(r.days),
-        ownStays: parseOwnStays(r.stays),
+        ownStays,
+        ownStaysVersion: Number(r.version),
+        ownStaysFromOrder: false,
+        ownStayNamesEver: [],
       })
     }
     refs.forEach((ref, orderId) => {
       const trip = latest.get(ref)
-      if (trip) out.set(orderId, trip)
+      if (!trip) return
+      const own = byOrder.get(orderId)
+      out.set(orderId, {
+        ...trip,
+        ownStays: own ? own.ownStays : trip.ownStays,
+        ownStaysVersion: own ? own.version : trip.version,
+        ownStaysFromOrder: !!own,
+        ownStayNamesEver: Array.from(namesEver.get(ref) ?? []),
+      })
     })
   } catch (err) {
     console.warn('[b2c-db] quotation trips not read (store dates used):', err instanceof Error ? err.message : err)

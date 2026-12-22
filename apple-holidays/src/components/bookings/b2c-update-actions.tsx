@@ -66,6 +66,16 @@ interface SyncResult {
   unchanged: boolean
   /** The Accounts system's own preview of the same order (P&L + invoice). */
   accounts?: AccountsCall<AccountsPreview>
+  /** Own-arrangement hotels vs the Travel Quote GPT quotation (they have no store line). */
+  ownStays?: OwnStaysPreview | null
+}
+
+interface OwnStaysPreview {
+  quotationRef: string | null
+  version: number | null
+  locked: boolean
+  actions: { kind: 'create' | 'update' | 'remove'; label: string }[]
+  notes: string[]
 }
 
 /** A store amendment of this booking not applied yet (see b2c-amendments). */
@@ -108,6 +118,7 @@ export default function B2cUpdateActions({
   const [pending, setPending] = useState<PendingAmendment[]>([])
   const [accPnl, setAccPnl] = useState(false)
   const [accInvoice, setAccInvoice] = useState(false)
+  const [ownStays, setOwnStays] = useState(false)
 
   const loadStatus = useCallback(async () => {
     try {
@@ -144,6 +155,7 @@ export default function B2cUpdateActions({
       const accData = acc?.status === 'ok' ? acc.data : null
       setAccPnl(!!accData?.pnl.needs_update)
       setAccInvoice(accData?.invoice.action === 'revise' || accData?.invoice.action === 'create')
+      setOwnStays(!!json.data.ownStays && !json.data.ownStays.locked && json.data.ownStays.actions.length > 0)
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not read the store order')
     } finally {
@@ -163,6 +175,7 @@ export default function B2cUpdateActions({
           keys: Array.from(selected),
           expectedVersion: preview.version,
           accounts: accPnl || accInvoice ? { pnl: accPnl, invoice: accInvoice } : false,
+          ownStays,
         }),
       })
       const json = await readApiResponse<SyncResult>(res)
@@ -197,8 +210,9 @@ export default function B2cUpdateActions({
   const pickedCount = preview ? preview.changes.filter((c) => selected.has(c.key)).length : 0
   const accData = preview?.accounts?.status === 'ok' ? preview.accounts.data : null
   const accountsHasWork = !!accData && (accData.pnl.needs_update || accData.invoice.action === 'revise' || accData.invoice.action === 'create')
-  const totalPicked = pickedCount + (accPnl ? 1 : 0) + (accInvoice ? 1 : 0)
-  const nothingAnywhere = !!preview && preview.unchanged && !accountsHasWork
+  const ownHasWork = !!preview?.ownStays && !preview.ownStays.locked && preview.ownStays.actions.length > 0
+  const totalPicked = pickedCount + (accPnl ? 1 : 0) + (accInvoice ? 1 : 0) + (ownStays && ownHasWork ? 1 : 0)
+  const nothingAnywhere = !!preview && preview.unchanged && !accountsHasWork && !ownHasWork
 
   return (
     <>
@@ -309,7 +323,9 @@ export default function B2cUpdateActions({
             {preview.unchanged ? (
               <div className="rounded-lg border border-emerald-200 bg-emerald-50 p-4 text-sm text-emerald-800 flex gap-2">
                 <CheckCircle2 className="w-4 h-4 mt-0.5 shrink-0" />
-                The OPS booking already matches the store order.
+                {ownHasWork
+                  ? 'The booking details already match the store order — only the own-arrangement hotels below differ.'
+                  : 'The OPS booking already matches the store order.'}
               </div>
             ) : (
               <>
@@ -404,6 +420,15 @@ export default function B2cUpdateActions({
                   </div>
                 )}
               </>
+            )}
+
+            {preview.ownStays && (preview.ownStays.actions.length > 0 || preview.ownStays.notes.length > 0) && (
+              <OwnStaysSection
+                data={preview.ownStays}
+                checked={ownStays}
+                onChange={setOwnStays}
+                disabled={applying}
+              />
             )}
 
             <AccountsSection
@@ -551,4 +576,56 @@ function relTimeAgo(iso: string): string {
   const days = Math.round(hours / 24)
   if (days < 30) return `${days}d ago`
   return fmtDateTime(iso)
+}
+
+function OwnStaysSection({
+  data,
+  checked,
+  onChange,
+  disabled,
+}: {
+  data: OwnStaysPreview
+  checked: boolean
+  onChange: (v: boolean) => void
+  disabled: boolean
+}) {
+  const from = `Travel Quote GPT ${data.quotationRef ?? ''}${data.version != null ? ` v${data.version}` : ''}`.trim()
+  const actionable = !data.locked && data.actions.length > 0
+  return (
+    <div className="rounded-lg border border-slate-200 p-3 text-xs space-y-1.5">
+      <label className={cn('flex items-start gap-2', actionable ? 'cursor-pointer' : 'cursor-default')}>
+        <input
+          type="checkbox"
+          className="mt-0.5"
+          checked={checked && actionable}
+          disabled={disabled || !actionable}
+          onChange={(e) => onChange(e.target.checked)}
+        />
+        <span className="flex-1 min-w-0">
+          <span className="block text-sm font-semibold text-slate-800">Own-arrangement hotels</span>
+          <span className="block text-[11px] text-slate-500">
+            From {from}. Only rows that came from the quotation are changed; a hotel typed in here is never touched.
+            {data.locked && ' Accommodation is locked on this booking, so nothing will change.'}
+          </span>
+        </span>
+      </label>
+      {data.actions.map((a) => (
+        <div
+          key={a.label}
+          className={cn(
+            'pl-6',
+            a.kind === 'create' ? 'text-emerald-700' : a.kind === 'remove' ? 'text-rose-700' : 'text-indigo-700',
+          )}
+        >
+          {a.kind === 'create' ? '+ ' : a.kind === 'remove' ? '− ' : '~ '}
+          {a.label}
+        </div>
+      ))}
+      {data.notes.map((n) => (
+        <div key={n} className="pl-6 text-slate-500">
+          {n}
+        </div>
+      ))}
+    </div>
+  )
 }
