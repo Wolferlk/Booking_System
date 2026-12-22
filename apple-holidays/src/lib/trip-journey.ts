@@ -27,7 +27,7 @@
  *
  * Pure: no Prisma, no I/O. `trip-journey-server.ts` gathers the signals.
  */
-import { computeReadiness, type ReadinessBooking } from '@/lib/booking-readiness'
+import { computeReadiness, type BookingReadiness, type QcStage, type ReadinessBooking } from '@/lib/booking-readiness'
 import { waives } from '@/lib/hotel-only'
 import { flightOnlyWaives } from '@/lib/flight-only'
 
@@ -251,6 +251,49 @@ const latest = <T extends { at: string }>(list: T[]): T | null =>
 const fmtDay = (d: string) => {
   const t = new Date(`${d}T00:00:00Z`)
   return Number.isNaN(t.getTime()) ? d : t.toLocaleDateString('en-GB', { day: '2-digit', month: 'short', timeZone: 'UTC' })
+}
+
+// ─── QC for boards and reports ──────────────────────────────────────────────
+
+/**
+ * A QC readiness cell from the journey's QC1 / QC2 gates — the verdict the
+ * booking page shows — for the Ops Board and the daily / weekly report mails,
+ * which used to read the stored status ladder (QC1_PASS / QC2_PASS) instead.
+ * A gate counts as passed when `done`, or `met` (its own checks are all in, only
+ * an earlier step is still open). `na` (Hotel / Flight Only) returns null so the
+ * caller keeps its own N/A.
+ */
+export function qcFromJourney(j: TripJourney | null | undefined): BookingReadiness['qc'] | null {
+  if (!j) return null
+  const g1 = j.gates.find(g => g.key === 'qc1')
+  const g2 = j.gates.find(g => g.key === 'qc2')
+  if (!g1 || !g2 || g1.state === 'na' || g2.state === 'na') return null
+  const passed = (s: GateState) => s === 'done' || s === 'met'
+  const qc1Pass = passed(g1.state)
+  const qc2Pass = passed(g2.state)
+  const both = qc1Pass && qc2Pass
+  const stage: QcStage = both ? 'QC2' : qc1Pass ? 'QC1' : 'NONE'
+  const missing = (g: JourneyGate) => g.requirements.filter(r => !r.ok).map(r => r.label.toLowerCase()).join(', ')
+  return {
+    stage, qc1Pass, qc2Pass,
+    state: both ? 'DONE' : qc1Pass || qc2Pass ? 'PARTIAL' : 'PENDING',
+    short: both ? 'QC2 pass' : qc1Pass ? 'QC1 pass' : qc2Pass ? 'QC2 only' : 'Not passed',
+    detail: [
+      `QC1 ${qc1Pass ? 'pass' : `pending — missing ${missing(g1) || 'an earlier step'}`}`,
+      `QC2 ${qc2Pass ? 'pass' : `pending — ${g2.summary}`}`,
+    ].join(' · '),
+    done: (qc1Pass ? 1 : 0) + (qc2Pass ? 1 : 0),
+    required: 2,
+  }
+}
+
+/** Put the journey's QC verdict onto a readiness result, keeping `outstanding` in step. */
+export function applyJourneyQc(readiness: BookingReadiness, j: TripJourney | null | undefined): void {
+  const qc = qcFromJourney(j)
+  if (!qc) return
+  readiness.qc = qc
+  const open = qc.state === 'PENDING' || qc.state === 'PARTIAL'
+  readiness.outstanding = [...readiness.outstanding.filter(o => o !== 'QC'), ...(open ? ['QC'] : [])]
 }
 
 // ─── The rules ────────────────────────────────────────────────────────────────

@@ -63,7 +63,11 @@ export interface BookingReadiness {
   client: ReadinessCheck
   driver: ReadinessCheck
   tickets: ReadinessCheck
-  qc: ReadinessCheck & { stage: QcStage }
+  /**
+   * `qc1Pass` / `qc2Pass` are set only when a caller has overlaid the Trip
+   * Journey verdict (`qcFromJourney` in trip-journey.ts) — the booking page rule.
+   */
+  qc: ReadinessCheck & { stage: QcStage; qc1Pass?: boolean; qc2Pass?: boolean }
   /**
    * Accommodation-only file. Every check above reads `NA`, so this is what a
    * screen badges to say *why* the row is empty rather than unstarted.

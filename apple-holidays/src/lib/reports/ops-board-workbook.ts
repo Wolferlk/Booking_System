@@ -32,6 +32,8 @@ const sumPax = (rs: { pax: number }[]) => rs.reduce((s, r) => s + r.pax, 0)
 const source = (r: OpsDayRow) => bookingSourceOf(r.agent)
 
 function qcTick(r: OpsDayRow, round: 1 | 2): 'Pass' | 'Pending' {
+  const pass = round === 1 ? r.qc.qc1Pass : r.qc.qc2Pass
+  if (typeof pass === 'boolean') return pass ? 'Pass' : 'Pending'
   if (r.qc.stage === 'QC2') return 'Pass'
   if (r.qc.stage === 'QC1') return round === 1 ? 'Pass' : 'Pending'
   return 'Pending'

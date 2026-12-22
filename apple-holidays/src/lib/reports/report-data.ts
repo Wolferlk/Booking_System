@@ -28,6 +28,8 @@ import {
   type BookingLine, type ChannelSplit, type CountryRow, type MoneyByCurrency,
 } from './booking-lines'
 import { computeReadiness, type BookingReadiness } from '@/lib/booking-readiness'
+import { journeysForRefs } from '@/lib/trip-journey-server'
+import { applyJourneyQc, type TripJourney } from '@/lib/trip-journey'
 import { readAgendaSeals } from '@/lib/agenda-confirm'
 import { AGENDA_CONFIRM_AHEAD_DAYS, needsAgendaConfirm } from '@/lib/agenda-confirmation/shared'
 import { HOTEL_ONLY_VEHICLE, resolveIsHotelOnly } from '@/lib/driver-requirement'
@@ -1303,6 +1305,12 @@ async function collectReadiness(w: ReportWindow, countries: string[], maxRows: n
   // recorded reason is fetched for all of them in one query and attached to
   // the ones it is still true of.
   const delays = await loadReconfirmDelays(operating10.map(r => r.bookingRef))
+  // Trip Journey per booking: QC1 / QC2 in the mail follow the booking page,
+  // not the stored QC1_PASS / QC2_PASS status. Fail-open to the status rule.
+  const journeys = await journeysForRefs(operating10.map(r => r.bookingRef)).catch(err => {
+    console.warn('[report] trip journeys skipped:', err instanceof Error ? err.message.slice(0, 200) : err)
+    return new Map<string, TripJourney>()
+  })
 
   const lines10: ReadinessLine[] = operating10.map(r => {
     const line = toLine(r)
@@ -1316,6 +1324,7 @@ async function collectReadiness(w: ReportWindow, countries: string[], maxRows: n
       slDriverAllocation: r.slDriverAllocation,
       tickets: r.tickets,
     })
+    applyJourneyQc(readiness, journeys.get(r.bookingRef))
     // Only carried while the reconfirmation is genuinely still outstanding: an
     // explanation for a booking that has since been confirmed is history, and
     // printing it on the chase list would read as a live blocker.

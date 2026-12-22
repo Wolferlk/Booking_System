@@ -52,6 +52,9 @@ export function reconfirmState(r: Pick<OpsDayRow, 'hotelOnly' | 'clientConfirmed
  */
 export function qcRoundState(r: Pick<OpsDayRow, 'hotelOnly' | 'qc'>, round: 1 | 2): ReadinessState {
   if (r.hotelOnly) return 'NA'
+  // Trip Journey verdict (same as the booking page) when the board has it.
+  const pass = round === 1 ? r.qc.qc1Pass : r.qc.qc2Pass
+  if (typeof pass === 'boolean') return pass ? 'DONE' : 'PENDING'
   if (r.qc.stage === 'QC2') return 'DONE'
   if (r.qc.stage === 'QC1') return round === 1 ? 'DONE' : 'PENDING'
   return 'PENDING'

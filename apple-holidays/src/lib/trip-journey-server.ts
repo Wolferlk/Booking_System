@@ -389,6 +389,20 @@ export async function journeyFor(ref: string): Promise<TripJourney | null> {
   return (await buildJourneys([b])).get(ref) ?? null
 }
 
+/**
+ * Journeys for a list of refs in one go — the Operations Board reads its QC1 /
+ * QC2 ticks from here so they match the booking page's Trip Journey.
+ */
+export async function journeysForRefs(refs: string[]): Promise<Map<string, TripJourney>> {
+  const unique = Array.from(new Set(refs))
+  if (!unique.length) return new Map()
+  const rows: JourneyBookingRow[] = []
+  for (const part of chunks(unique)) {
+    rows.push(...await prisma.booking.findMany({ where: { bookingRef: { in: part } }, select: BOOKING_SELECT }))
+  }
+  return buildJourneys(rows)
+}
+
 // ─── Board ────────────────────────────────────────────────────────────────────
 
 export interface JourneyBoardRow {

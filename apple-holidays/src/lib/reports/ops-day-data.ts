@@ -71,6 +71,8 @@ import { testBookingRefs } from '@/lib/test-bookings'
 import { loadB2cFlightOrders } from '@/lib/b2c-flight-orders'
 import { TEST_REGISTER_FIELD, callApplies } from './ops-board-states'
 import { loadDeskSignals } from '@/lib/reconfirmation/desk-done'
+import { journeysForRefs } from '@/lib/trip-journey-server'
+import { applyJourneyQc, type TripJourney } from '@/lib/trip-journey'
 import type { DeskProgress, DeskReconfirm } from '@/lib/reconfirmation/desk-done-shared'
 
 // ─── Types ────────────────────────────────────────────────────────────────────
@@ -165,7 +167,13 @@ export interface OpsDayRow {
 
   driver: ReadinessCheck
   tickets: ReadinessCheck
-  qc: ReadinessCheck & { stage: QcStage }
+  /**
+   * QC read off the Trip Journey (same rule as the booking page): QC1 = drivers
+   * + reconfirmed + agenda sent, QC2 = tickets purchased. `qc1Pass` / `qc2Pass`
+   * are separate because tickets can be bought before the agenda goes out.
+   * Absent only when the journey could not be read (falls back to the status).
+   */
+  qc: ReadinessCheck & { stage: QcStage; qc1Pass?: boolean; qc2Pass?: boolean }
   /**
    * Accommodation-only file. Every check above reads `NA` on these rows, and
    * both reconfirmation signals are out of scope — the guest has no tour to be
@@ -946,7 +954,7 @@ export async function collectOpsDay(opts: OpsDayOptions = {}): Promise<OpsDayBoa
 
   // Guest communications: tickets sent, the daily plan with driver details,
   // and the D1–D3 client-service calls. Each degrades to "unknown", never throws.
-  const [ticketSends, comms] = await Promise.all([
+  const [ticketSends, comms, journeys] = await Promise.all([
     loadTicketSendStatus(bookings.map(b => ({ id: b.id, bookingRef: b.bookingRef }))),
     loadGuestComms(bookings.map(b => ({
       id: b.id,
@@ -964,6 +972,13 @@ export async function collectOpsDay(opts: OpsDayOptions = {}): Promise<OpsDayBoa
           || i.assignment?.driverName?.trim() || i.assignment?.vendorName?.trim() || i.assignment?.tourVendorName?.trim()),
       })),
     })), from, today),
+    // Trip Journey per booking — the QC1 / QC2 ticks come from here so the
+    // board says what the booking page says. Fail-open: on error the board falls
+    // back to the stored status ladder.
+    journeysForRefs(bookings.map(b => b.bookingRef)).catch(err => {
+      console.warn('[ops-day] trip journeys skipped:', err instanceof Error ? err.message.slice(0, 200) : err)
+      return new Map<string, TripJourney>()
+    }),
   ])
 
   const allRows: OpsDayRow[] = bookings.map(b => {
@@ -978,6 +993,7 @@ export async function collectOpsDay(opts: OpsDayOptions = {}): Promise<OpsDayBoa
       slDriverAllocation: b.slDriverAllocation,
       tickets: b.tickets,
     })
+    applyJourneyQc(readiness, journeys.get(b.bookingRef))
 
     const arrivalDate = isoDate(b.arrivalDate)
     const departureDate = isoDate(b.departureDate)

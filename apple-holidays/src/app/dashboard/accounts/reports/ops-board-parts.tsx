@@ -342,6 +342,8 @@ export function qcRoundText(r: OpsDayRow, round: 1 | 2): string {
 export function qcRoundDetail(r: OpsDayRow, round: 1 | 2): string {
   const s = qcRoundState(r, round)
   if (s === 'NA') return r.qc.detail
+  // Trip Journey verdict: the detail already names what each round is missing.
+  if (typeof r.qc.qc1Pass === 'boolean') return r.qc.detail
   if (s === 'DONE') return round === 1 && r.qc.stage === 'QC1'
     ? 'QC1 signed off — QC2 is next'
     : `QC${round} signed off`
@@ -349,8 +351,13 @@ export function qcRoundDetail(r: OpsDayRow, round: 1 | 2): string {
   return round === 2 ? 'QC1 not passed yet, so QC2 cannot start' : 'First quality round not signed off yet'
 }
 
-/** QC1 and QC2 are shown as two separate ticks; both come off the one stage. */
+/**
+ * QC1 and QC2 as two separate ticks — from the Trip Journey (same as the
+ * booking page) when the row has it, else off the one stored stage.
+ */
 export function qcTick(r: OpsDayRow, round: 1 | 2): ReadinessState {
+  const pass = round === 1 ? r.qc.qc1Pass : r.qc.qc2Pass
+  if (typeof pass === 'boolean') return pass ? 'DONE' : 'PENDING'
   if (r.qc.stage === 'QC2') return 'DONE'
   if (r.qc.stage === 'QC1') return round === 1 ? 'DONE' : 'PENDING'
   return 'PENDING'
