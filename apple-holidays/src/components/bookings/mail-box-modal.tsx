@@ -24,6 +24,7 @@ import {
 } from 'lucide-react'
 import Link from 'next/link'
 import { cn, formatDateTime } from '@/lib/utils'
+import BookingMailThread from '@/components/mail-thread/booking-mail-thread'
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -317,7 +318,8 @@ export default function MailBoxModal({
   bookingRef: string
   canManage: boolean
 }) {
-  const [tab, setTab] = useState<'compose' | 'threads'>('compose')
+  // The booking's ERP mail thread opens first: it is what the desk reads before writing.
+  const [tab, setTab] = useState<'thread' | 'compose' | 'threads'>('thread')
   const [loading, setLoading] = useState(true)
   const [data, setData] = useState<ComposePayload | null>(null)
   const [sending, setSending] = useState(false)
@@ -522,6 +524,7 @@ export default function MailBoxModal({
 
             <div className="ml-4 flex items-center gap-1 rounded-xl bg-white/5 p-1 ring-1 ring-white/10">
               {([
+                ['thread', 'Booking thread', Mail],
                 ['compose', 'Compose', Send],
                 ['threads', 'Conversations', Inbox],
               ] as const).map(([key, label, Icon]) => (
@@ -575,7 +578,12 @@ export default function MailBoxModal({
           </div>
         )}
 
-        {loading ? (
+        {tab === 'thread' ? (
+          /* ── ERP mail thread (read + reply in thread) ─────────────────── */
+          <div className="min-h-0 flex-1">
+            <BookingMailThread bookingRef={bookingRef} variant="modal" />
+          </div>
+        ) : loading ? (
           <div className="flex flex-1 items-center justify-center">
             <Loader2 className="h-6 w-6 animate-spin text-slate-300" />
           </div>

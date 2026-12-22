@@ -11,8 +11,10 @@ import {
   Sparkles, Eye, Mail, Info, Building2, Pencil,
   FileDown, MessageCircle, Send, ChevronRight, GripVertical, FileText,
   ClipboardList, Bus, Ticket, Hash, UserCheck, Palmtree, UserX, Store, Utensils,
-  FileType, Settings2, RefreshCw, FileCheck2, Lock, ShieldCheck, BusFront,
+  FileType, Settings2, RefreshCw, FileCheck2, Lock, ShieldCheck, BusFront, Columns2,
 } from 'lucide-react'
+import BookingMailThread, { type MailAgendaDay } from '@/components/mail-thread/booking-mail-thread'
+import { canUseMailbox } from '@/lib/mailbox/access'
 import { CountryFlag } from '@/components/ui/country-flag'
 import Header from '@/components/layout/header'
 import { Card } from '@/components/ui/card'
@@ -652,6 +654,51 @@ export default function AgendaPage() {
   // Settings is admin-only, so only they get the link from a flight chip to its timings.
   const isAdmin   = ['SUPER_ADMIN', 'ULTRA_SUPER_ADMIN'].includes(role)
   const canAssign = ['GT_USER', 'GT_VN_USER', 'GT_TE_USER', 'SUPER_ADMIN', 'ULTRA_SUPER_ADMIN'].includes(role)
+
+  // ── Agenda check with mail ── split view: the chart stays on the left (fully
+  // editable), the booking's ERP mail thread docks on the right. Opened by the
+  // toolbar button or ?mail=1 in the URL.
+  const [mailSplit, setMailSplit] = useState(false)
+  const [mailWide, setMailWide] = useState(false)
+  const [mailTop, setMailTop] = useState(72)
+  useEffect(() => {
+    if (new URLSearchParams(window.location.search).get('mail') === '1') setMailSplit(true)
+    setMailWide(localStorage.getItem('agendaMailWide') === '1')
+  }, [])
+  useEffect(() => {
+    if (!mailSplit) return
+    // The panel starts under the page's sticky header, whatever its height.
+    const measure = () => {
+      const h = document.querySelector('main header') as HTMLElement | null
+      setMailTop(Math.max(0, Math.round(h?.getBoundingClientRect().bottom ?? 72)))
+    }
+    measure()
+    window.addEventListener('resize', measure)
+    return () => window.removeEventListener('resize', measure)
+  }, [mailSplit])
+  const toggleMailSplit = () => {
+    setMailSplit(open => {
+      const next = !open
+      const url = new URL(window.location.href)
+      if (next) url.searchParams.set('mail', '1'); else url.searchParams.delete('mail')
+      window.history.replaceState(null, '', url.toString())
+      return next
+    })
+  }
+  // The rows as they are on screen, unsaved edits included — the check follows the desk.
+  const mailLiveDays = useMemo<MailAgendaDay[]>(() => items.map(i => ({
+    date: i.date, serviceType: i.serviceType, location: i.location ?? '', fromPoint: i.fromPoint ?? '',
+    toPoint: i.toPoint ?? '', details: i.details ?? '', isLeisure: !!i.isLeisure,
+  })), [items])
+  const jumpToAgendaDate = useCallback((date: string) => {
+    const nodes = Array.from(document.querySelectorAll<HTMLElement>(`[data-agenda-date="${date}"]`))
+    if (!nodes.length) { toast.info('No agenda row on this day yet — add one in Edit agenda'); return }
+    nodes[0].scrollIntoView({ behavior: 'smooth', block: 'center' })
+    nodes.forEach(n => {
+      n.classList.add('ring-4', 'ring-indigo-300', 'rounded-xl', 'transition-shadow')
+      setTimeout(() => n.classList.remove('ring-4', 'ring-indigo-300'), 1800)
+    })
+  }, [])
 
   // VN Services — transport, restaurant, hotel, day cruise and tickets booked
   // per movement (Vietnam only). Saved straight away through their own API, like
@@ -2113,6 +2160,23 @@ export default function AgendaPage() {
         toolbar={
           <div className="flex gap-2 flex-wrap">
             <SectionLogsButton bookingRef={ref} section="agenda" label="Movement chart" className="h-8 w-8 self-center" />
+            {/* Agenda check with mail — split screen: chart left, ERP mail thread right */}
+            {role && canUseMailbox(role) && (
+              <button
+                type="button"
+                onClick={toggleMailSplit}
+                aria-pressed={mailSplit}
+                title="Check the movement chart against the booking's confirmation mail, side by side — and reply in that thread"
+                className={`btn btn-sm flex items-center gap-1.5 border transition-all ${
+                  mailSplit
+                    ? 'bg-gradient-to-r from-indigo-600 to-violet-600 text-white border-indigo-700 shadow-md'
+                    : 'bg-gradient-to-r from-indigo-50 to-violet-50 text-indigo-700 border-indigo-200 hover:from-indigo-100 hover:to-violet-100'
+                }`}
+              >
+                <Columns2 className="w-4 h-4" />
+                {mailSplit ? 'Close mail check' : 'Agenda check with mail'}
+              </button>
+            )}
             {/* PDF Download — all users, full details */}
             <div className="relative" ref={pdfMenuRef}>
               <button
@@ -2306,7 +2370,28 @@ export default function AgendaPage() {
         }
       />
 
-      <div className="p-8 space-y-4">
+      {/* Agenda check with mail — the mail thread docks on the right; the chart
+          keeps the left side and stays fully editable. */}
+      {mailSplit && (
+        <aside
+          style={{ top: mailTop }}
+          className={`fixed bottom-0 right-0 z-[15] flex w-full flex-col border-l border-indigo-100 bg-white shadow-[-12px_0_32px_-16px_rgba(79,70,229,0.35)] animate-slide-up lg:animate-none ${
+            mailWide ? 'lg:w-[56vw]' : 'lg:w-[44vw]'
+          }`}
+        >
+          <BookingMailThread
+            bookingRef={ref}
+            variant="panel"
+            liveDays={mailLiveDays}
+            onJumpToDate={jumpToAgendaDate}
+            onClose={toggleMailSplit}
+            expanded={mailWide}
+            onToggleExpand={() => setMailWide(w => { localStorage.setItem('agendaMailWide', w ? '0' : '1'); return !w })}
+          />
+        </aside>
+      )}
+
+      <div className={`p-8 space-y-4 transition-[margin] duration-300 ${mailSplit ? (mailWide ? 'lg:mr-[56vw] lg:p-5' : 'lg:mr-[44vw] lg:p-5') : ''}`}>
 
         {/* ── BOOKING INFO PANELS ── */}
         {booking && (
@@ -2752,6 +2837,8 @@ export default function AgendaPage() {
            <Fragment key={i}>
             {/* Insert-between affordance (also covers inserting before the first item) */}
             {renderInsertZone(i)}
+            {/* data-agenda-date: the mail check's "show this day" jumps here */}
+            <div data-agenda-date={item.date} className="scroll-mt-32">
             <Card
               className={`overflow-hidden transition-all ${
                 dragIndex === i ? 'opacity-40' : ''
@@ -3443,6 +3530,7 @@ export default function AgendaPage() {
                 </div>
               </div>
             </Card>
+            </div>
            </Fragment>
           )
         })}
