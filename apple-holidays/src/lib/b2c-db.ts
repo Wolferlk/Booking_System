@@ -1672,6 +1672,131 @@ function parseTripDays(raw: unknown): B2cQuoteTripDay[] {
 }
 
 /**
+ * A flight the customer books themselves, typed on Travel Quote GPT (Flights
+ * tab → "Own arrangement flights") or on the Flow order page. Kept in
+ * `ai_order_additional_info` (n8n-project order-info.repository.js), filed under
+ * the order and/or the quotation's portfolio — often only the portfolio
+ * (AH520116 / 17019: order_id NULL), so the read joins both ways.
+ */
+export interface B2cOwnFlight {
+  id: number
+  direction: string | null
+  airline: string | null
+  flightNo: string
+  date: string
+  from: string | null
+  to: string | null
+  depTime: string | null
+  arrTime: string | null
+  pnr: string | null
+  passengers: string | null
+  /** Set when the desk removed it (rows are kept, hidden). */
+  removedAt: string | null
+  updatedAt: string | null
+}
+
+/** Order ids → every portfolio a quotation version confirmed / paid as one of them. */
+async function portfoliosOfOrders(orderIds: number[]): Promise<string[]> {
+  if (!orderIds.length) return []
+  const ids = sanitizeIds(orderIds)
+  const rows = await b2cQuery<mysql.RowDataPacket & { portfolio_id: string | null }>(
+    `SELECT DISTINCT portfolio_id FROM tbl_future_travel_quotation
+      WHERE portfolio_id IS NOT NULL AND (confirmed_order_id IN (${ids}) OR paid_order_id IN (${ids}))`,
+  )
+  return rows.map((r) => String(r.portfolio_id ?? '')).filter(Boolean)
+}
+
+function shapeOwnFlight(r: Record<string, unknown>): B2cOwnFlight | null {
+  let d: Record<string, unknown> = {}
+  try { d = typeof r.details === 'string' ? JSON.parse(r.details) : (r.details as Record<string, unknown>) ?? {} } catch { return null }
+  const txt = (v: unknown) => (typeof v === 'string' && v.trim() ? v.trim() : null)
+  const date = ymd(d.date) ?? ymd(r.service_date instanceof Date ? r.service_date.toISOString() : r.service_date)
+  if (!date) return null
+  const stamp = (v: unknown) => (v instanceof Date ? v.toISOString() : v ? String(v) : null)
+  return {
+    id: Number(r.id),
+    direction: txt(d.direction),
+    airline: txt(d.airline),
+    flightNo: (txt(d.flight_no) ?? 'TBA').toUpperCase(),
+    date,
+    from: txt(d.from_airport)?.toUpperCase() ?? null,
+    to: txt(d.to_airport)?.toUpperCase() ?? null,
+    depTime: txt(d.dep_time),
+    arrTime: txt(d.arr_time),
+    pnr: txt(d.pnr),
+    passengers: txt(d.passengers),
+    removedAt: stamp(r.removed_at),
+    updatedAt: stamp(r.updated_at),
+  }
+}
+
+/**
+ * The customer's own flights for a booking's orders (pass the whole chain:
+ * an amendment is a new order on the same portfolio). Removed ones included,
+ * flagged `removedAt`. Read-only; a missing table or an error returns [].
+ */
+export async function fetchOwnFlights(orderIds: number[]): Promise<B2cOwnFlight[]> {
+  const ids = Array.from(new Set(orderIds.filter((n) => Number.isInteger(n) && n > 0)))
+  if (!ids.length) return []
+  try {
+    const portfolios = await portfoliosOfOrders(ids)
+    const rows = await b2cQuery<mysql.RowDataPacket>(
+      `SELECT id, order_id, portfolio_id, service_date, details, removed_at, updated_at
+         FROM ai_order_additional_info
+        WHERE kind = 'flight'
+          AND (order_id IN (${sanitizeIds(ids)})${portfolios.length ? ' OR portfolio_id IN (?)' : ''})
+        ORDER BY id
+        LIMIT 200`,
+      portfolios.length ? [portfolios] : [],
+    )
+    return rows.map((r) => shapeOwnFlight(r)).filter((f): f is B2cOwnFlight => !!f)
+  } catch (err) {
+    console.warn('[b2c-db] own flights not read:', err instanceof Error ? err.message : err)
+    return []
+  }
+}
+
+/**
+ * Own-flight rows touched (added, edited, removed) since `since` (SQL datetime),
+ * with every order id they belong to — the sweep's work list. Read-only.
+ */
+export async function fetchOwnFlightChanges(since: string, limit = 200): Promise<{ id: number; orderIds: number[]; touchedAt: string }[]> {
+  const rows = await b2cQuery<mysql.RowDataPacket & { id: number; order_id: number | null; portfolio_id: string | null; touched: Date | string }>(
+    `SELECT a.id, a.order_id, a.portfolio_id,
+            DATE_FORMAT(GREATEST(a.updated_at, COALESCE(a.removed_at, a.updated_at)), '%Y-%m-%d %H:%i:%s') AS touched
+       FROM ai_order_additional_info a
+      WHERE a.kind = 'flight' AND GREATEST(a.updated_at, COALESCE(a.removed_at, a.updated_at)) >= ?
+      ORDER BY GREATEST(a.updated_at, COALESCE(a.removed_at, a.updated_at)), a.id
+      LIMIT ${Math.max(1, Math.min(500, Math.trunc(limit)))}`,
+    [since],
+  )
+  if (!rows.length) return []
+  const pids = Array.from(new Set(rows.map((r) => String(r.portfolio_id ?? '')).filter(Boolean)))
+  const byPortfolio = new Map<string, number[]>()
+  if (pids.length) {
+    const q = await b2cQuery<mysql.RowDataPacket & { portfolio_id: string; confirmed_order_id: number | null; paid_order_id: number | null }>(
+      `SELECT portfolio_id, confirmed_order_id, paid_order_id FROM tbl_future_travel_quotation
+        WHERE portfolio_id IN (?) AND (confirmed_order_id IS NOT NULL OR paid_order_id IS NOT NULL)`,
+      [pids],
+    )
+    for (const r of q) {
+      const list = byPortfolio.get(String(r.portfolio_id)) ?? []
+      for (const id of [Number(r.confirmed_order_id), Number(r.paid_order_id)]) if (Number.isInteger(id) && id > 0) list.push(id)
+      byPortfolio.set(String(r.portfolio_id), list)
+    }
+  }
+  return rows.map((r) => ({
+    id: Number(r.id),
+    orderIds: Array.from(new Set([
+      ...(r.order_id ? [Number(r.order_id)] : []),
+      ...(byPortfolio.get(String(r.portfolio_id ?? '')) ?? []),
+    ])),
+    // The register's own datetime text, never converted — it is handed back as the next watermark.
+    touchedAt: String(r.touched).slice(0, 19),
+  }))
+}
+
+/**
  * The trip each order was quoted for on Travel Quote GPT, keyed by order id.
  *
  * The store only knows dates of booked lines, so a day with nothing on it —

@@ -40,6 +40,7 @@ import { clearNoTicketsMark } from '@/lib/no-tickets-clear'
 import { cityFromAddress, cleanCity } from '@/lib/b2c-hotel-place'
 import { cityForLine, loadDestinationPlan } from '@/lib/b2c-destination-ai'
 import { logBookingEvent } from '@/lib/booking-logs'
+import { syncOwnFlightsForBooking } from '@/lib/b2c-own-flights'
 import { noteAmendment } from '@/lib/agenda-amendment-alert'
 import { applyOwnStayPlan, planOwnStaySync, type OwnStayApplyResult, type OwnStayPlan } from '@/lib/b2c-own-stays'
 
@@ -65,7 +66,8 @@ export interface PlacementReport {
   tickets: { created: number; skipped: number; storeBooked: number }
   /** `own`: of `created`, stays the customer books themselves (from the Travel Quote GPT quotation). */
   hotels: { created: number; skipped: number; locked: boolean; own: number; ownUpdated?: number; ownRemoved?: number }
-  flights: { created: number; skipped: number; locked: boolean }
+  /** `own`: of `created`, the customer's own flights (Travel Quote GPT / Flow); `ownUpdated` / `ownRemoved` likewise. */
+  flights: { created: number; skipped: number; locked: boolean; own?: number; ownUpdated?: number; ownRemoved?: number }
   passengers: { created: number; locked: boolean }
   warnings: string[]
 }
@@ -406,6 +408,18 @@ export async function placeB2cOrder(bookingRef: string, opts: PlacementOptions =
     }
   }
 
+  /* the customer's own flights — no store line; filed on Travel Quote GPT / Flow */
+  if (!opts.hotelsOnly && !report.flights.locked) {
+    const own = await syncOwnFlightsForBooking(booking, [baseOrderId, orderId], {
+      source: opts.source ?? 'B2C placement', actor: opts.actor, noteAmendment: opts.noteAmendment ?? false, locked: false,
+    })
+    report.flights.created += own.created
+    report.flights.own = own.created
+    report.flights.ownUpdated = own.updated
+    report.flights.ownRemoved = own.removed
+    for (const n of own.notes) warnings.push(n)
+  }
+
   return report
 }
 
@@ -509,7 +523,9 @@ export function describePlacement(r: PlacementReport): string {
   if (r.hotels.created) parts.push(`${r.hotels.created} hotel${r.hotels.created === 1 ? '' : 's'}${r.hotels.own ? ` (${r.hotels.own} own arrangement)` : ''}`)
   const ownChanged = [r.hotels.ownUpdated && `${r.hotels.ownUpdated} updated`, r.hotels.ownRemoved && `${r.hotels.ownRemoved} removed`].filter(Boolean)
   if (ownChanged.length) parts.push(`own-arrangement hotels ${ownChanged.join(', ')}`)
-  if (r.flights.created) parts.push(`${r.flights.created} flight${r.flights.created === 1 ? '' : 's'}`)
+  if (r.flights.created) parts.push(`${r.flights.created} flight${r.flights.created === 1 ? '' : 's'}${r.flights.own ? ` (${r.flights.own} the customer's own)` : ''}`)
+  const ownFl = [r.flights.ownUpdated && `${r.flights.ownUpdated} updated`, r.flights.ownRemoved && `${r.flights.ownRemoved} removed`].filter(Boolean)
+  if (ownFl.length) parts.push(`own flights ${ownFl.join(', ')}`)
   if (r.passengers.created) parts.push(`${r.passengers.created} traveller${r.passengers.created === 1 ? '' : 's'}`)
   const locked = [r.flights.locked && 'flights', r.hotels.locked && 'hotels', r.passengers.locked && 'passengers'].filter(Boolean)
   const tail = locked.length ? ` ${locked.join(', ')} locked, left as they were.` : ''
