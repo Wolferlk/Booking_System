@@ -3,6 +3,7 @@
  * Uses Meta Graph API or the internal notify proxy, whichever is configured.
  */
 
+import type { OperationCountry, Prisma } from '@prisma/client'
 import { prisma } from '@/lib/prisma'
 import { contentTypeFor } from '@/lib/storage'
 import { SERVICE_TYPE_LABELS } from '@/lib/service-types'
@@ -134,6 +135,101 @@ export async function findBookingByPhone(phone: string) {
     where: { bookingRef: { in: refs } },
     orderBy: { createdAt: 'desc' },
   })
+}
+
+const LOOSE_NUMBERS_TTL_MS = 5 * 60_000
+let looseNumbers: { at: number; refs: Map<string, string[]> } | null = null
+
+/**
+ * Bookings an exact phone match misses, keyed by normalised number: contacts
+ * typed with spaces or dashes ("+91 98765 43210"), and guests' extra WhatsApp
+ * numbers. Display only. Which booking a message is filed under still comes
+ * from findBookingByPhone. The inbox polls every few seconds, so this is read
+ * at most once every five minutes.
+ */
+export async function bookingRefsByLooseNumber(): Promise<Map<string, string[]>> {
+  if (looseNumbers && Date.now() - looseNumbers.at < LOOSE_NUMBERS_TTL_MS) return looseNumbers.refs
+  const refs = new Map<string, string[]>()
+  const add = (raw: string | null | undefined, ref: string) => {
+    const phone = normalisePhone(raw ?? '')
+    if (phone.length < 7) return
+    const list = refs.get(phone)
+    if (!list) refs.set(phone, [ref])
+    else if (!list.includes(ref)) list.push(ref)
+  }
+  try {
+    const { EXTRA_WA_PREFIX } = await import('@/lib/guest-extra-numbers')
+    const [typed, extras] = await Promise.all([
+      prisma.booking.findMany({
+        where: {
+          OR: [' ', '-'].flatMap(ch => [
+            { contactWhatsapp: { contains: ch } },
+            { contactPhone:    { contains: ch } },
+            { agentWhatsapp:   { contains: ch } },
+            { agentPhone:      { contains: ch } },
+          ]),
+        },
+        select: { bookingRef: true, contactWhatsapp: true, contactPhone: true, agentWhatsapp: true, agentPhone: true },
+      }),
+      prisma.systemSetting.findMany({ where: { key: { startsWith: EXTRA_WA_PREFIX } }, select: { key: true, value: true } }),
+    ])
+    for (const b of typed) {
+      for (const raw of [b.contactWhatsapp, b.contactPhone, b.agentWhatsapp, b.agentPhone]) add(raw, b.bookingRef)
+    }
+    for (const row of extras) {
+      try {
+        const numbers = (JSON.parse(row.value) as { numbers?: { phone?: string }[] }).numbers ?? []
+        for (const n of numbers) add(n.phone, row.key.slice(EXTRA_WA_PREFIX.length))
+      } catch { /* one unreadable setting must not hide the rest */ }
+    }
+  } catch {
+    return looseNumbers?.refs ?? refs // exact matches still show
+  }
+  looseNumbers = { at: Date.now(), refs }
+  return refs
+}
+
+const PHONE_BOOKING_SELECT = {
+  bookingRef: true, isNumber: true, status: true, operationCountry: true,
+  arrivalDate: true, departureDate: true,
+  passengers: { where: { isLead: true }, take: 1, select: { name: true } },
+} satisfies Prisma.BookingSelect
+
+/**
+ * Every booking on this number: a repeat guest, or one guest with several
+ * files. The first is the chat's own booking (findBookingByPhone's pick, else
+ * `filedRef`, the ref its messages are filed under); the rest are newest first.
+ * An agent's line can sit on hundreds of files, so rows stop at `take`;
+ * `total` is the real count.
+ */
+export async function findBookingsByPhone(
+  phone: string,
+  opts: { country?: OperationCountry | null; filedRef?: string | null; take?: number } = {},
+) {
+  const normalized = normalisePhone(phone)
+  if (!normalized) return { rows: [], total: 0 }
+  const take = opts.take ?? 50
+  const variants = [normalized, `+${normalized}`]
+
+  const [own, loose] = await Promise.all([findBookingByPhone(normalized), bookingRefsByLooseNumber()])
+  const mainRef = own?.bookingRef ?? opts.filedRef ?? null
+  const refs = [...(loose.get(normalized) ?? []), ...(mainRef ? [mainRef] : [])]
+  const where: Prisma.BookingWhereInput = {
+    ...(opts.country ? { operationCountry: opts.country } : {}),
+    OR: [
+      { contactWhatsapp: { in: variants } },
+      { contactPhone:    { in: variants } },
+      { agentWhatsapp:   { in: variants } },
+      { agentPhone:      { in: variants } },
+      { bookingRef:      { in: refs } },
+    ],
+  }
+  const found = await prisma.booking.findMany({ where, orderBy: { createdAt: 'desc' }, take, select: PHONE_BOOKING_SELECT })
+  const rows = [
+    ...found.filter(b => b.bookingRef === mainRef),
+    ...found.filter(b => b.bookingRef !== mainRef),
+  ]
+  return { rows, total: found.length < take ? found.length : await prisma.booking.count({ where }) }
 }
 
 /**

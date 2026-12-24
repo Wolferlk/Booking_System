@@ -2,15 +2,15 @@
  * Global WhatsApp inbox — full thread for one phone number, across every
  * bookingRef it's ever been filed under (including the "UNKNOWN:{phone}"
  * fallback the webhook uses for numbers that didn't match a booking yet).
- * Also resolves the current matching booking, if any, for the linked-booking
- * card, and marks the thread's inbound messages as read.
+ * Also resolves every booking on this number, newest first, for the
+ * linked-booking chips, and marks the thread's inbound messages as read.
  */
 import { NextRequest } from 'next/server'
 import { getServerSession } from 'next-auth'
 import { authOptions } from '@/lib/auth'
 import { buildApiError, buildApiSuccess } from '@/lib/utils'
 import { prisma } from '@/lib/prisma'
-import { findBookingByPhone, normalisePhone, isWithin24hWindow, WHATSAPP_STAFF_ROLES, canAccessWhatsAppPhone } from '@/lib/whatsapp'
+import { findBookingsByPhone, normalisePhone, isWithin24hWindow, WHATSAPP_STAFF_ROLES, canAccessWhatsAppPhone, whatsappInboxCountry } from '@/lib/whatsapp'
 import { syncInboundForPhone, syncDeliveryReceiptsForPhone, failureReasonsFor, businessNumbersForInbound, INBOUND_PLACEHOLDER_BODY, dropDuplicateInbound } from '@/lib/whatsapp-shared-inbox-sync'
 import { businessKeyForId } from '@/lib/whatsapp-business-numbers'
 import type { UserRole } from '@prisma/client'
@@ -89,9 +89,10 @@ export async function GET(req: NextRequest) {
   // Resolve by phone first (live, authoritative); fall back to whatever ref this
   // thread's own messages were filed under, so a second number still shows the
   // linked-booking card instead of nothing.
-  const bookingRow =
-    (await findBookingByPhone(phone)) ??
-    (refs.length ? await prisma.booking.findUnique({ where: { bookingRef: refs[0] } }) : null)
+  const linked = await findBookingsByPhone(phone, {
+    country:  whatsappInboxCountry(session.user.role),
+    filedRef: refs[0] ?? null,
+  })
 
   // Sibling threads: other numbers carrying messages for the same booking(s).
   let relatedThreads: {
@@ -127,21 +128,11 @@ export async function GET(req: NextRequest) {
     relatedThreads = Array.from(grouped.values()).sort((a, b) => b.lastAt.getTime() - a.lastAt.getTime())
   }
 
-  let booking = null
-  if (bookingRow) {
-    const lead = await prisma.passenger.findFirst({
-      where: { bookingId: bookingRow.id, isLead: true },
-    })
-    booking = {
-      bookingRef:       bookingRow.bookingRef,
-      isNumber:         bookingRow.isNumber,
-      leadName:         lead?.name ?? null,
-      status:           bookingRow.status,
-      operationCountry: bookingRow.operationCountry,
-      arrivalDate:      bookingRow.arrivalDate,
-      departureDate:    bookingRow.departureDate,
-    }
-  }
+  // `booking` is the one the chat is about (newest); `bookings` is every file on
+  // the number, `booking` included.
+  const bookings = linked.rows.map(({ passengers, ...b }) => ({ ...b, leadName: passengers[0]?.name ?? null }))
 
-  return buildApiSuccess({ messages, booking, windowOpen, relatedThreads })
+  return buildApiSuccess({
+    messages, booking: bookings[0] ?? null, bookings, bookingTotal: linked.total, windowOpen, relatedThreads,
+  })
 }

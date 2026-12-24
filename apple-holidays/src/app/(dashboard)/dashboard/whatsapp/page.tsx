@@ -154,6 +154,8 @@ function WhatsAppInboxInner() {
   const [messages, setMessages] = useState<WaMessage[]>([])
   const [pending, setPending] = useState<PendingMessage[]>([])
   const [threadBooking, setThreadBooking] = useState<ThreadBooking | null>(null)
+  /** Every booking on the open number, threadBooking first. */
+  const [threadBookings, setThreadBookings] = useState<{ list: ThreadBooking[]; total: number }>({ list: [], total: 0 })
   const [relatedThreads, setRelatedThreads] = useState<RelatedThread[]>([])
   const [threadLoading, setThreadLoading] = useState(false)
   const [windowOpen, setWindowOpen] = useState<boolean | null>(null)
@@ -335,6 +337,8 @@ function WhatsAppInboxInner() {
       }
       const booking = res.data.booking as ThreadBooking | null
       setThreadBooking(prev => (JSON.stringify(prev) === JSON.stringify(booking) ? prev : booking))
+      const linked = { list: (res.data.bookings ?? []) as ThreadBooking[], total: (res.data.bookingTotal ?? 0) as number }
+      setThreadBookings(prev => (JSON.stringify(prev) === JSON.stringify(linked) ? prev : linked))
       const related = (res.data.relatedThreads ?? []) as RelatedThread[]
       setRelatedThreads(prev => (JSON.stringify(prev) === JSON.stringify(related) ? prev : related))
       setWindowOpen(res.data.windowOpen)
@@ -369,6 +373,7 @@ function WhatsAppInboxInner() {
     setFirstUnreadId(null)
     setMessages([])
     setThreadBooking(null)
+    setThreadBookings({ list: [], total: 0 })
     setRelatedThreads([])
     setWindowOpen(null)
     setLastSynced(null)
@@ -1364,6 +1369,9 @@ function WhatsAppInboxInner() {
                 ) : windowOpen !== null && (
                   <span className="rounded-full border border-dashed border-slate-200 px-2.5 py-0.5 text-[11px] text-slate-400">No booking linked</span>
                 )}
+                {threadBookings.list.length > 1 && (
+                  <OtherBookingChips key={selected ?? ''} bookings={threadBookings.list.slice(1)} total={threadBookings.total - 1} />
+                )}
 
                 {(threadCounts.auto > 0 || threadCounts.files > 0 || threadView !== 'all') && (
                   <ThreadViewSwitch value={threadView} onChange={setThreadView} total={messages.length} counts={threadCounts} />
@@ -2087,6 +2095,39 @@ function ThreadViewSwitch({ value, onChange, total, counts }: {
   )
 }
 
+const OTHER_CHIPS_SHOWN = 4
+
+/** The rest of the guest's files, beside the chat's main booking. Each opens its booking. */
+function OtherBookingChips({ bookings, total }: { bookings: ThreadBooking[]; total: number }) {
+  const [open, setOpen] = useState(false)
+  const shown = open ? bookings : bookings.slice(0, OTHER_CHIPS_SHOWN)
+  // An agent's line can be on more files than the server sends.
+  const unsent = total - bookings.length
+  return (
+    <span className={`inline-flex min-w-0 flex-wrap items-center gap-1.5 ${open ? 'max-h-28 overflow-y-auto' : ''}`}>
+      <span className="text-[11px] font-semibold text-slate-500">Also on this number:</span>
+      {shown.map(b => (
+        <Link
+          key={b.bookingRef}
+          href={`/dashboard/bookings/${b.bookingRef}`}
+          target="_blank"
+          title={`Open booking ${b.bookingRef}${b.leadName ? ` · ${b.leadName}` : ''} · ${fmtDate(b.arrivalDate)} → ${fmtDate(b.departureDate)} · ${STATUS_LABELS[b.status]}`}
+          className="inline-flex min-w-0 items-center gap-1 rounded-full border border-blue-100 bg-blue-50/70 px-2 py-0.5 text-[11px] font-bold text-slate-800 transition hover:border-blue-300 hover:bg-blue-50"
+        >
+          {b.operationCountry && <span>{countryFlag(b.operationCountry)}</span>}
+          <span className={`truncate ${b.isNumber ? 'font-mono text-emerald-700' : ''}`}>{b.isNumber || b.bookingRef}</span>
+        </Link>
+      ))}
+      {(bookings.length > OTHER_CHIPS_SHOWN) && (
+        <button onClick={() => setOpen(o => !o)} className="rounded-full bg-slate-100 px-2 py-0.5 text-[11px] font-bold text-slate-600 transition hover:bg-slate-200">
+          {open ? 'Show less' : `+${total - OTHER_CHIPS_SHOWN} more`}
+        </button>
+      )}
+      {open && unsent > 0 && <span className="text-[11px] text-slate-500">and {unsent} older</span>}
+    </span>
+  )
+}
+
 function ConversationRow({ c, query, active, pinned, onOpen, onTogglePin }: {
   c: Conversation
   query: string
@@ -2185,7 +2226,11 @@ function ConversationRow({ c, query, active, pinned, onOpen, onTogglePin }: {
             </span>
           )}
           {c.booking && (
-            <span className="inline-flex min-w-0 max-w-full items-center gap-1 rounded-full bg-blue-50 px-1.5 py-0.5 text-[10px] font-bold text-blue-600">
+            <span
+              onClick={e => { e.stopPropagation(); window.open(`/dashboard/bookings/${c.booking!.bookingRef}`, '_blank', 'noopener') }}
+              title={`Open booking ${c.booking.bookingRef}`}
+              className="inline-flex min-w-0 max-w-full cursor-pointer items-center gap-1 rounded-full bg-blue-50 px-1.5 py-0.5 text-[10px] font-bold text-blue-600 hover:bg-blue-100 hover:underline"
+            >
               {c.booking.operationCountry && <span>{countryFlag(c.booking.operationCountry)}</span>}
               {c.booking.isNumber && (
                 <span className="font-mono text-emerald-700"><MatchHighlight text={c.booking.isNumber} query={query} /></span>
@@ -2193,6 +2238,23 @@ function ConversationRow({ c, query, active, pinned, onOpen, onTogglePin }: {
               {c.booking.isNumber && <span className="text-blue-300">·</span>}
               <span className="truncate"><MatchHighlight text={c.booking.bookingRef} query={query} /></span>
               <span className={`ml-0.5 shrink-0 rounded-full px-1 ${STATUS_COLORS[c.booking.status]}`}>{STATUS_LABELS[c.booking.status]}</span>
+            </span>
+          )}
+          {c.otherBookings?.map(b => (
+            // A span, not a link: the whole row is already a button.
+            <span
+              key={b.bookingRef}
+              onClick={e => { e.stopPropagation(); window.open(`/dashboard/bookings/${b.bookingRef}`, '_blank', 'noopener') }}
+              title={`Open booking ${b.bookingRef} · ${STATUS_LABELS[b.status]}`}
+              className="inline-flex min-w-0 max-w-full cursor-pointer items-center gap-1 rounded-full bg-blue-50 px-1.5 py-0.5 text-[10px] font-bold text-blue-600 hover:bg-blue-100 hover:underline"
+            >
+              {b.operationCountry && <span>{countryFlag(b.operationCountry)}</span>}
+              <span className={`truncate ${b.isNumber ? 'font-mono text-emerald-700' : ''}`}><MatchHighlight text={b.isNumber || b.bookingRef} query={query} /></span>
+            </span>
+          ))}
+          {(c.otherBookingCount ?? 0) > (c.otherBookings?.length ?? 0) && (
+            <span className="shrink-0 rounded-full bg-blue-50 px-1.5 py-0.5 text-[10px] font-bold text-blue-600" title="Open the chat to see every booking on this number">
+              +{(c.otherBookingCount ?? 0) - (c.otherBookings?.length ?? 0)} more
             </span>
           )}
           {(c.autoCount ?? 0) > 0 && (
@@ -2232,7 +2294,7 @@ function showMatchLine(c: Conversation) {
   if (!m) return false
   if (m.field === 'name') return false
   if (m.field === 'phone') return !!c.displayName
-  if (m.field === 'isNumber') return c.booking?.isNumber !== m.text
+  if (m.field === 'isNumber') return c.booking?.isNumber !== m.text && !c.otherBookings?.some(b => b.isNumber === m.text)
   if (m.field === 'bookingRef') return c.booking?.bookingRef !== m.text
   return true
 }

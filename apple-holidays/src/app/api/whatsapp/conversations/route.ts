@@ -9,7 +9,7 @@ import { getServerSession } from 'next-auth'
 import { authOptions } from '@/lib/auth'
 import { buildApiError, buildApiSuccess } from '@/lib/utils'
 import { prisma } from '@/lib/prisma'
-import { WHATSAPP_STAFF_ROLES, whatsappInboxCountry } from '@/lib/whatsapp'
+import { WHATSAPP_STAFF_ROLES, bookingRefsByLooseNumber, whatsappInboxCountry } from '@/lib/whatsapp'
 import { syncInboundRecent, syncDeliveryReceiptsRecent, businessNumbersForInbound, dropDuplicateInbound } from '@/lib/whatsapp-shared-inbox-sync'
 import { businessKeyForId, type BusinessNumberKey } from '@/lib/whatsapp-business-numbers'
 import {
@@ -21,6 +21,9 @@ import { normalizeUploadUrl } from '@/lib/upload-path'
 import type { UserRole } from '@prisma/client'
 
 export const dynamic = 'force-dynamic'
+
+/** Other files named on a chat row; the open chat lists the rest. */
+const ROW_OTHER_BOOKINGS = 3
 
 const MEDIA_LABEL: Record<string, string> = {
   image:    '📷 Photo',
@@ -220,6 +223,8 @@ export async function GET(req: NextRequest) {
   // few seconds, so N lookups per poll was the slow part.
   const phones = conversations.map(([phone]) => phone)
   const variants = phones.flatMap(p => [p, `+${p}`])
+  // Files whose contact is typed with spaces, or lists this as an extra number.
+  const looseRefs = await bookingRefsByLooseNumber()
   const phoneBookings = variants.length
     ? await prisma.booking.findMany({
         where: {
@@ -228,27 +233,43 @@ export async function GET(req: NextRequest) {
             { contactPhone:    { in: variants } },
             { agentWhatsapp:   { in: variants } },
             { agentPhone:      { in: variants } },
+            { bookingRef:      { in: Array.from(new Set(phones.flatMap(p => looseRefs.get(p) ?? []))) } },
           ],
         },
         orderBy: { createdAt: 'desc' },
         select: {
-          id: true, bookingRef: true, isNumber: true, status: true, operationCountry: true,
+          id: true, bookingRef: true, isNumber: true, status: true, operationCountry: true, createdAt: true,
           contactWhatsapp: true, contactPhone: true, agentWhatsapp: true, agentPhone: true,
         },
       })
     : []
-  const bookingByPhone = new Map<string, (typeof phoneBookings)[number]>()
+  // Every booking on the number, newest first — the first is the chat's booking.
+  const bookingsByPhone = new Map<string, (typeof phoneBookings)[number][]>()
   for (const b of phoneBookings) {
     for (const raw of [b.contactWhatsapp, b.contactPhone, b.agentWhatsapp, b.agentPhone]) {
       if (!raw) continue
       const key = raw.startsWith('+') ? raw.slice(1) : raw
-      if (!bookingByPhone.has(key)) bookingByPhone.set(key, b) // newest first
+      const list = bookingsByPhone.get(key)
+      if (!list) bookingsByPhone.set(key, [b])
+      else if (!list.includes(b)) list.push(b) // same number in two columns counts once
     }
+  }
+  const phoneBookingByRef = new Map(phoneBookings.map(b => [b.bookingRef, b]))
+  /** Everything on the number except the chat's own booking, newest first. */
+  const otherBookingsOf = (phone: string, mainRef: string | undefined) => {
+    const all = new Set(bookingsByPhone.get(phone))
+    for (const ref of looseRefs.get(phone) ?? []) {
+      const b = phoneBookingByRef.get(ref)
+      if (b) all.add(b)
+    }
+    return Array.from(all)
+      .filter(b => b.bookingRef !== mainRef && (!scopeCountry || b.operationCountry === scopeCountry))
+      .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime())
   }
 
   const resolved = conversations.map(([phone, entry]) => ({
     phone, entry,
-    booking: bookingByPhone.get(phone) ?? (entry.ref ? bookingByRef.get(entry.ref) ?? null : null),
+    booking: bookingsByPhone.get(phone)?.[0] ?? (entry.ref ? bookingByRef.get(entry.ref) ?? null : null),
   }))
 
   // Lead guest per linked booking, so the list can say whose chat it is.
@@ -261,6 +282,7 @@ export async function GET(req: NextRequest) {
   const results = resolved.flatMap(({ phone, entry, booking }) => {
     if (scopeCountry && booking?.operationCountry !== scopeCountry) return []
     const { last } = entry
+    const others = otherBookingsOf(phone, booking?.bookingRef)
     return [{
       phone,
       displayName: entry.displayName,
@@ -282,6 +304,11 @@ export async function GET(req: NextRequest) {
         status:           booking.status,
         operationCountry: booking.operationCountry,
       } : null,
+      // The guest's other files on this number.
+      otherBookings: others.slice(0, ROW_OTHER_BOOKINGS).map(b => ({
+        bookingRef: b.bookingRef, isNumber: b.isNumber, status: b.status, operationCountry: b.operationCountry,
+      })),
+      otherBookingCount: others.length,
       // Why this chat is in the results — only present while searching.
       ...(search ? { match: matchByPhone.get(phone) ?? null } : {}),
     }]

@@ -53,6 +53,10 @@ export interface Conversation {
   /** Distinct automation tags in this chat, most recent first. */
   autoTags?: string[]
   booking: ConversationBooking | null
+  /** Other bookings on the same number, newest first (the first few only). */
+  otherBookings?: ConversationBooking[]
+  /** How many other bookings there are in all. */
+  otherBookingCount?: number
   /** Present only in search results. */
   match?: SearchMatch | null
 }
