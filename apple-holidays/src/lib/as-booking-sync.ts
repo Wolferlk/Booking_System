@@ -502,7 +502,9 @@ export async function syncBookingFromAs(
   setGuardedText('packageIncludes', booking.packageIncludes, mapped.packageIncludes)
   setGuardedText('packageExcludes', booking.packageExcludes, mapped.packageExcludes)
   setGuardedText('valueAddedServices', booking.valueAddedServices, mapped.valueAddedServices)
-  setText('contactEmail', booking.contactEmail, mapped.contactEmail)
+  // Guest email is also collected in OPS (Tour Missing Details, booking page), so
+  // the Apple System's Client Email seeds an empty one but never replaces ours.
+  fillText('contactEmail', booking.contactEmail, mapped.contactEmail)
 
   // ── Itinerary ─────────────────────────────────────────────────────────────
   const sections: SectionChange[] = []

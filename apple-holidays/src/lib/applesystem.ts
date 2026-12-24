@@ -1003,7 +1003,67 @@ export async function getQuoteTemplate(
   if (!res.ok) throw new Error(`AppleSystem quote template fetch failed (${res.status})`)
   const json = (await res.json()) as { success?: boolean; data?: ASQuoteTemplate }
   if (!json.data) throw new Error('AppleSystem quote template returned no data')
+  await fillGuestEmail(json.data, quotationNo, referenceId)
   return json.data
+}
+
+// ── Guest email fallback ─────────────────────────────────────────────────────
+// The template's `confirmation_voucher.guest_email` comes back "" even when the
+// booking team typed a Client Email in the Apple System's confirm popup (VN44226,
+// 24 Dec). The Apple System stores that email on apple_quotation_confirm and
+// prints it on its own tour-confirmation voucher from `confirm.client_email`;
+// `POST /api/quotation/retrieve` returns the same quotation array, so when the
+// template has no email we read it from there. Best-effort only: a short
+// deadline, cached per revision, and any failure leaves the template untouched.
+
+const GUEST_EMAIL_FOUND_TTL_MS = 6 * 60 * 60_000
+const GUEST_EMAIL_EMPTY_TTL_MS = 2 * 60 * 60_000
+const GUEST_EMAIL_DOWN_MS = 10 * 60_000
+const guestEmailCache = new Map<string, { email: string | null; at: number }>()
+let guestEmailDownUntil = 0
+
+const EMAIL_RE = /^[^\s@<>"',;]+@[^\s@<>"',;]+\.[^\s@<>"',;]{2,}$/
+
+async function fillGuestEmail(data: ASQuoteTemplate, quotationNo: string, referenceId: string): Promise<void> {
+  const voucher = (data.confirmation_voucher ?? null) as Record<string, unknown> | null
+  const current = typeof voucher?.guest_email === 'string' ? voucher.guest_email.trim() : ''
+  if (current) return
+  const email = await lookupConfirmEmail(quotationNo, referenceId)
+  if (!email) return
+  data.confirmation_voucher = { ...(voucher ?? {}), guest_email: email }
+}
+
+async function lookupConfirmEmail(quotationNo: string, referenceId: string): Promise<string | null> {
+  const key = `${quotationNo}:${referenceId}`
+  const hit = guestEmailCache.get(key)
+  if (hit && Date.now() - hit.at < (hit.email ? GUEST_EMAIL_FOUND_TTL_MS : GUEST_EMAIL_EMPTY_TTL_MS)) return hit.email
+  if (Date.now() < guestEmailDownUntil) return null
+
+  try {
+    const res = await withAsDeadline({ budgetMs: 12_000, timeoutMs: 10_000 }, () =>
+      asFetch('/api/quotation/retrieve', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ quotation_no: quotationNo, reference_id: referenceId }),
+      }),
+    )
+    if (!res.ok) {
+      // A missing route or refused auth won't fix itself between bookings.
+      guestEmailDownUntil = Date.now() + (res.status === 404 || res.status === 401 || res.status === 403 ? 6 * 60 * 60_000 : GUEST_EMAIL_DOWN_MS)
+      console.warn(`[AppleSystem] guest email lookup skipped — /api/quotation/retrieve answered ${res.status}`)
+      return null
+    }
+    const json = (await res.json().catch(() => null)) as { Quotation?: { confirm?: { client_email?: unknown } } } | null
+    const raw = json?.Quotation?.confirm?.client_email
+    const email = typeof raw === 'string' && EMAIL_RE.test(raw.trim()) ? raw.trim().slice(0, 191) : null
+    if (guestEmailCache.size > 5_000) guestEmailCache.clear()
+    guestEmailCache.set(key, { email, at: Date.now() })
+    return email
+  } catch (err) {
+    guestEmailDownUntil = Date.now() + GUEST_EMAIL_DOWN_MS
+    console.warn('[AppleSystem] guest email lookup failed — keeping the template value:', err instanceof Error ? err.message : err)
+    return null
+  }
 }
 
 /**
