@@ -13,10 +13,12 @@
  */
 import * as cron from 'node-cron'
 import type { ScheduledTask } from 'node-cron'
-import { getUpSyncSettings, fireUpSyncOnce, nowHourMinuteInTz, TZ } from './as-upcoming-sync'
+import { getUpSyncSettings, fireUpSyncOnce, fireNearTermSync, nowHourMinuteInTz, NEAR_TERM_HOURS, TZ } from './as-upcoming-sync'
 
 let task: ScheduledTask | null = null
 let currentExpr = ''
+/** The daytime near-term pass (next few days' arrivals, every two hours). */
+let nearTask: ScheduledTask | null = null
 
 export async function rescheduleUpcomingSync(): Promise<void> {
   const settings = await getUpSyncSettings()
@@ -41,6 +43,11 @@ export async function rescheduleUpcomingSync(): Promise<void> {
 export async function startUpcomingSyncScheduler(): Promise<void> {
   try {
     await rescheduleUpcomingSync()
+    if (!nearTask) {
+      const expr = `5 ${NEAR_TERM_HOURS.join(',')} * * *`
+      nearTask = cron.schedule(expr, () => { void fireNearTermSync('scheduled tick') }, { timezone: TZ })
+      console.log(`[UpcomingSyncScheduler] near-term pass scheduled "${expr}" (${TZ})`)
+    }
     const settings = await getUpSyncSettings()
     if (settings.enabled) {
       const { hour, minute } = nowHourMinuteInTz()

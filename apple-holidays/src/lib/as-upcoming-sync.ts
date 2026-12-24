@@ -69,10 +69,13 @@ import {
   setPendingUpdate,
   clearPendingUpdate,
   getPendingUpdates,
+  getKeptValues,
+  isKept,
   pruneUpdateLog,
   dateInTz,
   shiftDay,
   TZ,
+  type KeptValue,
   type PendingUpdate,
   type UpdateFieldRecord,
 } from '@/lib/as-update-log'
@@ -132,6 +135,13 @@ const MAX_LOG_BYTES = 40_000
 const MAX_DETAIL_ROWS = 60
 
 const ACTOR_NAME = 'Automatic (upcoming check)'
+
+/** Daytime near-term pass: arrivals this many days ahead, at most this many bookings. */
+const NEAR_TERM_HORIZON = 10
+const NEAR_TERM_PER_RUN = 60
+export const UPSYNC_NEAR_TERM = 'as_upsync_near_term_enabled'
+/** Hours (Asia/Colombo) the near-term pass runs at. */
+export const NEAR_TERM_HOURS = [9, 11, 13, 15, 17, 19]
 
 // ── Settings ─────────────────────────────────────────────────────────────────
 
@@ -209,9 +219,13 @@ export function nowHourMinuteInTz(): { hour: number; minute: number } {
   }
 }
 
-/** The arrival window a run covers: tomorrow → tomorrow + horizon − 1 (inclusive). */
+/**
+ * The arrival window a run covers: today → today + horizon − 1 (inclusive).
+ * Today is in: an amendment on the arrival day is the one that matters most
+ * (VN44182 arrived 24 Dec; the 24 Dec run started at the 25th and never saw it).
+ */
 export function arrivalWindow(horizonDays: number): { from: string; to: string } {
-  const from = shiftDay(dateInTz(), 1)
+  const from = dateInTz()
   return { from, to: shiftDay(from, horizonDays - 1) }
 }
 
@@ -317,6 +331,10 @@ export interface UpSyncRun {
   aborted?: string
   durationMs: number
   details: UpSyncDetail[]
+  /** 'near-term' = the daytime pass over the next few days' arrivals. Absent = daily. */
+  kind?: 'daily' | 'near-term'
+  /** Held bookings whose ordinary changes were applied anyway (only the risky part waits). */
+  partlyApplied?: number
 }
 
 export async function getUpSyncLog(): Promise<UpSyncRun[]> {
@@ -370,6 +388,19 @@ function changedNames(p: AsSyncResult): string[] {
   ]
 }
 
+/**
+ * What AppleSystem proposes for one collection, as text — the value a "keep
+ * what OPS has" on that collection is recorded against. Exported so the
+ * booking page's decision and the daily check hash the same thing.
+ */
+export function sectionSignature(p: AsSyncResult, section: SyncSection): string {
+  const rows = section === 'itinerary' ? p.itinerary?.next
+    : section === 'accommodations' ? p.accommodations?.next
+    : section === 'passengers' ? p.seed?.passengers
+    : p.seed?.emergencyContacts
+  return JSON.stringify(rows ?? null)
+}
+
 function pct(n: number): string {
   return `${Math.round(n * 100)}%`
 }
@@ -379,41 +410,74 @@ function pct(n: number): string {
  * reasons; an empty list means it is an ordinary amendment.
  */
 export function largeChangeNotes(p: AsSyncResult, today: string): string[] {
+  return largeChangeHold(p, today).notes
+}
+
+/**
+ * The risky part of an amendment: the reasons, and exactly which fields and
+ * collections must wait for a person. Everything else in the same amendment is
+ * ordinary and is applied (VN44182, 22 Dec: a new agency and +145% total held
+ * the whole amendment — the added show and itinerary never reached OPS).
+ *
+ * Fields travel with what they mean: moved dates hold the date-bound
+ * itinerary and hotels too; an agent change holds its booking id; a total
+ * holds its currency; adults hold the whole pax set.
+ */
+export function largeChangeHold(p: AsSyncResult, today: string): { notes: string[]; fields: Set<string>; sections: Set<SyncSection> } {
   const notes: string[] = []
+  const fields = new Set<string>()
+  const sections = new Set<SyncSection>()
   const field = (name: string) => p.fields.find((f) => f.field === name)
 
   const arr = field('arrivalDate')
   if (arr?.from && arr.to) {
     const shift = Math.abs(daysBetween(arr.from, arr.to))
-    if (shift > HOLD_ARRIVAL_SHIFT_DAYS) notes.push(`Arrival moves ${shift} days (${arr.from} → ${arr.to})`)
-    if (arr.to <= today) notes.push(`Arrival would move to ${arr.to}, which is today or in the past`)
+    const far = shift > HOLD_ARRIVAL_SHIFT_DAYS
+    const past = arr.to <= today
+    if (far) notes.push(`Arrival moves ${shift} days (${arr.from} → ${arr.to})`)
+    if (past) notes.push(`Arrival would move to ${arr.to}, which is today or in the past`)
+    if (far || past) {
+      fields.add('arrivalDate'); fields.add('departureDate')
+      sections.add('itinerary'); sections.add('accommodations')
+    }
   }
 
   const agent = field('agent')
-  if (agent?.from && agent.to) notes.push(`Agent changes from “${agent.from}” to “${agent.to}”`)
+  if (agent?.from && agent.to) {
+    notes.push(`Agent changes from “${agent.from}” to “${agent.to}”`)
+    fields.add('agent'); fields.add('agentBookingId')
+  }
 
   const adults = field('paxAdults')
   if (adults?.from && adults.to) {
     const a = Number(adults.from), b = Number(adults.to)
-    if (a > 0 && Math.abs(a - b) / a >= HOLD_PAX_SHARE) notes.push(`Adults change ${a} → ${b}`)
+    if (a > 0 && Math.abs(a - b) / a >= HOLD_PAX_SHARE) {
+      notes.push(`Adults change ${a} → ${b}`)
+      fields.add('paxAdults'); fields.add('paxChildren'); fields.add('paxInfants')
+    }
   }
 
   const total = field('quotedTotal')
   if (total?.from && total.to) {
     const a = Number(total.from), b = Number(total.to)
-    if (a > 0 && Math.abs(a - b) / a >= HOLD_TOTAL_SHARE) notes.push(`Quoted total moves ${pct(Math.abs(a - b) / a)} (${a} → ${b})`)
+    if (a > 0 && Math.abs(a - b) / a >= HOLD_TOTAL_SHARE) {
+      notes.push(`Quoted total moves ${pct(Math.abs(a - b) / a)} (${a} → ${b})`)
+      fields.add('quotedTotal'); fields.add('currency')
+    }
   }
 
   for (const s of p.sections) {
     if (s.skipped) continue
     if (s.section === 'itinerary' && s.previousCount >= 4 && s.newCount < s.previousCount * HOLD_ROWS_SHARE) {
       notes.push(`Itinerary shrinks from ${s.previousCount} to ${s.newCount} rows`)
+      sections.add('itinerary')
     }
     if (s.section === 'accommodations' && s.previousCount >= 2 && s.newCount < s.previousCount * HOLD_ROWS_SHARE) {
       notes.push(`Hotels shrink from ${s.previousCount} to ${s.newCount} rows`)
+      sections.add('accommodations')
     }
   }
-  return notes
+  return { notes, fields, sections }
 }
 
 // ── The run ──────────────────────────────────────────────────────────────────
@@ -435,6 +499,12 @@ export interface RunUpSyncOptions {
   mode: 'auto' | 'manual'
   /** Manual runs only: check at most this many bookings this time. */
   maxPerRun?: number
+  /**
+   * 'near-term': the short daytime pass — arrivals in the next
+   * NEAR_TERM_HORIZON days only, so an amendment made during the working day
+   * reaches OPS within hours instead of the next morning. Default 'daily'.
+   */
+  kind?: 'daily' | 'near-term'
 }
 
 /**
@@ -450,13 +520,16 @@ export async function runUpcomingSync(opts: RunUpSyncOptions): Promise<UpSyncRun
 
   const startedAt = Date.now()
   const settings = await getUpSyncSettings()
-  const cap = opts.maxPerRun != null ? clamp(opts.maxPerRun, MIN_PER_RUN, MAX_PER_RUN) : settings.maxPerRun
-  const window = arrivalWindow(settings.horizonDays)
+  const nearTerm = opts.kind === 'near-term'
+  const cap = opts.maxPerRun != null ? clamp(opts.maxPerRun, MIN_PER_RUN, MAX_PER_RUN)
+    : nearTerm ? Math.min(settings.maxPerRun, NEAR_TERM_PER_RUN) : settings.maxPerRun
+  const window = arrivalWindow(nearTerm ? Math.min(settings.horizonDays, NEAR_TERM_HORIZON) : settings.horizonDays)
   const today = dateInTz()
 
   const run: UpSyncRun = {
     at: new Date().toISOString(),
     mode: opts.mode,
+    ...(nearTerm ? { kind: 'near-term' as const } : {}),
     window,
     autoApply: settings.autoApply,
     bookings: 0, upstreamRows: 0, changedUpstream: 0, checked: 0,
@@ -599,9 +672,10 @@ export async function runUpcomingSync(opts: RunUpSyncOptions): Promise<UpSyncRun
 
       let actorId: string | null = null
       try { actorId = await getAutomationUserId() } catch { /* logging only */ }
+      const kept = await getKeptValues(work.map((c) => c.local.bookingRef)).catch(() => new Map<string, KeptValue[]>())
 
       for (const c of work) {
-        await checkOne(c, { run, detail, settings, today, actorId })
+        await checkOne(c, { run, detail, settings, today, actorId, kept: kept.get(c.local.bookingRef) ?? [] })
         if (THROTTLE_MS > 0) await new Promise((r) => setTimeout(r, THROTTLE_MS))
       }
     })
@@ -635,9 +709,11 @@ async function checkOne(
     settings: UpSyncSettings
     today: string
     actorId: string | null
+    /** Values a person chose to keep over AppleSystem's — settled, never held again. */
+    kept: KeptValue[]
   },
 ): Promise<void> {
-  const { run, detail, settings, today, actorId } = ctx
+  const { run, detail, settings, today, actorId, kept } = ctx
   const ref = c.local.bookingRef
   const fp = fingerprintOf(c.row)
   run.checked++
@@ -646,16 +722,33 @@ async function checkOne(
     // Dry run — nothing is written.
     const preview = await syncBookingFromAs(ref, { actorId, actorName: ACTOR_NAME, mode: 'upcoming', preview: true })
 
-    if (preview.unchanged) {
+    // A difference a person already settled ("keep what OPS has", for this
+    // exact AppleSystem value) is not a change any more.
+    const settled = preview.fields.filter((f) => isKept(kept, f.field, f.to)).map((f) => f.field)
+    // A collection kept the same way is matched on AppleSystem's proposed rows.
+    const keptSections = preview.sections
+      .filter((s) => !s.skipped && isKept(kept, `section:${s.section}`, sectionSignature(preview, s.section)))
+      .map((s) => s.section)
+    const view: AsSyncResult = settled.length || keptSections.length
+      ? {
+          ...preview,
+          fields: preview.fields.filter((f) => !settled.includes(f.field)),
+          sections: preview.sections.filter((s) => !keptSections.includes(s.section)),
+        }
+      : preview
+    const openSections = view.sections.filter((s) => !s.skipped)
+
+    if (preview.unchanged || (view.fields.length === 0 && openSections.length === 0 && preview.conflicts.length === 0)) {
       await writePrint(ref, fp)
       await clearPendingUpdate(ref)
       run.current++
       return
     }
 
-    const names = changedNames(preview)
-    const fields: UpdateFieldRecord[] = preview.fields.map((f) => ({ field: f.field, from: f.from, to: f.to }))
-    const notes = largeChangeNotes(preview, today)
+    const names = changedNames(view)
+    const fields: UpdateFieldRecord[] = view.fields.map((f) => ({ field: f.field, from: f.from, to: f.to }))
+    const risk = largeChangeHold(view, today)
+    const notes = risk.notes
 
     // Hold instead of apply: switched off, breaker tripped, or too big.
     const hold: PendingUpdate['reason'] | null =
@@ -665,30 +758,63 @@ async function checkOne(
         : null
 
     if (hold && names.length > 0) {
+      // A large change is split: the ordinary part goes in now, only the risky
+      // fields wait. Never on a breaker trip or with auto-apply off.
+      let autoApplied: string[] = []
+      if (hold === 'large-change' && settings.autoApply) {
+        const safeFields = view.fields.map((f) => f.field).filter((f) => !risk.fields.has(f))
+        const safeSections = openSections.map((s) => s.section).filter((s) => !risk.sections.has(s))
+        if (safeFields.length || safeSections.length) {
+          const partial = await syncBookingFromAs(ref, {
+            actorId, actorName: ACTOR_NAME, mode: 'upcoming',
+            selection: { fields: safeFields, sections: safeSections, conflicts: [], keptConflicts: [], fingerprint: preview.fingerprint },
+          })
+          autoApplied = [...partial.fields.map((f) => f.field), ...partial.sections.filter((s) => !s.skipped).map((s) => s.section)]
+          if (autoApplied.length) { run.updated++; run.partlyApplied = (run.partlyApplied ?? 0) + 1 }
+        }
+      }
+      const heldFields = hold === 'large-change' && settings.autoApply
+        ? fields.filter((f) => risk.fields.has(f.field))
+        : fields
+      const heldSections = hold === 'large-change' && settings.autoApply
+        ? openSections.map((s) => s.section).filter((s) => risk.sections.has(s))
+        : openSections.map((s) => s.section)
+      const heldNames = [...heldFields.map((f) => f.field), ...heldSections]
       // The fingerprint is NOT advanced, so it is looked at again next run and
       // the marker stays truthful until a person applies or the upstream settles.
-      await setPendingUpdate({ bookingRef: ref, at: new Date().toISOString(), reason: hold, notes, changed: names, fields })
-      // Confirmed agenda? Tell TE an amendment is waiting upstream (same one is not re-alerted).
+      await setPendingUpdate({
+        bookingRef: ref, at: new Date().toISOString(), reason: hold, notes,
+        changed: heldNames.length ? heldNames : names, fields: heldFields.length ? heldFields : fields,
+        ...(autoApplied.length ? { autoApplied } : {}),
+        ...(heldSections.length ? { heldSections } : {}),
+        arrival: c.local.arrival,
+      })
+      // Confirmed agenda / inside D-7? Tell TE an amendment is waiting upstream (same one is not re-alerted).
       await noteAmendment(ref, {
         source: 'Apple System amendment found',
-        summary: `Apple System has a newer version, not applied yet: ${names.join(', ')}`,
-        changes: fields.map(f => ({ field: f.field, from: f.from ?? null, to: f.to ?? null })),
+        summary: `Apple System has a newer version — waiting for approval: ${(heldNames.length ? heldNames : names).join(', ')}`
+          + (autoApplied.length ? ` (applied already: ${autoApplied.join(', ')})` : ''),
+        changes: (heldFields.length ? heldFields : fields).map(f => ({ field: f.field, from: f.from ?? null, to: f.to ?? null })),
       })
       if (hold === 'auto-apply-off') run.available++
       else run.held++
-      detail({ bookingRef: ref, arrivalDate: c.local.arrival, status: hold === 'auto-apply-off' ? 'available' : 'held', changed: names, notes })
+      detail({
+        bookingRef: ref, arrivalDate: c.local.arrival, status: hold === 'auto-apply-off' ? 'available' : 'held',
+        changed: heldNames.length ? heldNames : names,
+        notes: autoApplied.length ? [...notes, `Applied the rest: ${autoApplied.join(', ')}`] : notes,
+      })
       return
     }
 
     // Apply exactly what was previewed — every changed field and section, and
     // never a hand-edited one (those are parked for Replace / Skip).
-    const sections: SyncSection[] = preview.sections.filter((s) => !s.skipped).map((s) => s.section)
+    const sections: SyncSection[] = openSections.map((s) => s.section)
     const result = await syncBookingFromAs(ref, {
       actorId,
       actorName: ACTOR_NAME,
       mode: 'upcoming',
       selection: {
-        fields: preview.fields.map((f) => f.field),
+        fields: view.fields.map((f) => f.field),
         sections,
         conflicts: [],
         keptConflicts: [],
@@ -806,6 +932,25 @@ export async function fireUpSyncOnce(reason: string): Promise<boolean> {
   await putSetting(UPSYNC_LAST_RUN, today)
   void runUpcomingSync({ mode: 'auto' }).catch((err) => {
     console.error('[UpcomingSync] background run error:', err instanceof Error ? err.message : err)
+  })
+  return true
+}
+
+/**
+ * The daytime near-term pass: the next NEAR_TERM_HORIZON days' arrivals,
+ * every two hours in working hours. The daily run covers the whole horizon
+ * once a morning; an amendment made in AppleSystem at 10:00 for a guest
+ * arriving tomorrow should not wait for 04:30. Shares the run lock (never
+ * overlaps the daily run) and the "switched on" setting; its own switch is
+ * `as_upsync_near_term_enabled` (on unless 'false'). Returns true when started.
+ */
+export async function fireNearTermSync(reason: string): Promise<boolean> {
+  const settings = await getUpSyncSettings()
+  if (!settings.enabled) return false
+  const own = await prisma.systemSetting.findUnique({ where: { key: UPSYNC_NEAR_TERM } })
+  if (own?.value === 'false') return false
+  void runUpcomingSync({ mode: 'auto', kind: 'near-term' }).catch((err) => {
+    console.error(`[UpcomingSync] near-term run error (${reason}):`, err instanceof Error ? err.message : err)
   })
   return true
 }

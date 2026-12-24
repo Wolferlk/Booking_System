@@ -713,7 +713,7 @@ export default function AppleSystemActions({
 }
 
 /** Human labels for the booking columns a sync can change. */
-const FIELD_LABELS: Record<string, string> = {
+export const FIELD_LABELS: Record<string, string> = {
   isNumber: 'IS number',
   cntlNumber: 'CNTL number',
   agent: 'Agent',
@@ -731,7 +731,7 @@ const FIELD_LABELS: Record<string, string> = {
   contactEmail: 'Contact email',
 }
 
-const SECTION_LABELS: Record<SectionChange['section'], string> = {
+export const SECTION_LABELS: Record<SectionChange['section'], string> = {
   itinerary: 'Itinerary',
   accommodations: 'Hotels',
   passengers: 'Guests',

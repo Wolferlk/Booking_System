@@ -25,11 +25,13 @@
  * **No schema change, no migration** — deliberate, the live DB carries drift.
  */
 
+import { createHash } from 'crypto'
 import { prisma } from '@/lib/prisma'
 import { SYNC_CONFLICT_PREFIX } from '@/lib/booking-field-edits'
 
 export const UPDATE_LOG_PREFIX = 'as_upd_log:'
 export const UPDATE_PENDING_PREFIX = 'as_upd_pending:'
+export const UPDATE_KEPT_PREFIX = 'as_upd_kept:'
 
 export const TZ = process.env.AUTO_BOOKING_TZ || 'Asia/Colombo'
 
@@ -112,6 +114,33 @@ export interface PendingUpdate {
   /** What would change. */
   changed: string[]
   fields: UpdateFieldRecord[]
+  /**
+   * The safe part of the same amendment, already applied by the check — only
+   * the risky fields above wait for a person (VN44182: the new show and
+   * itinerary went in; the agent switch and +145% total waited).
+   */
+  autoApplied?: string[]
+  /** Collections held with the risky fields (e.g. itinerary when the dates move). */
+  heldSections?: string[]
+  /** The booking's arrival when it was found — the review list sorts and ages by it. */
+  arrival?: string
+}
+
+/**
+ * "Keep what OPS has" for one field: AppleSystem's value at that moment. While
+ * AppleSystem still says exactly that, the difference is settled and never
+ * held again; a NEW value upstream is a new amendment and is looked at again.
+ */
+export interface KeptValue {
+  field: string
+  /** AppleSystem's value the person chose not to take (clipped for display). */
+  to: string | null
+  /** Hash of the full value — what the match is made on (long texts are clipped above). */
+  toHash?: string
+  /** What OPS kept. */
+  kept: string | null
+  by: string
+  at: string
 }
 
 // ── Helpers ──────────────────────────────────────────────────────────────────
@@ -329,6 +358,45 @@ export async function getPendingUpdates(bookingRefs?: string[]): Promise<Map<str
     if (p) out.set(r.key.slice(UPDATE_PENDING_PREFIX.length), p)
   }
   return out
+}
+
+// ── Kept (a person chose OPS's value over AppleSystem's) ─────────────────────
+
+const keptKey = (bookingRef: string) => `${UPDATE_KEPT_PREFIX}${bookingRef}`
+/** Whitespace-blind fingerprint of a field value. */
+export function valueHash(v: string | null | undefined): string {
+  return createHash('sha1').update((v ?? '').replace(/\s+/g, ' ').trim()).digest('hex').slice(0, 16)
+}
+
+export async function getKeptValues(bookingRefs: string[]): Promise<Map<string, KeptValue[]>> {
+  const out = new Map<string, KeptValue[]>()
+  if (bookingRefs.length === 0) return out
+  const rows = await prisma.systemSetting.findMany({
+    where: { key: { in: bookingRefs.map(keptKey) } },
+    select: { key: true, value: true },
+  })
+  for (const r of rows) {
+    const list = safeParse<KeptValue[]>(r.value)
+    if (Array.isArray(list)) out.set(r.key.slice(UPDATE_KEPT_PREFIX.length), list)
+  }
+  return out
+}
+
+/** Record (or replace, per field) the values a person chose to keep. */
+export async function addKeptValues(bookingRef: string, items: KeptValue[]): Promise<void> {
+  if (items.length === 0) return
+  const current = (await getKeptValues([bookingRef])).get(bookingRef) ?? []
+  const next = [...current.filter((k) => !items.some((i) => i.field === k.field)), ...items]
+    .map((k) => ({ ...k, toHash: k.toHash ?? valueHash(k.to), to: clip(k.to), kept: clip(k.kept) }))
+    .slice(-40)
+  const value = JSON.stringify(next)
+  await prisma.systemSetting.upsert({ where: { key: keptKey(bookingRef) }, update: { value }, create: { key: keptKey(bookingRef), value } })
+}
+
+/** Is this change one a person already chose not to take (same AppleSystem value)? */
+export function isKept(kept: KeptValue[] | undefined, field: string, to: string | null | undefined): boolean {
+  const h = valueHash(to)
+  return !!kept?.some((k) => k.field === field && (k.toHash ?? valueHash(k.to)) === h)
 }
 
 /**

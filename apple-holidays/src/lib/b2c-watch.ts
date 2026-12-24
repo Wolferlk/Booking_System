@@ -20,7 +20,9 @@ import { appendRunLog, getB2cImportSettings, runB2cImport } from './b2c-import'
 import type { B2cImportSummary } from './b2c-import'
 import { sweepB2cCancellations } from './b2c-cancel-watch'
 import { sweepB2cOwnFlights } from './b2c-own-flights'
+import { syncB2cFileHandlers, sweepB2cFileHandlers } from './b2c-file-handler'
 import { getAutomationUserId } from './as-booking-import'
+import { pushAmendmentsToAccounts } from './b2c-amend-accounts'
 
 export const WATCH_ENABLED = 'auto_b2c_watch_enabled'
 export const WATCH_MINUTES = 'auto_b2c_watch_minutes'
@@ -113,6 +115,22 @@ export async function runB2cWatch(opts: {
         (amended.length ? ` — amended: ${amended.map((a) => `${a.bookingRef}←${a.orderId} ${a.action}`).join(', ')}` : ''),
       )
     }
+    // An amendment just applied here → the Accounts invoice + P&L follow now,
+    // not when the ERP's scheduler next gets to it. Never fails the tick.
+    if (!summary.dryRun) {
+      try {
+        const pushed = await pushAmendmentsToAccounts(
+          (summary.amendments ?? [])
+            .filter((a) => a.action === 'applied')
+            .map((a) => ({ orderId: a.orderId, bookingRef: a.bookingRef, newVersion: a.newVersion ?? null })),
+        )
+        if (pushed.length) {
+          console.log(`[B2cWatch] accounts after amendment: ${pushed.map((p) => `${p.bookingRef} ${p.status}${p.invoice ? ` ${p.invoice}` : ''}${p.status !== 'ok' && p.message ? ` (${p.message})` : ''}`).join(', ')}`)
+        }
+      } catch (err) {
+        console.error('[B2cWatch] accounts push after amendment failed:', err instanceof Error ? err.message : err)
+      }
+    }
     // TravelQuoteGPT cancellations last, so an order confirmed and cancelled in
     // the same window is imported first. Never allowed to fail the tick.
     try {
@@ -129,6 +147,17 @@ export async function runB2cWatch(opts: {
       }
     } catch (err) {
       console.error('[B2cWatch] own-flight sweep failed:', err instanceof Error ? err.message : err)
+    }
+
+    // TravelQuoteGPT file handler → File Handler: new bookings at once, the
+    // rest every 30 min (a handler re-assigned on the desk follows).
+    try {
+      const fresh = summary.created.length ? await syncB2cFileHandlers(summary.created) : null
+      const swept = await sweepB2cFileHandlers()
+      const written = [...(fresh?.written ?? []), ...(swept?.written ?? [])]
+      if (written.length) console.log(`[B2cWatch] file handler from TravelQuoteGPT on ${written.join(', ')}`)
+    } catch (err) {
+      console.error('[B2cWatch] file-handler sync failed:', err instanceof Error ? err.message : err)
     }
 
     return { ran: true, summary }

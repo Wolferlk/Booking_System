@@ -60,6 +60,8 @@ import AppleSystemActions from '@/components/bookings/applesystem-actions'
 import B2cUpdateActions from '@/components/bookings/b2c-update-actions'
 import RaiseIssueButton from '@/components/alert-mail/raise-issue-button'
 import B2cAmendmentAttention from '@/components/bookings/b2c-amendment-attention'
+import AsHeldAmendment from '@/components/bookings/as-held-amendment'
+import B2cFileHandlerHint from '@/components/bookings/b2c-file-handler-hint'
 import B2cVersionPanel, { type VersionViewState } from '@/components/bookings/b2c-version-panel'
 import B2cOrderPanel from '@/components/bookings/b2c-order-panel'
 import B2cFlowPanel from '@/components/bookings/b2c-flow-panel'
@@ -1692,6 +1694,7 @@ Wishing you a wonderful trip! ✈️
         {/* Aahaas B2C: the store amended this booking (a new store order) and it
             was applied here — flagged until somebody has checked it. */}
         {(booking as any)?.isB2c && <B2cAmendmentAttention bookingRef={ref} onChange={load} />}
+        {booking && !(booking as any)?.isB2c && <AsHeldAmendment bookingRef={ref} onChange={load} />}
 
         {isCancelled && (
           <div data-cancel-banner className="relative overflow-hidden rounded-xl border-2 border-red-300 bg-gradient-to-r from-red-50 via-rose-50 to-red-50 p-5 shadow-sm">
@@ -2599,6 +2602,9 @@ Wishing you a wonderful trip! ✈️
                   </button>
                 )}
               </div>
+              {(booking as any)?.isB2c && (
+                <B2cFileHandlerHint bookingRef={ref} fileHandler={(booking.fileHandler as string | null) ?? null} onChange={load} />
+              )}
             </div>
             <div>
               <p className="text-[10px] uppercase tracking-wider text-slate-400 font-semibold mb-0.5">Booking Confirmed By</p>

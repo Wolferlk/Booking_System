@@ -100,6 +100,12 @@ interface Pending {
   notes?: string[]
   changed: string[]
   fields: FieldRec[]
+  autoApplied?: string[]
+  arrival?: string | null
+  departure?: string | null
+  agent?: string | null
+  ended?: boolean
+  cancelled?: boolean
 }
 
 type Range = 'yesterday' | 'today' | '7d' | 'review'
@@ -538,30 +544,66 @@ function UpdateList({ items }: { items: UpdateEntry[] }) {
 }
 
 function PendingList({ items }: { items: Pending[] }) {
+  const [showEnded, setShowEnded] = useState(false)
   if (items.length === 0) return <p className="py-6 text-center text-sm text-slate-400">Nothing is waiting for review.</p>
+  const live = items.filter((p) => !p.ended)
+  const ended = items.filter((p) => p.ended)
+  const today = new Date().toISOString().slice(0, 10)
+  const soon = (d?: string | null) => {
+    if (!d) return null
+    const days = Math.round((new Date(`${d}T00:00:00Z`).getTime() - new Date(`${today}T00:00:00Z`).getTime()) / 86_400_000)
+    return days <= 0 ? 'on tour / arriving today' : days === 1 ? 'arrives tomorrow' : `arrives in ${days} days`
+  }
+  const row = (p: Pending) => {
+    const when = soon(p.arrival)
+    const urgent = !p.ended && !!p.arrival && p.arrival <= new Date(Date.now() + 3 * 86_400_000).toISOString().slice(0, 10)
+    return (
+      <li key={p.bookingRef} className={`py-2.5 ${p.ended ? 'opacity-70' : ''}`}>
+        <div className="flex flex-wrap items-center gap-2 text-xs">
+          <Link href={`/dashboard/bookings/${p.bookingRef}`} className="font-mono font-semibold text-slate-900 hover:text-brand-600">{p.bookingRef}</Link>
+          {p.agent && <span className="max-w-[12rem] truncate text-slate-500">{p.agent}</span>}
+          <span className={`rounded-full px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide ${
+            p.reason === 'auto-apply-off' ? 'bg-slate-100 text-slate-600' : 'bg-amber-100 text-amber-800'
+          }`}>{REASON_LABEL[p.reason]}</span>
+          {p.cancelled
+            ? <span className="rounded-full bg-rose-100 px-2 py-0.5 text-[10px] font-bold text-rose-700">cancelled in OPS</span>
+            : p.ended
+              ? <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-bold text-slate-500">trip ended {p.departure}</span>
+              : when && <span className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${urgent ? 'bg-rose-100 text-rose-700' : 'bg-sky-50 text-sky-700'}`}>{when}</span>}
+          <span className="text-slate-400">found {fmtDateTime(p.at)}</span>
+          <Link href={`/dashboard/bookings/${p.bookingRef}`} className="ml-auto inline-flex items-center gap-1 text-[11px] font-semibold text-brand-600 hover:underline">
+            Decide on the booking <ArrowRight className="w-3 h-3" />
+          </Link>
+        </div>
+        {p.autoApplied && p.autoApplied.length > 0 && (
+          <p className="mt-1 text-[11px] text-emerald-700">Already applied automatically: {p.autoApplied.map((k) => FIELD_LABEL[k] ?? k).join(', ')}</p>
+        )}
+        {p.notes && p.notes.length > 0 && (
+          <ul className="mt-1 space-y-0.5">
+            {p.notes.map((n) => <li key={n} className="flex items-center gap-1 text-[11px] text-amber-800"><AlertTriangle className="w-3 h-3" /> {n}</li>)}
+          </ul>
+        )}
+        <FieldDiffs fields={p.fields} changed={p.changed} />
+      </li>
+    )
+  }
   return (
-    <ul className="divide-y divide-slate-100">
-      {items.map((p) => (
-        <li key={p.bookingRef} className="py-2.5">
-          <div className="flex flex-wrap items-center gap-2 text-xs">
-            <Link href={`/dashboard/bookings/${p.bookingRef}`} className="font-mono font-semibold text-slate-900 hover:text-brand-600">{p.bookingRef}</Link>
-            <span className={`rounded-full px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide ${
-              p.reason === 'auto-apply-off' ? 'bg-slate-100 text-slate-600' : 'bg-amber-100 text-amber-800'
-            }`}>{REASON_LABEL[p.reason]}</span>
-            <span className="text-slate-400">found {fmtDateTime(p.at)}</span>
-            <Link href={`/dashboard/bookings/${p.bookingRef}`} className="ml-auto inline-flex items-center gap-1 text-[11px] font-semibold text-brand-600 hover:underline">
-              Review with Fetch Data from API <ArrowRight className="w-3 h-3" />
-            </Link>
-          </div>
-          {p.notes && p.notes.length > 0 && (
-            <ul className="mt-1 space-y-0.5">
-              {p.notes.map((n) => <li key={n} className="flex items-center gap-1 text-[11px] text-amber-800"><AlertTriangle className="w-3 h-3" /> {n}</li>)}
-            </ul>
-          )}
-          <FieldDiffs fields={p.fields} changed={p.changed} />
-        </li>
-      ))}
-    </ul>
+    <div>
+      <p className="mb-1 text-[11px] text-slate-500">
+        Each booking shows a decision card at the top of its page: take Apple System&rsquo;s value or keep OPS&rsquo;s, per field.
+      </p>
+      {live.length > 0
+        ? <ul className="divide-y divide-slate-100">{live.map(row)}</ul>
+        : <p className="py-4 text-center text-sm text-slate-400">Nothing upcoming is waiting.</p>}
+      {ended.length > 0 && (
+        <div className="mt-3 border-t border-slate-100 pt-2">
+          <button onClick={() => setShowEnded((v) => !v)} className="text-[11px] font-semibold text-slate-500 hover:text-slate-700">
+            {showEnded ? 'Hide' : 'Show'} {ended.length} for trips already over or cancelled
+          </button>
+          {showEnded && <ul className="divide-y divide-slate-100">{ended.map(row)}</ul>}
+        </div>
+      )}
+    </div>
   )
 }
 
