@@ -269,7 +269,11 @@ export async function GET(req: NextRequest) {
 
   const resolved = conversations.map(([phone, entry]) => ({
     phone, entry,
-    booking: bookingsByPhone.get(phone)?.[0] ?? (entry.ref ? bookingByRef.get(entry.ref) ?? null : null),
+    booking: bookingsByPhone.get(phone)?.[0]
+      ?? (entry.ref ? bookingByRef.get(entry.ref) : null)
+      // Only on a file whose number is typed with spaces: the open chat links it
+      // too. Not for a country desk, whose access check matches exact numbers.
+      ?? (scopeCountry ? null : otherBookingsOf(phone, undefined)[0] ?? null),
   }))
 
   // Lead guest per linked booking, so the list can say whose chat it is.

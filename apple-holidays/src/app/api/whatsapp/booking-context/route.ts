@@ -17,7 +17,7 @@ import { prisma } from '@/lib/prisma'
 import { canSeeAllCountries } from '@/lib/rbac'
 import { isInCountryScope } from '@/lib/country-detection'
 import {
-  WHATSAPP_STAFF_ROLES, canAccessWhatsAppPhone, normalisePhone, whatsappInboxCountry,
+  WHATSAPP_STAFF_ROLES, bookingRefsByLooseNumber, canAccessWhatsAppPhone, normalisePhone, whatsappInboxCountry,
 } from '@/lib/whatsapp'
 import { briefingTimezone, nowInTz } from '@/lib/customer-whatsapp-automation'
 import { portalLinkUrl, portalSendStatus } from '@/lib/portal-link-whatsapp'
@@ -139,14 +139,16 @@ export async function GET(req: NextRequest) {
     return isInCountryScope(country, userCountry)
   }
 
-  // The same two routes into a booking the inbox uses: a contact column, or the
-  // ref this number's own messages were filed under.
+  // The same routes into a booking the inbox uses: a contact column (also one
+  // typed with spaces, or a guest's extra number), or the ref this number's own
+  // messages were filed under.
   const filed = await prisma.whatsAppMessage.findMany({
     where:    { phone, NOT: { bookingRef: { startsWith: 'UNKNOWN:' } } },
     distinct: ['bookingRef'],
     select:   { bookingRef: true },
     take:     LINKED_LIMIT,
   })
+  const looseRefs = (await bookingRefsByLooseNumber()).get(phone) ?? []
   const variants = [phone, `+${phone}`]
   const linkedWhere: Prisma.BookingWhereInput = {
     OR: [
@@ -154,7 +156,7 @@ export async function GET(req: NextRequest) {
       { contactPhone:    { in: variants } },
       { agentWhatsapp:   { in: variants } },
       { agentPhone:      { in: variants } },
-      { bookingRef:      { in: filed.map(f => f.bookingRef) } },
+      { bookingRef:      { in: [...filed.map(f => f.bookingRef), ...looseRefs] } },
     ],
   }
 
