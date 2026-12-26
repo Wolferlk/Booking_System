@@ -51,7 +51,7 @@ export interface Snapshot {
   /** Guest email: Settings kill-switch (ON by default) + the guest email on file. */
   email?: { enabled: boolean; email: string | null; sent: { key: string; at: string; to: string | null }[] } | null
   /** Special B2B flight-only booking (agent-portal flight order): automations switched off. */
-  flightOnly?: { b2bUserId: number | null; checkedAt: string; switchedOffAt: string | null } | null
+  flightOnly?: { b2bUserId: number | null; checkedAt: string; switchedOffAt: string | null; emailsOffAt?: string | null } | null
 }
 
 const DAY = 86_400_000
@@ -166,8 +166,8 @@ export default function GuestAutopilot({ bookingRef, hasWhatsapp, canEdit, reloa
           <div className="min-w-0">
             <p className="text-[12.5px] font-semibold text-sky-900">Special flight-only booking · B2B agent portal</p>
             <p className="text-[11px] text-sky-800/80">
-              No automatic WhatsApp messages or AI calls for this booking — the number on file is usually the agent&apos;s.
-              {(switches.messages || switches.calls) ? ' Staff turned some automation back on by hand.' : ' Turn a switch on only if the traveller should get them.'}
+              No automatic WhatsApp messages, AI calls or guest emails for this booking. The contact on file is usually the agent&apos;s.
+              {(switches.messages || switches.calls || (emailsOn && snap.flightOnly.emailsOffAt)) ? ' Staff turned some automation back on by hand.' : ' Turn a switch on only if the traveller should get them.'}
               {snap.flightOnly.b2bUserId != null && <span className="opacity-70"> · agent #{snap.flightOnly.b2bUserId}</span>}
             </p>
           </div>

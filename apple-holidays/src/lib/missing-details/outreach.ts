@@ -243,8 +243,10 @@ export async function sendOutreach(ref: string, opts: SendOptions): Promise<Outr
   const by = opts.by
   const result: OutreachResult = { ...base, missing, mailKind: kind }
 
-  // Mail
-  if (channels.email) {
+  // Mail. Automatic runs leave a B2B flight-only booking alone while its Guest email switch is OFF.
+  const mailMuted = opts.trigger === 'auto' && await isB2bFlightOnly(b.bookingRef)
+    && await isGuestAutoOff(b.bookingRef, 'emails').catch(() => true)
+  if (channels.email && !mailMuted) {
     const rcpt = await resolveMdRecipients(b, cfg)
     result.to = rcpt.to
     result.cc = rcpt.cc

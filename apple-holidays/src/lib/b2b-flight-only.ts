@@ -7,15 +7,15 @@
  * like any B2C order, but there is no trip for ops to run, and the WhatsApp on
  * file is usually the agent's own number (the same few numbers repeat across
  * dozens of these orders). So the guest automations — daily plans, feedback,
- * portal/ticket WhatsApp, the call-permission request and AI calls — must not
- * run for them.
+ * portal/ticket WhatsApp, the call-permission request, AI calls and the guest
+ * emails (since 26 Dec 2026) — must not run for them.
  *
  * Enforcement is the per-booking Guest Autopilot switches (guest-auto-switches.ts),
- * which every sender already honours; `b2b-flight-only-apply.ts` turns both OFF
+ * which every sender already honours; `b2b-flight-only-apply.ts` turns them all OFF
  * once when a booking is first found to be flight-only. This module only keeps
  * the mark, so it is safe to import from anywhere (no WhatsApp/call imports).
  *
- *   b2b_flight_only:<REF>   { flightOnly, orderId, b2bUserId, otherLines, checkedAt, switchedOff? }
+ *   b2b_flight_only:<REF>   { flightOnly, orderId, b2bUserId, otherLines, checkedAt, switchedOff?, emailsOffAt? }
  *
  * Written once per booking. Staff can still turn the switches back on by hand;
  * because the mark exists, the sweep never turns them off again.
@@ -25,7 +25,7 @@ import { fetchB2bFlightFacts } from '@/lib/b2c-db'
 
 export const FLIGHT_ONLY_PREFIX = 'b2b_flight_only:'
 export const FLIGHT_ONLY_ACTOR = 'auto (B2B flight-only)'
-export const FLIGHT_ONLY_REASON = 'Special B2B flight-only booking (agent portal) — no automatic guest WhatsApp or AI calls'
+export const FLIGHT_ONLY_REASON = 'Special B2B flight-only booking (agent portal) — no automatic guest WhatsApp, AI calls or emails'
 /** Shown wherever a send is skipped for this reason. */
 export const FLIGHT_ONLY_SKIP = 'Special B2B flight-only booking — no automatic WhatsApp or AI calls'
 
@@ -38,9 +38,14 @@ export interface FlightOnlyMark {
   checkedAt: string
   /** Set when the switches were turned off because of this mark. */
   switchedOff?: { at: string; notes: string[] }
+  /**
+   * When the Guest email switch was handled. Marks from before 26 Dec 2026 have
+   * none: the sweep turns email off for them once, then sets this.
+   */
+  emailsOffAt?: string
 }
 
-export type FlightOnlyFact = Omit<FlightOnlyMark, 'checkedAt' | 'switchedOff'>
+export type FlightOnlyFact = Omit<FlightOnlyMark, 'checkedAt' | 'switchedOff' | 'emailsOffAt'>
 
 const keyOf = (ref: string) => ref.trim().toUpperCase()
 

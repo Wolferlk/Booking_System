@@ -2,13 +2,14 @@
  * Special B2B flight-only bookings — turning the guest automations off.
  *
  * Detection and the mark live in `b2b-flight-only.ts`. This module acts on it:
- * the first time a B2C booking is found to be flight-only, both Guest Autopilot
- * switches are turned OFF through the same `setGuestAutomation` the booking
+ * the first time a B2C booking is found to be flight-only, all three Guest
+ * Autopilot switches are turned OFF through the same `setGuestAutomation` the booking
  * page uses, so:
  *   · messages OFF → daily plans, feedback, portal/ticket WhatsApp and every
  *                    sweep skip it (liveBookingWhere / isGuestAutoOff)
  *   · calls OFF    → an active AI-call service is paused and any running
  *                    Allow-request reminders are stopped
+ *   · emails OFF   → no email copy of the daily plan, feedback, trip page or tickets
  * The panel then shows "Turned off by auto (B2B flight-only)". Each booking is
  * handled once (the mark), so a switch staff turn back on stays on.
  *
@@ -83,12 +84,13 @@ export async function markB2bFlightOnly(refs: string[], opts: { apply: boolean }
     if (!opts.apply) { out.newlyMarked.push({ bookingRef: ref, notes: [] }); continue }
     try {
       const notes: string[] = []
-      for (const kind of ['messages', 'calls'] as const) {
+      for (const kind of ['messages', 'calls', 'emails'] as const) {
         const r = await setGuestAutomation({ bookingRef: ref, kind, on: false, actor: FLIGHT_ONLY_ACTOR, reason: FLIGHT_ONLY_REASON })
         if (r.note) notes.push(r.note)
       }
       // Mark last: if switching failed, the next run tries again.
-      await writeFlightOnlyMark(ref, { ...fact, checkedAt: now, switchedOff: { at: new Date().toISOString(), notes } })
+      const at = new Date().toISOString()
+      await writeFlightOnlyMark(ref, { ...fact, checkedAt: now, switchedOff: { at, notes }, emailsOffAt: at })
       out.newlyMarked.push({ bookingRef: ref, notes })
     } catch (err) {
       out.error = `${ref}: could not switch off guest automation: ${err instanceof Error ? err.message : String(err)}`
@@ -131,6 +133,35 @@ async function enforcePausedCalls(marks: Map<string, FlightOnlyMark>): Promise<{
   return out
 }
 
+// ─── Guest email, for bookings marked before it was part of the rule ─────────
+
+const MAX_EMAIL_OFF_PER_SWEEP = 400
+
+/**
+ * Turn Guest email OFF once on flight-only bookings marked before email was
+ * covered. A booking whose switches staff changed by hand is left as they set
+ * it. Either way the mark gets `emailsOffAt`, so a switch staff turn back on
+ * later stays on. Never throws; a booking that fails is tried again next sweep.
+ */
+async function switchOffOlderEmails(marks: Map<string, FlightOnlyMark>): Promise<{ off: number; kept: number; failed: number }> {
+  const out = { off: 0, kept: 0, failed: 0 }
+  const todo = Array.from(marks.entries()).filter(([, m]) => m.flightOnly && !m.emailsOffAt).slice(0, MAX_EMAIL_OFF_PER_SWEEP)
+  for (const [ref, mark] of todo) {
+    try {
+      const cur = await getGuestAutoSwitches(ref)
+      const byStaff = !!cur.changedBy && cur.changedBy !== FLIGHT_ONLY_ACTOR
+      if (cur.emails && !byStaff) {
+        await setGuestAutomation({ bookingRef: ref, kind: 'emails', on: false, actor: FLIGHT_ONLY_ACTOR, reason: FLIGHT_ONLY_REASON })
+        out.off++
+      } else out.kept++
+      await writeFlightOnlyMark(ref, { ...mark, emailsOffAt: new Date().toISOString() })
+    } catch {
+      out.failed++
+    }
+  }
+  return out
+}
+
 // ─── Backfill sweep ──────────────────────────────────────────────────────────
 
 const SWEEP_EVERY_MS = 30 * 60 * 1000
@@ -160,6 +191,8 @@ export async function sweepB2bFlightOnly(opts: { apply: boolean; force?: boolean
     const todo = bookings.map((b) => b.bookingRef.trim().toUpperCase()).filter((r) => !marks.has(r)).slice(0, SWEEP_LIMIT)
     const r = await markB2bFlightOnly(todo, { apply: opts.apply })
     if (opts.apply) {
+      const e = await switchOffOlderEmails(marks)
+      if (e.off || e.failed) console.log(`[B2bFlightOnly] guest email turned off ${e.off} · left as staff set it ${e.kept} · failed ${e.failed}`)
       const p = await enforcePausedCalls(marks)
       if (p.paused || p.failed) console.log(`[B2bFlightOnly] AI-call services paused ${p.paused} · not accepted ${p.failed}`)
     }

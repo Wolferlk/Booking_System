@@ -79,7 +79,7 @@ async function snapshot(b: GateBooking) {
     email,
     // Special B2B flight-only booking (agent-portal flight order) — see lib/b2b-flight-only.ts.
     flightOnly: flightOnly?.flightOnly
-      ? { b2bUserId: flightOnly.b2bUserId, checkedAt: flightOnly.checkedAt, switchedOffAt: flightOnly.switchedOff?.at ?? null }
+      ? { b2bUserId: flightOnly.b2bUserId, checkedAt: flightOnly.checkedAt, switchedOffAt: flightOnly.switchedOff?.at ?? null, emailsOffAt: flightOnly.emailsOffAt ?? null }
       : null,
   }
 }

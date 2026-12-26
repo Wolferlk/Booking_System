@@ -148,7 +148,7 @@ function GuideBody({ g }: { g: AutopilotGuide }) {
           <li><b>Auto messages</b> controls the WhatsApp messages; <b>Auto AI calls</b> controls the call permission request and every AI call. Turning either OFF needs an emailed code.</li>
           <li>The guest only gets an agenda that Travel Experience has <b>confirmed</b> (slide to confirm on the Movement Chart). Until then those steps show as <i>Waiting</i>.</li>
           <li>Extra guest numbers and the Agent / Guest / Both route on the Agent Contact card decide <i>who</i> receives each message.</li>
-          <li>Cancelled, test and B2B flight-only bookings never get anything automatically.</li>
+          <li>Cancelled and test bookings never get anything automatically. B2B flight-only bookings start with messages, AI calls and Guest email all OFF.</li>
           {g.aiPlanSource === 'default' && <li>No AI-call plan was found on the call server for this booking yet, so the default plan is shown.</li>}
         </ul>
       </div>
