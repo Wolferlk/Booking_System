@@ -702,6 +702,38 @@ export async function renderDailyWorkbook(d: ReportData): Promise<{ buffer: Buff
     rows: complaints,
     empty: 'No complaints in this period.',
   })
+  const ub = d.upcoming.breakdown
+  if (ub) {
+    const lo = d.upcoming.leftOut
+    type URow = { group: string; label: string; all: number; active: number | null; cancelled: number | null }
+    const uRows: URow[] = [
+      { group: 'Total', label: 'All upcoming', all: ub.all, active: ub.active, cancelled: ub.cancelled + ub.pendingCancel },
+      ...ub.byStatus.map(r => ({ group: 'Status', ...r })),
+      ...ub.byCountry.map(r => ({ group: 'Country', ...r })),
+      ...ub.byChannel.map(r => ({ group: 'Channel', ...r })),
+      ...ub.marks.map(r => ({ group: 'Also', ...r })),
+      ...(lo ? [
+        { group: 'Not counted', label: lo.testsChecked === false ? 'Test files (register not readable)' : 'Test files', all: lo.tests, active: null, cancelled: null },
+        { group: 'Not counted', label: 'B2B Agent Portal flights', all: lo.portal ?? 0, active: null, cancelled: null },
+        { group: 'Not counted', label: 'Replaced B2C versions', all: lo.replaced, active: null, cancelled: null },
+      ] : []),
+    ]
+    plan.table<URow>({
+      name: 'Upcoming Breakdown', tab: P.b2c,
+      title: 'Upcoming breakdown',
+      description: 'The same count and split All Bookings shows with arrival set from tomorrow. "On the page" includes cancelled files; "Active" is the report\'s Upcoming figure.',
+      totals: `${ub.all} on the page · ${ub.active} active · ${ub.cancelled} cancelled · ${ub.pendingCancel} cancel pending`,
+      what: 'Upcoming count by status, country and channel',
+      cols: [
+        { header: 'Group', width: 14, value: x => x.group },
+        { header: 'Item', width: 40, value: x => x.label },
+        { header: 'On the page', width: 13, kind: 'int', value: x => x.all },
+        { header: 'Active', width: 11, kind: 'int', value: x => x.active },
+        { header: 'Cancelled / pending', width: 15, kind: 'int', value: x => x.cancelled },
+      ],
+      rows: uRows,
+    })
+  }
   plan.table({
     name: 'Upcoming', tab: P.b2c,
     title: 'Upcoming arrivals',

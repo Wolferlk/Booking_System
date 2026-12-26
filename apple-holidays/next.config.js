@@ -1,5 +1,14 @@
+const { buildVersion } = require('./scripts/build-version')
+
+const { version, builtAt } = buildVersion()
+
 /** @type {import('next').NextConfig} */
 const nextConfig = {
+  // Shown at the bottom of the sidebar (src/lib/app-version.ts).
+  env: {
+    NEXT_PUBLIC_APP_VERSION: version,
+    NEXT_PUBLIC_APP_BUILT_AT: builtAt,
+  },
   eslint: {
     // Ignore ESLint errors during builds
     ignoreDuringBuilds: true,

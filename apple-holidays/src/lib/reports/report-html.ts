@@ -1878,6 +1878,49 @@ function aiCommsSection(d: ReportData): string {
   )
 }
 
+/** "82 test files, 105 B2B Agent Portal flights, 2 replaced B2C versions". */
+function upcomingLeftOutText(l: NonNullable<ReportData['upcoming']['leftOut']>): string {
+  const some = (n: number, one: string, many: string) => (n > 0 ? [`${num(n)} ${n === 1 ? one : many}`] : [])
+  return [
+    ...(l.testsChecked === false ? ['test register not readable, so tests may be counted'] : some(l.tests, 'test file', 'test files')),
+    ...some(l.portal ?? 0, 'B2B Agent Portal flight', 'B2B Agent Portal flights'),
+    ...some(l.replaced, 'replaced B2C version', 'replaced B2C versions'),
+  ].join(', ')
+}
+
+/** The All Bookings result bar as one table: status, country, channel, marks. */
+function upcomingBreakdownBlock(d: ReportData): string {
+  const b = d.upcoming.breakdown
+  if (!b) return ''
+  const from = formatReportDate(shiftDate(d.window.today, 1))
+  const group = (title: string, rows: typeof b.byStatus) => rows.length
+    ? `<tr><td colspan="4" style="padding:9px 8px 4px 8px;font:700 10px/1.3 ${FONT};color:${C.muted};text-transform:uppercase;letter-spacing:.08em;">${esc(title)}</td></tr>` +
+      rows.map(r => `<tr>
+        ${td(esc(r.label), { color: C.ink })}
+        ${td(num(r.all), { align: 'right', bold: true, color: C.ink })}
+        ${td(num(r.active), { align: 'right' })}
+        ${td(r.cancelled ? num(r.cancelled) : '—', { align: 'right', color: C.muted })}
+      </tr>`).join('')
+    : ''
+  const left = d.upcoming.leftOut ? upcomingLeftOutText(d.upcoming.leftOut) : ''
+  return `<div style="padding-bottom:18px;"><div class="h3">Same count as All Bookings (arrival from ${from})</div>` +
+    tableOpen([
+      { text: '' },
+      { text: 'On the page', align: 'right', width: '90' },
+      { text: 'Active', align: 'right', width: '70' },
+      { text: 'Cancelled / pending', align: 'right', width: '120' },
+    ]) +
+    `<tr>
+      ${td('Total', { bold: true, color: C.ink })}
+      ${td(num(b.all), { align: 'right', bold: true, color: C.ink })}
+      ${td(num(b.active), { align: 'right', bold: true, color: C.brand })}
+      ${td(num(b.cancelled + b.pendingCancel), { align: 'right', bold: true, color: C.muted })}
+    </tr>` +
+    group('Status', b.byStatus) + group('Country', b.byCountry) + group('Channel', b.byChannel) + group('Also', b.marks) +
+    TABLE_CLOSE +
+    (left ? `<div class="more">Not in these counts: ${esc(left)}.</div>` : '') + '</div>'
+}
+
 function upcomingSection(d: ReportData): string {
   const u = d.upcoming
 
@@ -1917,10 +1960,10 @@ function upcomingSection(d: ReportData): string {
 
   return section(
     'Upcoming tours',
-    `From ${formatReportDate(d.window.today)} onwards · full forward book`,
+    `Arriving from ${formatReportDate(shiftDate(d.window.today, 1))} onwards · active bookings`,
     C.b2c,
-    kpis +
-      `<div class="h3">Country-wise</div>${countryTable(u.byCountry)}` +
+    kpis + upcomingBreakdownBlock(d) +
+      `<div class="h3">Country-wise (active)</div>${countryTable(u.byCountry)}` +
       (months ? `<div style="padding-top:18px;">${months}</div>` : '') +
       imminent,
   )
@@ -2404,11 +2447,19 @@ function summaryStrip(d: ReportData): string {
       sub: d.upcoming.days2to7 != null
         ? `${num(d.upcoming.next7)} in 7 days = ${num(d.upcoming.tomorrow ?? 0)} tomorrow + ${num(d.upcoming.days2to7)} in days 2–7`
         : `${num(d.upcoming.next7)} arriving in 7 days`,
+      // The same split All Bookings shows for "arrival from tomorrow".
+      rows: d.upcoming.breakdown ? [
+        { label: 'On the page', value: num(d.upcoming.breakdown.all) },
+        { label: 'Active', value: num(d.upcoming.breakdown.active) },
+        { label: 'Cancelled', value: num(d.upcoming.breakdown.cancelled) },
+        { label: 'Cancel pending', value: num(d.upcoming.breakdown.pendingCancel) },
+        ...d.upcoming.breakdown.byCountry.map(r => ({ label: r.label, value: num(r.active) })),
+        ...d.upcoming.breakdown.byChannel.map(r => ({ label: r.label, value: num(r.active) })),
+      ] : undefined,
       // The big number is every future arrival; All Bookings' "Upcoming" card is days 2–7 only.
-      note: `All arrivals from ${formatReportDate(shiftDate(d.window.today, 1))} on · ${num(d.upcoming.pax)} guests · `
-        + `All Bookings "Tomorrow" = ${num(d.upcoming.tomorrow ?? 0)}, "Upcoming" = days 2–7 only · cancelled`
-        + (d.upcoming.leftOut ? `, ${num(d.upcoming.leftOut.tests)} test and ${num(d.upcoming.leftOut.replaced)} replaced B2C version(s)` : '')
-        + ' left out',
+      note: `Active arrivals from ${formatReportDate(shiftDate(d.window.today, 1))} on · ${num(d.upcoming.pax)} guests · `
+        + `country and channel are active only · All Bookings "Upcoming" card = days 2–7 only`
+        + (d.upcoming.leftOut && upcomingLeftOutText(d.upcoming.leftOut) ? ` · not counted: ${upcomingLeftOutText(d.upcoming.leftOut)}` : ''),
     },
     {
       // Moved to cancel pending in the period — each needs accounts approval.

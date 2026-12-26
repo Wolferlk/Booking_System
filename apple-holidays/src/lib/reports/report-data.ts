@@ -23,7 +23,7 @@
 import { prisma } from '@/lib/prisma'
 import type { BookingSource } from '@/lib/booking-source'
 import {
-  BOOKING_SELECT, CANCELLED_STATUSES, UNASSIGNED, channelSplit, daysBetween,
+  BOOKING_SELECT, CANCELLED_STATUSES, UNASSIGNED, channelSplit, countryWhere, daysBetween,
   inSelectedCountries, isCancelledStatus, isoDate, labelFor, resolveCountry, rollUpByCountry, sumByCurrency, toLine,
   type BookingLine, type ChannelSplit, type CountryRow, type MoneyByCurrency,
 } from './booking-lines'
@@ -60,6 +60,8 @@ import { collectB2cDay, type B2cDaySection } from './b2c-day'
 import type { Prisma } from '@prisma/client'
 import { loadTestBookings, testBookingKey, testBookingReference, testBookingRefs } from '@/lib/test-bookings'
 import { getVersionLinks } from '@/lib/b2c-version-links'
+import { flightPortalRefs } from '@/lib/b2c-flight-portal'
+import { splitUpcoming, type UpcomingBreakdown, type UpcomingLeftOut } from './upcoming-breakdown'
 import { reportScope } from './report-scope'
 import { collectGuestVoice, EMPTY_GUEST_VOICE, type GuestVoiceSection } from './guest-voice'
 import { collectAiComms, type AiCommsSection } from './ai-comms'
@@ -332,8 +334,10 @@ export interface UpcomingSection {
   tomorrow?: number
   /** Day 2 to day 7 — All Bookings' "Upcoming" card (next7 = tomorrow + this). */
   days2to7?: number
-  /** Left out like All Bookings does: test-register files, replaced B2C versions. */
-  leftOut?: { tests: number; replaced: number }
+  /** Left out like All Bookings does: test files, replaced B2C versions, agent-portal flights. */
+  leftOut?: UpcomingLeftOut
+  /** The same split All Bookings shows for "arrival from tomorrow". */
+  breakdown?: UpcomingBreakdown
   next30: number
   beyond30: number
   byCountry: CountryRow[]
@@ -2041,7 +2045,6 @@ async function collectCancellationFlow(w: ReportWindow, countries: string[]): Pr
 }
 
 async function collectUpcoming(w: ReportWindow, countries: string[], maxRows: number): Promise<UpcomingSection> {
-  const scope = await reportScope(countries)
   const tomorrow = zonedDayStart(shiftDate(w.today, 1), w.timezone)
   const in7 = zonedDayStart(shiftDate(w.today, 8), w.timezone)
   const in30 = zonedDayStart(shiftDate(w.today, 31), w.timezone)
@@ -2049,26 +2052,28 @@ async function collectUpcoming(w: ReportWindow, countries: string[], maxRows: nu
   const rows = await prisma.booking.findMany({
     where: {
       arrivalDate: { gte: tomorrow },
-      // Cancelled and cancel-pending both mean the guest is not travelling.
-      status: { notIn: [...CANCELLED_STATUSES] },
-      ...(scope ?? {}),
+      ...(countryWhere(countries) ?? {}),
     },
-    select: BOOKING_SELECT,
+    select: { ...BOOKING_SELECT, activityOnly: true },
     orderBy: { arrivalDate: 'asc' },
   })
 
-  // Same list as All Bookings (QA 19 Dec "upcoming count is wrong"): test
-  // bookings and B2C versions replaced by a newer booking are not trips.
-  const testRefs = new Set(await testBookingRefs().then(r => r.refs).catch(() => [] as string[]))
-  const links = await getVersionLinks(rows.map(r => r.bookingRef)).catch(() => new Map())
-  let tests = 0, replaced = 0
-  const live = rows.filter(r => {
-    if (testRefs.has(r.bookingRef)) { tests++; return false }
-    if (links.get(r.bookingRef)?.state === 'superseded') { replaced++; return false }
-    return true
-  })
-  const inScope = live.filter(r =>
-    inSelectedCountries(resolveCountry(r.operationCountry, r.bookingRef, r.tourDestination), countries))
+  // Same list as All Bookings (QA 19 + 26 Dec "upcoming count is wrong"): test
+  // files, B2C versions replaced by a newer booking and agent-portal flights
+  // are left out. They are read here rather than filtered in the query, so the
+  // report can say how many there were. Cancelled files are in the breakdown
+  // only; every figure below counts active ones.
+  const [testSet, links, portal] = await Promise.all([
+    testBookingRefs().catch(() => ({ refs: [] as string[], checked: false })),
+    getVersionLinks(rows.map(r => r.bookingRef)).catch(() => new Map()),
+    flightPortalRefs(),
+  ])
+  const { active: inScope, breakdown, leftOut } = splitUpcoming(rows, {
+    tests: new Set(testSet.refs),
+    testsChecked: testSet.checked,
+    portal: new Set(portal),
+    replaced: new Set(rows.map(r => r.bookingRef).filter(ref => links.get(ref)?.state === 'superseded')),
+  }, countries)
   const lines = inScope.map(toLine)
   const dayAfter = zonedDayStart(shiftDate(w.today, 2), w.timezone)
 
@@ -2094,7 +2099,8 @@ async function collectUpcoming(w: ReportWindow, countries: string[], maxRows: nu
     next7: inScope.filter(r => r.arrivalDate < in7).length,
     tomorrow: inScope.filter(r => r.arrivalDate < dayAfter).length,
     days2to7: inScope.filter(r => r.arrivalDate >= dayAfter && r.arrivalDate < in7).length,
-    leftOut: { tests, replaced },
+    leftOut,
+    breakdown,
     next30: inScope.filter(r => r.arrivalDate < in30).length,
     beyond30: inScope.filter(r => r.arrivalDate >= in30).length,
     byCountry: rollUpByCountry(lines),

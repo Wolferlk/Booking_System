@@ -17,6 +17,7 @@ import {
   Database, ListChecks, Smartphone, BookOpen, Construction, MessageSquareText, StickyNote, Siren, PhoneCall, Route,
 } from 'lucide-react'
 import { cn, getInitials } from '@/lib/utils'
+import { APP_BUILT_AT, APP_VERSION } from '@/lib/app-version'
 import { ROLE_LABELS } from '@/lib/rbac'
 import { canManageMailbox, canUseMailbox } from '@/lib/mailbox/access'
 import { useCountryFilter, type CountryFilter } from '@/hooks/use-country-filter'
@@ -1338,6 +1339,15 @@ export default function Sidebar() {
               <LogOut className="w-4 h-4" />
               <span className={cn(isCollapsed && 'lg:hidden')}>Sign out</span>
             </button>
+            {APP_VERSION && (
+              <p
+                title={APP_BUILT_AT ? `Built ${APP_BUILT_AT} (Sri Lanka time)` : undefined}
+                className={cn('px-3 pt-2 text-[11px] leading-4 text-slate-400 tabular-nums', isCollapsed && 'lg:hidden')}
+              >
+                <span className="font-semibold">v{APP_VERSION}</span>
+                {APP_BUILT_AT && <span> · {APP_BUILT_AT}</span>}
+              </p>
+            )}
           </div>
         )}
       </aside>
