@@ -129,6 +129,12 @@ const HOLD_PAX_SHARE = 0.5
 const HOLD_ROWS_SHARE = 0.5
 const HOLD_TOTAL_SHARE = 0.5
 
+/**
+ * Apple System's save screen starts its agent dropdown on agency 1, so a file
+ * saved again without choosing the agent comes back under this name.
+ */
+const APPLE_DEFAULT_AGENCY = /^al\s+mousim\b/i
+
 /** Run log size and its serialized byte budget (`value` is MySQL TEXT). */
 const MAX_LOG_ENTRIES = 30
 const MAX_LOG_BYTES = 40_000
@@ -423,8 +429,11 @@ export function largeChangeNotes(p: AsSyncResult, today: string): string[] {
  * the whole amendment — the added show and itinerary never reached OPS).
  *
  * Fields travel with what they mean: moved dates hold the date-bound
- * itinerary and hotels too; an agent change holds its booking id; a total
+ * itinerary and hotels too; an agent reset holds its booking id; a total
  * holds its currency; adults hold the whole pax set.
+ *
+ * A new agent is an ordinary amendment and is applied. Only a move to Apple
+ * System's default agency waits: it may be a real choice or just a re-save.
  */
 export function largeChangeHold(p: AsSyncResult, today: string): { notes: string[]; fields: Set<string>; sections: Set<SyncSection> } {
   const notes: string[] = []
@@ -446,8 +455,8 @@ export function largeChangeHold(p: AsSyncResult, today: string): { notes: string
   }
 
   const agent = field('agent')
-  if (agent?.from && agent.to) {
-    notes.push(`Agent changes from “${agent.from}” to “${agent.to}”`)
+  if (agent?.from && agent.to && APPLE_DEFAULT_AGENCY.test(agent.to.trim())) {
+    notes.push(`Agent changes from “${agent.from}” to “${agent.to}” — Apple System's default agent, often set by a re-save. Check it is meant`)
     fields.add('agent'); fields.add('agentBookingId')
   }
 
