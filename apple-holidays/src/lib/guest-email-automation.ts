@@ -24,6 +24,7 @@
  */
 import { prisma } from '@/lib/prisma'
 import { getGuestAutoSwitches } from '@/lib/guest-auto-switches'
+import { FLIGHT_ONLY_ACTOR, getFlightOnlyMark } from '@/lib/b2b-flight-only'
 import { isTestBookingForGuestMessages } from '@/lib/test-bookings'
 import { logBookingEventOnce } from '@/lib/booking-logs'
 import type { BrandAudience } from '@/lib/customer-branding'
@@ -99,12 +100,25 @@ export async function guestEmailLedger(bookingRef: string): Promise<{ key: strin
 }
 
 /**
+ * The booking's Guest email switch. A B2B flight-only booking marked before
+ * email was part of that rule still has the switch ON until the sweep reaches
+ * it; it counts as OFF from the start, unless staff set its switches by hand.
+ */
+async function guestEmailAllowed(bookingRef: string): Promise<boolean> {
+  const sw = await getGuestAutoSwitches(bookingRef)
+  if (!sw.emails) return false
+  if (sw.changedBy && sw.changedBy !== FLIGHT_ONLY_ACTOR) return true
+  const mark = await getFlightOnlyMark(bookingRef)
+  return !(mark?.flightOnly && !mark.emailsOffAt)
+}
+
+/**
  * The guest's addresses if this item is due by email now, else null.
  * Cheap when the master switch is off (one settings read).
  */
 export async function guestEmailDue(bookingRef: string, itemKey: string): Promise<string[] | null> {
   if (!(await guestEmailFeatureOn())) return null
-  if (!(await getGuestAutoSwitches(bookingRef)).emails) return null
+  if (!(await guestEmailAllowed(bookingRef))) return null
   const b = await prisma.booking.findUnique({ where: { bookingRef }, select: { contactEmail: true } })
   const to = guestEmailAddresses(b?.contactEmail)
   if (!to.length) return null
@@ -121,7 +135,7 @@ export async function guestEmailDue(bookingRef: string, itemKey: string): Promis
  */
 export async function guestEmailDueItems(bookingRef: string, itemKeys: string[]): Promise<{ to: string[]; keys: string[] } | null> {
   if (!itemKeys.length || !(await guestEmailFeatureOn())) return null
-  if (!(await getGuestAutoSwitches(bookingRef)).emails) return null
+  if (!(await guestEmailAllowed(bookingRef))) return null
   const b = await prisma.booking.findUnique({ where: { bookingRef }, select: { contactEmail: true } })
   const to = guestEmailAddresses(b?.contactEmail)
   if (!to.length) return null
