@@ -125,7 +125,8 @@ export async function tripTickets(driverId: string, trip: DriverTrip): Promise<T
   if (isSandboxBookingId(trip.bookingId)) return sandboxTickets(trip)
 
   const rows = await prisma.ticket.findMany({
-    where: { bookingId: trip.bookingId },
+    // A ticket the amended order no longer has is switched off (b2c-ticket-sync).
+    where: { bookingId: trip.bookingId, NOT: { activated: false, notes: { startsWith: '[Removed from store order]' } } },
     select: {
       id: true, type: true, qty: true, category: true, notes: true, createdAt: true,
       agendaItem: { select: { date: true } },

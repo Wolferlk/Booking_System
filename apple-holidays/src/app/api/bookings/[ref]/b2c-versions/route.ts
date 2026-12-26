@@ -102,7 +102,7 @@ export async function GET(_req: NextRequest, { params }: { params: { ref: string
     ? notices.find((n) => n.orderId === liveEntry.orderId && (!liveEntry.sameOrder || n.version === liveEntry.version))
     : undefined
   const liveStatus = notice
-    ? { applied: !!notice.appliedAt, lastError: notice.lastError ?? null, leftForReview: notice.leftForReview ?? [] }
+    ? { applied: !!notice.appliedAt, lastError: notice.lastError ?? null, leftForReview: notice.leftForReview ?? [], needsHand: notice.needsHand ?? [] }
     : null
 
   const sameOrderIds = Array.from(new Set(link.versions.filter((v) => v.sameOrder).map((v) => v.orderId)))

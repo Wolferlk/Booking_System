@@ -11,7 +11,8 @@ import { brandGuard, guardPdfText } from './customer-branding-server'
 import { readUploadAsBuffer, imageDimensions, fitImage } from './local-upload'
 import { withoutRetiredContacts } from './emergency-contacts'
 import { SERVICE_TYPE_SHORT_LABELS } from './service-types'
-import { range12h, to12h } from './clock-time'
+import { to12h } from './clock-time'
+import { movementTimeText } from './movement-time'
 import { flightLinePlain, linkFlight, transferDescription, type LinkableFlight } from './agenda-flight-link'
 import { loadFlightPickupRules } from './flight-pickup-rules-server'
 import {
@@ -547,21 +548,15 @@ export async function generateAgendaPdf(
           const a   = item.assignment
 
           const meal = normalizeMealPlan(item.mealPlan)
-          let meet = '—'
-          if (svc === 'SIC_TRANSFER' && (item.timeFrom || item.timeTo)) {
-            meet = range12h(item.timeFrom, item.timeTo)
-          } else if (item.meetingTime) {
-            // 12-hour with AM/PM: a guest reading "3:45" on a departure row has
-            // no way to tell a morning pickup from an afternoon one.
-            meet = to12h(item.meetingTime)
-          }
+          // 12-hour with AM/PM, the same rule in every guest document.
+          const meet = movementTimeText(item) || '—'
 
           // Flight the row belongs to, matched live off the booking's flight
           // table — never stored, so a reschedule shows up as soon as the
           // flight row is corrected. See lib/agenda-flight-link.ts.
           const link = linkFlight(item, (booking.flights ?? []) as LinkableFlight[], pickupRules)
           const flightNote = link
-            ? sanitizeText([flightLinePlain(link.flight), transferDescription(link)].filter(Boolean).join('  '))
+            ? sanitizeText([flightLinePlain(link.flight), transferDescription(link, item.meetingTime)].filter(Boolean).join('  '))
             : ''
 
           // Who runs the movement — vehicle vendor, driver + vehicle, tour

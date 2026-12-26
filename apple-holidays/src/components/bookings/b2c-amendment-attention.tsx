@@ -30,6 +30,7 @@ interface Notice {
   autoApplied?: boolean
   appliedChanges?: string[]
   leftForReview?: string[]
+  needsHand?: string[]
   lastError?: string | null
   acknowledgedAt?: string | null
 }
@@ -108,6 +109,11 @@ export default function B2cAmendmentAttention({ bookingRef, onChange }: { bookin
               Left for you (edited here, so not overwritten): {n.leftForReview!.join(', ')} — open Update Booking to decide.
             </p>
           )}
+          {(n.needsHand ?? []).map((t) => (
+            <p key={t} className="flex items-start gap-1 text-xs text-rose-700">
+              <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" /> {t}.
+            </p>
+          ))}
           {n.duplicateRef && (
             <p className="flex items-start gap-1 text-xs font-semibold text-rose-700">
               <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />

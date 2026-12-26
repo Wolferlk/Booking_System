@@ -54,6 +54,8 @@ export interface B2cVersionEntry {
   sameOrder?: boolean
   /** The store's own summary of the version. */
   reason?: string | null
+  /** The Travel Quote GPT quotation confirmed as this order: "AH520067/AMD8". */
+  quotationNo?: string | null
 }
 
 export type B2cVersionState = 'active' | 'superseded'
@@ -178,6 +180,27 @@ export function linksFromRows(
   return out
 }
 
+/** Order id → the quotation version confirmed as it. Empty when the store cannot say. */
+async function readQuotationNos(orderIds: number[]): Promise<Map<number, string>> {
+  const out = new Map<number, string>()
+  const ids = cleanIds(orderIds)
+  if (!ids.length) return out
+  try {
+    const rows = await b2cQuery<mysql.RowDataPacket & { order_id: number; quotation_ref: string | null; version: number | null }>(
+      `SELECT confirmed_order_id AS order_id, quotation_ref, version
+         FROM tbl_future_travel_quotation
+        WHERE confirmed_order_id IN (${ids.join(',')})
+        ORDER BY version`,   // integers only; the last version confirmed as an order wins
+    )
+    for (const r of rows) {
+      if (r.quotation_ref) out.set(Number(r.order_id), `${r.quotation_ref}/AMD${Math.max(1, Number(r.version) || 1)}`)
+    }
+  } catch (err) {
+    console.warn('[b2c-version-links] quotation numbers not read:', err instanceof Error ? err.message : err)
+  }
+  return out
+}
+
 /** Every store order of the chains these orders belong to (two reads). */
 async function readChains(orderIds: number[]): Promise<ChainRow[]> {
   const list = cleanIds(orderIds)
@@ -213,7 +236,9 @@ export async function refreshVersionLinks(orderIds: (number | string)[]): Promis
   })
   // A numeric ref shared with an agent booking is never linked from the store.
   const opsRefs = new Set(bookings.filter((b) => isB2cBooking(b.agent)).map((b) => b.bookingRef))
-  const links = linksFromRows(rows, opsRefs, new Date(), await fetchStoreVersions(allIds))
+  const [storeVersions, quoteNos] = await Promise.all([fetchStoreVersions(allIds), readQuotationNos(allIds)])
+  const links = linksFromRows(rows, opsRefs, new Date(), storeVersions)
+  for (const l of links) for (const v of l.versions) v.quotationNo = quoteNos.get(v.orderId) ?? null
 
   for (const l of links) {
     const key = B2C_VERSION_LINK_PREFIX + l.ref
@@ -263,8 +288,8 @@ export async function versionListContext(search: string | null): Promise<{ super
   const chainRefsForSearch = new Set<string>()
   if (term.length >= 3) {
     for (const l of links) {
-      const names = [String(l.chainId), ...l.versions.map((v) => String(v.orderId))]
-      if (names.some((n) => n.includes(term))) {
+      const names = [String(l.chainId), ...l.versions.flatMap((v) => [String(v.orderId), v.quotationNo ?? ''])]
+      if (names.some((n) => n.toUpperCase().includes(term.toUpperCase()))) {
         l.versions.forEach((v) => v.ref && chainRefsForSearch.add(v.ref))
         if (l.activeRef) chainRefsForSearch.add(l.activeRef)
       }

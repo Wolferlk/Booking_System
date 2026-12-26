@@ -6,6 +6,7 @@
  *   • generateConfirmationDocx  → Send 1 · Tour Confirmation (no drivers/tickets)
  *   • generateFullDetailsDocx   → Send 2 · Full Details + Drivers & Vouchers
  */
+import { movementTimeText } from '@/lib/movement-time'
 import { brandGuard, guardDocx } from '@/lib/customer-branding-server'
 import {
   Document, Packer, Paragraph, Table, TableRow, TableCell,
@@ -352,7 +353,7 @@ async function buildDocx(booking: any, includeDriversAndTickets: boolean): Promi
           new TextRun({ text: fmt(item.date), bold: true, size: 18, color: CLR.amber, font: 'Arial' }),
           new TextRun({ text: `   ${item.location ?? ''}`, bold: true, size: 18, color: CLR.slate, font: 'Arial' }),
           ...(svc ? [new TextRun({ text: `   ${svc}`, size: 15, color: CLR.muted, font: 'Arial' })] : []),
-          ...(item.meetingTime ? [new TextRun({ text: `   Meet: ${item.meetingTime}`, size: 15, color: CLR.muted, font: 'Arial' })] : []),
+          ...(movementTimeText(item) ? [new TextRun({ text: `   Meet: ${movementTimeText(item)}`, size: 15, color: CLR.muted, font: 'Arial' })] : []),
         ],
         spacing: { before: 100, after: 30 },
       }))

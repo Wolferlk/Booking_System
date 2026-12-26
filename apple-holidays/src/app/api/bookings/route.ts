@@ -750,6 +750,9 @@ export async function GET(req: NextRequest) {
           version: l.version,
           total: l.versions.length,
           activeRef: l.activeRef,
+          /** The amended order, when it is not the number this booking is filed under. */
+          amendedOrderId: l.state === 'active' && l.liveOrderId && String(l.liveOrderId) !== b.bookingRef ? l.liveOrderId : null,
+          quotationNo: l.versions.find((v: { live: boolean }) => v.live)?.quotationNo ?? null,
           replacedRefs: l.versions.filter((v: { ref: string | null }) => v.ref && v.ref !== l.activeRef).map((v: { ref: string | null }) => v.ref),
         }
       : null,

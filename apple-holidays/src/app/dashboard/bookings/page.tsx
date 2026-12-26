@@ -141,6 +141,8 @@ interface Booking {
     total: number
     activeRef: string | null
     replacedRefs: string[]
+    amendedOrderId?: number | null
+    quotationNo?: string | null
   } | null
   /** Refreshed from AppleSystem in the last 7 days / waiting for review (see as-update-log). */
   asUpdate?: {
@@ -1901,6 +1903,15 @@ function BookingsPageInner({ seed }: { seed: URLSearchParams }) {
                                 title={b.versionLink!.replacedRefs.length ? `Updated booking — replaces ${b.versionLink!.replacedRefs.join(', ')}` : 'Updated booking'}
                               >
                                 V{b.versionLink!.version} · Active{b.versionLink!.replacedRefs.length ? ` · was ${b.versionLink!.replacedRefs.join(', ')}` : ''}
+                              </span>
+                            )}
+                            {isActiveVersion && b.versionLink!.amendedOrderId && (
+                              <span
+                                className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-semibold bg-amber-100 text-amber-900 border border-amber-300"
+                                title={`Amended on Travel Quote GPT / the store. The file keeps its number ${b.bookingRef}; the current order is ${b.versionLink!.amendedOrderId}${b.versionLink!.quotationNo ? `, quotation ${b.versionLink!.quotationNo}` : ''}.`}
+                              >
+                                Amended · now <span className="font-mono font-bold">{b.versionLink!.amendedOrderId}</span>
+                                {b.versionLink!.quotationNo && <span className="font-mono">{b.versionLink!.quotationNo}</span>}
                               </span>
                             )}
                             {isCancelled && (

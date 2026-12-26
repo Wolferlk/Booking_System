@@ -24,7 +24,8 @@ import { resolveIsLeisure } from '@/lib/leisure-day'
 import { resolveIsHotelOnly, resolveNoDriverNeeded } from '@/lib/driver-requirement'
 import { withoutRetiredContacts } from '@/lib/emergency-contacts'
 import { SERVICE_TYPE_LABELS } from '@/lib/service-types'
-import { range12h, to12h } from '@/lib/clock-time'
+import { movementTimeText } from '@/lib/movement-time'
+import { to12h } from '@/lib/clock-time'
 import { flightLine, linkFlight, transferDescription, type LinkableFlight } from '@/lib/agenda-flight-link'
 import { loadFlightPickupRules } from '@/lib/flight-pickup-rules-server'
 import { customerEmailForDisplay } from '@/lib/booking-source'
@@ -450,12 +451,7 @@ export async function generateAgendaDocx(ref: string, showDrivers = true): Promi
             // 12-hour with AM/PM — the stored value is 24-hour, but a guest
             // reading "3:45" on a departure row cannot tell morning from
             // afternoon. See lib/clock-time.ts.
-            let meetDisplay = '—'
-            if (svc === 'SIC_TRANSFER' && (item.timeFrom || item.timeTo)) {
-              meetDisplay = range12h(item.timeFrom, item.timeTo)
-            } else if (item.meetingTime) {
-              meetDisplay = to12h(item.meetingTime)
-            }
+            const meetDisplay = movementTimeText(item) || '—'
 
             // The flight this row serves, matched live off booking.flights —
             // nothing is stored on the item, so an airline reschedule reaches
@@ -513,7 +509,7 @@ export async function generateAgendaDocx(ref: string, showDrivers = true): Promi
             // Flight sub-row — the sector and, for a transfer, the pickup rule
             // that follows from its departure time.
             if (link) {
-              const transfer = transferDescription(link)
+              const transfer = transferDescription(link, item.meetingTime)
               rowCells.push(new TableRow({
                 children: [new TableCell({
                   columnSpan: showDrivers ? 6 : 5,

@@ -14,6 +14,8 @@ interface MovementLike {
   toPoint?: string | null
   serviceType?: string | null
   meetingTime?: string | null
+  timeFrom?: string | null
+  timeTo?: string | null
   details?: string | null
   mealPlan?: string | null
   assignment?: AssignmentLike | null
@@ -84,14 +86,14 @@ export async function snapshotAgenda(agendaId: string | null | undefined) {
     where: { agendaId },
     select: {
       date: true, location: true, fromPoint: true, toPoint: true, serviceType: true,
-      meetingTime: true, mealPlan: true, details: true,
+      meetingTime: true, timeFrom: true, timeTo: true, mealPlan: true, details: true,
       assignment: { select: { driverName: true, driverPhone: true, vendorName: true, vehicleType: true, vehiclePlate: true, guideName: true, tourVendorName: true } },
     },
   }).catch(() => null)
 }
 
 const MOVEMENT_FIELDS: [keyof MovementLike, string][] = [
-  ['meetingTime', 'Meeting time'], ['location', 'Location'], ['fromPoint', 'From'], ['mealPlan', 'Meal plan'], ['details', 'Details'],
+  ['meetingTime', 'Meeting time'], ['timeFrom', 'Pickup from'], ['timeTo', 'Pickup until'], ['location', 'Location'], ['fromPoint', 'From'], ['mealPlan', 'Meal plan'], ['details', 'Details'],
 ]
 
 export async function logAgendaSave(bookingRef: string, before: MovementLike[] | null, after: MovementLike[], actor: Actor, origin?: AgendaSaveOrigin | null) {

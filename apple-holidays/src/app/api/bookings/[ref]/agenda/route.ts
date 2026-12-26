@@ -565,6 +565,8 @@ export async function POST(
       fromPoint: (item.fromPoint as string) ?? null,
       toPoint: (item.toPoint as string) ?? null,
       serviceType: normaliseServiceType(item.serviceType) ?? 'OWN_ARRANGEMENT',
+      timeFrom: item.timeFrom === undefined ? undefined : normaliseClock(item.timeFrom) ?? null,
+      timeTo: item.timeTo === undefined ? undefined : normaliseClock(item.timeTo) ?? null,
       meetingTime: normaliseClock(item.meetingTime) ?? null,
       mealPlan: (item.mealPlan as string) ?? null,
       details: (item.details as string) ?? null,

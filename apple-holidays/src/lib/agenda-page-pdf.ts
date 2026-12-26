@@ -24,8 +24,11 @@ import { createHash } from 'crypto'
 import { prisma } from '@/lib/prisma'
 import { putUpload, getUpload } from '@/lib/storage'
 import { generateAgendaPdf } from '@/lib/generate-agenda-pdf'
+import { loadFlightPickupRules } from '@/lib/flight-pickup-rules-server'
 
 export const PAGE_PDF_KEY_PREFIX = 'agenda_page_pdf:'
+/** 2 = 26 Dec 2026: free days without a time, one meeting time per transfer (VN43582). */
+const PAGE_LAYOUT = 2
 /** A real agenda is well under this; anything bigger is refused. */
 export const PAGE_PDF_MAX_BYTES = 15 * 1024 * 1024
 
@@ -122,7 +125,10 @@ export async function agendaDocFingerprint(ref: string): Promise<string | null> 
   // Ticket updatedAt is kept on purpose (stable() would drop it), as a plain string.
   const tickets = b.tickets.map(t => ({ ...t, changed: t.updatedAt.toISOString() }))
   const payload = stable({ ...b, tickets })
-  return createHash('sha256').update(JSON.stringify(payload)).digest('hex').slice(0, 32)
+  // The page also prints the airport timing rules. Raise LAYOUT when the print
+  // page itself changes, so a copy drawn by the old one is not sent.
+  const drawn = { layout: PAGE_LAYOUT, rules: await loadFlightPickupRules(), payload }
+  return createHash('sha256').update(JSON.stringify(drawn)).digest('hex').slice(0, 32)
 }
 
 export async function readPagePdfRecord(ref: string): Promise<PagePdfRecord | null> {

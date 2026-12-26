@@ -362,14 +362,21 @@ export function flightLinePlain(flight: LinkableFlight): string {
  * Written as operational instruction rather than a data dump: what the driver
  * does, when, and what the guest needs in hand. Returns `''` for a sector row —
  * the flight line alone says everything there.
+ *
+ * `chartTime` = the movement's own meeting time. When the desk's time differs
+ * from the calculated one, the sentence says the desk's: a guest PDF must not
+ * print "Meet 7:05 PM" with "Meeting time 6:50 PM" under it (VN43582).
  */
-export function transferDescription(link: FlightLink): string {
+export function transferDescription(link: FlightLink, chartTime?: string | null): string {
   const { flight, role, suggestedPickup, bufferMinutes, international } = link
+  const own = chartTime && to12h(chartTime) !== to12h(suggestedPickup ?? '') ? to12h(chartTime) : ''
   const buffer = durationWords(bufferMinutes)
 
   if (role === 'departure') {
     const bits: string[] = []
-    if (suggestedPickup) {
+    if (own) {
+      bits.push(`Hotel pickup at ${own} for ${flight.flightNo}${flight.depTime ? `, departing ${to12h(flight.depTime)}` : ''}.`)
+    } else if (suggestedPickup) {
       bits.push(
         `Hotel pickup at ${to12h(suggestedPickup)} — ${buffer} before the `
         + `${to12h(flight.depTime ?? '')} departure of ${flight.flightNo}.`,
@@ -392,7 +399,7 @@ export function transferDescription(link: FlightLink): string {
       `Meet on arrival of ${flight.flightNo}`
       + (flight.arrTime ? ` at ${to12h(flight.arrTime)}` : '')
       + ` into ${flight.toApt} Airport.`,
-      ...(suggestedPickup && bufferMinutes > 0
+      ...(own ? [`Meeting time ${own}.`] : suggestedPickup && bufferMinutes > 0
         ? [`Meeting time ${to12h(suggestedPickup)}, allowing ${buffer} after landing.`]
         : []),
       'Our representative waits in the arrivals hall with an Apple Holidays name board.',

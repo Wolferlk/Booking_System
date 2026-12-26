@@ -63,7 +63,7 @@ import B2cAmendmentAttention from '@/components/bookings/b2c-amendment-attention
 import AsHeldAmendment from '@/components/bookings/as-held-amendment'
 import B2cFileHandlerHint from '@/components/bookings/b2c-file-handler-hint'
 import { B2cQuoteAgentCard, B2cQuoteAgentName, useB2cQuoteAgent } from '@/components/bookings/b2c-quote-agent'
-import B2cVersionPanel, { type VersionViewState } from '@/components/bookings/b2c-version-panel'
+import B2cVersionPanel, { type AmendedNumber, type VersionViewState } from '@/components/bookings/b2c-version-panel'
 import B2cOrderPanel from '@/components/bookings/b2c-order-panel'
 import B2cFlowPanel from '@/components/bookings/b2c-flow-panel'
 import B2cAccountsPnlPanel from '@/components/bookings/b2c-accounts-pnl-panel'
@@ -219,6 +219,7 @@ export default function BookingDetailPage() {
   // Aahaas B2C store versions: an older version replaced by a newer booking is
   // blurred and locked under its banner (peek lifts the blur, never the lock).
   const [versionState, setVersionState] = useState<VersionViewState>(null)
+  const [amended, setAmended] = useState<AmendedNumber | null>(null)
   const [versionPeek, setVersionPeek] = useState(false)
   const [actionLoading, setActionLoading] = useState<string | null>(null)
   const [changeModal, setChangeModal] = useState(false)
@@ -1649,7 +1650,13 @@ Wishing you a wonderful trip! ✈️
     <div>
       <Header
         title={`Booking ${ref}`}
-        subtitle={(booking.agent as string) ?? ''}
+        subtitle={amended
+          ? <>
+              {(booking.agent as string) ?? ''} · <b className="text-amber-700">Amended (V{amended.version})
+              {String(amended.orderId) !== ref && <> · now order <span className="font-mono">{amended.orderId}</span></>}
+              {amended.quotationNo && <> · <span className="font-mono">{amended.quotationNo}</span></>}</b>
+            </>
+          : (booking.agent as string) ?? ''}
         actions={
           <div className="flex items-center gap-2">
             <ThemeSwitch theme={theme} onToggle={toggleTheme} />
@@ -1680,6 +1687,7 @@ Wishing you a wonderful trip! ✈️
           <B2cVersionPanel
             bookingRef={ref}
             onState={(s) => { setVersionState(s); setVersionPeek(false) }}
+            onAmended={setAmended}
             peeking={versionPeek}
             onPeek={setVersionPeek}
             onChange={load}

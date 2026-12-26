@@ -29,6 +29,7 @@ import { parse12h } from '@/lib/clock-time'
 import { normaliseServiceType } from '@/lib/service-types'
 import { logBookingEvent } from '@/lib/booking-logs'
 import { generateAgendaForBooking, type GeneratedAgendaItem } from '@/lib/agenda-ai-generate'
+import { chartFingerprint, readAgendaSeal } from '@/lib/agenda-confirm'
 import { applySlAllocationToNewChart } from '@/lib/sl-driver-allocation-sync'
 
 // ── Tunables (env overrides; defaults are what was asked for) ─────────────────
@@ -64,6 +65,8 @@ export type AutoGenStatus = {
   descriptions?: number
   error?: string | null
   nextAttemptAt?: string | null
+  /** The chart as generated. Still the same = nobody has edited it (rebuildUntouchedAgenda). */
+  fingerprint?: string | null
 }
 
 export function parseStatus(raw: string | null | undefined): AutoGenStatus | null {
@@ -170,7 +173,7 @@ function validDate(raw: unknown): Date | null {
  * movements written, or null when the booking already had a chart by the time
  * we got here (someone saved one while the AI was working).
  */
-async function saveIntoEmptyChart(ref: string, items: GeneratedAgendaItem[]): Promise<number | null> {
+async function saveIntoEmptyChart(ref: string, items: GeneratedAgendaItem[], replaceIds: string[] = []): Promise<number | null> {
   const rows = items
     .map(item => ({ item, date: validDate(item.date) }))
     .filter((r): r is { item: GeneratedAgendaItem; date: Date } => {
@@ -182,10 +185,17 @@ async function saveIntoEmptyChart(ref: string, items: GeneratedAgendaItem[]): Pr
   return prisma.$transaction(async (tx) => {
     const booking = await tx.booking.findUnique({
       where: { bookingRef: ref },
-      select: { id: true, tourAgenda: { select: { id: true, _count: { select: { items: true } } } } },
+      select: { id: true, tourAgenda: { select: { id: true, items: { select: { id: true } } } } },
     })
     if (!booking) throw new Error('Booking not found')
-    if (booking.tourAgenda && booking.tourAgenda._count.items > 0) return null
+    // Only the very rows the caller checked may be replaced: a save made while
+    // the AI was working recreates them under new ids, and wins.
+    const have = booking.tourAgenda?.items.map(i => i.id) ?? []
+    if (have.length !== replaceIds.length || have.some(id => !replaceIds.includes(id))) return null
+    if (replaceIds.length) {
+      const gone = await tx.agendaItem.deleteMany({ where: { id: { in: replaceIds }, assignment: { is: null } } })
+      if (gone.count !== replaceIds.length) throw new Error('The chart changed while it was being rebuilt')
+    }
 
     const agendaId = booking.tourAgenda?.id
       ?? (await tx.tourAgenda.create({ data: { bookingId: booking.id } })).id
@@ -277,6 +287,7 @@ export async function autoGenerateAgenda(ref: string, trigger: AutoGenTrigger, o
     return await finish(ref, {
       ...mine, state: 'done', items: saved, error: null,
       descriptions: result.confirmationDescriptions.replaced,
+      fingerprint: (await chartFingerprint(ref).catch(() => null))?.fingerprint ?? null,
     })
   } catch (err) {
     const msg = (err instanceof Error ? err.message : String(err)).slice(0, 500)
@@ -286,6 +297,93 @@ export async function autoGenerateAgenda(ref: string, trigger: AutoGenTrigger, o
       ...mine, state: 'failed', error: msg,
       nextAttemptAt: mine.attempts >= MAX_ATTEMPTS ? null : new Date(Date.now() + wait * 60_000).toISOString(),
     })
+  }
+}
+
+export type RebuildResult =
+  | { state: 'rebuilt'; items: number }
+  /** There is a chart and it stays: `why` says so in plain words. */
+  | { state: 'kept'; why: string }
+  /** No chart yet — the normal sweep / page open builds it from the new details. */
+  | { state: 'none' }
+
+/** Why this chart must not be rebuilt, or null when nobody has worked on it. */
+async function whyKeepChart(ref: string, bookingId: string, arrival: Date, itemIds: string[], generated: string | null | undefined): Promise<string | null> {
+  if ((await readAgendaSeal(ref)).sealed) return 'it is confirmed by Travel Experience'
+  if (arrival.getTime() <= Date.now()) return 'the trip has started'
+  const where = { agendaItemId: { in: itemIds } }
+  // Everything the desks key by movement id. A read that fails must not count as "nothing there".
+  const [assigned, tickets, ...desk] = await Promise.all([
+    prisma.assignment.count({ where }),
+    prisma.ticket.count({ where: { bookingId, ...where } }),
+    prisma.agendaTicketsControl.count({ where }),
+    prisma.agendaMcDetail.count({ where }),
+    prisma.agendaMcDone.count({ where }),
+    prisma.agendaMcSupplier.count({ where }),
+    prisma.agendaItemService.count({ where: { bookingRef: ref } }),
+  ])
+  if (assigned) return 'drivers or vendors are already allocated on it'
+  if (tickets) return 'tickets are already placed on its days'
+  if (desk.some(n => n > 0)) return 'the desk already filled movement details on it'
+  if (!generated) return 'it was made before edits were tracked, so it may have been edited'
+  const now = await chartFingerprint(ref)
+  return now?.fingerprint === generated ? null : 'it was edited after it was generated'
+}
+
+/**
+ * The booking's details changed (store amendment): build its chart again, but
+ * only when it is exactly as the AI made it — not edited, confirmed, allocated
+ * or in use. The new chart is made first; the old rows go in the same
+ * transaction that writes it, so a failure keeps the old chart.
+ */
+export async function rebuildUntouchedAgenda(ref: string, reason: string): Promise<RebuildResult> {
+  try {
+    const booking = await prisma.booking.findUnique({
+      where: { bookingRef: ref },
+      select: { id: true, arrivalDate: true, flightOnly: true, tourAgenda: { select: { items: { select: { id: true } } } } },
+    })
+    const ids = booking?.tourAgenda?.items.map(i => i.id) ?? []
+    if (!booking || booking.flightOnly || !ids.length) return { state: 'none' }
+    const row = await prisma.systemSetting.findUnique({ where: { key: KEY(ref) } })
+    const status = parseStatus(row?.value)
+    const keep = await whyKeepChart(ref, booking.id, booking.arrivalDate, ids, status?.fingerprint)
+    if (keep) return { state: 'kept', why: keep }
+    if (!(await isAutoGenEnabled())) return { state: 'kept', why: 'Auto-Generate Agenda is switched off' }
+
+    const mine = await claim(ref, { raw: row?.value ?? null, status }, 'sweep')
+    if (!mine) return { state: 'kept', why: 'it was being generated at the same moment' }
+    const restore = (error: string | null) => finish(ref, { ...status!, error })
+    try {
+      const result = await generateAgendaForBooking(ref)
+      if (!result.ok) throw new Error(result.error)
+      const late = await whyKeepChart(ref, booking.id, booking.arrivalDate, ids, status?.fingerprint)
+      const saved = late ? null : await saveIntoEmptyChart(ref, result.items, ids)
+      if (saved === null) {
+        await restore(null)
+        return { state: 'kept', why: late ?? 'somebody saved it at the same moment' }
+      }
+      await applySlAllocationToNewChart(booking.id).catch(err =>
+        console.error(`[AgendaAutoGen] ${ref}: carrying the allocation failed:`, err instanceof Error ? err.message : err))
+      await finish(ref, {
+        ...mine, state: 'done', items: saved, error: null, descriptions: result.confirmationDescriptions.replaced,
+        fingerprint: (await chartFingerprint(ref).catch(() => null))?.fingerprint ?? null,
+      })
+      await logBookingEvent({
+        bookingRef: ref, section: 'agenda', action: 'auto_generated', source: 'automation',
+        actor: { name: 'AI Auto-Generate' },
+        summary: `Movement chart built again by AI — ${saved} movement${saved === 1 ? '' : 's'} (was ${ids.length}, not edited by anyone)`,
+        reason,
+      }).catch(() => {})
+      return { state: 'rebuilt', items: saved }
+    } catch (err) {
+      const msg = (err instanceof Error ? err.message : String(err)).slice(0, 300)
+      console.error(`[AgendaAutoGen] ✗ rebuild ${ref}:`, msg)
+      await restore(msg)
+      return { state: 'kept', why: 'building it again failed' }
+    }
+  } catch (err) {
+    console.error(`[AgendaAutoGen] ✗ rebuild ${ref}:`, err instanceof Error ? err.message : err)
+    return { state: 'kept', why: 'it could not be checked' }
   }
 }
 

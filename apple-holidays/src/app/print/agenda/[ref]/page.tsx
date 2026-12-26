@@ -7,7 +7,9 @@ import { countryLabel } from '@/lib/country-detection'
 import Image from 'next/image'
 import { TicketStub, type StubTicket } from '@/components/tickets/ticket-stub'
 import { isPurchasedTicket, ticketFileKind } from '@/lib/ticket-notes'
-import { range12h, to12h } from '@/lib/clock-time'
+import { to12h } from '@/lib/clock-time'
+import { movementTimeText } from '@/lib/movement-time'
+import { DEFAULT_FLIGHT_PICKUP_RULES, type FlightPickupRules } from '@/lib/flight-pickup-rules'
 import { flightLine, linkFlight, transferDescription, type LinkableFlight } from '@/lib/agenda-flight-link'
 import { customerEmailForDisplay } from '@/lib/booking-source'
 
@@ -262,6 +264,8 @@ export default function PrintAgendaPage() {
 
   const [items,   setItems]   = useState<AgendaItem[]>([])
   const [booking, setBooking] = useState<BookingInfo | null>(null)
+  // The airport timing rules from Settings, not the built-in ones.
+  const [pickupRules, setPickupRules] = useState<FlightPickupRules>(DEFAULT_FLIGHT_PICKUP_RULES)
   const [tickets, setTickets] = useState<StubTicket[]>([])
   const [ready,   setReady]   = useState(false)
 
@@ -271,7 +275,9 @@ export default function PrintAgendaPage() {
       fetch(`/api/bookings/${ref}`).then(r => r.json()),
       // Tickets are a best-effort extra: a failure here must not block the agenda.
       fetch(`/api/tickets?bookingRef=${ref}`).then(r => r.json()).catch(() => ({ success: false })),
-    ]).then(([agendaJson, bookingJson, ticketJson]) => {
+      fetch('/api/settings/flight-pickup').then(r => r.json()).catch(() => ({ success: false })),
+    ]).then(([agendaJson, bookingJson, ticketJson, rulesJson]) => {
+      if (rulesJson.success && rulesJson.data) setPickupRules(rulesJson.data)
       if (agendaJson.success) {
         setItems((agendaJson.data?.items ?? []).map((i: AgendaItem) => ({
           ...i,
@@ -635,16 +641,11 @@ export default function PrintAgendaPage() {
                   const displayVehiclePlate = a?.vehiclePlate ?? a?.driver?.vehicle?.plateNo ?? null
 
                   // 12-hour with AM/PM — see lib/clock-time.ts for why.
-                  let meetDisplay = '—'
-                  if (svc === 'SIC_TRANSFER' && (item.timeFrom || item.timeTo)) {
-                    meetDisplay = range12h(item.timeFrom, item.timeTo)
-                  } else if (item.meetingTime) {
-                    meetDisplay = to12h(item.meetingTime)
-                  }
+                  const meetDisplay = movementTimeText(item) || '—'
 
                   // Flight the row serves, matched live off booking.flights.
-                  const link = linkFlight(item, (booking.flights ?? []) as LinkableFlight[])
-                  const transfer = link ? transferDescription(link) : ''
+                  const link = linkFlight(item, (booking.flights ?? []) as LinkableFlight[], pickupRules)
+                  const transfer = link ? transferDescription(link, item.meetingTime) : ''
 
                   const hasDetails = item.details && item.details.trim()
 

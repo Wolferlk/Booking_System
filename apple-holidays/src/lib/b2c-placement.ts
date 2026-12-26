@@ -16,6 +16,8 @@
  * SAFETY — the same rules as "Create Tickets from API":
  *   · Create-only. Nothing existing is changed or deleted, so a hand edit, a
  *     purchased ticket or an amendment someone already typed in is never lost.
+ *   · Except tickets when the caller says the order was amended (`syncTickets`):
+ *     then b2c-ticket-sync brings untouched drafts in step with the live order.
  *   · Idempotent. Tickets carry the "B2C line #<id>" tag their P&L line has;
  *     hotels match on hotel + check-in, flights on flight number + date. A
  *     second run adds nothing.
@@ -36,7 +38,7 @@ import { resolveLiveOrderId } from '@/lib/b2c-order-chain'
 import { isB2cOriginBooking } from '@/lib/b2c-booking-sync'
 import { ticketDataFromRow } from '@/lib/flight-ticket/store-ticket'
 import { loadChildGuard } from '@/lib/data-protection-server'
-import { clearNoTicketsMark } from '@/lib/no-tickets-clear'
+import { syncB2cTickets } from '@/lib/b2c-ticket-sync'
 import { cityFromAddress, cleanCity } from '@/lib/b2c-hotel-place'
 import { cityForLine, loadDestinationPlan } from '@/lib/b2c-destination-ai'
 import { logBookingEvent } from '@/lib/booking-logs'
@@ -63,7 +65,12 @@ const HOTEL_CATEGORY_ID = 4
 
 export interface PlacementReport {
   orderId: number
-  tickets: { created: number; skipped: number; storeBooked: number }
+  tickets: {
+    created: number; skipped: number; storeBooked: number
+    updated?: number; switchedOff?: number
+    /** One line per real change / per ticket a person has to decide on. */
+    changes?: string[]; needsHand?: string[]
+  }
   /** `own`: of `created`, stays the customer books themselves (from the Travel Quote GPT quotation). */
   hotels: { created: number; skipped: number; locked: boolean; own: number; ownUpdated?: number; ownRemoved?: number }
   /** `own`: of `created`, the customer's own flights (Travel Quote GPT / Flow); `ownUpdated` / `ownRemoved` likewise. */
@@ -216,11 +223,13 @@ export interface PlacementOptions {
   /** File an "amended" alert when own-arrangement hotels changed. Default false (import). */
   noteAmendment?: boolean
   /**
-   * Hotels only (the amendment sweep): add the store order's hotels and bring
-   * own-arrangement stays in step; tickets, flights and travellers are left to
-   * Update Booking.
+   * The amendment sweep: add the store order's hotels, bring own-arrangement
+   * stays and the customer's own flights in step, and sync the tickets. Store
+   * flights and travellers are left to Update Booking.
    */
-  hotelsOnly?: boolean
+  amendment?: boolean
+  /** The order may have been amended: also switch off untouched tickets it no longer has. */
+  syncTickets?: boolean
 }
 
 export async function placeB2cOrder(bookingRef: string, opts: PlacementOptions = {}): Promise<PlacementReport> {
@@ -231,8 +240,6 @@ export async function placeB2cOrder(bookingRef: string, opts: PlacementOptions =
       passengers: { select: { name: true } },
       flights: { select: { flightNo: true, date: true, fromApt: true, toApt: true } },
       accommodations: { select: { hotel: true, checkIn: true } },
-      tickets: { select: { notes: true } },
-      pnl: { select: { lineItems: { select: { id: true, notes: true } } } },
     },
   })
   if (!booking) throw new B2cPlacementError('Booking not found', 404)
@@ -277,24 +284,8 @@ export async function placeB2cOrder(bookingRef: string, opts: PlacementOptions =
   }
 
   /* tickets */
-  const pnlLines = booking.pnl?.lineItems ?? []
-  for (const p of opts.hotelsOnly ? [] : products) {
-    const t = ticketFromLine(p)
-    if (!t) continue
-    if (booking.tickets.some(x => notesHaveTag(x.notes, `${B2C_LINE_TAG}${p.id}`))) { report.tickets.skipped++; continue }
-    await prisma.ticket.create({
-      data: {
-        bookingId: booking.id,
-        pnlLineId: pnlLineFor(pnlLines, Number(p.id)),
-        type: t.type, category: t.category, qty: t.qty,
-        costPerUnit: t.costPerUnit, totalCost: t.totalCost, currency: t.currency,
-        supplier: t.supplier, notes: t.notes, status: 'DRAFT',
-      },
-    })
-    report.tickets.created++
-    if (t.storeBooked) report.tickets.storeBooked++
-  }
-  if (report.tickets.created > 0) await clearNoTicketsMark(booking.id).catch(() => { /* a stale mark only hides a hint */ })
+  // An order read with no lines at all says nothing about what was taken off.
+  report.tickets = await syncB2cTickets(booking, products, { drop: Boolean(opts.syncTickets || opts.amendment) && products.length > 0 })
 
   /* hotels */
   const storeAdded: string[] = []
@@ -360,7 +351,7 @@ export async function placeB2cOrder(bookingRef: string, opts: PlacementOptions =
   }
 
   /* flights + travellers — the latest store row is the live booking after a reissue */
-  const latest = opts.hotelsOnly ? undefined : flightRows[flightRows.length - 1]
+  const latest = opts.amendment ? undefined : flightRows[flightRows.length - 1]
   if (latest) {
     const data = ticketDataFromRow(orderId, latest)
     if (!report.flights.locked) {
@@ -409,7 +400,7 @@ export async function placeB2cOrder(bookingRef: string, opts: PlacementOptions =
   }
 
   /* the customer's own flights — no store line; filed on Travel Quote GPT / Flow */
-  if (!opts.hotelsOnly && !report.flights.locked) {
+  if (!report.flights.locked) {
     const own = await syncOwnFlightsForBooking(booking, [baseOrderId, orderId], {
       source: opts.source ?? 'B2C placement', actor: opts.actor, noteAmendment: opts.noteAmendment ?? false, locked: false,
     })
@@ -520,6 +511,7 @@ function personKey(name: string | null | undefined): string {
 export function describePlacement(r: PlacementReport): string {
   const parts: string[] = []
   if (r.tickets.created) parts.push(`${r.tickets.created} ticket${r.tickets.created === 1 ? '' : 's'}${r.tickets.storeBooked ? ` (${r.tickets.storeBooked} already booked by the store)` : ''}`)
+  if (r.tickets.switchedOff) parts.push(`${r.tickets.switchedOff} ticket${r.tickets.switchedOff === 1 ? '' : 's'} no longer on the order switched off`)
   if (r.hotels.created) parts.push(`${r.hotels.created} hotel${r.hotels.created === 1 ? '' : 's'}${r.hotels.own ? ` (${r.hotels.own} own arrangement)` : ''}`)
   const ownChanged = [r.hotels.ownUpdated && `${r.hotels.ownUpdated} updated`, r.hotels.ownRemoved && `${r.hotels.ownRemoved} removed`].filter(Boolean)
   if (ownChanged.length) parts.push(`own-arrangement hotels ${ownChanged.join(', ')}`)
@@ -529,6 +521,7 @@ export function describePlacement(r: PlacementReport): string {
   if (r.passengers.created) parts.push(`${r.passengers.created} traveller${r.passengers.created === 1 ? '' : 's'}`)
   const locked = [r.flights.locked && 'flights', r.hotels.locked && 'hotels', r.passengers.locked && 'passengers'].filter(Boolean)
   const tail = locked.length ? ` ${locked.join(', ')} locked, left as they were.` : ''
-  if (!parts.length) return `Everything on store order ${r.orderId} is already on this booking.${tail}`
-  return `Added from store order ${r.orderId}: ${parts.join(', ')}.${tail}`
+  const hand = r.tickets.needsHand?.length ? ` Check: ${r.tickets.needsHand.join('; ')}.` : ''
+  if (!parts.length) return `Everything on store order ${r.orderId} is already on this booking.${tail}${hand}`
+  return `Added from store order ${r.orderId}: ${parts.join(', ')}.${tail}${hand}`
 }

@@ -46,12 +46,16 @@ interface Snapshot {
   tickets: number
 }
 
+/** The order (and quotation) a booking now stands for, when it is not its own number. */
+export interface AmendedNumber { orderId: number; version: number; quotationNo: string | null }
+
 export type VersionViewState = 'active' | 'superseded' | null
 
 interface LiveStatus {
   applied: boolean
   lastError: string | null
   leftForReview: string[]
+  needsHand?: string[]
 }
 
 const holder = (v: B2cVersionEntry) => v.heldBy ?? v.ref
@@ -92,12 +96,15 @@ function rowsFor(s: Snapshot): Record<string, string> {
 export default function B2cVersionPanel({
   bookingRef,
   onState,
+  onAmended,
   peeking,
   onPeek,
   onChange,
 }: {
   bookingRef: string
   onState?: (s: VersionViewState) => void
+  /** The amended order's number, for the page title. */
+  onAmended?: (a: AmendedNumber | null) => void
   peeking?: boolean
   onPeek?: (on: boolean) => void
   /** The carry-over wrote to this booking — reload it. */
@@ -121,6 +128,11 @@ export default function B2cVersionPanel({
         setLiveStatus(json.data?.liveStatus ?? null)
         setChanges(json.data?.changes ?? [])
         onState?.(json.data?.link?.state ?? null)
+        const l = json.data?.link
+        const live = l?.versions.find((v) => v.live)
+        onAmended?.(l && live && l.state === 'active' && live.version > 1
+          ? { orderId: live.orderId, version: live.version, quotationNo: live.quotationNo ?? null }
+          : null)
       } catch {
         /* informational */
       }
@@ -159,6 +171,7 @@ export default function B2cVersionPanel({
           >
             <span className={`rounded-md px-1.5 py-0.5 font-bold ${isActive ? 'bg-emerald-600 text-white' : 'bg-slate-200 text-slate-600'}`}>V{v.version}</span>
             <span className={`font-mono font-semibold ${isActive || v.sameOrder ? '' : 'line-through decoration-slate-400'}`}>{v.orderId}</span>
+            {v.quotationNo && <span className="font-mono text-[11px]">{v.quotationNo}</span>}
             <span className="text-[10px] uppercase tracking-wide">
               {isActive ? 'Active' : v.live ? 'Live in store' : v.sameOrder ? 'Earlier version' : 'Replaced'}
             </span>
@@ -288,6 +301,12 @@ export default function B2cVersionPanel({
         <p className="border-t border-amber-100 bg-amber-50 px-5 py-2.5 text-xs text-amber-900">
           Left for you in Update Booking, because they were edited here: {liveStatus.leftForReview.join(', ')}.
         </p>
+      )}
+      {(liveStatus?.needsHand?.length ?? 0) > 0 && (
+        <div className="border-t border-amber-100 bg-amber-50 px-5 py-2.5 text-xs text-amber-900">
+          <b>Not changed by the amendment, because somebody may have worked on it:</b>
+          <ul className="ml-4 mt-1 list-disc space-y-0.5">{liveStatus!.needsHand!.map((t) => <li key={t}>{t}.</li>)}</ul>
+        </div>
       )}
       {shownChanges.length > 0 && (
         <div className="border-t border-slate-100 px-5 py-3">

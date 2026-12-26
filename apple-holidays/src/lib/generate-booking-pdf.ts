@@ -1,4 +1,5 @@
 import { ensurePdfkitDataFiles, loadPdfDocumentCtor, loadLogo } from './pdfkit-boot'
+import { movementTimeText } from '@/lib/movement-time'
 import { brandGuard, guardPdfText } from './customer-branding-server'
 import { serviceTypeShortLabel } from './service-types'
 import { filledPackageNotes } from './booking-package-notes'
@@ -163,13 +164,13 @@ async function buildCrewByDay(agendaItems: any[]): Promise<Map<string, CrewCard[
     const loc = safe(item.location)
     if (existing) {
       if (loc && !existing.locations.includes(loc)) existing.locations.push(loc)
-      if (!existing.meetingTime && item.meetingTime) existing.meetingTime = item.meetingTime
+      if (!existing.meetingTime) existing.meetingTime = movementTimeText(item) || null
       continue
     }
     dayMap.set(key, {
       date: item.date,
       locations: loc ? [loc] : [],
-      meetingTime: item.meetingTime ?? null,
+      meetingTime: movementTimeText(item) || null,
       driverName,
       driverPhone:     gd.phone,
       vehicle:         [vehicleType, vehiclePlate].filter(Boolean).join('  ·  ') || null,
@@ -623,9 +624,10 @@ async function buildPdf(booking: any, full: boolean): Promise<Buffer> {
             doc.fillColor(MUTED).font('Helvetica').fontSize(7.5)
               .text(serviceTypeShortLabel(item.serviceType), MARGIN + 300, ay + 1, { width: 115, lineBreak: false })
           }
-          if (item.meetingTime) {
+          const meet = movementTimeText(item)
+          if (meet) {
             doc.fillColor(MUTED).font('Helvetica').fontSize(7.5)
-              .text(`Meet: ${safe(item.meetingTime)}`, MARGIN, ay + 1, { width: CONTENT_W, align: 'right', lineBreak: false })
+              .text(`Meet: ${safe(meet)}`, MARGIN, ay + 1, { width: CONTENT_W, align: 'right', lineBreak: false })
           }
           doc.y = ay + 13
           if (item.details) {

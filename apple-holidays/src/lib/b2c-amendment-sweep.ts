@@ -8,10 +8,13 @@
  *   1. files the notice on the booking (b2c-amendments);
  *   2. runs Update Booking by itself — preview, then apply exactly the changes
  *      a person would find pre-ticked. Everything Update Booking protects stays
- *      protected: status, drivers, tickets, agenda, payments, P&L lines Accounts
+ *      protected: status, drivers, payments, P&L lines Accounts
  *      confirmed or edited, and any field edited here since the last update
  *      (those are left for review and named on the notice);
- *   3. leaves the booking flagged "UPDATED — attention please" until somebody
+ *   3. brings hotels, own flights and tickets in step (placeB2cOrder) and builds
+ *      the agenda again. A ticket or agenda somebody already worked on is left
+ *      as it is and named on the notice (`needsHand`);
+ *   4. leaves the booking flagged "UPDATED — attention please" until somebody
  *      acknowledges it (old bookings; a same-day correction is applied quietly).
  *
  * Switch: SystemSetting `auto_b2c_amendment_apply` ('false' = file the notice
@@ -21,9 +24,11 @@
 import { prisma } from './prisma'
 import { isB2cBooking } from './booking-source'
 import { syncB2cBooking, type B2cChangeKey } from './b2c-booking-sync'
-import { placeB2cOrder } from './b2c-placement'
+import { B2cPlacementError, placeB2cOrder } from './b2c-placement'
+import { logBookingEvent } from './booking-logs'
 import { fetchOrderChainFacts, fetchRecentAmendmentIds, isLaterDay, type B2cOrderFact } from './b2c-order-chain'
 import { fetchRecentStoreVersions } from './b2c-same-order'
+import { rebuildUntouchedAgenda } from './agenda-auto-generate'
 import { getAmendmentNotice, recordAmendmentNotice, updateAmendmentNotice } from './b2c-amendments'
 
 export const SETTING_AUTO_APPLY = 'auto_b2c_amendment_apply'
@@ -78,8 +83,8 @@ export async function handleAmendment(
   // that order IS the booking, and reading it as a duplicate would settle the
   // notice without applying anything.
   const [own, chainBooking, duplicate] = await Promise.all([
-    f.sameOrder ? prisma.booking.findUnique({ where: { bookingRef: String(f.id) }, select: { bookingRef: true, agent: true } }) : null,
-    prisma.booking.findFirst({ where: { bookingRef: { in: refs } }, select: { bookingRef: true, agent: true }, orderBy: { createdAt: 'asc' } }),
+    f.sameOrder ? prisma.booking.findUnique({ where: { bookingRef: String(f.id) }, select: { bookingRef: true, agent: true, arrivalDate: true } }) : null,
+    prisma.booking.findFirst({ where: { bookingRef: { in: refs } }, select: { bookingRef: true, agent: true, arrivalDate: true }, orderBy: { createdAt: 'asc' } }),
     f.sameOrder ? null : prisma.booking.findUnique({ where: { bookingRef: String(f.id) }, select: { bookingRef: true } }),
   ])
   const original = own ?? chainBooking
@@ -101,12 +106,11 @@ export async function handleAmendment(
   if (notice?.appliedAt) {
     // Applied before hotels were synced on amendments (AH520110 / 17018 on
     // 22 Dec): bring its hotels in step once. Not for a duplicate (own booking).
-    if (!notice.hotelsSyncedAt && notice.appliedBy !== 'Own booking') {
-      const lines = await syncOwnStaysForAmendment(original.bookingRef)
-      await updateAmendmentNotice(f.id, {
-        hotelsSyncedAt: new Date().toISOString(),
-        ...(lines.length ? { appliedChanges: [...(notice.appliedChanges ?? []), ...lines] } : {}),
-      }, sameOrderVersion).catch(() => null)
+    // Likewise tickets, own flights and the agenda (QA, 26 Dec: 17007, 16832).
+    // Only before travel: a trip under way is already run from what is here.
+    if ((!notice.hotelsSyncedAt || !notice.servicesSyncedAt) && notice.appliedBy !== 'Own booking' && original.arrivalDate.getTime() > Date.now()) {
+      const placed = await placeAmendment(original.bookingRef)
+      await settleServices(f.id, sameOrderVersion, original.bookingRef, placed, notice.appliedChanges ?? [])
     }
     return { ...out, action: 'already-applied' }
   }
@@ -151,15 +155,12 @@ export async function handleAmendment(
     const keys = preview.changes.filter((c) => c.recommended).map((c) => c.key) as B2cChangeKey[]
     const leftForReview = preview.changes.filter((c) => !c.recommended).map((c) => c.label)
 
-    // Own-arrangement hotels have no store line, so the store diff never sees
-    // them: a rename / switch on Travel Quote GPT is synced here (QA 22 Dec).
-    const ownChanges = await syncOwnStaysForAmendment(original.bookingRef)
-
     if (keys.length === 0) {
       await updateAmendmentNotice(f.id, {
         appliedAt: new Date().toISOString(), appliedVersion: preview.version, autoApplied: true, appliedBy: ACTOR_NAME,
-        appliedChanges: ownChanges, leftForReview, lastError: null, hotelsSyncedAt: new Date().toISOString(),
+        appliedChanges: [], leftForReview, lastError: null,
       }, sameOrderVersion)
+      await settleServices(f.id, sameOrderVersion, original.bookingRef, await placeAmendment(original.bookingRef), [])
       return { ...out, action: 'nothing-to-apply', newVersion: preview.version }
     }
 
@@ -167,15 +168,16 @@ export async function handleAmendment(
       mode: 'apply', keys, expectedVersion: preview.version,
       syncId: crypto.randomUUID(), actorId: opts.automationUserId, actorName: ACTOR_NAME,
     })
-    const applied = [
-      ...preview.changes.filter((c) => result.applied.includes(c.key)).map((c) => `${c.label}: ${c.from ?? '—'} → ${c.to ?? '—'}`),
-      ...ownChanges,
-    ]
+    const applied = preview.changes.filter((c) => result.applied.includes(c.key)).map((c) => `${c.label}: ${c.from ?? '—'} → ${c.to ?? '—'}`)
     await updateAmendmentNotice(f.id, {
       appliedAt: new Date().toISOString(), appliedVersion: result.newVersion ?? result.version,
       autoApplied: true, appliedBy: ACTOR_NAME, appliedChanges: applied, leftForReview, lastError: null,
-      hotelsSyncedAt: new Date().toISOString(),
     }, sameOrderVersion)
+    // After the P&L above: carried lines now hold their new numbers, which is
+    // how a ticket finds its line. Own-arrangement hotels and flights have no
+    // store line, so the store diff never sees them (QA 22 Dec). A crash here
+    // leaves the notice unsettled and the next check does it.
+    await settleServices(f.id, sameOrderVersion, original.bookingRef, await placeAmendment(original.bookingRef), applied)
     return { ...out, action: 'applied', newVersion: result.newVersion }
   } catch (err) {
     const error = err instanceof Error ? err.message : String(err)
@@ -184,24 +186,53 @@ export async function handleAmendment(
   }
 }
 
+interface PlacedServices { changes: string[]; needsHand: string[]; ok: boolean }
+
 /**
- * Hotels of the amended order: new store hotels added (own → company), and
- * own-arrangement stays brought in step (rename, company → own, removed).
- * One line per change for the notice. Never throws.
+ * Hotels, own flights and tickets of the amended order: new ones added,
+ * own-arrangement rows brought in step, untouched tickets matched to the live
+ * order (b2c-ticket-sync). Never throws; `ok: false` = try again next check.
  */
-async function syncOwnStaysForAmendment(bookingRef: string): Promise<string[]> {
+async function placeAmendment(bookingRef: string): Promise<PlacedServices> {
   try {
-    const r = await placeB2cOrder(bookingRef, { hotelsOnly: true, source: ACTOR_NAME, actor: { name: ACTOR_NAME }, noteAmendment: true })
-    if (r.hotels.locked) return []
+    const r = await placeB2cOrder(bookingRef, { amendment: true, source: ACTOR_NAME, actor: { name: ACTOR_NAME }, noteAmendment: true })
     const company = r.hotels.created - r.hotels.own
     const own = [r.hotels.ownUpdated && `${r.hotels.ownUpdated} updated`, r.hotels.own && `${r.hotels.own} added`, r.hotels.ownRemoved && `${r.hotels.ownRemoved} removed`].filter(Boolean)
-    return [
+    const flights = [r.flights.ownUpdated && `${r.flights.ownUpdated} updated`, r.flights.own && `${r.flights.own} added`, r.flights.ownRemoved && `${r.flights.ownRemoved} removed`].filter(Boolean)
+    const changes = [
       ...(company > 0 ? [`Hotels added from the store: ${company}`] : []),
       ...(own.length ? [`Own-arrangement / replaced hotels: ${own.join(', ')}`] : []),
+      ...(flights.length ? [`Customer's own flights: ${flights.join(', ')}`] : []),
+      ...(r.tickets.changes ?? []),
     ]
+    if (r.tickets.changes?.length) {
+      await logBookingEvent({
+        bookingRef, section: 'overview', action: 'b2c_ticket_sync', source: 'automation', status: 'ok',
+        actor: { name: ACTOR_NAME },
+        summary: `Tickets matched to store order ${r.orderId}: ${r.tickets.changes.join('; ')}`,
+      }).catch(() => { /* informational */ })
+    }
+    return { changes, needsHand: r.tickets.needsHand ?? [], ok: true }
   } catch (err) {
-    console.warn(`[b2c-amendment] ${bookingRef}: own stays not synced:`, err instanceof Error ? err.message : err)
-    return []
+    console.warn(`[b2c-amendment] ${bookingRef}: hotels / tickets not synced:`, err instanceof Error ? err.message : err)
+    // A refusal (cancelled, not a store booking) is final; anything else is tried again.
+    return { changes: [], needsHand: [], ok: err instanceof B2cPlacementError }
+  }
+}
+
+/** Build the agenda again and write everything onto the notice. Never throws. */
+async function settleServices(orderId: number, version: number | null, bookingRef: string, placed: PlacedServices, before: string[]): Promise<void> {
+  if (!placed.ok) return
+  try {
+    const agenda = await rebuildUntouchedAgenda(bookingRef, `Store order ${orderId} amended the booking`)
+    const at = new Date().toISOString()
+    await updateAmendmentNotice(orderId, {
+      hotelsSyncedAt: at, servicesSyncedAt: at,
+      appliedChanges: [...before, ...placed.changes, ...(agenda.state === 'rebuilt' ? [`Agenda built again: ${agenda.items} movements`] : [])],
+      needsHand: [...placed.needsHand, ...(agenda.state === 'kept' ? [`Agenda not changed: ${agenda.why}. Check it against the new version`] : [])],
+    }, version)
+  } catch (err) {
+    console.warn(`[b2c-amendment] ${bookingRef}: agenda / notice not settled:`, err instanceof Error ? err.message : err)
   }
 }
 

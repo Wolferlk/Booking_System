@@ -217,6 +217,10 @@ export interface B2cAmendmentNotice {
   autoAttempts?: number
   /** Hotels of the amended order synced (store hotels + own arrangements) — once per notice. */
   hotelsSyncedAt?: string | null
+  /** Tickets, own flights and agenda brought in step with the amended order — once per notice. */
+  servicesSyncedAt?: string | null
+  /** Tickets / agenda somebody already worked on, which the amendment did not change. */
+  needsHand?: string[]
   lastError?: string | null
   acknowledgedBy?: string | null
   acknowledgedAt?: string | null
