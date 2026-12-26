@@ -176,8 +176,12 @@ export async function GET(req: NextRequest) {
   // the bookings, then every number on those files and every chat filed under
   // them comes along.
   const matchByPhone = new Map<string, SearchMatch>()
+  /** Chats of the very file that was typed: listed above partial matches. */
+  const exactPhones = new Set<string>()
   if (search) {
-    const hits = await findBookingsForSearch(rawSearch, scopeCountry)
+    const [hits, extraRefs] = await Promise.all([findBookingsForSearch(rawSearch, scopeCountry), bookingRefsByLooseNumber()])
+    const exactRefs = new Set(hits.filter(h => h.exact).map(h => h.bookingRef))
+    const exactNumbers = new Set(hits.filter(h => h.exact).flatMap(h => h.numbers.map(n => phoneKey(n.raw))))
     const hitByNumber = new Map<string, SearchMatch>()
     const hitByRef = new Map<string, SearchMatch>()
     for (const h of hits) {
@@ -190,10 +194,11 @@ export async function GET(req: NextRequest) {
       const found: SearchMatch[] = []
       const viaNumber = hitByNumber.get(phone)
       if (viaNumber) found.push(viaNumber)
-      for (const ref of Array.from(entry.refs)) {
-        const viaRef = hitByRef.get(ref)
-        if (viaRef) { found.push(viaRef); break }
-      }
+      // Filed under the booking, or one of its guest's extra numbers.
+      const refs = [...Array.from(entry.refs), ...(extraRefs.get(phone) ?? [])]
+      const viaRef = refs.map(ref => hitByRef.get(ref)).find(Boolean)
+      if (viaRef) found.push(viaRef)
+      if (exactNumbers.has(phone) || refs.some(ref => exactRefs.has(ref))) exactPhones.add(phone)
       if (qDigits && phone.includes(qDigits)) found.push({ field: 'phone', text: `+${phone}` })
       else if (phone.includes(search)) found.push({ field: 'phone', text: `+${phone}` })
       if (entry.displayName?.toLowerCase().includes(search)) found.push({ field: 'name', text: entry.displayName })
@@ -205,7 +210,8 @@ export async function GET(req: NextRequest) {
 
   const conversations = Array.from(byPhone.entries())
     .filter(([phone]) => !search || matchByPhone.has(phone))
-    .sort((a, b) => new Date(b[1].last.createdAt).getTime() - new Date(a[1].last.createdAt).getTime())
+    .sort((a, b) => Number(exactPhones.has(b[0])) - Number(exactPhones.has(a[0]))
+      || new Date(b[1].last.createdAt).getTime() - new Date(a[1].last.createdAt).getTime())
 
   // One batched lookup for the bookingRef fallbacks above.
   const fallbackRefs = Array.from(new Set(conversations.map(([, e]) => e.ref).filter((r): r is string => !!r)))

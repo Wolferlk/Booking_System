@@ -300,7 +300,7 @@ function WhatsAppInboxInner() {
     let live = true
     const t = setTimeout(async () => {
       try {
-        const res = await fetch(`/api/whatsapp/lookup?q=${encodeURIComponent(q)}`, { cache: 'no-store' }).then(r => r.json())
+        const res = await fetch(`/api/whatsapp/lookup?empty=1&q=${encodeURIComponent(q)}`, { cache: 'no-store' }).then(r => r.json())
         if (live && res.success) setLookups(res.data as BookingLookup[])
       } catch { /* the chat results still show */ }
     }, 300)
@@ -800,17 +800,18 @@ function WhatsAppInboxInner() {
     return Array.from(counts.entries()).sort((a, b) => b[1] - a[1])
   }, [conversations])
 
-  // Matching files with a number that isn't already in the list above.
+  // Matching files with a number that isn't already in the list above (a chat
+  // hidden by the business-number filter counts as not listed), or with no number.
   const lookupCards = useMemo(() => {
-    const listed = new Set(conversations.map(c => c.phone))
-    return lookups.filter(l => l.numbers.some(n => !listed.has(n.phone)))
-  }, [lookups, conversations])
+    const listed = new Set(numberScoped.map(c => c.phone))
+    return lookups.filter(l => !l.numbers.length || l.numbers.some(n => !listed.has(n.phone)))
+  }, [lookups, numberScoped])
 
   /** Enter in the search box opens the top result. */
   function openTopResult() {
     const top = visibleConversations[0]
     if (top) { openConversation(top.phone); return }
-    const n = lookupCards[0]?.numbers[0]
+    const n = lookupCards.find(l => l.numbers.length)?.numbers[0]
     if (n) openConversation(n.phone)
   }
 
@@ -1039,7 +1040,7 @@ function WhatsAppInboxInner() {
               onFocus={() => setSearchFocused(true)}
               onBlur={() => setSearchFocused(false)}
               onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); openTopResult() } }}
-              placeholder="IS number, ref, guest, phone or message…"
+              placeholder="File, order or quotation no., guest, phone…"
               className="h-10 w-full rounded-xl border border-slate-200 bg-slate-50 pl-9 pr-16 text-sm outline-none transition placeholder:text-slate-400 focus:border-emerald-400 focus:bg-white focus:ring-4 focus:ring-emerald-500/10"
             />
             <span className="absolute right-2 top-1/2 flex -translate-y-1/2 items-center gap-1">
@@ -1190,7 +1191,7 @@ function WhatsAppInboxInner() {
                   ? 'Clear the Drivers / Auto-sent / Files filter above to see every chat.'
                   : numberFilter !== 'all' && numberScoped.length < conversations.length
                   ? `Showing ${businessNumber(numberFilter).label} only — ${conversations.length - numberScoped.length} more chat${conversations.length - numberScoped.length === 1 ? '' : 's'} on other numbers. Pick “All” above to see them.`
-                  : search ? 'Try an IS number (VN12345), booking ref, guest name, phone or message text.' : tab === 'pinned' ? 'Hover a chat and press the pin to keep it on top.' : 'Incoming WhatsApp messages will appear here.'}
+                  : search ? 'Try a file number (VN12345), an Aahaas order (17081), a quotation (AH520067), guest name, phone or message text.' : tab === 'pinned' ? 'Hover a chat and press the pin to keep it on top.' : 'Incoming WhatsApp messages will appear here.'}
               </p>
             </motion.div>
           ) : (
@@ -1212,7 +1213,7 @@ function WhatsAppInboxInner() {
                 <LookupResults
                   lookups={lookupCards}
                   query={search.trim()}
-                  listed={new Set(conversations.map(c => c.phone))}
+                  listed={new Set(numberScoped.map(c => c.phone))}
                   onOpen={openConversation}
                 />
               )}
@@ -1957,7 +1958,7 @@ function LookupResults({ lookups, query, listed, onOpen }: {
           <div key={l.bookingRef} className="rounded-2xl border border-dashed border-slate-200 bg-slate-50/60 px-3 py-2.5">
             <div className="flex items-center gap-1.5 text-[12px]">
               {l.operationCountry && <span>{countryFlag(l.operationCountry)}</span>}
-              {l.isNumber && <span className="font-mono font-bold text-slate-900"><MatchHighlight text={l.isNumber} query={query} /></span>}
+              {l.isNumber && l.isNumber !== l.bookingRef && <span className="font-mono font-bold text-slate-900"><MatchHighlight text={l.isNumber} query={query} /></span>}
               <Link href={`/dashboard/bookings/${l.bookingRef}`} target="_blank" className="font-semibold text-blue-600 hover:underline">
                 <MatchHighlight text={l.bookingRef} query={query} />
               </Link>
@@ -1981,6 +1982,9 @@ function LookupResults({ lookups, query, listed, onOpen }: {
                   </span>
                 </button>
               ))}
+              {!l.numbers.length && (
+                <p className="text-[11.5px] text-amber-800">No phone number on this booking, so there is no chat. Open the booking to add one.</p>
+              )}
             </div>
           </div>
         ))}

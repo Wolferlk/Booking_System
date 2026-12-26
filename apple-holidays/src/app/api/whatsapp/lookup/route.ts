@@ -2,6 +2,8 @@
  * Booking lookup for the WhatsApp inbox search — "VN12345" finds the file even
  * when nobody has messaged its guest yet, and lists every number on it with
  * whether a chat already exists, so the desk can open or start one in a tap.
+ * `empty=1` also returns the exact file when it has no phone number on it, so the
+ * desk sees why there is no chat (web only; the mobile app does not send it).
  * Used by the web inbox and the mobile app (via the /api/mobile/web bridge).
  */
 import { NextRequest } from 'next/server'
@@ -25,8 +27,9 @@ export async function GET(req: NextRequest) {
   }
 
   const q = req.nextUrl.searchParams.get('q')?.trim() ?? ''
+  const withEmpty = req.nextUrl.searchParams.get('empty') === '1'
   const hits = (await findBookingsForSearch(q, whatsappInboxCountry(session.user.role), 40))
-    .filter(h => h.numbers.length > 0)
+    .filter(h => h.numbers.length > 0 || (withEmpty && h.exact))
     .slice(0, LIMIT)
   if (!hits.length) return buildApiSuccess([])
 

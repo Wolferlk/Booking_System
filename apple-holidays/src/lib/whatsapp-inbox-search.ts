@@ -10,8 +10,13 @@
  *
  * File numbers are compared "compacted" (lower-case, letters and digits only),
  * so "VN 12345", "vn-12345" and "VN12345" are the same search.
+ *
+ * Aahaas (B2C) files have a plain number for a reference ("17081"), so a short
+ * all-digit query is looked up as a file number AND as part of a phone number.
+ * Quotation, amendment and invoice numbers go through lib/whatsapp-store-refs.
  */
 import { prisma } from '@/lib/prisma'
+import { storeRefsForSearch } from '@/lib/whatsapp-store-refs'
 import type { BookingStatus, OperationCountry, Prisma } from '@prisma/client'
 
 export type SearchField = 'isNumber' | 'bookingRef' | 'cntl' | 'guest' | 'deal' | 'name' | 'phone' | 'message'
@@ -29,6 +34,8 @@ export interface BookingHit {
   status: BookingStatus
   operationCountry: OperationCountry | null
   match: SearchMatch
+  /** The query is this file's whole number, not part of it. Listed first. */
+  exact: boolean
   /** Every number on the file, as stored (may carry a leading +). */
   numbers: { label: string; raw: string }[]
 }
@@ -43,6 +50,9 @@ export function looksLikePhone(q: string) {
   const d = digitsOf(q)
   return d.length >= 3 && /^[\d\s+()-]+$/.test(q.trim())
 }
+
+/** All digits, but the length of a file number (4–7) rather than a phone. */
+const looksLikeFileNumber = (q: string) => /^\d{4,7}$/.test(q.trim())
 
 const NUMBER_FIELDS = [
   ['contactWhatsapp', 'Guest WhatsApp'],
@@ -68,12 +78,14 @@ function classify(
 }
 
 /**
- * Bookings the query points at, newest first. A country-confined desk only
+ * Bookings the query points at: whole-number matches first, then newest first. A country-confined desk only
  * ever gets its own country's files back.
  */
 export async function findBookingsForSearch(q: string, country: OperationCountry | null, take = 1000): Promise<BookingHit[]> {
   const query = q.trim()
-  if (query.length < 2 || looksLikePhone(query)) return []
+  const fileNumber = looksLikeFileNumber(query)
+  if (query.length < 2 || (looksLikePhone(query) && !fileNumber)) return []
+  const storeRefs = await storeRefsForSearch(query)
 
   const compact = compactRef(query)
   const digits = digitsOf(query)
@@ -86,7 +98,8 @@ export async function findBookingsForSearch(q: string, country: OperationCountry
     { bookingRef: { contains: t } },
     { cntlNumber: { contains: t } },
   ])
-  if (query.length >= 3) {
+  if (storeRefs.size) or.push({ bookingRef: { in: Array.from(storeRefs.keys()) } })
+  if (query.length >= 3 && !fileNumber) {
     or.push({ dealName: { contains: query } }, { passengers: { some: { name: { contains: query } } } })
   }
 
@@ -101,8 +114,9 @@ export async function findBookingsForSearch(q: string, country: OperationCountry
     },
   })
 
-  return rows.flatMap(b => {
-    const match = classify(b, query)
+  const hits = rows.flatMap(b => {
+    const viaStore = storeRefs.get(b.bookingRef)
+    const match = classify(b, query) ?? (viaStore ? { field: 'bookingRef' as const, text: viaStore } : null)
     if (!match) return []
     const numbers = NUMBER_FIELDS
       .map(([key, label]) => ({ label, raw: b[key] ?? '' }))
@@ -114,9 +128,11 @@ export async function findBookingsForSearch(q: string, country: OperationCountry
       status:           b.status,
       operationCountry: b.operationCountry,
       match,
+      exact: !!viaStore || [b.isNumber, b.bookingRef, b.cntlNumber].some(n => !!n && compactRef(n) === compact),
       numbers,
     }]
   })
+  return [...hits.filter(h => h.exact), ...hits.filter(h => !h.exact)]
 }
 
 /** ~70 chars of a message body centred on the hit, for the list preview. */
