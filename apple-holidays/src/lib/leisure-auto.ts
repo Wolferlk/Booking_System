@@ -54,6 +54,9 @@ export async function getLeisureAutoSettings(fresh = false): Promise<LeisureAuto
   return value
 }
 
+/** After a write made elsewhere (Agenda Settings). */
+export const clearLeisureAutoCache = () => { cache = null }
+
 export async function leisureAutoEnabled(): Promise<boolean> {
   return (await getLeisureAutoSettings()).enabled
 }

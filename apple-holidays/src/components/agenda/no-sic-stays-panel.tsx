@@ -13,6 +13,7 @@ import { toast } from 'sonner'
 import { BusFront, Ban, Check, CalendarDays, Loader2, Repeat2, X, Info } from 'lucide-react'
 import { Card } from '@/components/ui/card'
 import { formatDate } from '@/lib/utils'
+import { mergeMarks } from '@/lib/agenda-settings'
 import {
   isSicPickupType, noSicSwapFor, orphanMarks, stayKeyOf, staysForRow,
   type MovementLike, type NoSicStayMark, type StayLike,
@@ -21,7 +22,10 @@ import {
 // ─── data hook ───────────────────────────────────────────────────────────────
 
 export function useNoSicStays(bookingRef: string | undefined) {
-  const [marks, setMarks] = useState<NoSicStayMark[]>([])
+  const [manual, setMarks] = useState<NoSicStayMark[]>([])
+  /** Stays at a hotel on the Agenda Settings no-SIC list (only while that rule is ON). */
+  const [listMarks, setListMarks] = useState<NoSicStayMark[]>([])
+  const [version, setVersion] = useState(0)
   const [canMark, setCanMark] = useState(false)
   const [busyKey, setBusyKey] = useState<string | null>(null)
 
@@ -33,11 +37,16 @@ export function useNoSicStays(bookingRef: string | undefined) {
       .then(json => {
         if (!alive || !json.success) return
         setMarks(Array.isArray(json.data?.marks) ? json.data.marks : [])
+        setListMarks(Array.isArray(json.data?.listMarks) ? json.data.listMarks : [])
         setCanMark(!!json.data?.canMark)
       })
       .catch(() => { /* nothing hidden — every SIC option stays on offer */ })
     return () => { alive = false }
-  }, [bookingRef])
+  }, [bookingRef, version])
+
+  /** Agenda Settings were saved. */
+  const reload = useCallback(() => setVersion(v => v + 1), [])
+  const marks = useMemo(() => mergeMarks(manual, listMarks), [manual, listMarks])
 
   const save = useCallback(async (key: string, body: Record<string, unknown>) => {
     if (!bookingRef) return false
@@ -67,7 +76,7 @@ export function useNoSicStays(bookingRef: string | undefined) {
     save(stayKeyOf(stay), { hotel: stay.hotel, checkIn: String(stay.checkIn).slice(0, 10), noSic: true, note }), [save])
   const clear = useCallback((key: string) => save(key, { key, noSic: false }), [save])
 
-  return { marks, canMark, busyKey, mark, clear }
+  return { marks, canMark, busyKey, mark, clear, reload }
 }
 
 export type NoSicStaysState = ReturnType<typeof useNoSicStays>
@@ -93,7 +102,7 @@ export default function NoSicStaysPanel<S extends StayLike>({ stays, items, stat
   const [open, setOpen] = useState<boolean | null>(null)
 
   const byKey = useMemo(() => new Map(marks.map(m => [m.key, m])), [marks])
-  const orphans = useMemo(() => orphanMarks(marks, stays), [marks, stays])
+  const orphans = useMemo(() => orphanMarks(marks.filter(m => !m.fromList), stays), [marks, stays])
 
   /** Per stay: its agenda lines, and the ones still booked as SIC. */
   const stats = useMemo(() => {
@@ -196,7 +205,8 @@ export default function NoSicStaysPanel<S extends StayLike>({ stays, items, stat
                     <div className="mt-2.5 grid grid-cols-2 rounded-lg bg-slate-100 p-0.5 text-[11px] font-semibold">
                       <button
                         type="button"
-                        disabled={!canMark || busy || !m}
+                        disabled={!canMark || busy || !m || m.fromList}
+                        title={m?.fromList ? 'This hotel is on the no-SIC list in Agenda settings (gear at the top)' : undefined}
                         onClick={() => m && void clear(key).then(ok => ok && toast.success(`${s.hotel}: SIC options are back on its agenda lines`))}
                         className={`flex items-center justify-center gap-1 rounded-md py-1 transition-colors ${
                           !m ? 'bg-white text-emerald-700 shadow-sm' : 'text-slate-500 hover:text-slate-700'
@@ -264,8 +274,8 @@ export default function NoSicStaysPanel<S extends StayLike>({ stays, items, stat
                       ) : (
                         <p className="mt-2 text-[10px] text-slate-400 leading-snug">
                           {m.note && <span className="block text-rose-700 italic">“{m.note}”</span>}
-                          {m.by ? `Marked by ${m.by}` : 'Marked'}{m.at ? ` · ${formatDate(m.at)}` : ''}
-                          {canMark && (
+                          {m.fromList ? `From Agenda settings${m.by ? `, added by ${m.by}` : ''}` : m.by ? `Marked by ${m.by}` : 'Marked'}{m.at ? ` · ${formatDate(m.at)}` : ''}
+                          {canMark && !m.fromList && (
                             <button type="button" onClick={() => { setNoteFor(key); setNoteText(m.note) }} className="ml-1.5 text-slate-500 underline-offset-2 hover:underline">
                               {m.note ? 'edit reason' : 'add reason'}
                             </button>

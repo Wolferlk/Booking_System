@@ -16,7 +16,9 @@ import { authOptions } from '@/lib/auth'
 import { buildApiError, buildApiSuccess } from '@/lib/utils'
 import {
   applyLeisureMarks, getLeisureAutoSettings, saveLeisureAutoSettings, scanLeisureCandidates,
+  LEISURE_AUTO_KEY,
 } from '@/lib/leisure-auto'
+import { logLinkedSettingSave } from '@/lib/agenda-settings-server'
 
 export const dynamic = 'force-dynamic'
 
@@ -51,7 +53,11 @@ export async function PUT(req: NextRequest) {
   if (error) return error
   const body = await req.json().catch(() => ({})) as { enabled?: unknown }
   if (typeof body.enabled !== 'boolean') return buildApiError('enabled must be true or false', 400)
+  const before = (await getLeisureAutoSettings(true)).enabled
   const settings = await saveLeisureAutoSettings(body.enabled, who(session!))
+  await logLinkedSettingSave(LEISURE_AUTO_KEY, JSON.stringify({ enabled: before }), JSON.stringify({ enabled: body.enabled }), {
+    id: session!.user.id, name: who(session!),
+  })
   return buildApiSuccess(settings, body.enabled ? 'Leisure days are now marked automatically' : 'Auto-marking turned off')
 }
 

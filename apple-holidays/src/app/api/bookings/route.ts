@@ -7,7 +7,7 @@ import { buildApiError, buildApiSuccess, getCancellationDeadline } from '@/lib/u
 import { hasPermission, canSeeAllCountries } from '@/lib/rbac'
 import { detectCountryFromBookingIdentifiers, countryScope, userCountryScope, isInCountryScope } from '@/lib/country-detection'
 import { isTripState, tripStateWhere } from '@/lib/trip-state'
-import { bookingListSourceWhere, flightPortalRefs } from '@/lib/b2c-flight-portal'
+import { bookingListSourceWhere, flightPortalRefs, hiddenPortalRefs } from '@/lib/b2c-flight-portal'
 import { isQuickFilter, quickFilterWhere } from '@/lib/booking-quick-filters'
 import { explicitDateRange, isBookingDateFilter, periodDateRange } from '@/lib/booking-date-window'
 import { fetchDetailedPnlAvailability, normaliseRef } from '@/lib/detailed-pnl'
@@ -539,6 +539,12 @@ export async function GET(req: NextRequest) {
     }
   }
 
+  // Flight-portal orders ("B2B Agent Portal") — left out when the page asks
+  // (`hidePortal=1`). How many that hid is returned as `portalHidden`.
+  const scopeBeforePortal = [...andClauses]
+  const portalHiddenRefs = await hiddenPortalRefs(searchParams)
+  if (portalHiddenRefs.length) andClauses.push({ bookingRef: { notIn: portalHiddenRefs } })
+
   /**
    * Test bookings — marked on the shared register (src/lib/test-bookings.ts)
    * — are kept out of the list and every count by default. `tests=only` lists
@@ -581,7 +587,7 @@ export async function GET(req: NextRequest) {
     tourAgenda:  { select: { id: true } },
   }
 
-  const [total, bookings, testHidden] = await Promise.all([
+  const [total, bookings, testHidden, portalHidden] = await Promise.all([
     prisma.booking.count({ where }),
     prisma.booking.findMany({
       where,
@@ -593,6 +599,12 @@ export async function GET(req: NextRequest) {
     // Test bookings the current filters would otherwise have listed.
     tests.refs.length
       ? prisma.booking.count({ where: { AND: [scopeBeforeTests, { bookingRef: { in: tests.refs } }] } })
+      : Promise.resolve(0),
+    // Flight-portal orders the current filters would otherwise have listed.
+    portalHiddenRefs.length
+      ? prisma.booking.count({
+          where: { AND: [...scopeBeforePortal, ...(tests.clause ? [tests.clause] : []), { bookingRef: { in: portalHiddenRefs } }] },
+        })
       : Promise.resolve(0),
   ])
 
@@ -609,6 +621,7 @@ export async function GET(req: NextRequest) {
         const baseAnd: Record<string, unknown>[] = [...scopeClauses]
         if (versionCtx.supersededRefs.length > 0) baseAnd.push({ bookingRef: { notIn: versionCtx.supersededRefs } })
         if (testMode === 'exclude' && tests.clause) baseAnd.push(tests.clause)
+        if (portalHiddenRefs.length) baseAnd.push({ bookingRef: { notIn: portalHiddenRefs } })
         const [scopeTotal, byStatus, byCountry, b2c, b2cPortal, hotelOnly, flightOnly, activityOnly] = await Promise.all([
           prisma.booking.count({ where: baseAnd.length ? { AND: baseAnd } : {} }),
           prisma.booking.groupBy({ by: ['status'], where: where as never, _count: { _all: true } }),
@@ -788,6 +801,8 @@ export async function GET(req: NextRequest) {
     /** Test bookings matching these filters (hidden unless tests=only/include). */
     testHidden,
     testMode,
+    /** Flight-portal orders matching these filters, left out by `hidePortal=1`. */
+    portalHidden,
     /** False when the test register could not be read just now. */
     testChecked: tests.checked,
     /** Only with `breakdown=1`; null when it could not be counted in time. */

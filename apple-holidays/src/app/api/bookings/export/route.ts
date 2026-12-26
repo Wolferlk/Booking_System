@@ -6,7 +6,7 @@ import { buildApiError } from '@/lib/utils'
 import { canSeeAllCountries } from '@/lib/rbac'
 import { countryScope, userCountryScope } from '@/lib/country-detection'
 import { isTripState, tripStateWhere } from '@/lib/trip-state'
-import { bookingListSourceWhere } from '@/lib/b2c-flight-portal'
+import { bookingListSourceWhere, hiddenPortalRefs } from '@/lib/b2c-flight-portal'
 import { isQuickFilter, quickFilterWhere } from '@/lib/booking-quick-filters'
 import { testBookingWhere } from '@/lib/test-bookings'
 import { refsByAgentRef } from '@/lib/booking-agent-ref-search'
@@ -60,6 +60,10 @@ export async function GET(req: NextRequest) {
 
   const sourceClause = await bookingListSourceWhere(source)
   if (sourceClause) andClauses.push(sourceClause)
+
+  // Flight-portal orders are left out unless the page's switch is on.
+  const portalHiddenRefs = await hiddenPortalRefs(searchParams)
+  if (portalHiddenRefs.length) andClauses.push({ bookingRef: { notIn: portalHiddenRefs } })
 
   // Agent filter — same rule as the list, so the export matches the screen.
   const agents = searchParams.getAll('agent').map(a => a.trim()).filter(Boolean)

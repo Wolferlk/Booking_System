@@ -13,11 +13,13 @@ const sameAgent = (a: string, b: string) =>
  * Each agent shows how many bookings it has, with a bar scaled to the busiest
  * agent, so the big accounts are easy to spot and pick.
  */
-export default function AgentFilter({ value, onChange, country, source }: {
+export default function AgentFilter({ value, onChange, country, source, hidePortal }: {
   value: string[]
   onChange: (next: string[]) => void
   country?: string
   source?: string
+  /** Leave flight-portal orders out of the counts, as the list does. */
+  hidePortal?: boolean
 }) {
   const [open, setOpen]       = useState(false)
   const [query, setQuery]     = useState('')
@@ -31,6 +33,7 @@ export default function AgentFilter({ value, onChange, country, source }: {
     const params = new URLSearchParams()
     if (country && country !== 'ALL') params.set('country', country)
     if (source) params.set('source', source)
+    if (hidePortal) params.set('hidePortal', '1')
     let alive = true
     setLoading(true)
     fetch(`/api/bookings/agents?${params}`)
@@ -39,7 +42,7 @@ export default function AgentFilter({ value, onChange, country, source }: {
       .catch(() => {})
       .finally(() => { if (alive) setLoading(false) })
     return () => { alive = false }
-  }, [country, source])
+  }, [country, source, hidePortal])
 
   useEffect(() => {
     if (!open) return

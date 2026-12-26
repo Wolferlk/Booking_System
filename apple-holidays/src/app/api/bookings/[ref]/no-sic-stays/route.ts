@@ -1,7 +1,8 @@
 /**
  * This booking's hotel stays marked "No SIC pickup" (QA #24, lib/no-sic-stays.ts).
  *
- *   GET                                        → { marks, canMark }
+ *   GET                                        → { marks, listMarks, canMark }
+ *         listMarks = stays at a hotel on the Agenda Settings "no SIC" list, only while that rule is ON
  *   PUT { hotel, checkIn, noSic: true, note? }  → marks that stay (it must be on the booking)
  *   PUT { key, noSic: false }                   → clears a mark (also one whose stay is gone)
  *
@@ -19,6 +20,8 @@ import { logActivity } from '@/lib/activity'
 import {
   noSicStaysSettingKey, parseNoSicStays, serializeNoSicStays, stayKeyOf, type NoSicStayMark,
 } from '@/lib/no-sic-stays'
+import { marksFromList, ruleOn } from '@/lib/agenda-settings'
+import { loadOwnAgendaSettings } from '@/lib/agenda-settings-server'
 import type { UserRole } from '@prisma/client'
 
 export const dynamic = 'force-dynamic'
@@ -50,14 +53,29 @@ async function readMarks(bookingRef: string): Promise<NoSicStayMark[]> {
   return parseNoSicStays(row?.value)
 }
 
+/** Stays whose hotel is on the Agenda Settings list. Empty while the rule is OFF (the default). */
+async function readListMarks(bookingId: string): Promise<NoSicStayMark[]> {
+  const settings = await loadOwnAgendaSettings()
+  if (!ruleOn(settings, 'noSicHotels') || !settings.hotels.length) return []
+  const stays = await prisma.accommodation.findMany({
+    where: { bookingId },
+    select: { hotel: true, checkIn: true, checkOut: true },
+  })
+  return marksFromList(
+    stays.map(s => ({ hotel: s.hotel, checkIn: s.checkIn.toISOString(), checkOut: s.checkOut.toISOString() })),
+    settings.hotels,
+  )
+}
+
 export async function GET(_req: NextRequest, { params }: Ctx) {
   const r = await resolve(params.ref)
   if ('error' in r) return r.error
   try {
-    return buildApiSuccess({ marks: await readMarks(r.booking.bookingRef), canMark: r.canMark })
+    const [marks, listMarks] = await Promise.all([readMarks(r.booking.bookingRef), readListMarks(r.booking.id)])
+    return buildApiSuccess({ marks, listMarks, canMark: r.canMark })
   } catch {
     // A failed read hides nothing: every SIC option stays on offer.
-    return buildApiSuccess({ marks: [], canMark: r.canMark })
+    return buildApiSuccess({ marks: [], listMarks: [], canMark: r.canMark })
   }
 }
 

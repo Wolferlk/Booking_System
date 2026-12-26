@@ -97,3 +97,17 @@ export async function bookingListSourceWhere(source: string | null | undefined):
   }
   return bookingSourceWhere(source)
 }
+
+/**
+ * All Bookings leaves flight-portal orders (source badge "B2B Agent Portal")
+ * out by default; the page asks for it with `hidePortal=1` and its switch turns
+ * them back on. Returns the refs to leave out, or [] when nothing is hidden.
+ *
+ * Never hidden when somebody asks for them: a search of any kind, the Flight
+ * Portal source filter, or the daily report's own list of bookings.
+ */
+export async function hiddenPortalRefs(params: URLSearchParams): Promise<string[]> {
+  if (params.get('hidePortal') !== '1' || params.get('source') === 'B2C_PORTAL') return []
+  if (['search', 'refSearch', 'contentSearch', 'cohortFrom', 'cohortTo'].some(k => params.get(k))) return []
+  return flightPortalRefs()
+}

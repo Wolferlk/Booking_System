@@ -7,6 +7,7 @@ import { SETTING_DAILY_BRIEFING_TIME, SETTING_FEEDBACK_REQUEST_TIME, normaliseBr
 import { SETTING_SUPER_PARTNERS, parseSuperPartners } from '@/lib/super-partners'
 import { CUSTOMER_BRANDING_KEY, parseCustomerBranding, serialiseCustomerBranding } from '@/lib/customer-branding'
 import { invalidateCustomerBranding } from '@/lib/customer-branding-server'
+import { logLinkedSettingSave } from '@/lib/agenda-settings-server'
 import { FESTIVE_THEME_KEY, parseFestiveTheme, serialiseFestiveTheme } from '@/lib/festive-theme'
 
 export const dynamic = 'force-dynamic'
@@ -81,11 +82,16 @@ export async function POST(req: NextRequest) {
     })
   }
 
+  const previous = await prisma.systemSetting.findUnique({ where: { key }, select: { value: true } }).catch(() => null)
   await prisma.systemSetting.upsert({
     where:  { key },
     create: { key, value },
     update: { value },
   })
   if (key === CUSTOMER_BRANDING_KEY) invalidateCustomerBranding()
+  // Agenda rules changed here show in the agenda page's settings history too.
+  await logLinkedSettingSave(key, previous?.value, String(value ?? ''), {
+    id: session.user.id, name: session.user.name || session.user.email || 'admin',
+  })
   return buildApiSuccess(null, 'Setting saved')
 }

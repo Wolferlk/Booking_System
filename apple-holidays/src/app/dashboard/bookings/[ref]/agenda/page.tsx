@@ -49,6 +49,7 @@ import IncludePicker, { IncludeChips, UnplacedIncludesNotice } from '@/component
 import MovementWhatsAppModal, { MovementWhatsAppButton, type MovementSendSummary } from '@/components/agenda/movement-whatsapp-modal'
 import { type VendorSyncUpdate } from '@/components/agenda/vn-vendor-sync-panel'
 import { takesIncludes, type AgendaInclude } from '@/lib/vn-includes/shared'
+import AgendaSettingsButton from '@/components/agenda/agenda-settings-drawer'
 import SectionLogsButton from '@/components/logs/section-logs-button'
 import ExcelMcGenerate, { type ExcelMcApply } from '@/components/agenda/excel-mc-generate'
 import { itemFromLine, type McSheetLine } from '@/lib/vn-mc-import/shared'
@@ -759,7 +760,8 @@ export default function AgendaPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [vnServices.all])
 
-  useEffect(() => {
+  // Rules this page applies itself. Re-read after the Agenda settings gear saves.
+  const loadAgendaRules = useCallback(() => {
     fetch('/api/settings/flight-pickup')
       .then(r => r.json())
       .then(json => { if (json.success && json.data) setPickupRules(json.data) })
@@ -768,7 +770,12 @@ export default function AgendaPage() {
       .then(r => r.json())
       .then(json => { if (json.success && json.data) setSicTimings(json.data) })
       .catch(() => {})
+    fetch('/api/settings/leisure-auto')
+      .then(r => r.json())
+      .then(j => { if (j?.success && typeof j.data?.enabled === 'boolean') setLeisureAutoOn(j.data.enabled) })
+      .catch(() => { /* keep the default */ })
   }, [])
+  useEffect(() => { loadAgendaRules() }, [loadAgendaRules])
 
   /**
    * "SIC times" switch — Settings → VN SIC Pickup Times on this chart's SIC rows.
@@ -1324,13 +1331,6 @@ export default function AgendaPage() {
     return () => clearInterval(t)
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [autoGenBusy, autoGen?.state])
-
-  useEffect(() => {
-    fetch('/api/settings/leisure-auto')
-      .then(r => r.json())
-      .then(j => { if (j?.success && typeof j.data?.enabled === 'boolean') setLeisureAutoOn(j.data.enabled) })
-      .catch(() => { /* keep the default */ })
-  }, [])
 
   /**
    * Settings → Leisure Days auto-mark, applied to a row whose text was just
@@ -2160,6 +2160,14 @@ export default function AgendaPage() {
         toolbar={
           <div className="flex gap-2 flex-wrap">
             <SectionLogsButton bookingRef={ref} section="agenda" label="Movement chart" className="h-8 w-8 self-center" />
+            {role && role !== 'CLIENT' && (
+              <AgendaSettingsButton
+                bookingRef={ref}
+                hotels={(booking?.accommodations ?? []).map(a => a.hotel)}
+                onSaved={() => { loadAgendaRules(); noSicStays.reload() }}
+                className="self-center"
+              />
+            )}
             {/* Agenda check with mail — split screen: chart left, ERP mail thread right */}
             {role && canUseMailbox(role) && (
               <button
@@ -3296,7 +3304,7 @@ export default function AgendaPage() {
                           )}
                           {noSic && (
                             <span
-                              title={`${noSic.stay.hotel} is marked "No SIC pickup" on this booking${noSic.mark.note ? ` — ${noSic.mark.note}` : ''}`}
+                              title={`${noSic.stay.hotel} ${noSic.mark.fromList ? 'is on the no-SIC list in Agenda settings' : 'is marked "No SIC pickup" on this booking'}${noSic.mark.note ? ` — ${noSic.mark.note}` : ''}`}
                               className={`inline-flex items-center gap-1 text-[11px] font-semibold px-2 py-0.5 rounded-full border ${
                                 isSicPickupType(item.serviceType)
                                   ? 'bg-rose-100 text-rose-700 border-rose-300'

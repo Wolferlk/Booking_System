@@ -35,6 +35,9 @@ import { loadB2cProductDescriptions } from '@/lib/b2c-product-description-server
 import { fixSameDayTimes, fixToursBeforeArrival } from '@/lib/agenda-same-day-times'
 import { airportCoveredSources, untimedAirportDetails } from '@/lib/agenda-airport-coverage'
 import { titleOnlyDetails } from '@/lib/agenda-title-only-details'
+import { marksFromList, mergeMarks, ruleOn, type RuleId } from '@/lib/agenda-settings'
+import { loadOwnAgendaSettings } from '@/lib/agenda-settings-server'
+import { noSicStayFor, noSicStaysSettingKey, noSicSwapFor, parseNoSicStays } from '@/lib/no-sic-stays'
 
 export const dynamic = 'force-dynamic'
 const CONDITIONS_PATH = path.join(process.cwd(), 'public', 'Generating_Agenda_conditions.md')
@@ -191,6 +194,10 @@ export async function generateAgendaForBooking(
   }
 
   const conditions = loadConditions()
+  // Agenda Settings (the gear on the agenda page): which of the rules below run.
+  // Every default is the behaviour from before the switches existed.
+  const agendaSettings = await loadOwnAgendaSettings()
+  const on = (id: RuleId) => ruleOn(agendaSettings, id)
   // Settings → Airport Pickup Timings. Stated in the prompt so the prose
   // agrees, and enforced again on the result below so the times do.
   const pickupRules = await loadFlightPickupRules()
@@ -598,7 +605,7 @@ ${tqDocumentText
   })
 
   // ── Drop movements the AI listed twice (structured transfer + TQ line) ────
-  const deduped: GeneratedItem[] = dedupeAgendaItems(mapped)
+  const deduped: GeneratedItem[] = on('dedupe') ? dedupeAgendaItems(mapped) : mapped
 
   // The guest's hotel on a date — what "Hotel" means in a B2C route label.
   const hotelOn = (date: string): string | null => {
@@ -754,11 +761,13 @@ ${tqDocumentText
   if (airportCovered.size) {
     console.log(`[agenda/generate] ${ref}: ${airportCovered.size} airport line(s) already on the chart as the model's own airport row, not re-added`)
   }
-  const missing = sources.filter((s, i) => textMissing[i] && !airportCovered.has(i)).map(s => s.src)
+  const missing = on('coverage')
+    ? sources.filter((s, i) => textMissing[i] && !airportCovered.has(i)).map(s => s.src)
+    : []
 
   // Every one-way leg needs its own row going its own direction.
   const legsWithRow = new Set(Array.from(legOfRow.values()))
-  const missingLegs = legs.filter(l => !legsWithRow.has(l))
+  const missingLegs = on('coverage') ? legs.filter(l => !legsWithRow.has(l)) : []
 
   if (missing.length + missingLegs.length > 0) {
     console.warn(`[agenda/generate] ${ref}: appended ${missing.length + missingLegs.length} itinerary item(s) the model dropped (${missingLegs.length} transfer leg(s))`)
@@ -769,7 +778,7 @@ ${tqDocumentText
   // (SIC) ride — no hotel pickup. Its movement is a SIC Transfer even when the
   // product name says neither SIC nor shared, so the agenda page offers it to
   // the "No SIC pickup" hotel mark (lib/no-sic-stays.ts) like any SIC line.
-  const sharedSrc = new Set<number>(isB2c
+  const sharedSrc = new Set<number>(isB2c && on('sharedRide')
     ? structuredData.itineraryItems.flatMap((src, i) => (isSharedRideFor(adminDescriptions, src) ? [i] : []))
     : [])
   const normKeyOf = (v: unknown) => String(v ?? '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim()
@@ -833,7 +842,7 @@ ${tqDocumentText
       const title = String(src.title)
       // Shared by its wording, or saved as a shared ride by the store.
       const sic   = (SHARED_SERVICE_RE.test(title) && !PRIVATE_SERVICE_RE.test(title)) ||
-        (isB2c && isSharedRideFor(adminDescriptions, src) && !PRIVATE_SERVICE_RE.test(title))
+        (isB2c && on('sharedRide') && isSharedRideFor(adminDescriptions, src) && !PRIVATE_SERVICE_RE.test(title))
       const moves = /\b(transfer|transport|pick[\s-]?up|drop[\s-]?off|by (car|coach|bus|van|vehicle)|private basis)\b/i.test(title)
       const own   = !moves && /own arrangement|own basis|at leisure|free day|leisure|free time/i.test(title)
       const serviceType = sic ? 'SIC_TRANSFER' : own ? 'OWN_ARRANGEMENT' : 'PVT_TRANSFER'
@@ -863,14 +872,16 @@ ${tqDocumentText
   // A day whose confirmed lines are all own arrangement / leisure sells no
   // transfer, so a movement the model made up there is the guest's own (QA #12,
   // VN42330: one sold transfer, own-arrangement hotels, transfers on every day).
-  const ownDays = applyOwnArrangementDays(items, structuredData.itineraryItems, booking.accommodations, {
-    dayHeaders: sellsTransfersByLine(booking.operationCountry),
-    inclusions: booking.packageIncludes,
-  })
-  if (ownDays.changed.length) {
-    console.log(`[agenda/generate] ${ref}: ${ownDays.changed.length} row(s) set to Own Arrangement (no service sold that day): ${ownDays.changed.join('; ')}`)
+  if (on('ownArrangement')) {
+    const ownDays = applyOwnArrangementDays(items, structuredData.itineraryItems, booking.accommodations, {
+      dayHeaders: sellsTransfersByLine(booking.operationCountry),
+      inclusions: booking.packageIncludes,
+    })
+    if (ownDays.changed.length) {
+      console.log(`[agenda/generate] ${ref}: ${ownDays.changed.length} row(s) set to Own Arrangement (no service sold that day): ${ownDays.changed.join('; ')}`)
+    }
+    items.splice(0, items.length, ...ownDays.items)
   }
-  items.splice(0, items.length, ...ownDays.items)
 
   // ── Enforce first & last airport transfers are PVT_TRANSFER ───────────────
   // Only the arrival / departure AIRPORT transfer is forced private, and only
@@ -887,11 +898,11 @@ ${tqDocumentText
     return { ...it, serviceType: 'PVT_TRANSFER', timeFrom: null, timeTo: null }
   }
 
-  if (items.length > 0) items[0] = forcePrivateIfAirport(items[0])
-  if (items.length > 1) items[items.length - 1] = forcePrivateIfAirport(items[items.length - 1])
+  if (on('airportPrivate') && items.length > 0) items[0] = forcePrivateIfAirport(items[0])
+  if (on('airportPrivate') && items.length > 1) items[items.length - 1] = forcePrivateIfAirport(items[items.length - 1])
 
   let countryItems: GeneratedItem[] = items
-  if (booking.operationCountry === 'SRILANKA') {
+  if (booking.operationCountry === 'SRILANKA' && on('sriLankaRules')) {
     countryItems = applySriLankaMovementDefaults(items)
   }
 
@@ -942,11 +953,13 @@ ${tqDocumentText
   // only; the rest keep the generated paragraph).
   // B2C: the store's own product text instead of AppleSystem, which never holds
   // a B2C booking (and whose number search can land on an unrelated quote).
-  const filled = await fillConfirmationDescriptions(ref, finalItems, {
-    arrivalDate: booking.arrivalDate,
-    fallback: isB2c ? withProductDescriptions(booking.itineraryItems, adminDescriptions) : booking.itineraryItems,
-    skipAppleSystem: isB2c,
-  })
+  const filled = on('confirmationText')
+    ? await fillConfirmationDescriptions(ref, finalItems, {
+        arrivalDate: booking.arrivalDate,
+        fallback: isB2c ? withProductDescriptions(booking.itineraryItems, adminDescriptions) : booking.itineraryItems,
+        skipAppleSystem: isB2c,
+      })
+    : { items: finalItems, replaced: 0, source: 'none' as const }
   if (filled.replaced) {
     console.log(`[agenda/generate] ${ref}: ${filled.replaced} description(s) set from the confirmation (${filled.source})`)
   }
@@ -956,7 +969,9 @@ ${tqDocumentText
   // #3). Evening activities take their stated time or the 18:30 default; a
   // second movement copying the day's default morning time is left blank.
   // Runs after the confirmation wording so the times it states are used.
-  const timed = fixSameDayTimes(filled.items, { sameDayRule: booking.operationCountry !== 'SRILANKA' })
+  const timed = on('sameDayTimes')
+    ? fixSameDayTimes(filled.items, { sameDayRule: booking.operationCountry !== 'SRILANKA' })
+    : { items: filled.items, changes: [] }
   if (timed.changes.length) {
     console.log(`[agenda/generate] ${ref}: same-day times fixed on ${timed.changes.length} row(s): ${timed.changes.map(c => `${c.date} ${c.label} ${c.from}→${c.to ?? 'blank'}`).join('; ')}`)
   }
@@ -990,7 +1005,7 @@ ${tqDocumentText
   // VN43661: Cu Chi from the Saigon hotel at 09:00 with the airport pickup at
   // 09:55. Runs after the SIC step, whose morning windows do not know about
   // the day's flight either.
-  const landed = fixToursBeforeArrival(sicTimed)
+  const landed = on('toursBeforeArrival') ? fixToursBeforeArrival(sicTimed) : { items: sicTimed, changes: [] }
   if (landed.changes.length) {
     console.log(`[agenda/generate] ${ref}: ${landed.changes.length} tour(s) were timed before the airport pickup: ${landed.changes.map(c => `${c.date} ${c.label} ${c.from}→${c.to ?? 'blank'}`).join('; ')}`)
     sicTimed = landed.items
@@ -1000,16 +1015,38 @@ ${tqDocumentText
   // Each day's legs in travel order with the ticket / restaurant after the leg
   // that reaches it, and remarks naming the transfers booked to and from each
   // product. Runs last so the confirmation wording above cannot overwrite them.
-  const chained = isB2c
+  const chained = isB2c && on('transferChains')
     ? arrangeTransferChains(sicTimed, structuredData.itineraryItems, pointFor)
     : { items: sicTimed, legs: 0, legRows: 0, productsNoted: 0 }
   if (chained.legs) {
     console.log(`[agenda/generate] ${ref}: ${chained.legRows}/${chained.legs} transfer leg(s) on the chart, remark on ${chained.productsNoted} product(s)`)
   }
 
+  // ── Hotels without SIC transfers ──────────────────────────────────────────
+  // OFF by default. Stays on the Agenda Settings hotel list, or marked "No SIC
+  // pickup" on this booking: their SIC lines are built as the private
+  // alternative. Last, so nothing above can turn a line back to SIC.
+  let finished = chained.items as GeneratedAgendaItem[]
+  if (on('noSicHotels') && on('noSicGenerate')) {
+    const stays = booking.accommodations.map(a => ({
+      hotel: a.hotel, checkIn: a.checkIn.toISOString(), checkOut: a.checkOut.toISOString(),
+    }))
+    const marked = await prisma.systemSetting.findUnique({ where: { key: noSicStaysSettingKey(booking.bookingRef) } }).catch(() => null)
+    const marks = mergeMarks(parseNoSicStays(marked?.value), marksFromList(stays, agendaSettings.hotels))
+    let swapped = 0
+    finished = finished.map(item => {
+      const swap = noSicSwapFor(item.serviceType)
+      if (!swap || !noSicStayFor({ date: String(item.date ?? ''), fromPoint: item.fromPoint, toPoint: item.toPoint }, stays, marks)) return item
+      swapped++
+      // A private transfer has a meeting time, not a join window.
+      return { ...item, serviceType: swap, ...(swap === 'PVT_TRANSFER' ? { timeFrom: null, timeTo: null } : {}) }
+    })
+    if (swapped) console.log(`[agenda/generate] ${ref}: ${swapped} SIC line(s) built as private (hotel without SIC transfers)`)
+  }
+
   return {
     ok: true,
-    items: chained.items as GeneratedAgendaItem[],
+    items: finished,
     confirmationDescriptions: { replaced: filled.replaced, source: filled.source },
   }
 }

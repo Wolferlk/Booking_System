@@ -49,6 +49,8 @@ export interface NoSicStayMark {
   /** Who marked it (name or email) and when (ISO). */
   by: string
   at: string
+  /** Not marked here: the hotel is on the Agenda Settings list (lib/agenda-settings.ts). Never stored. */
+  fromList?: boolean
 }
 
 const day = (s: string | null | undefined) => String(s ?? '').slice(0, 10)

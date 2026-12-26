@@ -480,6 +480,10 @@ function BookingsPageInner({ seed }: { seed: URLSearchParams }) {
     return ['today', 'yesterday', '7d', 'review'].includes(v) ? v : ''
   })
   const [testHidden, setTestHidden] = useState(0)
+  // Flights agents bought on the store's portal (source "B2B Agent Portal") are
+  // hidden by default; this switch lists them too. Searches always find them.
+  const [showPortal, setShowPortal] = useState(searchParams.get('portal') === 'show')
+  const [portalHidden, setPortalHidden] = useState(0)
   /** Result bar: the matches split by status / country / channel, and the "out of" total. */
   const [breakdown, setBreakdown] = useState<FilterBreakdown | null | undefined>(undefined)
   /** False when the Accounts DB could not be reached on the last fetch. */
@@ -571,6 +575,7 @@ function BookingsPageInner({ seed }: { seed: URLSearchParams }) {
     if (activityOnlyFilter)                             params.set('activityOnly',  '1')
     if (detailedPnlFilter)                              params.set('detailedPnl',   '1')
     if (testsOnly)                                      params.set('tests',         'only')
+    if (!showPortal)                                    params.set('hidePortal',    '1')
     if (asUpdated)                                      params.set('asUpdated',     asUpdated)
     if (agendaConfirm)                                  params.set('agendaConfirm', agendaConfirm)
     if (countryFilter && countryFilter !== 'ALL')       params.set('country',       countryFilter)
@@ -604,6 +609,7 @@ function BookingsPageInner({ seed }: { seed: URLSearchParams }) {
         setPnlChecked(json.data.detailedPnlChecked !== false)
         setInvoiceChecked(json.data.invoicePaymentChecked !== false)
         setTestHidden(Number(json.data.testHidden ?? 0))
+        setPortalHidden(Number(json.data.portalHidden ?? 0))
         setBreakdown(json.data.breakdown ?? null)
       } else if (json.error) {
         toast.error(json.error)
@@ -611,7 +617,7 @@ function BookingsPageInner({ seed }: { seed: URLSearchParams }) {
     } finally {
       setLoading(false)
     }
-  }, [search, refSearch, contentSearch, phoneSide, status, source, agents, hotelOnlyFilter, flightOnlyFilter, activityOnlyFilter, detailedPnlFilter, testsOnly, asUpdated, agendaConfirm, dateFilter, dateBasis, dateFrom, dateTo, sortBy, sortDir, countryFilter, quick, cohort, page, limit])
+  }, [search, refSearch, contentSearch, phoneSide, status, source, agents, hotelOnlyFilter, flightOnlyFilter, activityOnlyFilter, detailedPnlFilter, testsOnly, showPortal, asUpdated, agendaConfirm, dateFilter, dateBasis, dateFrom, dateTo, sortBy, sortDir, countryFilter, quick, cohort, page, limit])
 
   // Remember the filters for this tab, so leaving for a booking (or any other
   // page) and coming back to All Bookings lands on the same list. Country is
@@ -630,6 +636,7 @@ function BookingsPageInner({ seed }: { seed: URLSearchParams }) {
     if (activityOnlyFilter) p.set('activityOnly',  '1')
     if (detailedPnlFilter) p.set('detailedPnl',   '1')
     if (testsOnly)         p.set('tests',         'only')
+    if (showPortal)        p.set('portal',        'show')
     if (asUpdated)         p.set('asUpdated',     asUpdated)
     if (agendaConfirm)     p.set('agendaConfirm', agendaConfirm)
     if (quick)             p.set('quick',         quick)
@@ -642,7 +649,7 @@ function BookingsPageInner({ seed }: { seed: URLSearchParams }) {
     if (page > 1)          p.set('page',          String(page))
     if (limit !== 50)      p.set('limit',         String(limit))
     try { sessionStorage.setItem(FILTER_STORE_KEY, p.toString()) } catch { /* private mode / full — just not remembered */ }
-  }, [search, refSearch, contentSearch, phoneSide, status, source, agents, hotelOnlyFilter, flightOnlyFilter, activityOnlyFilter, detailedPnlFilter, testsOnly, asUpdated, agendaConfirm, quick, dateFilter, dateBasis, dateFrom, dateTo, sortBy, sortDir, page, limit])
+  }, [search, refSearch, contentSearch, phoneSide, status, source, agents, hotelOnlyFilter, flightOnlyFilter, activityOnlyFilter, detailedPnlFilter, testsOnly, showPortal, asUpdated, agendaConfirm, quick, dateFilter, dateBasis, dateFrom, dateTo, sortBy, sortDir, page, limit])
 
   // Card counts follow the scope filters only (country + channel) — never the
   // search box — so the row of numbers stays a steady operational readout.
@@ -651,6 +658,7 @@ function BookingsPageInner({ seed }: { seed: URLSearchParams }) {
     const params = new URLSearchParams()
     if (countryFilter && countryFilter !== 'ALL') params.set('country', countryFilter)
     if (source)                                   params.set('source',  source)
+    if (!showPortal)                              params.set('hidePortal', '1')
     try {
       const res  = await fetch(`/api/bookings/quick-stats?${params}`)
       const json = await res.json()
@@ -660,7 +668,7 @@ function BookingsPageInner({ seed }: { seed: URLSearchParams }) {
     } finally {
       setQuickLoading(false)
     }
-  }, [countryFilter, source])
+  }, [countryFilter, source, showPortal])
 
   useEffect(() => { fetchQuickStats() }, [fetchQuickStats])
 
@@ -860,7 +868,7 @@ function BookingsPageInner({ seed }: { seed: URLSearchParams }) {
   function clearAllFilters() {
     setDisplaySearch(''); setSearch(''); setRefSearch(''); setContentSearch('')
     setStatus(''); setSource(''); setAgents([]); setAsUpdated('')
-    setHotelOnlyFilter(false); setFlightOnlyFilter(false); setActivityOnlyFilter(false); setDetailedPnlFilter(false); setTestsOnly(false)
+    setHotelOnlyFilter(false); setFlightOnlyFilter(false); setActivityOnlyFilter(false); setDetailedPnlFilter(false); setTestsOnly(false); setShowPortal(false)
     setAgendaConfirm('')
     setCohort(null); setQuick(null); setDateFilter(''); setDateFrom(''); setDateTo('')
     setPage(1)
@@ -937,6 +945,7 @@ function BookingsPageInner({ seed }: { seed: URLSearchParams }) {
     if (flightOnlyFilter)                         params.set('flightOnly',    '1')
     if (activityOnlyFilter)                       params.set('activityOnly',  '1')
     if (detailedPnlFilter)                        params.set('detailedPnl',   '1')
+    if (!showPortal)                              params.set('hidePortal',    '1')
     if (dateFilter)                               params.set('dateFilter',    dateFilter)
     if (dateFilter || dateFrom || dateTo)         params.set('dateField',     dateBasis)
     if (dateFrom)                                 params.set('dateFrom',      dateFrom)
@@ -964,6 +973,7 @@ function BookingsPageInner({ seed }: { seed: URLSearchParams }) {
       if (flightOnlyFilter)                         params.set('flightOnly',    '1')
       if (activityOnlyFilter)                       params.set('activityOnly',  '1')
       if (detailedPnlFilter)                        params.set('detailedPnl',   '1')
+      if (!showPortal)                              params.set('hidePortal',    '1')
       if (dateFilter)                               params.set('dateFilter',    dateFilter)
       if (dateFilter || dateFrom || dateTo)         params.set('dateField',     dateBasis)
       if (dateFrom)                                 params.set('dateFrom',      dateFrom)
@@ -1239,6 +1249,17 @@ function BookingsPageInner({ seed }: { seed: URLSearchParams }) {
               tone="teal"
               title="Show only bookings that have a Detailed P&L costing sheet in the Accounts system"
             />
+            {/* Pointless while the source filter already lists only these. */}
+            {source !== 'B2C_PORTAL' && source !== 'B2B' && (
+              <FilterSwitch
+                on={showPortal}
+                onChange={v => { setShowPortal(v); setPage(1) }}
+                icon={<Plane className="w-3.5 h-3.5" />}
+                label={!showPortal && portalHidden > 0 ? `B2B Agent Portal · ${portalHidden.toLocaleString()} hidden` : 'B2B Agent Portal'}
+                tone="sky"
+                title="Flights agents bought on the B2B portal are hidden from this list by default. Switch on to show them. Searching always finds them."
+              />
+            )}
             {(testsOnly || testHidden > 0) && (
               <FilterSwitch
                 on={testsOnly}
@@ -1298,6 +1319,7 @@ function BookingsPageInner({ seed }: { seed: URLSearchParams }) {
               onChange={next => { setAgents(next); setPage(1) }}
               country={countryFilter}
               source={source}
+              hidePortal={!showPortal}
             />
           </div>
 
@@ -1558,6 +1580,7 @@ function BookingsPageInner({ seed }: { seed: URLSearchParams }) {
           pageTo={pageTo}
           testHidden={testHidden}
           testsOnly={testsOnly}
+          portalHidden={portalHidden}
           scopeLabel={countryFilter && countryFilter !== 'ALL' ? (COUNTRY_NAMES[countryFilter] ?? countryFilter) : 'all countries'}
         />
 

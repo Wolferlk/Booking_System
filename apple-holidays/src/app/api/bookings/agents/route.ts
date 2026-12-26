@@ -5,7 +5,7 @@ import { prisma } from '@/lib/prisma'
 import { buildApiError, buildApiSuccess } from '@/lib/utils'
 import { canSeeAllCountries } from '@/lib/rbac'
 import { countryScope, userCountryScope } from '@/lib/country-detection'
-import { bookingListSourceWhere } from '@/lib/b2c-flight-portal'
+import { bookingListSourceWhere, hiddenPortalRefs } from '@/lib/b2c-flight-portal'
 import type { Prisma, UserRole } from '@prisma/client'
 
 export const dynamic = 'force-dynamic'
@@ -39,6 +39,10 @@ export async function GET(req: NextRequest) {
   }
   const sourceClause = await bookingListSourceWhere(searchParams.get('source'))
   if (sourceClause) andClauses.push(sourceClause as Prisma.BookingWhereInput)
+
+  // Flight-portal orders are left out unless the page's switch is on.
+  const portalHiddenRefs = await hiddenPortalRefs(searchParams)
+  if (portalHiddenRefs.length) andClauses.push({ bookingRef: { notIn: portalHiddenRefs } })
 
   const groups = await prisma.booking.groupBy({
     by: ['agent'],

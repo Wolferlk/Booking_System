@@ -74,7 +74,7 @@ function Group({ title, children }: { title: string; children: React.ReactNode }
 }
 
 export default function FilterResultBar({
-  total, loading, breakdown, filters, onClearAll, pageFrom, pageTo, testHidden, testsOnly, scopeLabel,
+  total, loading, breakdown, filters, onClearAll, pageFrom, pageTo, testHidden, testsOnly, portalHidden = 0, scopeLabel,
 }: {
   total: number
   loading: boolean
@@ -86,6 +86,8 @@ export default function FilterResultBar({
   pageTo: number
   testHidden: number
   testsOnly: boolean
+  /** Flight-portal orders these filters would also match, hidden by default. */
+  portalHidden?: number
   /** "Vietnam", "all countries" — what the "out of" figure covers. */
   scopeLabel: string
 }) {
@@ -166,7 +168,7 @@ export default function FilterResultBar({
               ))}
             </div>
           ) : (
-            <p className="text-[11px] text-slate-400">Showing the whole book{testHidden ? ' (test files hidden)' : ''}.</p>
+            <p className="text-[11px] text-slate-400">Showing the whole book{testHidden || portalHidden ? ` (${[testHidden ? 'test files' : '', portalHidden ? 'B2B Agent Portal' : ''].filter(Boolean).join(' and ')} hidden)` : ''}.</p>
           )}
         </div>
       </div>
@@ -191,7 +193,7 @@ export default function FilterResultBar({
             <Group title="Channel">
               <Stat dot="bg-sky-500" label="B2B" count={breakdown.b2b} title="Agent bookings — email, OneDrive, AppleSystem" />
               <Stat dot="bg-emerald-500" label="B2C" count={breakdown.b2c} title="Aahaas storefront orders placed by customers" />
-              <Stat icon={<Plane className="h-3 w-3 text-indigo-500" />} label="B2C Flight Portal" count={breakdown.b2cPortal ?? 0}
+              <Stat icon={<Plane className="h-3 w-3 text-indigo-500" />} label={portalHidden > 0 ? 'B2C Flight Portal (hidden)' : 'B2C Flight Portal'} count={portalHidden > 0 ? portalHidden : breakdown.b2cPortal ?? 0}
                 title="Flights agents bought on the Aahaas flight portal — not counted in the B2C reports" />
             </Group>
             <Group title="Also">
