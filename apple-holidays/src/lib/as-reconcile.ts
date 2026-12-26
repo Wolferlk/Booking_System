@@ -22,7 +22,7 @@
  *   1. **Missing**   — status 2 upstream, absent here → import it (same
  *      idempotent pipeline as every other path, so a race can never duplicate).
  *   2. **Stale**     — here, but the upstream row has changed since we last
- *      looked → refresh its *content* in place via `syncBookingFromAs`, which
+ *      looked → refresh its *content* in place via `runUpcomingSync`, which
  *      never touches workflow state, tickets, drivers, P&L or the timeline.
  *   3. **Withdrawn** — here (so it *was* status 2 when we imported it) but the
  *      upstream row is no longer status 2 → cancel it, under the guards below.
@@ -39,20 +39,11 @@
  * for the rows that actually need one — a quiet tick costs one upstream list
  * call and two indexed local queries.
  *
- * ── How "stale" is decided, without trusting a timezone ───────────────────────
- * Upstream timestamps arrive as bare `"YYYY-MM-DD HH:mm:ss"` with no offset, so
- * comparing them to our own instants would silently bake in whatever the server
- * clock's zone happens to be. Instead each row gets a **fingerprint** — its
- * status, its raw `updated_at` string and its three amendment counters — and a
- * ref is stale exactly when its fingerprint differs from the one recorded on the
- * previous run. Timezone-free, and it detects an amendment rather than guessing
- * at one. The first sighting of a ref only records a baseline; a booking is
- * never re-synced merely for being new to the reconciler.
- *
- * Alongside that, a booking holding **no itinerary and no accommodation** is
- * treated as incomplete and refreshed once regardless of fingerprint — that is
- * the shape a half-failed import leaves behind, and it is the literal case of
- * "the booking is here but is not fully updated".
+ * ── How "stale" is decided ───────────────────────────────────────────────────
+ * By the upcoming-updates check (`runUpcomingSync`, kind 'live'), which this run
+ * hands its confirmed rows to: a row whose fingerprint (status, raw `updated_at`,
+ * amendment counters) differs from the one stored for that booking was amended.
+ * Ordinary changes are applied; a large one waits for a person.
  *
  * ── Guards on the cancellation path ───────────────────────────────────────────
  * Withdrawing a booking is the only destructive thing here, so it is the most
@@ -89,7 +80,7 @@ import {
 } from '@/lib/applesystem'
 import { mapQuoteToBooking, normalizeIsNumber, ASMappingError } from '@/lib/as-booking-map'
 import { importMappedBooking, getAutomationUserId } from '@/lib/as-booking-import'
-import { syncBookingFromAs, getSyncStates, AsSyncError } from '@/lib/as-booking-sync'
+import { runUpcomingSync } from '@/lib/as-upcoming-sync'
 import { detectCountryFromRef } from '@/lib/country-detection'
 import { getCancellationDeadline } from '@/lib/utils'
 import { raiseAsImportAlert } from '@/lib/as-import-alerts'
@@ -114,7 +105,6 @@ export const RECONCILE_AUTOCANCEL  = 'as_reconcile_autocancel_enabled'
 export const RECONCILE_LAST_AT     = 'as_reconcile_last_run_at'
 const        RECONCILE_LOCK        = 'as_reconcile_lock'
 const        RECONCILE_LOG         = 'as_reconcile_log'
-const        RECONCILE_PRINTS      = 'as_reconcile_fingerprints'
 const        RECONCILE_DRIFT       = 'as_reconcile_drift'
 /** One row per create-date; read by the daily report. */
 export const RECONCILE_DAY_PREFIX  = 'as_reconcile_day:'
@@ -156,9 +146,6 @@ const RECONCILE_RETRY_BUDGET_MS = 5 * 60 * 1000
  */
 const MIN_DRIFT_AGE_MS = 20 * 60 * 1000
 
-/** Fingerprint map bounds — it only needs the rolling window plus a little slack. */
-const MAX_PRINTS = 2_000
-const PRINT_TTL_DAYS = 40
 /** Daily ledger rows older than this are pruned. */
 const LEDGER_TTL_DAYS = 180
 
@@ -399,64 +386,6 @@ function createDateOf(row: ASBookingListItem, fallback: string): string {
   const raw = typeof node === 'string' ? node : node?.date
   const date = raw?.slice(0, 10)
   return date && /^\d{4}-\d{2}-\d{2}$/.test(date) ? date : fallback
-}
-
-/**
- * A change-detecting signature for one upstream row.
- *
- * Deliberately built from the *raw* strings the list returns rather than parsed
- * instants: a bare `"2026-08-27 14:03:11"` carries no offset, and interpreting
- * it would make correctness depend on the server's timezone. Equality of the
- * raw text is the honest test of "this row has not moved".
- */
-function fingerprintOf(row: ASBookingListItem): string {
-  const updated = typeof row.updated_at === 'string' ? row.updated_at : row.updated_at?.date ?? ''
-  return [
-    String(row.status ?? ''),
-    updated,
-    row.quotation_update_count_R ?? 0,
-    row.quotation_update_count_C ?? 0,
-    row.quotation_update_count_X ?? 0,
-  ].join('|')
-}
-
-// ── Fingerprint map (one KV row, pruned) ──────────────────────────────────────
-
-interface PrintEntry {
-  /** The row fingerprint as of the last time this ref was looked at. */
-  f: string
-  /** When that fingerprint was recorded, ISO. */
-  t: string
-  /**
-   * Set once the completeness repair below has been attempted for this ref.
-   *
-   * A booking holding no itinerary and no accommodation is refreshed once on the
-   * suspicion that its import half-failed. But some bookings genuinely have
-   * neither upstream, and `syncBookingFromAs` refuses to apply an empty list —
-   * so without this flag the same ref would be re-synced on every single run,
-   * forever, for a gap that cannot be closed. One attempt is the right number.
-   */
-  c?: 1
-}
-type PrintMap = Record<string, PrintEntry>
-
-async function readPrints(): Promise<PrintMap> {
-  const raw = await readJson<PrintMap>(RECONCILE_PRINTS, {})
-  return raw && typeof raw === 'object' ? raw : {}
-}
-
-/** Drop entries older than the TTL, then the oldest of whatever still overflows. */
-function prunePrints(map: PrintMap): PrintMap {
-  const cutoff = Date.now() - PRINT_TTL_DAYS * 86_400_000
-  let entries = Object.entries(map).filter(([, v]) => {
-    const t = Date.parse(v?.t ?? '')
-    return Number.isFinite(t) && t >= cutoff
-  })
-  if (entries.length > MAX_PRINTS) {
-    entries.sort((a, b) => Date.parse(b[1].t) - Date.parse(a[1].t))
-    entries = entries.slice(0, MAX_PRINTS)
-  }
-  return Object.fromEntries(entries)
 }
 
 // ── Drift markers (one KV row) ────────────────────────────────────────────────
@@ -822,90 +751,32 @@ async function executeRun(
   run.newlyFailedQuotations = newlyFailed
 
   // ── 2. Stale content ────────────────────────────────────────────────────────
-  const prints = await readPrints()
-  const nowIso = new Date().toISOString()
-
-  // Only bookings that were already here are candidates: one just imported is by
-  // definition current, and re-syncing it would be a wasted upstream call.
-  const presentRows = confirmed.filter((r) => {
-    const ref = refOf(r)
-    return ref !== null && local.has(ref) && !createdRefs.has(ref)
-  })
-
-  const staleRows: { row: ASBookingListItem; ref: string; why: string; once?: boolean }[] = []
-  for (const row of presentRows) {
-    const ref = refOf(row) as string
-    const print = fingerprintOf(row)
-    const seen = prints[ref]
-    const booking = local.get(ref)!
-
-    if (!seen) {
-      // First sighting: record the baseline, don't act on it.
-      prints[ref] = { f: print, t: nowIso }
-    } else if (seen.f !== print) {
-      staleRows.push({ row, ref, why: 'amended upstream' })
-    } else if (booking.itineraryCount === 0 && booking.accommodationCount === 0 && !seen.c) {
-      // Unchanged upstream, but the local file holds neither an itinerary nor a
-      // hotel — the signature of a half-failed import, not of a real booking.
-      // Tried exactly once per ref; see `PrintEntry.c`.
-      staleRows.push({ row, ref, why: 'no itinerary or accommodation held', once: true })
-    }
-  }
-  run.stale = staleRows.length
-
+  // Handed to the upcoming-updates check: one fingerprint row per booking, the
+  // same preview-then-apply, and large changes held for a person. (This step
+  // kept its own fingerprints in ONE row, which outgrew MySQL TEXT on 13 Dec
+  // 2026 — every save failed unseen, and amendments to newer bookings were
+  // ignored here until the next morning's check.)
   if (settings.refreshEnabled) {
-    const syncStates = await getSyncStates(staleRows.map((s) => s.ref))
-
-    for (const { row, ref, why, once } of staleRows.slice(0, MAX_SYNCS_PER_RUN)) {
-      const booking = local.get(ref)!
-      // A cancelled file is closed; `syncBookingFromAs` refuses it, and asking
-      // anyway would just burn an upstream call to collect the refusal.
-      if (booking.status === 'CANCELLED') continue
-
-      // Nothing to do if someone already refreshed this ref after the upstream
-      // row last moved — a manual sync minutes ago is as good as ours.
-      const syncedAt = Date.parse(syncStates[ref]?.at ?? '')
-      const printedAt = Date.parse(prints[ref]?.t ?? '')
-      if (Number.isFinite(syncedAt) && Number.isFinite(printedAt) && syncedAt > printedAt) {
-        prints[ref] = { f: fingerprintOf(row), t: nowIso, ...(once ? { c: 1 as const } : {}) }
-        continue
+    const present = confirmed.filter((r) => {
+      const ref = refOf(r)
+      return ref !== null && local.has(ref) && !createdRefs.has(ref)
+    })
+    const sync = await runUpcomingSync({ mode: 'auto', kind: 'live', rows: present, maxPerRun: MAX_SYNCS_PER_RUN })
+    if (sync) {
+      run.stale = sync.checked + sync.carriedOver
+      run.refreshed = sync.updated
+      run.syncErrors = sync.failed + (sync.aborted ? 1 : 0)
+      run.unchanged = Math.max(0, sync.checked - sync.updated - sync.held - sync.available - sync.failed)
+      run.refreshBacklog = sync.carriedOver
+      for (const d of sync.details) {
+        const what = [d.changed?.join(', '), ...(d.notes ?? [])].filter(Boolean).join(' — ')
+        if (d.status === 'updated' || d.status === 'review') act(run, { ref: d.bookingRef, kind: 'refreshed', detail: `amended upstream — ${what}` })
+        else if (d.status === 'held' || d.status === 'available') act(run, { ref: d.bookingRef, kind: 'flagged', detail: `Amendment waiting for a person — ${what}` })
+        else if (d.status === 'failed') act(run, { ref: d.bookingRef, kind: 'error', detail: `Refresh failed: ${d.error ?? 'unknown'}` })
       }
-
-      try {
-        const result = await syncBookingFromAs(ref, {
-          actorId: null,
-          actorName: RECONCILE_ACTOR,
-          mode: 'prearrival',
-        })
-        if (result.unchanged) {
-          run.unchanged++
-        } else {
-          run.refreshed++
-          act(run, {
-            ref,
-            kind: 'refreshed',
-            detail: `${why} — ${result.fields.length} field(s), ${result.sections.length} section(s)`,
-          })
-        }
-        // Only a successful refresh advances the fingerprint baseline; a failed
-        // one must be retried on the next tick, not marked as handled.
-        prints[ref] = { f: fingerprintOf(row), t: nowIso, ...(once ? { c: 1 as const } : {}) }
-      } catch (err) {
-        run.syncErrors++
-        const detail = err instanceof AsSyncError || err instanceof Error ? err.message : String(err)
-        act(run, { ref, kind: 'error', detail: `Refresh failed: ${detail}` })
-        // The completeness repair is one-shot even when it fails: the usual
-        // failure is upstream having nothing to send, which the next run cannot
-        // fix either, and retrying it forever would crowd out real work.
-        if (once && prints[ref]) prints[ref] = { ...prints[ref], c: 1 }
-      }
+      if (sync.aborted) act(run, { ref: '—', kind: 'error', detail: `Amendment check stopped: ${sync.aborted}` })
     }
-    run.refreshBacklog = Math.max(0, staleRows.length - MAX_SYNCS_PER_RUN)
-  } else {
-    run.refreshBacklog = staleRows.length
   }
-
-  await writeJson(RECONCILE_PRINTS, prunePrints(prints)).catch(() => {})
 
   // ── 3. Withdrawn confirmations ──────────────────────────────────────────────
   const cancelled = await handleWithdrawn(run, settings, withdrawn, confirmed, local, actorId)

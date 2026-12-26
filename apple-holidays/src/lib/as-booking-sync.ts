@@ -60,7 +60,7 @@ import { Prisma } from '@prisma/client'
 import { prisma } from '@/lib/prisma'
 import { mapQuoteToBooking, ASMappingError, carryForwardHotelNames, type MappedBookingInput } from '@/lib/as-booking-map'
 import { fetchQuoteForRef, ASLookupError } from '@/lib/as-quote-lookup'
-import { saveAsExtras } from '@/lib/as-booking-extras'
+import { getAsExtras, saveAsExtras } from '@/lib/as-booking-extras'
 import { saveQuotedVehicleFromMapped } from '@/lib/booking-quoted-vehicle-store'
 import { withFlowParties, correctLeadGuestFromFlow } from '@/lib/flow-parties'
 import { logActivity, ACTION } from '@/lib/activity'
@@ -249,6 +249,11 @@ export interface AsSyncResult {
    * written for these — each one is waiting for a replace/skip decision.
    */
   conflicts: SyncConflict[]
+  /**
+   * The guest email would replace one that did not come from AppleSystem (typed
+   * in OPS, or its origin is unknown). A person decides; unattended runs keep ours.
+   */
+  guestEmailTyped?: boolean
   /** True when nothing at all differed from what we already had. */
   unchanged: boolean
   syncedAt: string
@@ -492,7 +497,8 @@ export async function syncBookingFromAs(
   }
   if (mapped.quotedTotal != null && Number.isFinite(mapped.quotedTotal)) {
     const cur = booking.quotedTotal == null ? null : Number(booking.quotedTotal)
-    if (cur === null || Math.abs(cur - mapped.quotedTotal) > 0.004) {
+    // Cents, as stored: 1520.0045 upstream is not a change from 1520.00.
+    if (cur === null || cur.toFixed(2) !== mapped.quotedTotal.toFixed(2)) {
       data.quotedTotal = mapped.quotedTotal
       fields.push({ field: 'quotedTotal', from: cur === null ? null : cur.toFixed(2), to: mapped.quotedTotal.toFixed(2) })
     }
@@ -502,9 +508,13 @@ export async function syncBookingFromAs(
   setGuardedText('packageIncludes', booking.packageIncludes, mapped.packageIncludes)
   setGuardedText('packageExcludes', booking.packageExcludes, mapped.packageExcludes)
   setGuardedText('valueAddedServices', booking.valueAddedServices, mapped.valueAddedServices)
-  // Guest email is also collected in OPS (Tour Missing Details, booking page), so
-  // the Apple System's Client Email seeds an empty one but never replaces ours.
-  fillText('contactEmail', booking.contactEmail, mapped.contactEmail)
+  // Guest email is also collected in OPS (Tour Missing Details, booking page). An
+  // email that came from the Apple System follows it when it is changed there; one
+  // typed in OPS is only proposed, and never replaced by an unattended run.
+  setText('contactEmail', booking.contactEmail, mapped.contactEmail)
+  const emailChange = fields.find((f) => f.field === 'contactEmail')
+  const guestEmailTyped = !!emailChange?.from &&
+    norm(emailChange.from) !== norm((await getAsExtras(booking.bookingRef))?.guestEmail)
 
   // ── Itinerary ─────────────────────────────────────────────────────────────
   const sections: SectionChange[] = []
@@ -684,6 +694,7 @@ export async function syncBookingFromAs(
       fields,
       sections,
       conflicts,
+      guestEmailTyped,
       unchanged: fields.length === 0 && conflicts.length === 0 &&
         !itinChanged && !accChanged && !seedPassengers && !seedEmergency,
       syncedAt: new Date().toISOString(),
@@ -743,6 +754,10 @@ export async function syncBookingFromAs(
     if (accChanged && !keepSection.has('accommodations')) { accChanged = false; decline('accommodations') }
     if (doSeedPassengers && !keepSection.has('passengers')) { doSeedPassengers = false; decline('passengers') }
     if (doSeedEmergency && !keepSection.has('emergencyContacts')) { doSeedEmergency = false; decline('emergencyContacts') }
+  } else if (guestEmailTyped && emailChange) {
+    delete data.contactEmail
+    fields.splice(fields.indexOf(emailChange), 1)
+    declined.push('contactEmail')
   }
 
   // ── Write ─────────────────────────────────────────────────────────────────

@@ -331,8 +331,11 @@ export interface UpSyncRun {
   aborted?: string
   durationMs: number
   details: UpSyncDetail[]
-  /** 'near-term' = the daytime pass over the next few days' arrivals. Absent = daily. */
-  kind?: 'daily' | 'near-term'
+  /**
+   * 'near-term' = the daytime pass over the next few days' arrivals. 'live' = the
+   * parity job's 15-minute pass over quotations just saved upstream. Absent = daily.
+   */
+  kind?: 'daily' | 'near-term' | 'live'
   /** Held bookings whose ordinary changes were applied anyway (only the risky part waits). */
   partlyApplied?: number
 }
@@ -466,6 +469,12 @@ export function largeChangeHold(p: AsSyncResult, today: string): { notes: string
     }
   }
 
+  const email = field('contactEmail')
+  if (email?.from && email.to && p.guestEmailTyped) {
+    notes.push(`Guest email in OPS (${email.from}) was not taken from Apple System, which now has ${email.to}`)
+    fields.add('contactEmail')
+  }
+
   for (const s of p.sections) {
     if (s.skipped) continue
     if (s.section === 'itinerary' && s.previousCount >= 4 && s.newCount < s.previousCount * HOLD_ROWS_SHARE) {
@@ -503,9 +512,19 @@ export interface RunUpSyncOptions {
    * 'near-term': the short daytime pass — arrivals in the next
    * NEAR_TERM_HORIZON days only, so an amendment made during the working day
    * reaches OPS within hours instead of the next morning. Default 'daily'.
+   * 'live': only `rows`, whatever their arrival date — see `rows`.
    */
-  kind?: 'daily' | 'near-term'
+  kind?: 'daily' | 'near-term' | 'live'
+  /**
+   * 'live' runs only: the confirmed AppleSystem rows to check, already listed by
+   * the caller. Every save upstream is a new row with today's create date, so
+   * the parity job's short create-date window holds every fresh amendment.
+   */
+  rows?: ASBookingListItem[]
 }
+
+/** How long a scheduled run waits for a short live pass to finish. */
+const LOCK_WAIT_MS = 5 * 60 * 1000
 
 /**
  * Check every upcoming booking against AppleSystem and apply what changed.
@@ -513,7 +532,15 @@ export interface RunUpSyncOptions {
  * Returns null when another run already holds the lock.
  */
 export async function runUpcomingSync(opts: RunUpSyncOptions): Promise<UpSyncRun | null> {
-  if (!(await acquireLock())) {
+  // The daily and near-term passes fire once at their time, so they wait out a
+  // live pass instead of losing their slot. A live pass just tries again later.
+  const waitUntil = opts.mode === 'auto' && opts.kind !== 'live' ? Date.now() + LOCK_WAIT_MS : 0
+  let locked = await acquireLock()
+  while (!locked && Date.now() < waitUntil) {
+    await new Promise((r) => setTimeout(r, 10_000))
+    locked = await acquireLock()
+  }
+  if (!locked) {
     console.log('[UpcomingSync] skipped — another run is in progress')
     return null
   }
@@ -521,6 +548,7 @@ export async function runUpcomingSync(opts: RunUpSyncOptions): Promise<UpSyncRun
   const startedAt = Date.now()
   const settings = await getUpSyncSettings()
   const nearTerm = opts.kind === 'near-term'
+  const live = opts.kind === 'live'
   const cap = opts.maxPerRun != null ? clamp(opts.maxPerRun, MIN_PER_RUN, MAX_PER_RUN)
     : nearTerm ? Math.min(settings.maxPerRun, NEAR_TERM_PER_RUN) : settings.maxPerRun
   const window = arrivalWindow(nearTerm ? Math.min(settings.horizonDays, NEAR_TERM_HORIZON) : settings.horizonDays)
@@ -529,7 +557,7 @@ export async function runUpcomingSync(opts: RunUpSyncOptions): Promise<UpSyncRun
   const run: UpSyncRun = {
     at: new Date().toISOString(),
     mode: opts.mode,
-    ...(nearTerm ? { kind: 'near-term' as const } : {}),
+    ...(nearTerm ? { kind: 'near-term' as const } : live ? { kind: 'live' as const } : {}),
     window,
     autoApply: settings.autoApply,
     bookings: 0, upstreamRows: 0, changedUpstream: 0, checked: 0,
@@ -543,13 +571,29 @@ export async function runUpcomingSync(opts: RunUpSyncOptions): Promise<UpSyncRun
 
   try {
     await withAsRetryBudget(RETRY_BUDGET_MS, async () => {
-      // 1. Local upcoming bookings (B2B, live, arriving tomorrow onwards).
+      const upstream = new Map<string, ASBookingListItem>()
+      const addUpstream = (it: ASBookingListItem) => {
+        const ref = refOf(it)
+        if (!ref) return
+        const prev = upstream.get(ref)
+        if (!prev || Number(it.id) > Number(prev.id)) upstream.set(ref, it)   // latest revision wins
+      }
+      if (live) {
+        run.upstreamRows = opts.rows?.length ?? 0
+        opts.rows?.forEach(addUpstream)
+        if (upstream.size === 0) return
+      }
+
+      // 1. Local bookings (B2B, not closed): arriving in the window, or — live —
+      //    the ones just saved upstream whose tour has not ended.
       const fromD = new Date(`${window.from}T00:00:00.000Z`)
       const toD = new Date(`${shiftDay(window.to, 1)}T00:00:00.000Z`)
       const rows = await prisma.booking.findMany({
         where: {
           AND: [
-            { arrivalDate: { gte: fromD, lt: toD } },
+            live
+              ? { bookingRef: { in: Array.from(upstream.keys()) }, departureDate: { gte: new Date(`${today}T00:00:00.000Z`) } }
+              : { arrivalDate: { gte: fromD, lt: toD } },
             { status: { notIn: ['CANCELLED', 'COMPLETED'] } },
             bookingSourceWhere('B2B') ?? {},
           ],
@@ -570,17 +614,11 @@ export async function runUpcomingSync(opts: RunUpSyncOptions): Promise<UpSyncRun
       // 2. AppleSystem's confirmed quotations for the same window, in slices.
       //    A failed slice aborts the whole run before anything is written: a
       //    partial upstream view must never be mistaken for the real one.
-      const upstream = new Map<string, ASBookingListItem>()
-      for (let start = window.from; start <= window.to; start = shiftDay(start, SLICE_DAYS)) {
+      for (let start = window.from; !live && start <= window.to; start = shiftDay(start, SLICE_DAYS)) {
         const end = shiftDay(start, SLICE_DAYS - 1) < window.to ? shiftDay(start, SLICE_DAYS - 1) : window.to
         const { items } = await listBookings({ fromArrivalDate: start, toArrivalDate: end, statuses: ['2'] })
         run.upstreamRows += items.length
-        for (const it of items) {
-          const ref = refOf(it)
-          if (!ref) continue
-          const prev = upstream.get(ref)
-          if (!prev || Number(it.id) > Number(prev.id)) upstream.set(ref, it)   // latest revision wins
-        }
+        items.forEach(addUpstream)
       }
 
       // 3. Bookings the arrival list did not return (date moved out of the
@@ -636,6 +674,8 @@ export async function runUpcomingSync(opts: RunUpSyncOptions): Promise<UpSyncRun
         const stored = prints.get(l.bookingRef)
         if (stored) known++
 
+        // Waiting for a person on exactly this version: nothing new to look at.
+        if (live && pending.get(l.bookingRef)?.print === fp) { run.current++; continue }
         if (pending.has(l.bookingRef)) { pend.push({ local: l, row, why: 'pending' }); continue }
         if (stored === fp) { run.current++; continue }
         if (stored) { changed.push({ local: l, row, why: 'changed' }); continue }
@@ -689,7 +729,10 @@ export async function runUpcomingSync(opts: RunUpSyncOptions): Promise<UpSyncRun
       failed: 0, held: 1, 'not-confirmed': 2, review: 3, available: 4, 'not-found': 5, updated: 6,
     }
     run.details = run.details.sort((a, b) => rank[a.status] - rank[b.status]).slice(0, MAX_DETAIL_ROWS)
-    await appendLog(run).catch((e) => console.error('[UpcomingSync] log write failed:', e))
+    // A live pass that changed nothing is not logged: 96 a day would push the
+    // daily runs out of the list.
+    const worthLogging = !live || !!run.aborted || run.updated + run.held + run.available + run.review + run.failed > 0
+    if (worthLogging) await appendLog(run).catch((e) => console.error('[UpcomingSync] log write failed:', e))
     await pruneUpdateLog().catch(() => 0)
     await releaseLock().catch(() => {})
     console.log(
@@ -788,6 +831,7 @@ async function checkOne(
         ...(autoApplied.length ? { autoApplied } : {}),
         ...(heldSections.length ? { heldSections } : {}),
         arrival: c.local.arrival,
+        print: fp,
       })
       // Confirmed agenda / inside D-7? Tell TE an amendment is waiting upstream (same one is not re-alerted).
       await noteAmendment(ref, {

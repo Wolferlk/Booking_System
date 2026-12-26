@@ -124,6 +124,8 @@ export interface PendingUpdate {
   heldSections?: string[]
   /** The booking's arrival when it was found — the review list sorts and ages by it. */
   arrival?: string
+  /** AppleSystem row fingerprint it was held on — the live pass skips it until that moves. */
+  print?: string
 }
 
 /**

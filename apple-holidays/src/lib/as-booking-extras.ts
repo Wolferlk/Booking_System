@@ -8,6 +8,8 @@
  *   salesPerson  ← AI Quotation's sales person,     else relevant_parties.sales_person ("MMT")
  *                  (Apple drops both on every re-save — see flow-parties.ts)
  *   dayRoutes    ← itinerary[].route              ("Hanoi -> Da Nang( City Center)")
+ *   guestEmail   ← the Client Email last read     (tells an email Apple gave us
+ *                  from one typed in OPS — see contactEmail in as-booking-sync)
  *
  * They live in `system_settings` under `as_extras:<bookingRef>` as one JSON
  * blob — the same no-migration approach as `as_sync_state:` in
@@ -41,6 +43,8 @@ export interface AsBookingExtras {
   agentId: string | null
   salesPerson: string | null
   dayRoutes: AsDayRoute[]
+  /** AppleSystem's own guest email, as last read. Not necessarily the booking's. */
+  guestEmail?: string | null
   updatedAt: string
 }
 
@@ -57,6 +61,7 @@ export async function getAsExtras(bookingRef: string): Promise<AsBookingExtras |
       agentId: v.agentId ?? null,
       salesPerson: v.salesPerson ?? null,
       dayRoutes: Array.isArray(v.dayRoutes) ? v.dayRoutes : [],
+      guestEmail: v.guestEmail ?? null,
       updatedAt: v.updatedAt ?? row.updatedAt.toISOString(),
     }
   } catch (err) {
@@ -80,6 +85,7 @@ export async function saveAsExtras(bookingRef: string, mapped: MappedBookingInpu
       agentId: mapped.agentId ?? prev?.agentId ?? null,
       salesPerson: mapped.salesPerson ?? prev?.salesPerson ?? null,
       dayRoutes: mapped.dayRoutes.length > 0 ? mapped.dayRoutes : prev?.dayRoutes ?? [],
+      guestEmail: mapped.contactEmail ?? prev?.guestEmail ?? null,
       updatedAt: new Date().toISOString(),
     }
     const value = JSON.stringify(next)
@@ -112,6 +118,7 @@ export async function fillAsExtrasBlanks(
       agentId,
       salesPerson,
       dayRoutes: prev?.dayRoutes ?? [],
+      guestEmail: prev?.guestEmail ?? null,
       updatedAt: new Date().toISOString(),
     }
     const value = JSON.stringify(next)
