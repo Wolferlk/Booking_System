@@ -65,14 +65,15 @@ const sameName = (a: string | null | undefined, b: string | null | undefined) =>
 type Row = mysql.RowDataPacket & Record<string, unknown>
 
 /**
- * OPS booking refs (the chain's first order id) → their TravelQuoteGPT file
- * handler. Refs with no quotation behind them (plain store orders) are absent.
- * Read-only. Throws only when the store cannot be read at all.
+ * OPS booking refs (the chain's first order id) → the TravelQuoteGPT quotation
+ * (portfolio) behind them. Plain store orders are absent. Read-only.
  */
-export async function resolveB2cFileHandlers(bookingRefs: string[]): Promise<Map<string, B2cFileHandler>> {
-  const out = new Map<string, B2cFileHandler>()
+export async function resolveQuotePortfolios(
+  bookingRefs: string[],
+): Promise<{ portfolioOf: Map<number, { pid: string; version: number }> }> {
+  const portfolioOf = new Map<number, { pid: string; version: number }>()
   const chains = bookingRefs.map(Number).filter((n) => Number.isInteger(n) && n > 0)
-  if (!chains.length) return out
+  if (!chains.length) return { portfolioOf }
 
   // 1. Every order of each chain (amendments are new orders on the same quotation).
   const orderRows = await b2cQuery<Row>(
@@ -88,7 +89,6 @@ export async function resolveB2cFileHandlers(bookingRefs: string[]): Promise<Map
   const orders = Array.from(chainOf.keys())
 
   // 2. The quotation behind them — confirmed / paid as one of the orders, newest version wins.
-  const portfolioOf = new Map<number, { pid: string; version: number }>()
   const keep = (orderId: number, pid: unknown, version: unknown) => {
     const chain = chainOf.get(orderId)
     const p = txt(String(pid ?? ''))
@@ -116,6 +116,17 @@ export async function resolveB2cFileHandlers(bookingRefs: string[]): Promise<Map
     ).catch(() => [] as Row[])
     for (const r of viaCart) keep(Number(r.order_id), r.portfolio_id, r.version)
   }
+  return { portfolioOf }
+}
+
+/**
+ * OPS booking refs → their TravelQuoteGPT file handler. Refs with no quotation
+ * behind them (plain store orders) are absent. Read-only. Throws only when the
+ * store cannot be read at all.
+ */
+export async function resolveB2cFileHandlers(bookingRefs: string[]): Promise<Map<string, B2cFileHandler>> {
+  const out = new Map<string, B2cFileHandler>()
+  const { portfolioOf } = await resolveQuotePortfolios(bookingRefs)
   const pids = Array.from(new Set(Array.from(portfolioOf.values()).map((p) => p.pid)))
   if (!pids.length) return out
 

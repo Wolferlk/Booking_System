@@ -62,6 +62,7 @@ import RaiseIssueButton from '@/components/alert-mail/raise-issue-button'
 import B2cAmendmentAttention from '@/components/bookings/b2c-amendment-attention'
 import AsHeldAmendment from '@/components/bookings/as-held-amendment'
 import B2cFileHandlerHint from '@/components/bookings/b2c-file-handler-hint'
+import { B2cQuoteAgentCard, B2cQuoteAgentName, useB2cQuoteAgent } from '@/components/bookings/b2c-quote-agent'
 import B2cVersionPanel, { type VersionViewState } from '@/components/bookings/b2c-version-panel'
 import B2cOrderPanel from '@/components/bookings/b2c-order-panel'
 import B2cFlowPanel from '@/components/bookings/b2c-flow-panel'
@@ -212,6 +213,8 @@ export default function BookingDetailPage() {
 
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const [booking, setBooking] = useState<any>(null)
+  // The agent on the TravelQuoteGPT quotation (B2C bookings only) — shown, never saved.
+  const quoteAgent = useB2cQuoteAgent(ref, !!(booking as any)?.isB2c)
   const [loading, setLoading] = useState(true)
   // Aahaas B2C store versions: an older version replaced by a newer booking is
   // blurred and locked under its banner (peek lifts the blur, never the lock).
@@ -2564,6 +2567,7 @@ Wishing you a wonderful trip! ✈️
               {booking.agent
                 ? <p className="text-sm font-semibold text-slate-800">{booking.agent as string}</p>
                 : <p className="text-sm text-slate-300">—</p>}
+              <B2cQuoteAgentName state={quoteAgent} />
             </div>
             <div>
               <p className="text-[10px] uppercase tracking-wider text-slate-400 font-semibold mb-0.5">Destination</p>
@@ -3306,6 +3310,16 @@ Wishing you a wonderful trip! ✈️
                   </h3>
                 </CardHeader>
                 <CardBody className="py-3 px-4">
+                  <B2cQuoteAgentCard
+                    state={quoteAgent}
+                    onUse={canEditContacts
+                      ? v => setContactForm(f => ({
+                          ...f,
+                          agentEmail: f.agentEmail.trim() || (v.email ?? ''),
+                          agentPhone: f.agentPhone.trim() || (v.phone ?? ''),
+                        }))
+                      : undefined}
+                  />
                   {canEditContacts ? (
                     <div className="space-y-3">
                       <div>

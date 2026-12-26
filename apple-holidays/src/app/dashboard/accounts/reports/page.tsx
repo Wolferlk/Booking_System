@@ -44,6 +44,7 @@ import {
 import { RECONFIRM_DUE_DAYS } from '@/lib/reconfirm-delay-shared'
 import { deskDetailText } from '@/lib/reconfirmation/desk-done-shared'
 import { bookingSourceOf, type BookingSource } from '@/lib/booking-source'
+import { BookingOriginBadge, useBookingOrigins } from '@/components/bookings/booking-sales-source'
 import OpsDrilldown from './ops-drilldown'
 import { BulkCallRequestBar } from './bulk-call-requests'
 import {
@@ -638,6 +639,10 @@ export default function OperationsBoardPage() {
 
   const preFacet = useMemo(() => (board?.rows ?? []).filter(passesBoardFilters), [board, passesBoardFilters])
 
+  /** How each booking was created (New AI System, TravelQuoteGPT, Website …), as on All Bookings. */
+  const boardRefs = useMemo(() => (board?.rows ?? []).map(r => r.bookingRef), [board])
+  const { origins, loading: originsLoading } = useBookingOrigins(boardRefs)
+
   /** Amended-after-confirmation counts for the filter, over the current tab. */
   const amendCounts = useMemo(() => {
     const c = { ANY: 0, OPEN: 0, REVIEWED: 0, AUTO: 0, PENDING: 0 }
@@ -901,7 +906,7 @@ export default function OperationsBoardPage() {
   function exportCSV() {
     if (!visible.length) { toast.error('Nothing to export'); return }
     const headers = [
-      'Booking Ref', 'Booking Type', 'Channel', 'Test File', 'Lead Passenger', 'Agent', 'File Handler', 'Country', 'Destination',
+      'Booking Ref', 'Booking Type', 'Channel', 'Booking Source', 'Test File', 'Lead Passenger', 'Agent', 'File Handler', 'Country', 'Destination',
       'Status', 'Arrival', 'Departure', 'Day', 'Pax',
       'On Board Date', 'Client Confirmed', 'Pre-Tour Call', 'Call Outcome', 'Reconfirmed By (Desk)', 'Desk Reconfirmed On',
       'Agenda Confirm', 'Agenda Confirmed By', 'Amended After Confirm', 'Amendment Detail',
@@ -917,6 +922,7 @@ export default function OperationsBoardPage() {
       r.bookingRef,
       r.cancelled ? 'CANCELLED' : r.flightOnly || r.flightBooking ? 'Flight Only' : r.hotelOnly ? 'Hotel Only' : 'Full tour',
       bookingSourceOf(r.agent),
+      origins[r.bookingRef]?.label ?? '',
       r.testFile ? `Yes — ${r.testFile.field}` : '',
       r.leadPassenger ?? '', r.agent ?? '', r.fileHandler ?? '',
       r.countryLabel, r.destination ?? '', r.statusLabel,
@@ -1001,7 +1007,7 @@ export default function OperationsBoardPage() {
       ].filter(Boolean).join(' · ')
       const { downloadOpsBoardWorkbook } = await import('@/lib/reports/ops-board-workbook')
       await downloadOpsBoardWorkbook(
-        { board, view: visible, viewLabel: filters, today },
+        { board, view: visible, viewLabel: filters, today, origins },
         `ops-board-${from}${from === to ? '' : `_to_${to}`}.xlsx`,
       )
       toast.success(`Exported ${board.rows.length} files to Excel`)
@@ -2179,6 +2185,8 @@ export default function OperationsBoardPage() {
                             <td className="px-3 py-2.5 text-slate-700 max-w-[180px] truncate" title={r.leadPassenger ?? ''}>
                               {r.leadPassenger || '—'}
                               <div className="text-[10px] text-slate-400 truncate">{r.agent || '—'}</div>
+                              {/* Booking source (QA 26 Dec) — same badge as All Bookings. */}
+                              <div className="mt-0.5"><BookingOriginBadge origin={origins[r.bookingRef]} loading={originsLoading} /></div>
                             </td>
                             <td className="px-3 py-2.5 whitespace-nowrap">
                               <span className="font-semibold text-slate-700">{r.dayNo}</span>

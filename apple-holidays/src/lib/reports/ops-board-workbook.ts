@@ -58,13 +58,14 @@ function priorityOf(r: OpsDayRow, today: string): 'Critical' | 'High' | 'Medium'
 }
 
 /** Every column the CSV carried, typed and coloured. */
-function fileCols(): Col<OpsDayRow>[] {
+function fileCols(origins: NonNullable<OpsBoardExportOptions['origins']> = {}): Col<OpsDayRow>[] {
   // A cancelled file is listed but never graded — nothing is left to get ready.
   const st = (r: OpsDayRow, s: ReadinessState) => (r.cancelled ? '' : STATE_WORD[s])
   return [
     { header: 'Booking ref', width: 13, value: r => r.bookingRef },
     { header: 'Lead guest', width: 24, value: r => r.leadPassenger ?? '' },
     { header: 'Channel', width: 9, kind: 'source', value: source },
+    { header: 'Booking source', width: 19, value: r => origins[r.bookingRef]?.label ?? '' },
     { header: 'Booking type', width: 12, value: r => (r.cancelled ? 'CANCELLED' : r.hotelOnly ? 'Hotel Only' : 'Full tour') },
     { header: 'Country', width: 12, value: r => r.countryLabel },
     { header: 'Destination', width: 18, value: r => r.destination ?? '' },
@@ -134,9 +135,11 @@ export interface OpsBoardExportOptions {
   viewLabel: string
   /** Local `yyyy-mm-dd` today, for urgency. */
   today: string
+  /** How each booking was created, by ref (lib/booking-sales-source). */
+  origins?: Record<string, { label: string }>
 }
 
-export function buildOpsBoardWorkbook({ board, view, viewLabel, today }: OpsBoardExportOptions) {
+export function buildOpsBoardWorkbook({ board, view, viewLabel, today, origins }: OpsBoardExportOptions) {
   const wb = newWorkbook(`Operations Board — ${board.label}`)
   const gen = `Exported ${new Date().toLocaleString('en-GB', { dateStyle: 'medium', timeStyle: 'short' })} · times in ${board.timezone}`
   const plan = new SheetPlan()
@@ -166,7 +169,7 @@ export function buildOpsBoardWorkbook({ board, view, viewLabel, today }: OpsBoar
       description: 'Only the files the board’s filters left visible when this was exported. The whole window is on "All Files".',
       totals: splitLine(view),
       what: `The files visible on screen at export (${viewLabel})`,
-      cols: fileCols(), rows: view, rowTint: tint, strike: r => r.cancelled, freezeCols: 2,
+      cols: fileCols(origins), rows: view, rowTint: tint, strike: r => r.cancelled, freezeCols: 2,
     })
   }
   plan.table({
@@ -175,7 +178,7 @@ export function buildOpsBoardWorkbook({ board, view, viewLabel, today }: OpsBoar
     description: 'Every file on the ground at any point in the window, whatever the chips on screen were set to. Cancelled rows are greyed and struck through but never counted; Hotel Only rows are tinted amber and their checks read N/A; cancellation-pending rows are tinted orange.',
     totals: `${splitLine(live)} live · ${s.cancelled} cancelled · ${s.hotelOnly} Hotel Only · ${s.ready} fully ready`,
     what: 'Every file in the window with all checks, reconfirmation, D-10 and cancellation detail',
-    cols: fileCols(), rows: all, rowTint: tint, strike: r => r.cancelled, freezeCols: 2,
+    cols: fileCols(origins), rows: all, rowTint: tint, strike: r => r.cancelled, freezeCols: 2,
   })
   plan.table<Item>({
     name: 'Action List', tab: P.red,
@@ -209,7 +212,7 @@ export function buildOpsBoardWorkbook({ board, view, viewLabel, today }: OpsBoar
     description: 'Live files whose guest lands inside the window.',
     totals: splitLine(live.filter(r => r.isArrival)),
     what: 'Live files arriving in the window',
-    cols: fileCols(), rows: live.filter(r => r.isArrival), rowTint: tint, freezeCols: 2,
+    cols: fileCols(origins), rows: live.filter(r => r.isArrival), rowTint: tint, freezeCols: 2,
     empty: 'No arrivals in this window.',
   })
   plan.table({
@@ -218,7 +221,7 @@ export function buildOpsBoardWorkbook({ board, view, viewLabel, today }: OpsBoar
     description: 'Live files whose guest leaves inside the window.',
     totals: splitLine(live.filter(r => r.isDeparture)),
     what: 'Live files departing in the window',
-    cols: fileCols(), rows: live.filter(r => r.isDeparture), rowTint: tint, freezeCols: 2,
+    cols: fileCols(origins), rows: live.filter(r => r.isDeparture), rowTint: tint, freezeCols: 2,
     empty: 'No departures in this window.',
   })
 
@@ -328,7 +331,7 @@ export function buildOpsBoardWorkbook({ board, view, viewLabel, today }: OpsBoar
     description: 'Accommodation-only files. Live and counted, but there is no tour to allocate, ticket, QC or reconfirm.',
     totals: splitLine(live.filter(r => r.hotelOnly)),
     what: 'Accommodation-only files in the window',
-    cols: fileCols().filter(c => !['Reconfirmation', 'Client confirmed', 'Pre-tour call', 'Call outcome', 'WhatsApp call request', 'Call request', 'Driver / Vendor', 'Transfers covered', 'Tickets', 'Tickets issued', 'QC1', 'QC2', 'Open items', 'Outstanding', 'Driver detail', 'Ticket detail'].includes(c.header)),
+    cols: fileCols(origins).filter(c => !['Reconfirmation', 'Client confirmed', 'Pre-tour call', 'Call outcome', 'WhatsApp call request', 'Call request', 'Driver / Vendor', 'Transfers covered', 'Tickets', 'Tickets issued', 'QC1', 'QC2', 'Open items', 'Outstanding', 'Driver detail', 'Ticket detail'].includes(c.header)),
     rows: live.filter(r => r.hotelOnly),
     empty: 'No Hotel Only files in this window.',
   })

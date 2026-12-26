@@ -30,6 +30,7 @@ import {
 import { toast } from 'sonner'
 import { cn, formatDate } from '@/lib/utils'
 import type { OpsDayBoard, OpsDayRow } from '@/lib/reports/ops-day-data'
+import { BookingOriginBadge, useBookingOrigins } from '@/components/bookings/booking-sales-source'
 import type { ReadinessState } from '@/lib/booking-readiness'
 import {
   CountUp, ProgressRing, SegmentBar, StatePill, STATE_STYLE, FOCUS_META,
@@ -198,6 +199,9 @@ export default function OpsDrilldown({
     [board, focus, meta.kind, applyBoard, boardFilter],
   )
 
+  const scopedRefs = useMemo(() => scoped.map(r => r.bookingRef), [scoped])
+  const { origins, loading: originsLoading } = useBookingOrigins(scopedRefs)
+
   /** Agents in the scoped rows, with how many are still open for each. */
   const agentOptions = useMemo(() => {
     const m = new Map<string, { total: number; open: number }>()
@@ -347,7 +351,7 @@ export default function OpsDrilldown({
   function exportCSV() {
     if (!rows.length) { toast.error('Nothing to export'); return }
     const headers = [
-      'Booking Ref', 'Booking Type', 'Lead Passenger', 'Agent', 'File Handler', 'Country', 'Destination',
+      'Booking Ref', 'Booking Type', 'Booking Source', 'Lead Passenger', 'Agent', 'File Handler', 'Country', 'Destination',
       'Status', 'Arrival', 'Departure', 'Days', 'Pax',
       `${meta.label} — State`, `${meta.label} — Detail`, 'Why pending',
       'Client Confirmed', 'Pre-Tour Call', 'Call Outcome', 'Reconfirmed By (Desk)', 'Desk Reconfirmed On',
@@ -357,6 +361,7 @@ export default function OpsDrilldown({
     const lines = rows.map(r => [
       r.bookingRef,
       r.flightOnly || r.flightBooking ? 'Flight Only' : r.hotelOnly ? 'Hotel Only' : 'Full tour',
+      origins[r.bookingRef]?.label ?? '',
       r.leadPassenger ?? '', r.agent ?? '', r.fileHandler ?? '',
       r.countryLabel, r.destination ?? '', r.statusLabel,
       r.arrivalDate, r.departureDate, r.totalDays, r.pax,
@@ -816,6 +821,8 @@ export default function OpsDrilldown({
                               <span className="text-[11px] text-slate-400 whitespace-nowrap">
                                 {r.countryLabel} · {r.pax} pax · {r.totalDays}d
                               </span>
+
+                              <BookingOriginBadge origin={origins[r.bookingRef]} loading={originsLoading} />
 
                               {/* Explains a row whose every check is N/A. */}
                               {r.hotelOnly && !r.flightOnly && (

@@ -19,10 +19,17 @@ import {
 
 export type BookingOriginMap = Record<string, BookingOrigin>
 
+/** Refs per request — the route takes 300 at most, and a month on the Ops Board is more. */
+const REFS_PER_CALL = 150
+
 /** Fetches origins for the given refs; refs already asked are not asked again. */
 export function useBookingOrigins(refs: string[]): { origins: BookingOriginMap; loading: boolean } {
   const [origins, setOrigins] = useState<BookingOriginMap>({})
-  const [loading, setLoading] = useState(false)
+  const [pending, setPending] = useState(0)
+  // Answers are kept while the page is open, even when the list changed
+  // meanwhile: those refs count as asked and would otherwise stay blank.
+  const mounted = useRef(true)
+  useEffect(() => { mounted.current = true; return () => { mounted.current = false } }, [])
   const asked = useRef(new Set<string>())
   const key = Array.from(new Set(refs.filter(Boolean))).sort().join(',')
 
@@ -30,19 +37,24 @@ export function useBookingOrigins(refs: string[]): { origins: BookingOriginMap; 
     const todo = key ? key.split(',').filter((r) => !asked.current.has(r)) : []
     if (!todo.length) return
     todo.forEach((r) => asked.current.add(r))
-    let alive = true
-    setLoading(true)
-    fetch(`/api/bookings/sales-source?refs=${encodeURIComponent(todo.join(','))}`)
-      .then((r) => r.json())
-      .then((json) => {
-        if (alive && json?.success) setOrigins((prev) => ({ ...prev, ...(json.data?.origins ?? {}) }))
-      })
-      .catch(() => { todo.forEach((r) => asked.current.delete(r)) })
-      .finally(() => { if (alive) setLoading(false) })
-    return () => { alive = false }
+    setPending((n) => n + 1)
+    ;(async () => {
+      for (let i = 0; i < todo.length && mounted.current; i += REFS_PER_CALL) {
+        const part = todo.slice(i, i + REFS_PER_CALL)
+        try {
+          const res = await fetch(`/api/bookings/sales-source?refs=${encodeURIComponent(part.join(','))}`)
+          const json = await res.json()
+          if (!json?.success) throw new Error('not read')
+          if (mounted.current) setOrigins((prev) => ({ ...prev, ...(json.data?.origins ?? {}) }))
+        } catch {
+          part.forEach((r) => asked.current.delete(r)) // asked again next time the list changes
+        }
+      }
+      if (mounted.current) setPending((n) => n - 1)
+    })()
   }, [key])
 
-  return { origins, loading }
+  return { origins, loading: pending > 0 }
 }
 
 const ICON: Record<BookingOriginKey, React.ComponentType<{ className?: string }>> = {

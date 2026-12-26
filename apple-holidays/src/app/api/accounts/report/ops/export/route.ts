@@ -15,6 +15,8 @@ import { NextRequest } from 'next/server'
 import { getServerSession } from 'next-auth'
 import PDFDocument from 'pdfkit'
 import { authOptions } from '@/lib/auth'
+import { prisma } from '@/lib/prisma'
+import { resolveBookingOrigins } from '@/lib/booking-sales-source'
 import { buildApiError } from '@/lib/utils'
 import { canSeeAllCountries } from '@/lib/rbac'
 import { collectOpsDay, type OpsDayBoard, type OpsDayRow } from '@/lib/reports/ops-day-data'
@@ -62,7 +64,13 @@ export async function GET(req: NextRequest) {
   const stem = `ops-board-${board.from}${board.from === board.to ? '' : `_to_${board.to}`}`
 
   if (format === 'xlsx') {
-    const wb = buildOpsBoardWorkbook({ board, view, viewLabel, today: todayIn(board.timezone) })
+    // Booking source column — a slow store / quote database leaves it generic, never fails the file.
+    const bookings = await prisma.booking.findMany({
+      where: { bookingRef: { in: board.rows.map(r => r.bookingRef) } },
+      select: { bookingRef: true, agent: true, cntlNumber: true, isNumber: true, createdAt: true },
+    }).catch(() => [])
+    const origins = await resolveBookingOrigins(bookings)
+    const wb = buildOpsBoardWorkbook({ board, view, viewLabel, today: todayIn(board.timezone), origins })
     const buf = new Uint8Array(await workbookBuffer(wb))
     return new Response(buf, {
       headers: {
