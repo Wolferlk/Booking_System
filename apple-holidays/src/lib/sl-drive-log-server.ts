@@ -26,9 +26,11 @@
 
 import { prisma } from './prisma'
 import { fetchDriverAdvanceEnvelopes } from './accounts-driver-advance-db'
-import { fetchInvoicePaymentSummaries, type InvoicePaymentSummary } from './accounts-invoice-db'
+import { b2cInvoiceAliases, fetchInvoicePaymentSummaries, type InvoicePaymentSummary } from './accounts-invoice-db'
 import { fetchTransportActuals } from './sl-transport-actuals'
 import { bookingNeedsDriver } from './driver-requirement'
+import { bookingSourceWhere, isB2cBooking } from './booking-source'
+import { getVersionLinks, versionListContext, type B2cVersionLink } from './b2c-version-links'
 import {
   MAX_ROWS, applyDriveLogFilters, dayKey, daysBetween, deriveEffective, deriveSettlement,
   emptySettlement, sortDriveLogRows, toDriveLogInvoice,
@@ -60,6 +62,10 @@ export interface DriveLogResult {
   matched: number
   /** The Sri Lankan calendar day the window was resolved against. */
   today: string
+  /** The dates the rows really cover: the asked window, or the matches' own span. */
+  window: { from: string; to: string }
+  /** True when the search had no match in the window, so every date was searched. */
+  outsideWindow: boolean
 }
 
 /**
@@ -258,11 +264,19 @@ export async function fetchDriveLogRows(q: DriveLogQuery, now = new Date()): Pro
   const today  = dayKey(now)
   const bounds = windowBounds(q)
 
-  const where: Prisma.BookingWhereInput = {
+  // An amended Aahaas order keeps its first order number in OPS, so a search for
+  // the new order or quotation number has to be turned into that reference.
+  const chainRefs = q.search
+    ? (await versionListContext(q.search).catch(() => null))?.chainRefsForSearch ?? []
+    : []
+  const sourceWhere = bookingSourceWhere(q.source) as Prisma.BookingWhereInput | null
+
+  const whereFor = (anyDate: boolean): Prisma.BookingWhereInput => ({
     AND: [
       { operationCountry: 'SRILANKA' },
       { status: { not: 'CANCELLED' } },
-      { [q.dateField]: bounds },
+      ...(anyDate ? [] : [{ [q.dateField]: bounds } as Prisma.BookingWhereInput]),
+      ...(sourceWhere ? [sourceWhere] : []),
       ...(q.search
         ? [{
             OR: [
@@ -273,26 +287,52 @@ export async function fetchDriveLogRows(q: DriveLogQuery, now = new Date()): Pro
               { fileHandler: { contains: q.search } },
               { passengers:  { some: { name: { contains: q.search } } } },
               { slDriverAllocation: { driver: { name: { contains: q.search } } } },
+              ...(chainRefs.length ? [{ bookingRef: { in: chainRefs } }] : []),
             ],
           } as Prisma.BookingWhereInput]
         : []),
     ],
+  })
+
+  const read = (anyDate: boolean) => {
+    const where = whereFor(anyDate)
+    return Promise.all([
+      prisma.booking.count({ where }),
+      prisma.booking.findMany({
+        where,
+        select: BOOKING_SELECT,
+        // Across every date the newest files come first, so a broad search that
+        // hits the row ceiling loses old tours rather than the coming ones.
+        orderBy: [{ arrivalDate: anyDate ? 'desc' : 'asc' }, { bookingRef: 'asc' }],
+        take: MAX_ROWS,
+      }),
+    ])
   }
 
-  const [matched, bookings] = await Promise.all([
-    prisma.booking.count({ where }),
-    prisma.booking.findMany({
-      where,
-      select: BOOKING_SELECT,
-      orderBy: [{ arrivalDate: 'asc' }, { bookingRef: 'asc' }],
-      take: MAX_ROWS,
-    }),
-  ])
+  let [matched, bookings] = await read(false)
+
+  // The screen opens on a single day, so a search for a file arriving on any
+  // other day used to find nothing. When the window holds no match, look
+  // everywhere; two characters would match half the book, so three or more.
+  let outsideWindow = false
+  if (matched === 0 && q.search.length >= 3) {
+    ;[matched, bookings] = await read(true)
+    outsideWindow = matched > 0
+  }
+
+  const b2cRefs = bookings.filter(b => isB2cBooking(b.agent)).map(b => b.bookingRef)
+  const versionLinks = b2cRefs.length
+    ? await getVersionLinks(b2cRefs).catch(() => new Map<string, B2cVersionLink>())
+    : new Map<string, B2cVersionLink>()
 
   const lookups = bookings.map(b => ({
     reference: b.bookingRef,
     isNumber: b.isNumber,
     controlNumber: b.cntlNumber,
+    // Accounts files a store order as `AHS-16767`, never under the bare number.
+    aliases: isB2cBooking(b.agent)
+      ? b2cInvoiceAliases(b.bookingRef, versionLinks.get(b.bookingRef)?.chainId)
+      : [],
   }))
 
   const [envelopes, invoices, actuals] = await Promise.all([
@@ -311,9 +351,14 @@ export async function fetchDriveLogRows(q: DriveLogQuery, now = new Date()): Pro
     const departure = b.departureDate ? b.departureDate.toISOString().slice(0, 10) : null
     const envelope  = envelopes?.get(b.bookingRef) ?? null
 
-    const settlement = envelopes
+    const derived = envelopes
       ? deriveSettlement(envelope?.summary ?? null, envelope?.detail ?? null)
       : emptySettlement('unavailable', 'The accounts database could not be reached.')
+    // Accounts builds this sheet's figures for agent files only. A store order
+    // does have a P&L there, so "No P&L" would send the desk looking for a fault.
+    const settlement = derived.state === 'no_pnl' && isB2cBooking(b.agent)
+      ? emptySettlement('no_lines', 'Aahaas B2C order: Accounts does not send driver advance figures for store orders to this page.')
+      : derived
     const rowActuals = actuals?.get(b.id) ?? null
 
     // "Needs no driver", read exactly as the allocation board reads it: the
@@ -350,7 +395,16 @@ export async function fetchDriveLogRows(q: DriveLogQuery, now = new Date()): Pro
     }
   })
 
+  const days = outsideWindow
+    ? bookings
+        .map(b => (q.dateField === 'departureDate' ? b.departureDate : b.arrivalDate)?.toISOString().slice(0, 10))
+        .filter((d): d is string => !!d)
+        .sort()
+    : []
+
   return {
+    window: { from: days[0] ?? q.from, to: days[days.length - 1] ?? q.to },
+    outsideWindow,
     rows: sortDriveLogRows(applyDriveLogFilters(rows, q), q),
     advancesAvailable: envelopes !== null,
     invoicesAvailable: invoices !== null,

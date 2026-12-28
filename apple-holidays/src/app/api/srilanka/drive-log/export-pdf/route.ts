@@ -25,11 +25,13 @@ export async function GET(req: NextRequest) {
   const role = session.user.role as UserRole
   if (!hasPermission(role, 'pnl:read')) return buildApiError('Forbidden', 403)
 
-  const q = parseDriveLogQuery(req.nextUrl.searchParams)
+  const asked = parseDriveLogQuery(req.nextUrl.searchParams)
   const now = new Date()
 
   try {
-    const { rows } = await fetchDriveLogRows(q, now)
+    const { rows, window } = await fetchDriveLogRows(asked, now)
+    // A search may have reached past the asked dates; the heading states the real ones.
+    const q = { ...asked, ...window }
     const pdf = await buildDriveLogPdf(rows, q, now, session.user.name ?? null)
     const stamp = q.from === q.to ? q.from : `${q.from}_${q.to}`
 

@@ -89,6 +89,8 @@ export type DriveLogSortField =
   | 'variance'
 export type DriveLogSortDir   = 'asc' | 'desc'
 export type DriveLogView      = 'day' | 'driver'
+/** Sales channel: agent files (B2B) or Aahaas store orders (B2C). */
+export type DriveLogSource    = 'all' | 'B2B' | 'B2C'
 
 export interface DriveLogQuery {
   dateField: DriveLogDateField
@@ -105,6 +107,8 @@ export interface DriveLogQuery {
   actuals: DriveLogActuals
   /** Hotel-only files carry no driver and no transport; off by default. */
   includeHotelOnly: boolean
+  /** Sales channel. Absent means both. */
+  source?: DriveLogSource
   sortBy: DriveLogSortField
   sortDir: DriveLogSortDir
 }
@@ -114,6 +118,7 @@ const STAGES:      DriveLogStage[]     = ['all', 'advance_due', 'rest_due', 'set
 const APPROVALS:   DriveLogApproval[]  = ['all', 'approved', 'pending']
 const DRIVERS:     DriveLogDriver[]    = ['all', 'assigned', 'unassigned']
 const ACTUALS:     DriveLogActuals[]   = ['all', 'corrected', 'pending', 'sent_back', 'untouched']
+const SOURCES:     DriveLogSource[]    = ['all', 'B2B', 'B2C']
 const SORT_FIELDS: DriveLogSortField[] = [
   'arrival', 'isNumber', 'driver', 'invoice', 'cost', 'advance', 'balance', 'profit', 'variance',
 ]
@@ -177,6 +182,7 @@ export function parseDriveLogQuery(sp: URLSearchParams, now = new Date()): Drive
     actuals:   pick(sp.get('actuals'),  ACTUALS,     'all'),
     openOnly:  sp.get('openOnly') === '1',
     includeHotelOnly: sp.get('hotelOnly') === '1',
+    source:    pick(sp.get('source'), SOURCES, 'all'),
     sortBy:    pick(sp.get('sortBy'), SORT_FIELDS, 'arrival'),
     sortDir:   sp.get('sortDir') === 'desc' ? 'desc' : 'asc',
   }
@@ -192,6 +198,7 @@ export function driveLogSearchParams(q: DriveLogQuery): URLSearchParams {
   if (q.search) sp.set('search', q.search)
   if (q.openOnly) sp.set('openOnly', '1')
   if (q.includeHotelOnly) sp.set('hotelOnly', '1')
+  if (q.source && q.source !== 'all') sp.set('source', q.source)
   return sp
 }
 

@@ -49,6 +49,7 @@ import { SendDocsWhatsAppDialog } from './SendDocsWhatsAppDialog'
 import { DriverChatDock, type DriverChatTarget } from './DriverChatDock'
 import { cn } from '@/lib/utils'
 import { hasPermission } from '@/lib/rbac'
+import { isB2cBooking } from '@/lib/booking-source'
 import { freshness, CATEGORY_TONE } from '@/lib/driver-advance'
 import type { UserRole } from '@prisma/client'
 import {
@@ -57,7 +58,7 @@ import {
   amount, arrivalLabel, dayKey, daysBetween, driveLogSearchParams, driveLogTotals, formatDay,
   deriveEffective, groupDriveLogRows, shiftDay, windowLabel,
   type DriveLogActuals, type DriveLogApproval, type DriveLogDriver, type DriveLogQuery,
-  type DriveLogRow, type DriveLogSortField, type DriveLogStage, type DriveLogTotals,
+  type DriveLogRow, type DriveLogSortField, type DriveLogSource, type DriveLogStage, type DriveLogTotals,
   type DriveLogView,
 } from '@/lib/sl-drive-log'
 import type { TransportActuals } from '@/lib/sl-transport-actuals'
@@ -72,6 +73,9 @@ interface DriveLogResponse {
   truncated: boolean
   matched: number
   today: string
+  /** The dates the rows really cover — wider than asked when a search left the window. */
+  window: { from: string; to: string }
+  outsideWindow: boolean
   query: DriveLogQuery
   totals: DriveLogTotals
 }
@@ -1012,7 +1016,13 @@ function Row({
               <span className="block font-mono text-xs font-black text-yellow-400">
                 {row.isNumber ?? row.bookingRef}
               </span>
-              <span className="block font-mono text-[10px] text-slate-500">{row.cntlNumber ?? '—'}</span>
+              {isB2cBooking(row.agent) ? (
+                <span className="inline-block mt-0.5 px-1.5 py-0.5 rounded border border-sky-500/30 bg-sky-500/10 text-sky-300 text-[9px] font-black" title="Aahaas B2C store order">
+                  B2C
+                </span>
+              ) : (
+                <span className="block font-mono text-[10px] text-slate-500">{row.cntlNumber ?? '—'}</span>
+              )}
             </span>
           </button>
         </td>
@@ -1323,6 +1333,7 @@ export default function DriveLogPage() {
     actuals: 'all',
     openOnly: false,
     includeHotelOnly: false,
+    source: 'all',
     sortBy: 'arrival',
     sortDir: 'asc',
   })
@@ -1538,7 +1549,7 @@ export default function DriveLogPage() {
               </span>
             </div>
             <p className="text-sm text-slate-400 mt-0.5">
-              {windowLabel(query)} · {rows.length} of {data?.matched ?? 0} booking{(data?.matched ?? 0) === 1 ? '' : 's'}
+              {windowLabel(data?.outsideWindow ? { ...query, ...data.window } : query)} · {rows.length} of {data?.matched ?? 0} booking{(data?.matched ?? 0) === 1 ? '' : 's'}
               {oldest ? <span className="text-slate-600"> · accounts figures {freshness(oldest)}</span> : null}
             </p>
           </div>
@@ -1589,6 +1600,13 @@ export default function DriveLogPage() {
             <AlertTriangle className="w-4 h-4 flex-shrink-0" />
             The desk&rsquo;s saved actual figures could not be read, so every row is showing the costed figures
             alone. Do not enter new ones until this clears — a save would not be able to see what is already there.
+          </div>
+        ) : null}
+        {data?.outsideWindow ? (
+          <div className="rounded-xl border border-sky-500/30 bg-sky-500/10 px-4 py-2.5 text-xs text-sky-200 flex items-center gap-2">
+            <CalendarDays className="w-4 h-4 flex-shrink-0" />
+            Nothing matches &ldquo;{data.query.search}&rdquo; in {windowLabel(data.query).toLowerCase()}, so matches
+            from all dates are shown.
           </div>
         ) : null}
         {data?.truncated ? (
@@ -1664,7 +1682,7 @@ export default function DriveLogPage() {
               <input
                 value={searchDraft}
                 onChange={e => setSearchDraft(e.target.value)}
-                placeholder="Search IS#, CNTL, client, agent, file handler, driver…"
+                placeholder="Search IS#, B2C order, CNTL, client, agent, file handler, driver…"
                 className="w-full pl-9 pr-9 py-2 rounded-xl bg-slate-950/60 border border-slate-800 text-sm text-white placeholder:text-slate-600 focus:outline-none focus:border-slate-600"
               />
               {searchDraft ? (
@@ -1714,6 +1732,17 @@ export default function DriveLogPage() {
               {STAGE_CHIPS.map(c => (
                 <Chip key={c.value} active={query.stage === c.value} onClick={() => set({ stage: c.value })}>
                   {c.label}
+                </Chip>
+              ))}
+            </div>
+
+            <div className="flex items-center gap-1.5 pt-2">
+              {(['all', 'B2B', 'B2C'] as DriveLogSource[]).map(v => (
+                <Chip
+                  key={v} active={(query.source ?? 'all') === v} onClick={() => set({ source: v })}
+                  tone={v === 'B2C' ? 'bg-sky-500/15 border-sky-500/40 text-sky-300' : undefined}
+                >
+                  {v === 'all' ? 'B2B + B2C' : v}
                 </Chip>
               ))}
             </div>
