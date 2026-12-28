@@ -13,13 +13,18 @@
  *
  * Read-only: GET /api/bookings/[ref]/b2c-pnl.
  */
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import Link from 'next/link'
-import { Loader2, RefreshCw, TrendingUp, ChevronRight, ExternalLink, Table2, AlertTriangle } from 'lucide-react'
+import {
+  Loader2, RefreshCw, TrendingUp, ChevronRight, ChevronDown, ExternalLink, Table2, AlertTriangle,
+  Download, FileSpreadsheet, FileText,
+} from 'lucide-react'
+import { toast } from 'sonner'
 import { Card, CardHeader, CardBody } from '@/components/ui/card'
 import Button from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
 import type { B2cAccountsPnl, B2cStatement, B2cStatementRow } from '@/lib/b2c-accounts-pnl'
+import { downloadB2cPnlExcel, downloadB2cPnlPdf, fmt, fmtRate, rowText } from '@/lib/b2c-pnl-export'
 
 type Payload =
   | { b2c: false }
@@ -92,10 +97,6 @@ export function useB2cAccountsPnl(ref: string, enabled = true) {
   return { data, error, loading, reload: () => load(true) }
 }
 
-const fmt = (n: number | null | undefined, dp = 2) =>
-  Number(n ?? 0).toLocaleString('en-US', { minimumFractionDigits: dp, maximumFractionDigits: dp })
-const fmtRate = (n: number | null | undefined) =>
-  n == null ? '—' : Number(n).toFixed(Math.abs(n - Math.round(n)) < 1e-9 ? 4 : 6)
 const sym = (code: string) => (code === 'USD' ? '$' : code === 'LKR' ? 'Rs ' : `${code} `)
 const money = (n: number | null | undefined, code: string) => `${sym(code)}${fmt(n)}`
 
@@ -212,6 +213,7 @@ function FullCard({ data, error, loading, reload }: {
                 Open in Accounts <ExternalLink className="w-3 h-3" />
               </a>
             )}
+            {ok && active && <DownloadMenu ok={ok} code={active} disabled={loading} />}
             <Button variant="ghost" size="sm" onClick={reload} disabled={loading}>
               {loading ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <RefreshCw className="w-3.5 h-3.5" />}
               Refresh
@@ -294,6 +296,62 @@ function FullCard({ data, error, loading, reload }: {
   )
 }
 
+/** The statement as shown, in the currency picked, as a PDF or an Excel file. */
+function DownloadMenu({ ok, code, disabled }: { ok: OkPayload; code: string; disabled: boolean }) {
+  const [open, setOpen] = useState(false)
+  const [busy, setBusy] = useState(false)
+  const box = useRef<HTMLDivElement | null>(null)
+
+  useEffect(() => {
+    if (!open) return
+    const onDown = (e: MouseEvent) => { if (!box.current?.contains(e.target as Node)) setOpen(false) }
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') setOpen(false) }
+    document.addEventListener('mousedown', onDown)
+    document.addEventListener('keydown', onKey)
+    return () => {
+      document.removeEventListener('mousedown', onDown)
+      document.removeEventListener('keydown', onKey)
+    }
+  }, [open])
+
+  const run = async (kind: 'PDF' | 'Excel') => {
+    setOpen(false)
+    setBusy(true)
+    try {
+      const x = { pnl: ok, code, orderId: ok.orderId, pricedOrderId: pricedFrom(ok), liveOrderId: ok.liveOrderId }
+      await (kind === 'PDF' ? downloadB2cPnlPdf(x) : downloadB2cPnlExcel(x))
+      toast.success(`P&L ${kind} downloaded`)
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : `P&L ${kind} failed`)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const item = 'flex w-full items-center gap-2 px-3 py-2 text-left text-xs font-semibold text-slate-700 hover:bg-slate-50'
+  return (
+    <div className="relative" ref={box}>
+      <Button variant="secondary" size="sm" onClick={() => setOpen((o) => !o)} disabled={disabled || busy} aria-haspopup="menu" aria-expanded={open}>
+        {busy ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Download className="w-3.5 h-3.5" />}
+        Download P&amp;L
+        <ChevronDown className="w-3 h-3 -mr-0.5" />
+      </Button>
+      {open && (
+        <div role="menu" className="absolute right-0 z-20 mt-1 w-52 rounded-xl border border-slate-200 bg-white shadow-lg py-1">
+          <button role="menuitem" onClick={() => run('PDF')} className={item}>
+            <FileText className="w-3.5 h-3.5 text-rose-600" /> PDF
+            <span className="ml-auto text-[10px] font-normal text-slate-500">in {code}</span>
+          </button>
+          <button role="menuitem" onClick={() => run('Excel')} className={item}>
+            <FileSpreadsheet className="w-3.5 h-3.5 text-emerald-600" /> Excel (.xlsx)
+            <span className="ml-auto text-[10px] font-normal text-slate-500">all currencies</span>
+          </button>
+        </div>
+      )}
+    </div>
+  )
+}
+
 function Kpis({ ok, st }: { ok: B2cAccountsPnl; st: B2cStatement }) {
   const t = st.totals
   const c = st.code
@@ -349,16 +407,6 @@ function Kpis({ ok, st }: { ok: B2cAccountsPnl; st: B2cStatement }) {
   )
 }
 
-function units(u: Record<string, number | null> | undefined): string {
-  if (!u) return '—'
-  const parts: string[] = []
-  if (u.adult != null && u.adult !== 0) parts.push(`A ${fmt(u.adult)}`)
-  if (u.child != null && u.child !== 0) parts.push(`C ${fmt(u.child)}`)
-  if (u.package != null && u.package !== 0) parts.push(`P ${fmt(u.package)}`)
-  if (!parts.length && u.total != null) parts.push(fmt(u.total))
-  return parts.join(' · ') || '—'
-}
-
 function Section({ name, rows, code }: { name: string; rows: B2cStatementRow[]; code: string }) {
   const sale = rows.reduce((s, r) => s + r.sale_x, 0)
   const cost = rows.reduce((s, r) => s + r.cost_x, 0)
@@ -394,37 +442,25 @@ function Section({ name, rows, code }: { name: string; rows: B2cStatementRow[]; 
           </thead>
           <tbody className="divide-y divide-slate-100">
             {rows.map((r) => {
-              const d = r.detail ?? {}
-              const tr = d.transport
-              const meta = [
-                d.product_id ? `ID ${d.product_id}` : null,
-                d.sku,
-                r.supplier,
-              ].filter(Boolean).join(' · ')
-              const qtyA = d.adults ?? (tr ? null : r.pax ?? null)
+              const w = rowText(r)
               return (
                 <tr key={`${r.n}-${r.line_id ?? ''}`} className="align-top">
                   <td className="px-3 py-2 text-slate-400">{r.n}</td>
                   <td className="px-3 py-2">
-                    <p className="font-medium text-slate-800">{r.product ?? '—'}</p>
-                    {meta && <p className="text-[10px] text-slate-500">{meta}</p>}
-                    {tr && (
-                      <p className="text-[10px] text-slate-500">
-                        {[tr.vehicle, tr.class, tr.basis, tr.km_chargeable ? `${fmt(tr.km_chargeable)} km charged` : null]
-                          .filter(Boolean).join(' · ')}
-                      </p>
-                    )}
-                    {d.location && <p className="text-[10px] text-slate-400">{d.location}</p>}
+                    <p className="font-medium text-slate-800">{w.product}</p>
+                    {w.meta && <p className="text-[10px] text-slate-500">{w.meta}</p>}
+                    {w.transport && <p className="text-[10px] text-slate-500">{w.transport}</p>}
+                    {w.location && <p className="text-[10px] text-slate-400">{w.location}</p>}
                   </td>
                   <td className="px-3 py-2 whitespace-nowrap text-slate-700">
-                    {tr?.start ? `${String(tr.start).slice(0, 10)} → ${String(tr.end ?? '').slice(0, 10)}` : (r.service_date ?? '—')}
-                    {d.time_slot && <p className="text-[10px] text-slate-400">{d.time_slot}</p>}
+                    {w.date}
+                    {w.slot && <p className="text-[10px] text-slate-400">{w.slot}</p>}
                   </td>
-                  <td className="px-3 py-2 text-slate-600">{d.product_currency ?? r.currency ?? '—'}</td>
-                  <td className="px-3 py-2 text-right whitespace-nowrap text-slate-700">{units(d.units?.sell)}</td>
-                  <td className="px-3 py-2 text-right whitespace-nowrap text-slate-700">{units(d.units?.cost)}</td>
+                  <td className="px-3 py-2 text-slate-600">{w.currency}</td>
+                  <td className="px-3 py-2 text-right whitespace-nowrap text-slate-700">{w.sell}</td>
+                  <td className="px-3 py-2 text-right whitespace-nowrap text-slate-700">{w.cost}</td>
                   <td className="px-3 py-2 text-right text-slate-700">
-                    {tr ? `${tr.vehicles ?? 1} veh.` : `${qtyA ?? '—'} / ${d.children ?? 0}`}
+                    {w.qty}
                   </td>
                   <td className="px-3 py-2 text-right text-slate-700">{fmt(r.discount_x)}</td>
                   <td className="px-3 py-2 text-right font-mono text-[11px] text-slate-500">{fmtRate(r.ex)}</td>
@@ -459,7 +495,7 @@ function Totals({ st }: { st: B2cStatement }) {
         {hasAdjust && (
           <>
             <Row label="+ Service charges" value={t.charges} />
-            <Row label="− Order discount" value={-t.header_discount} />
+            <Row label="− Order discount" value={-t.header_discount || 0} />
             {Math.abs(t.rounding) > 0.004 && <Row label="± Rounding (to charged total)" value={t.rounding} />}
           </>
         )}
