@@ -27,6 +27,7 @@ import { listPortals, portalCountriesFor, portalPurchaseBlocker, slugFor } from 
 import { clearApprovalPurchased, markApprovalPurchased, purchaseBlocker } from '@/lib/ticket-approvals'
 import { directIssueEnabled } from '@/lib/ticket-direct-issue'
 import { backendGet, backendPost } from './backend'
+import { packageInNotes } from '@/lib/b2c-package'
 import { aiMatch, catalog, productOptions, type CatalogProduct } from './catalog'
 import { getPortalConfig, type PortalConfig } from './config'
 import { consumeOtp, issueOtp, type OtpPurpose } from './otp'
@@ -160,7 +161,7 @@ export async function deskState(ticketId: string, user: DeskUser) {
     otpReady: config.recipients.length > 0,
     approvers: config.recipients.map(r => r.name),
     providers: config.providers,
-    ticket: { id: t.id, name: t.type, status: t.status, currency: t.currency, totalCost: t.totalCost === null ? null : Number(t.totalCost) },
+    ticket: { id: t.id, name: t.type, package: packageInNotes(t.notes), status: t.status, currency: t.currency, totalCost: t.totalCost === null ? null : Number(t.totalCost) },
     bookings: bookings.map(bookingView),
   }
 }
@@ -283,7 +284,7 @@ export async function compare(ticketId: string, user: DeskUser, opts: { q?: stri
       } catch (err) {
         optionsError = err instanceof Error ? err.message : 'Tickets could not be read.'
       }
-      const option = pickOption(options, [t.type])
+      const option = pickOption(options, [t.type, packageInNotes(t.notes)])
       const qty = pickQuantities(option, pax)
       return {
         key, provider, productId: p.id, name: p.name, city: p.city, image: p.image,

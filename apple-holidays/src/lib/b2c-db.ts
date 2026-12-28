@@ -280,6 +280,9 @@ export interface B2cOrderProduct extends mysql.RowDataPacket {
    * n8n gateway. Null for non-Lifestyle lines, unflagged lines and older stores.
    */
   shared_ride?: number | null
+  /** The booked package (`life_style_rates_packages`); see b2c-package. Null for non-Lifestyle lines. */
+  package_name?: string | null
+  package_type?: string | null
   /**
    * Set on the stand-in line of a TRANSPORT-ONLY order (see
    * fetchTransportOnlyLines): it carries the order's pax, currency and total for
@@ -642,10 +645,10 @@ export async function fetchOrderProducts(orderIds: number[]): Promise<B2cOrderPr
   // category guard stops a hotel/education id colliding.
   const labelCol = withLabel ? 'lb.display_label AS line_label' : 'NULL AS line_label'
   const sharedCol = withShared ? 'lb.shared_ride AS shared_ride' : 'NULL AS shared_ride'
-  const labelJoin = withLabel || withShared
-    ? `LEFT JOIN tbl_checkouts          lc ON lc.id = m.checkout_id AND lc.main_category_id = 3
-       LEFT JOIN tbl_lifestyle_bookings lb ON lb.lifestyle_booking_id = lc.related_order_id`
-    : ''
+  // The package it was sold on is one more primary-key hop.
+  const labelJoin = `LEFT JOIN tbl_checkouts          lc ON lc.id = m.checkout_id AND lc.main_category_id = 3
+       LEFT JOIN tbl_lifestyle_bookings lb ON lb.lifestyle_booking_id = lc.related_order_id
+       LEFT JOIN life_style_rates_packages lp ON lp.id = lb.lifestyle_package_rate_id`
   // `product_id` points at a different table per category: tbl_lifestyle for
   // Lifestyle, `hotels` for Aahaas-contracted hotels. Joining every line to
   // tbl_lifestyle gave hotel 592 (Eco Luxury, Hanoi) the place of lifestyle 592
@@ -663,7 +666,8 @@ export async function fetchOrderProducts(orderIds: number[]): Promise<B2cOrderPr
             COALESCE(l.lifestyle_city, h.city)  AS product_city,
             h.hotel_address                     AS hotel_address,
             ${labelCol},
-            ${sharedCol}
+            ${sharedCol},
+            lp.package_name, lp.package_type
        FROM checkouts_more_data m
        LEFT JOIN tbl_lifestyle    l  ON l.lifestyle_id = m.product_id
                                     AND m.category_id = ${LIFESTYLE_CATEGORY_ID}

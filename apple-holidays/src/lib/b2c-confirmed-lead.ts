@@ -105,6 +105,25 @@ export function rankConfirmedLeads(rows: B2cLeadSourceRow[]): Map<number, Confir
 }
 
 /**
+ * Names the store itself gave this booking's lead passenger before the current
+ * one. A booking still carrying one of them was filled by the store, not typed
+ * here, so an amendment that renames the lead may replace it (16767: Agarwal →
+ * Gupta, 26 Dec 2026).
+ *
+ * `lastSeen` is what the store said at the last Update Booking. Once known it
+ * alone decides: store unchanged since then means a different name here is ops'
+ * own edit and stands. Before that, the earlier orders of the chain are asked.
+ */
+export function earlierLeadNames(
+  current: string,
+  lastSeen: string | null | undefined,
+  chainNames: string[],
+): string[] {
+  const key = passengerNameKey(current)
+  return (lastSeen ? [lastSeen] : chainNames).filter((n) => clean(n) && passengerNameKey(n) !== key)
+}
+
+/**
  * The best lead that is not simply the account again — AahaasFlow's intake row
  * falls back to the account name when the desk named nobody.
  */

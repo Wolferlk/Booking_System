@@ -33,6 +33,7 @@ import type {
  * B2C channel marker the list filter keys off.
  */
 export { B2C_AGENT_NAME } from './booking-source'
+import { PACKAGE_FACT, packageLabel } from '@/lib/b2c-package'
 import { B2C_AGENT_NAME, isStaffEmail } from './booking-source'
 
 /** `tbl_maincategory.id` for Flights — the one category with no product record. */
@@ -566,9 +567,11 @@ export function mapB2cOrder(input: {
     // Flight lines have no service_date; the ticket's own date is the real one.
     const date = p.service_date ?? (flight ? flightDateSpan(flight)?.first : null) ?? header.arrival
     const label = lineLabel(p)
+    const pkg = packageLabel(p.package_name, p.package_type, p.product_name)
     const bits = [
       p.maincat_type,
       label && p.product_name?.trim() ? `Product: ${p.product_name.trim()}` : null,
+      pkg ? `${PACKAGE_FACT} ${pkg}` : null,
       p.vendor_name ? `Vendor: ${p.vendor_name}` : null,
       p.time_slot ? `Time: ${p.time_slot}` : null,
       p.service_location ? `Location: ${p.service_location}` : null,

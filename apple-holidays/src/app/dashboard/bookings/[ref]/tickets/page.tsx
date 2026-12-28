@@ -29,6 +29,7 @@ import PortalIssueDesk from '@/components/tickets/portal-issue-desk'
 import { NO_TICKETS_LABEL, NO_TICKETS_DONE } from '@/lib/no-tickets'
 import { ON_GROUND_LABEL, ON_GROUND_BY_TEAM, onGroundBlocker } from '@/lib/ticket-on-ground'
 import { keywordMatch, type TicketDayMovement, type TicketDaySuggestion } from '@/lib/ticket-days-match'
+import PackageChip from '@/components/tickets/package-chip'
 import { MovementDaySelect, SuggestionLine, movementLabel } from '@/components/tickets/movement-day'
 
 // ─── Types ────────────────────────────────────────────────────────────────────
@@ -1367,6 +1368,7 @@ export default function TicketsPage() {
                     <div className="flex-1 min-w-0">
                       <div className="flex items-center gap-2 flex-wrap">
                         <p className="text-sm font-medium text-slate-900 truncate">{t.type}</p>
+                        <PackageChip notes={t.notes} />
                         <CatChip cat={cat} />
                         {isTransfer(t) && t.transferType && (
                           <span className={`text-[9px] font-bold px-1.5 py-0.5 rounded uppercase ${
@@ -1521,6 +1523,7 @@ export default function TicketsPage() {
                       </div>
                       <div className="flex-1 min-w-0">
                         <p className="text-sm font-semibold text-slate-900">{t.type}</p>
+                        <PackageChip notes={t.notes} />
                         {t.supplier && <p className="text-xs text-slate-500">{t.supplier}</p>}
                         {t.pnlLine && (
                           <RateStrip pnlLine={t.pnlLine} transferType={null} cat="MEALS" />
@@ -1596,6 +1599,7 @@ export default function TicketsPage() {
                           <div className="flex-1 min-w-0">
                             <div className="flex items-center gap-2 flex-wrap">
                               <p className="font-semibold text-slate-900">{t.type}</p>
+                              <PackageChip notes={t.notes} />
                               <CatChip cat={cat} />
                               {t.onGround ? (
                                 <span

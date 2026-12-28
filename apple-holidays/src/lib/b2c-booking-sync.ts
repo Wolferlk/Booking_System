@@ -66,12 +66,15 @@ import {
 } from '@/lib/b2c-db'
 import { mapB2cOrder, mapCostToRates, type MappedB2cBooking, type MappedB2cPnlLine } from '@/lib/b2c-booking-map'
 import { parseFlightBooking } from '@/lib/b2c-flight'
-import { loadOrderTravellers, repairB2cLeadName } from '@/lib/b2c-lead-name'
+import { loadOrderTravellers, loadStoreLeadNames, repairB2cLeadName } from '@/lib/b2c-lead-name'
+import { earlierLeadNames } from '@/lib/b2c-confirmed-lead'
 import { B2C_AGENT_NAME, B2C_IMPORT_NOTE_PREFIX, isB2cOrigin } from '@/lib/booking-source'
 import { appendVersionAndSnapshot, recordAmendmentVersion } from '@/lib/booking-versions'
 import { logActivity, ACTION } from '@/lib/activity'
-import { isLaterDay, fetchOrderChainFacts, resolveLiveOrderId } from '@/lib/b2c-order-chain'
+import { isLaterDay, fetchChainOrderIds, fetchOrderChainFacts, resolveLiveOrderId } from '@/lib/b2c-order-chain'
 import { markAmendmentApplied } from '@/lib/b2c-amendments'
+import { withoutPackage } from '@/lib/b2c-package'
+import { passengerNameKey } from '@/lib/passenger-note-key'
 import {
   fetchLineChanges,
   fetchStoreVersions,
@@ -291,6 +294,12 @@ function sameRows(a: string[], b: string[]): boolean {
 
 const itinSig = (i: { dayNo: number; date: string; title: string; description?: string | null }) =>
   [i.dayNo, i.date, norm(i.title), norm(i.description)].join('\u0000')
+
+/** A signature without the row's "Package: …" fact (norm() has lowercased it). */
+const sigNoPackage = (sig: string) => {
+  const cut = sig.lastIndexOf('\u0000') + 1
+  return sig.slice(0, cut) + withoutPackage(sig.slice(cut))
+}
 
 const round2 = (n: number) => Math.round(n * 100) / 100
 const dec = (v: unknown) => Number(v ?? 0)
@@ -589,8 +598,13 @@ export async function syncB2cBooking(bookingRef: string, opts: B2cSyncOptions): 
   if (theirSig.length > 0 && !sameRows(ourSig, theirSig)) {
     const baseSig = state?.itinerarySig
     const storeMoved = !baseSig || !sameRows(baseSig, theirSig)
-    if (storeMoved) {
-      const editedHere = !!baseSig && !sameRows(baseSig, ourSig)
+    const editedHere = !!baseSig && !sameRows(baseSig, ourSig)
+    // Bookings read before packages were (28 Dec 2026) differ from the store by
+    // the package alone. That is offered as a refresh, but on an itinerary
+    // edited here it is not a store change worth losing the edits for.
+    const onlyPackagesAdded = !!baseSig && !baseSig.some((s) => sigNoPackage(s) !== s)
+      && sameRows(baseSig, theirSig.map(sigNoPackage))
+    if (storeMoved && !(editedHere && onlyPackagesAdded)) {
       itinerary = {
         previous: prevItin.map(({ dayNo, date, title, description }) => ({ dayNo, date, title, description })),
         next: mapped.itineraryItems.map((i) => ({ ...i, description: i.description ?? null })),
@@ -609,27 +623,48 @@ export async function syncB2cBooking(bookingRef: string, opts: B2cSyncOptions): 
   // ── Lead passenger ─────────────────────────────────────────────────────────
   const seedLead = booking.passengers.length === 0 && !!mapped.leadPassengerName
   let leadRename: { from: string; to: string } | null = null
+  const leadVia = String(mapped.source.leadPassengerResolvedVia ?? '')
+  // Only the name the desk confirmed is remembered; see repairB2cLeadName.
+  const storeLead = leadVia === 'confirmation' ? mapped.leadPassengerName : null
+  const lastStoreLead = base?.leadPassenger ?? null
+  let earlierNames: string[] = []
+  let leadHistoryKnown = true
+  if (storeLead) {
+    let chainNames: string[] = []
+    if (!lastStoreLead && orderId !== live.chainId) {
+      chainNames = await loadStoreLeadNames((await fetchChainOrderIds(live.chainId)).filter((id) => id !== orderId))
+      leadHistoryKnown = chainNames.length > 0
+    }
+    earlierNames = earlierLeadNames(storeLead, lastStoreLead, chainNames)
+  }
   if (seedLead) {
     changes.push({
       key: 'leadPassenger', label: LABELS.leadPassenger, from: null, to: mapped.leadPassengerName,
       editedHere: false, recommended: true,
     })
   } else if (isB2cOrigin({ agent: booking.agent })) {
-    // Only renames the importer's own store-account fallback; see b2c-lead-name.
+    // Only renames what the store itself put there; see b2c-lead-name.
     const r = await repairB2cLeadName({
       bookingRef: booking.bookingRef,
       newName: mapped.leadPassengerName,
-      via: String(mapped.source.leadPassengerResolvedVia ?? ''),
+      via: leadVia,
       accountName: customer.customer_name ?? null,
+      earlierNames,
       apply: false,
       actorId: opts.actorId,
     }).catch(() => null)
     if (r?.status === 'would-rename' && r.from && r.to) {
       leadRename = { from: r.from, to: r.to }
+      const amended = earlierNames.some((n) => passengerNameKey(n) === passengerNameKey(r.from!))
       changes.push({
         key: 'leadPassenger', label: LABELS.leadPassenger, from: r.from, to: r.to,
-        editedHere: false, recommended: true, note: 'Replaces the store account name with the real traveller.',
+        editedHere: false, recommended: true,
+        note: amended
+          ? 'The lead passenger was changed in the store. Check names already printed on tickets and vouchers.'
+          : 'Replaces the store account name with the real traveller.',
       })
+    } else if (storeLead && earlierNames.length > 0 && r?.status === 'unchanged' && r.reason?.startsWith('lead name was changed in ops')) {
+      warnings.push(`The store now names the lead passenger "${storeLead}". The name here was edited in OPS, so it was left as it is.`)
     }
   }
 
@@ -841,6 +876,8 @@ export async function syncB2cBooking(bookingRef: string, opts: B2cSyncOptions): 
 
   const nextBaseline: Record<string, string | null> = {}
   for (const k of SCALAR_KEYS) nextBaseline[k] = theirs[k] ?? base?.[k] ?? null
+  // Not moved on when the earlier names could not be read: the next update asks again.
+  nextBaseline.leadPassenger = storeLead && leadHistoryKnown ? storeLead : lastStoreLead
 
   let newVersion: number | null = null
   if (applied.length > 0) {
@@ -929,11 +966,15 @@ export async function syncB2cBooking(bookingRef: string, opts: B2cSyncOptions): 
       await repairB2cLeadName({
         bookingRef: booking.bookingRef,
         newName: leadRename.to,
-        via: String(mapped.source.leadPassengerResolvedVia ?? ''),
+        via: leadVia,
         accountName: customer.customer_name ?? null,
+        earlierNames,
         apply: true,
         actorId: opts.actorId,
-      }).catch((err) => warnings.push(`Lead passenger rename failed: ${err instanceof Error ? err.message : String(err)}`))
+      }).catch((err) => {
+        nextBaseline.leadPassenger = lastStoreLead
+        warnings.push(`Lead passenger rename failed: ${err instanceof Error ? err.message : String(err)}`)
+      })
     }
 
     const note = `Updated from Aahaas store order ${orderId} by ${opts.actorName}${opts.syncId ? ` [sync ${opts.syncId}]` : ''}: ` +

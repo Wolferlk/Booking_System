@@ -616,6 +616,13 @@ export interface ReconfirmSection {
     partial?: number
     /** Of `pending`: nothing in yet — the board's PENDING. */
     notStarted?: number
+    /**
+     * The same split per country, biggest first. The Ops Board is usually open
+     * on one country, so its ring matches a line here, not the total (28 Dec
+     * 2026: board 32/58 was Vietnam alone, the mail's 72 was every country).
+     * Optional: stored data from before 28 Dec 2026 has none.
+     */
+    byCountry?: { country: string; label: string; total: number; completed: number; partial: number; notStarted: number }[]
   }
   /**
    * TE agenda confirmation (the Movement Chart "slide to confirm" seal) over the
@@ -1634,9 +1641,19 @@ async function collectReconfirm(w: ReportWindow, countries: string[], maxRows: n
   // that block said 68 of 173 — the 11 one-signal tours. Same window, same
   // scope, so now the same count.
   const d6Lines = statusLines.filter(l => l.daysToArrival >= 1 && l.daysToArrival <= RECONFIRM_D6_DAYS)
-  const d6Done = d6Lines.filter(l => l.deskMethod != null || (l.clientConfirmed && l.preTourCalled)).length
-  const d6Partial = d6Lines.filter(l => l.deskMethod == null && !(l.clientConfirmed && l.preTourCalled) && (
-    l.clientConfirmed || l.preTourCalled || (l.stage === 'OVERDUE' && !!l.delay))).length
+  const d6State = (l: ReconfirmStatusLine): 'completed' | 'partial' | 'notStarted' =>
+    l.deskMethod != null || (l.clientConfirmed && l.preTourCalled) ? 'completed'
+      : l.clientConfirmed || l.preTourCalled || (l.stage === 'OVERDUE' && !!l.delay) ? 'partial'
+        : 'notStarted'
+  const d6Done = d6Lines.filter(l => d6State(l) === 'completed').length
+  const d6Partial = d6Lines.filter(l => d6State(l) === 'partial').length
+  const d6Country = new Map<string, { country: string; label: string; total: number; completed: number; partial: number; notStarted: number }>()
+  for (const l of d6Lines) {
+    const e = d6Country.get(l.country) ?? { country: l.country, label: labelFor(l.country), total: 0, completed: 0, partial: 0, notStarted: 0 }
+    e.total += 1
+    e[d6State(l)] += 1
+    d6Country.set(l.country, e)
+  }
   const d6 = {
     days: RECONFIRM_D6_DAYS,
     fromDate: shiftDate(w.today, 1),
@@ -1649,6 +1666,7 @@ async function collectReconfirm(w: ReportWindow, countries: string[], maxRows: n
     // 59/181 and the Ops Board ring 133/181 — the ring counts these 74 as done.
     partial: d6Partial,
     notStarted: d6Lines.length - d6Done - d6Partial,
+    byCountry: Array.from(d6Country.values()).sort((a, b) => b.total - a.total || a.label.localeCompare(b.label)),
   }
 
   // Agenda confirmation over the D-7 arrivals (tomorrow → today + 7), counted

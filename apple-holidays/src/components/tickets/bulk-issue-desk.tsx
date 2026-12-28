@@ -17,6 +17,7 @@ import {
 import {
   PROVIDER_LABEL, estimateCost, pickQuantities, type Estimate, type PortalOption, type Provider,
 } from '@/lib/ticket-portal/shapes'
+import PackageChip from '@/components/tickets/package-chip'
 import { CodeBoxes, Notice, Spinner } from './portal-issue-desk'
 
 /* ── server shapes ──────────────────────────────────────────────────── */
@@ -53,6 +54,7 @@ interface ScanLine {
 interface ScanGroup {
   key: string
   name: string
+  package: string | null
   countries: string[]
   lines: ScanLine[]
   dates: { from: string; to: string }
@@ -407,6 +409,7 @@ export default function BulkIssueDesk({ onClose, onChanged, countryFilter }: { o
                       <span className="inline-flex items-center gap-1"><Users className="h-3 w-3" />{paxLabel(g.pax)}</span>
                       <span>{g.countries.join('/')}</span>
                     </div>
+                    <PackageChip label={g.package} className="mt-1.5" />
                     {(carted > 0 || g.held > 0 || blocked > 0) && (
                       <div className="mt-1.5 flex flex-wrap gap-1">
                         {carted > 0 && <Chip tone="amber" inverted={groupKey === g.key}>{carted} in cart</Chip>}
@@ -510,7 +513,7 @@ function buildLines(g: ScanGroup, m: MatchResult, c: Candidate, edits: Record<st
     })
     .filter(x => x.p.option && !x.ml?.blocked)
     .map(({ l, p, ml }): CartLine => ({
-      ticketId: l.ticketId, ticketName: l.ticketName, bookingRef: l.bookingRef, groupKey: g.key, groupName: g.name,
+      ticketId: l.ticketId, ticketName: l.ticketName, bookingRef: l.bookingRef, groupKey: g.key, groupName: g.package ? `${g.name} · ${g.package}` : g.name,
       provider: c.provider, productId: c.productId, productName: c.name, image: c.image,
       option: p.option, qty: p.qty, visitDate: p.visit, eventTime: '', answers: {},
       customerName: l.customerName, customerMobile: l.customerMobile, gate: ml?.gate ?? null, pay: !ml?.gate,
@@ -591,7 +594,7 @@ function GroupWorkspace({ group: g, match, loadMatch, cart, addLines, onBack, on
       const live = fromLive(l.live!)
       if (!live) return []
       return [{
-        ticketId: l.ticketId, ticketName: l.ticketName, bookingRef: l.bookingRef, groupKey: g.key, groupName: g.name,
+        ticketId: l.ticketId, ticketName: l.ticketName, bookingRef: l.bookingRef, groupKey: g.key, groupName: g.package ? `${g.name} · ${g.package}` : g.name,
         provider: l.live!.provider, productId: '', productName: l.live!.productName ?? l.ticketName, image: null, option: null,
         qty: Object.fromEntries(l.live!.tickets.map(t => [t.id, t.qty])), visitDate: l.live!.visitDate ?? l.visitDate, eventTime: '', answers: {},
         customerName: l.customerName, customerMobile: l.customerMobile, gate: null, pay: true, ...live,
@@ -614,6 +617,7 @@ function GroupWorkspace({ group: g, match, loadMatch, cart, addLines, onBack, on
           <button onClick={onBack} className="rounded-lg p-1 text-slate-400 hover:bg-slate-100 md:hidden" aria-label="Back"><ArrowLeft className="h-5 w-5" /></button>
           <div className="min-w-0 flex-1">
             <h3 className="text-lg font-bold leading-tight text-slate-900">{g.name}</h3>
+            <PackageChip label={g.package} className="mt-1" />
             <p className="mt-0.5 text-xs text-slate-500">
               {g.lines.length} ticket{g.lines.length === 1 ? '' : 's'} · {rangeLabel(g.dates.from, g.dates.to)} · {paxLabel(g.pax)}
               {g.quoteTotal && <> · quoted {money(g.quoteTotal.amount, g.quoteTotal.currency)}</>}

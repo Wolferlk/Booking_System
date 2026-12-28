@@ -239,7 +239,7 @@ function overview(wb: import('exceljs').Workbook, d: ReportData, index: { name: 
     { label: 'D-3 drivers', value: `${d.readiness.drivers.allocated}/${d.readiness.drivers.tours}`, note: `${d.readiness.drivers.partial + d.readiness.drivers.pending} need a driver`, color: P.blue },
     { label: 'D-10 drivers', value: `${d.readiness.drivers10.allocated}/${d.readiness.drivers10.tours}`, note: `${d.readiness.drivers10.partial + d.readiness.drivers10.pending} need a driver`, color: P.blue },
     { label: 'D-10 arrivals', value: d.readiness.arrivals10.total, note: `${d.readiness.arrivals10.pax} pax · ${d.readiness.arrivals10.hotelOnly} hotel only`, color: P.indigo },
-    { label: `D-${d.reconfirm.d6.days} reconfirmed`, value: `${d.reconfirm.d6.completed}/${d.reconfirm.d6.total}`, note: `${d.reconfirm.d6.pending} still to reconfirm`, color: P.green },
+    { label: `D-${d.reconfirm.d6.days} reconfirmed`, value: `${d.reconfirm.d6.completed + (d.reconfirm.d6.partial ?? 0)}/${d.reconfirm.d6.total}`, note: d.reconfirm.d6.partial != null ? `${d.reconfirm.d6.completed} full · ${d.reconfirm.d6.partial} partly · ${d.reconfirm.d6.notStarted ?? 0} pending` : `${d.reconfirm.d6.pending} still to reconfirm`, color: P.green },
     { label: 'Reconfirmed (D-10)', value: `${d.reconfirm.status.completed}/${d.reconfirm.total}`, note: `${d.reconfirm.status.pending} pending · ${d.reconfirm.status.overdue} late`, color: P.green },
   ])
 

@@ -1307,7 +1307,9 @@ function reconfirmBoardBlock(d: ReportData): string {
   if (!v || !rc) return ''
   const scope = rc.done + rc.partial + rc.pending
   const f = rc.facets
-  const pct = scope ? Math.round((rc.done / scope) * 100) : null
+  // Done + partial, like the Ops Board ring and the D-7 ribbon tile.
+  const covered = rc.done + rc.partial
+  const pct = scope ? Math.round((covered / scope) * 100) : null
 
   const chip = (label: string, n: number, bg: string, fg: string) =>
     `<span class="nw" style="display:inline-block;background:${bg};color:${fg};border-radius:999px;padding:3px 10px;margin:0 6px 6px 0;font:600 12px/1.5 ${FONT};">${esc(label)} <b>${num(n)}</b></span>`
@@ -1376,7 +1378,7 @@ function reconfirmBoardBlock(d: ReportData): string {
   return `<div style="padding:6px 0 18px 0;">
     <div class="h3">Next 7 days — ${esc(v.label)} · arrivals</div>
     <div style="font:400 12px/1.6 ${FONT};color:${C.body};padding-bottom:6px;">
-      <b style="color:${C.ink};">${num(rc.done)} of ${num(scope)}</b> reconfirmed${pct === null ? '' : ` (${pct}%)`} ·
+      <b style="color:${C.ink};">${num(covered)} of ${num(scope)}</b> done${pct === null ? '' : ` (${pct}%)`}: ${num(rc.done)} reconfirmed + ${num(rc.partial)} partly done ·
       ${num(rc.arrivals)} arriving tours, ${num(rc.na)} n/a (Hotel / Flight Only, DRAFT${rc.draft ? ` ${num(rc.draft)}` : ''}, cancellation pending, test). Same rows and chips as the Ops Board Reconfirmation view.
     </div>
     ${strip}${facetTable}${detail}
@@ -2596,37 +2598,43 @@ function lookAheadRow(d: ReportData): string {
     </table>
   </td>`
 
-  const tone = ratioTone(r.completed, r.total)
-  const edge = HERO[tone]
-  const pct = r.total ? Math.round((r.completed / r.total) * 100) : 100
-  // Partly done = the Ops Board's amber PARTIAL. The board ring counts it as
-  // done, so spell out how the two numbers meet (59 here, 133 there, 19 Dec).
+  // Headline = the Ops Board ring: fully reconfirmed + partly done (the
+  // board's amber PARTIAL). The legend and the bar keep the two apart.
   const partial = r.partial ?? null
-  const partPct = partial != null && r.total ? Math.min(100 - pct, Math.round((partial / r.total) * 100)) : 0
-  const restPct = 100 - pct - partPct
+  const covered = r.completed + (partial ?? 0)
+  const edge = HERO[ratioTone(covered, r.total)]
+  const pct = r.total ? Math.round((covered / r.total) * 100) : 100
+  const donePct = r.total ? Math.min(pct, Math.round((r.completed / r.total) * 100)) : 100
+  const partPct = pct - donePct
+  const restPct = 100 - pct
+  const countryRows = (r.byCountry ?? []).map(c => `<tr>
+          <td style="font:600 11px/1.6 ${FONT};color:${HERO.soft};">${esc(c.label)}</td>
+          <td align="right" style="font:400 11px/1.6 ${FONT};color:${HERO.dim};white-space:nowrap;"><strong style="color:#ffffff;">${num(c.completed + c.partial)} / ${num(c.total)}</strong> · ${num(c.notStarted)} pending</td>
+        </tr>`).join('')
   const reconTile = `<td width="50%" valign="top" style="padding:5px;">
     <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="background:${HERO.tile};border-top:3px solid ${edge};border-radius:10px;border-collapse:separate;">
       <tr><td style="padding:11px 12px 10px 12px;">
         <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0"><tr>
           <td valign="top">
             <div style="font:700 10px/1.3 ${FONT};color:${HERO.eyebrow};text-transform:uppercase;letter-spacing:.08em;">D-${r.days} reconfirmed</div>
-            <div style="font:800 24px/1.15 ${FONT};color:#ffffff;padding-top:5px;letter-spacing:-.02em;">${num(r.completed)}<span style="font:700 14px/1 ${FONT};color:${HERO.dim};"> / ${num(r.total)}</span></div>
+            <div style="font:800 24px/1.15 ${FONT};color:#ffffff;padding-top:5px;letter-spacing:-.02em;">${num(covered)}<span style="font:700 14px/1 ${FONT};color:${HERO.dim};"> / ${num(r.total)}</span></div>
           </td>
           <td valign="top" align="right">
             <div style="font:800 22px/1.15 ${FONT};color:${edge};">${pct}%</div>
-            <div style="font:400 10px/1.4 ${FONT};color:${HERO.dim};">complete</div>
+            <div style="font:400 10px/1.4 ${FONT};color:${HERO.dim};">done</div>
           </td>
         </tr></table>
         <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="margin-top:10px;border-collapse:separate;border-radius:999px;overflow:hidden;"><tr>${
-          pct > 0 ? `<td width="${pct}%" style="background:${edge};height:8px;line-height:8px;font-size:0;">&nbsp;</td>` : ''
+          donePct > 0 ? `<td width="${donePct}%" style="background:${HERO.good};height:8px;line-height:8px;font-size:0;">&nbsp;</td>` : ''
         }${partPct > 0 ? `<td width="${partPct}%" style="background:${HERO.warn};height:8px;line-height:8px;font-size:0;">&nbsp;</td>` : ''
         }${restPct > 0 ? `<td style="background:${HERO.track};height:8px;line-height:8px;font-size:0;">&nbsp;</td>` : ''}</tr></table>
         <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="margin-top:10px;"><tr>
           <td style="font:400 11px/1.5 ${FONT};color:${HERO.soft};"><span style="color:${HERO.good};font-size:12px;">&#9679;</span> <strong style="color:#ffffff;">${num(r.completed)}</strong> reconfirmed</td>
           ${partial != null ? `<td align="center" style="font:400 11px/1.5 ${FONT};color:${HERO.soft};"><span style="color:${HERO.warn};font-size:12px;">&#9679;</span> <strong style="color:#ffffff;">${num(partial)}</strong> partly done</td>` : ''}
-          <td align="right" style="font:400 11px/1.5 ${FONT};color:${HERO.soft};"><span style="color:${(r.notStarted ?? r.pending) ? HERO.bad : HERO.good};font-size:12px;">&#9679;</span> <strong style="color:#ffffff;">${num(r.notStarted ?? r.pending)}</strong> ${partial != null ? 'not started' : 'to reconfirm'}</td>
+          <td align="right" style="font:400 11px/1.5 ${FONT};color:${HERO.soft};"><span style="color:${(r.notStarted ?? r.pending) ? HERO.bad : HERO.good};font-size:12px;">&#9679;</span> <strong style="color:#ffffff;">${num(r.notStarted ?? r.pending)}</strong> ${partial != null ? 'pending' : 'to reconfirm'}</td>
         </tr></table>
-        <div style="font:400 10px/1.4 ${FONT};color:${HERO.dim};padding-top:4px;">Reconfirmed = closed by the Reconfirmation desk, or client confirmed AND pre-tour call. ${partial != null ? `Partly done = only one of the two, or late with a reason — the Ops Board ring counts these as done (${num(r.completed + partial)} / ${num(r.total)}). ` : ''}Arrivals ${esc(formatReportDate(r.fromDate))} → ${esc(formatReportDate(r.toDate))} · cancelled, hotel / flight only, draft &amp; test left out</div>
+        ${countryRows ? `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="margin-top:6px;">${countryRows}</table>` : ''}
+        <div style="font:400 10px/1.4 ${FONT};color:${HERO.dim};padding-top:4px;">${partial != null ? 'Done = reconfirmed + partly done, the same count as the Ops Board ring for the same country. ' : ''}Reconfirmed = closed by the Reconfirmation desk, or client confirmed AND pre-tour call. ${partial != null ? 'Partly done = only one of the two, or late with a reason. ' : ''}Arrivals ${esc(formatReportDate(r.fromDate))} → ${esc(formatReportDate(r.toDate))} · cancelled, hotel / flight only, draft &amp; test left out</div>
       </td></tr>
     </table>
   </td>`

@@ -227,9 +227,10 @@ function opsStats(d: OpsPreviewData): StatTile[] {
     // 2026); the preview follows: D-7 reconfirmed and agenda confirms instead.
     ...(d.reconfirm.d6 ? [{
       label: `D-${d.reconfirm.d6.days} reconfirmed`,
-      value: d.reconfirm.d6.completed,
+      // Reconfirmed + partly done, like the mail tile and the Ops Board ring.
+      value: d.reconfirm.d6.completed + (d.reconfirm.d6.partial ?? 0),
       sub: d.reconfirm.d6.partial != null
-        ? `of ${d.reconfirm.d6.total} · ${d.reconfirm.d6.partial} partly done · ${d.reconfirm.d6.notStarted ?? 0} not started`
+        ? `of ${d.reconfirm.d6.total} · ${d.reconfirm.d6.completed} reconfirmed · ${d.reconfirm.d6.partial} partly done · ${d.reconfirm.d6.notStarted ?? 0} pending`
         : `of ${d.reconfirm.d6.total} · ${d.reconfirm.d6.pending} to reconfirm`,
     }] : []),
     ...(d.reconfirm.agendaConfirm ? [{

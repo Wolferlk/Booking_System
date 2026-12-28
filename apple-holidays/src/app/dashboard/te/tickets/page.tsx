@@ -24,6 +24,7 @@ import TicketReportModal from '@/components/tickets/ticket-report-modal'
 import BulkApiTicketsModal from '@/components/tickets/bulk-api-tickets-modal'
 import BulkIssueDesk from '@/components/tickets/bulk-issue-desk'
 import TicketIssueWorkspace, { type WorkspaceTicket } from '@/components/tickets/ticket-issue-workspace'
+import PackageChip from '@/components/tickets/package-chip'
 import type { UserRole } from '@prisma/client'
 
 // ─── types ───────────────────────────────────────────────────────────────────
@@ -540,6 +541,7 @@ export default function TETicketsPage() {
                     <div className="flex-1 min-w-0">
                       <div className="flex items-center gap-2 flex-wrap">
                         <p className="font-semibold text-slate-900 text-sm">{t.type}</p>
+                        <PackageChip notes={t.notes} />
                         <span className={`text-[10px] font-semibold px-1.5 py-0.5 rounded uppercase tracking-wide ${CATEGORY_COLOR[cat]}`}>
                           {cat.replace('_', ' ')}
                         </span>

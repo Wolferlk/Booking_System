@@ -29,6 +29,7 @@ import {
   loadTicket, paxOf, payHeld, purchaseGate, visitDateOf, type DeskUser, type LoadedTicket,
 } from './desk'
 import { consumeOtp, findApproval, issueOtp } from './otp'
+import { packageInNotes } from '@/lib/b2c-package'
 import {
   PROVIDER_LABEL, estimateCost, pickOption, pickQuantities, rankCandidates, type Estimate, type PortalOption, type Provider,
 } from './shapes'
@@ -68,6 +69,8 @@ export interface ScanLine {
 export interface ScanGroup {
   key: string
   name: string
+  /** The package every ticket of the group was sold on; groups never mix packages. */
+  package: string | null
   countries: string[]
   lines: ScanLine[]
   dates: { from: string; to: string }
@@ -119,7 +122,9 @@ export async function scan(user: DeskUser, input: { from: string; to: string; q?
   const groups = new Map<string, ScanGroup>()
   for (const t of list) {
     const countries = countryCodes(t)
-    const key = `${countries.join(',')}|${groupWords(t.type)}`
+    // A Premium and a normal ticket are not the same purchase.
+    const pkg = packageInNotes(t.notes)
+    const key = `${countries.join(',')}|${groupWords(t.type)}${pkg ? `|${groupWords(pkg)}` : ''}`
     const lead = t.booking.passengers.find(p => p.isLead) ?? t.booking.passengers[0]
     const row = liveBy.get(t.id)
     const line: ScanLine = {
@@ -137,7 +142,7 @@ export async function scan(user: DeskUser, input: { from: string; to: string; q?
       blocked: await deskBlocker(t, config),
     }
     const g = groups.get(key) ?? {
-      key, name: cleanName(t.type) || t.type, countries, lines: [], dates: { from: line.visitDate, to: line.visitDate },
+      key, name: cleanName(t.type) || t.type, package: pkg, countries, lines: [], dates: { from: line.visitDate, to: line.visitDate },
       pax: { adults: 0, children: 0 }, quoteTotal: null, held: 0,
     }
     g.lines.push(line)
@@ -264,7 +269,7 @@ export async function matchGroup(user: DeskUser, input: { ticketIds: string[]; q
       const visit = visitDateOf(t)
       const picks: MatchLine['picks'] = {}
       for (const c of candidates) {
-        const option = pickOption(c.options, [t.type])
+        const option = pickOption(c.options, [t.type, packageInNotes(t.notes)])
         if (!option) continue
         const qty = pickQuantities(option, pax)
         picks[c.key] = { optionId: option.id, qty, estimate: estimateCost(option, qty, visit) }

@@ -16,6 +16,7 @@ import {
   AlertCircle, ArrowLeft, CalendarDays, CheckCircle2, ChevronDown, ChevronUp, CircleDot, ExternalLink, Hand, Keyboard,
   Loader2, Search, Sparkles, Ticket as TicketIcon, Users, X,
 } from 'lucide-react'
+import PackageChip from '@/components/tickets/package-chip'
 import { PortalIssuePane, type PaneStage } from './portal-issue-desk'
 
 export interface WorkspaceTicket {
@@ -27,6 +28,7 @@ export interface WorkspaceTicket {
   status: string
   activated: boolean
   category: string | null
+  notes?: string | null
   reference: string | null
   portalName: string | null
   portalRef: string | null
@@ -250,6 +252,7 @@ export default function TicketIssueWorkspace({ initial, baseParams, onClose, onC
                         <span className={`absolute inset-y-2 left-1.5 w-1 rounded-full ${CAT_BAR[t.category ?? 'OTHER'] ?? 'bg-slate-300'}`} />
                         <div className="min-w-0 flex-1">
                           <p className={`line-clamp-2 text-[13px] font-semibold leading-snug ${on ? 'text-white' : 'text-slate-900'}`}>{t.type}</p>
+                          <PackageChip notes={t.notes} />
                           <p className={`mt-0.5 flex flex-wrap items-center gap-x-2 text-[11px] ${on ? 'text-slate-300' : 'text-slate-500'}`}>
                             <span className={`font-mono font-semibold ${on ? 'text-amber-300' : 'text-amber-700'}`}>{t.booking?.bookingRef}</span>
                             {t.booking?.agent && <span className="truncate">{t.booking.agent}</span>}

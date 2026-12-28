@@ -12,6 +12,7 @@ import {
   AlertTriangle, ArrowRight, Check, CheckCircle2, ExternalLink, Hand, Loader2, MessageCircle, PenLine, RefreshCw,
   Search, ShieldCheck, Sparkles, Ticket as TicketIcon, Trophy, Undo2, X,
 } from 'lucide-react'
+import PackageChip from '@/components/tickets/package-chip'
 import {
   PROVIDER_LABEL, estimateCost, type Estimate, type PortalOption, type PortalRecord, type Provider,
 } from '@/lib/ticket-portal/shapes'
@@ -71,7 +72,7 @@ interface DeskState {
   gate: string | null
   otpReady: boolean
   approvers: string[]
-  ticket: { id: string; name: string; status: string; currency: string; totalCost: number | null }
+  ticket: { id: string; name: string; package: string | null; status: string; currency: string; totalCost: number | null }
   bookings: Booking[]
 }
 
@@ -160,6 +161,7 @@ export function PortalIssuePane({ ticketId, ticketName, onChanged, onManual, tra
         <div className="min-w-0 flex-1">
           <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">{eyebrow}</p>
           <h2 className="truncate text-base font-bold text-slate-900" title={ticketName}>{ticketName}</h2>
+          <PackageChip label={state?.ticket.package} className="mt-0.5" />
         </div>
         <ol className="order-last flex w-full items-center gap-1.5 md:order-none md:w-auto">
           {STEPS.map((s, i) => (

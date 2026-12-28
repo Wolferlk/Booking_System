@@ -6,9 +6,10 @@
  * the real traveller ("Rithika Annadurai"). The importer never revisits an
  * existing booking, so {@link repairB2cLeadName} corrects those in place.
  *
- * It only ever touches a passenger name that is provably the importer's own
- * fallback — the lead's name must still equal the store account name. Anything
- * ops has typed since then is left exactly as it is.
+ * It only ever touches a passenger name that provably came from the store: the
+ * account name, or — when an amendment renames the lead — the name an earlier
+ * version of the same order gave. Anything ops has typed since then is left
+ * exactly as it is.
  */
 import { prisma } from './prisma'
 import { fetchOrderLeadSources, fetchOrderLineBookingNames, fetchOrderLineTravellers, fetchPassengerDetails } from './b2c-db'
@@ -82,6 +83,18 @@ export async function loadOrderTravellers(
   }
 }
 
+/** Lead names the store gave on these (earlier) orders. Empty when unreadable. */
+export async function loadStoreLeadNames(orderIds: number[]): Promise<string[]> {
+  if (orderIds.length === 0) return []
+  const { byOrder } = await loadOrderTravellers(orderIds)
+  const names = new Set<string>()
+  byOrder.forEach((t) => {
+    for (const l of t.confirmedLeads ?? []) names.add(l.name)
+    if (t.leadName) names.add(t.leadName)
+  })
+  return Array.from(names)
+}
+
 /** `resolveLeadPassenger` sources that name a real traveller — never the account fallback. */
 const TRAVELLER_SOURCES = new Set([
   'confirmation', 'payment-link', 'flow-booking', 'flight-manifest', 'checkout-travellers',
@@ -97,7 +110,8 @@ export interface LeadNameRepair {
 
 /**
  * Replace a B2C booking's lead passenger name when — and only when — it is
- * still the store account name the importer fell back to.
+ * still the store account name the importer fell back to, or one of
+ * `earlierNames` (what the store called the lead before an amendment).
  *
  * With `apply: false` nothing is written; the result says what would change.
  */
@@ -109,6 +123,8 @@ export async function repairB2cLeadName(params: {
   via: string
   /** The store account name, i.e. what the old importer wrote. */
   accountName: string | null
+  /** From `earlierLeadNames`. Only honoured when the desk confirmed `newName`. */
+  earlierNames?: string[]
   apply: boolean
   actorId: string
 }): Promise<LeadNameRepair> {
@@ -119,7 +135,9 @@ export async function repairB2cLeadName(params: {
     return unchanged('store has no traveller name for this order')
   }
   const accountKey = accountName ? passengerNameKey(accountName) : ''
-  if (!accountKey) return unchanged('store account has no name to compare against')
+  // A weaker source may only be standing in for a confirmation that could not be read.
+  const earlierKeys = via === 'confirmation' ? (params.earlierNames ?? []).map(passengerNameKey).filter(Boolean) : []
+  if (!accountKey && earlierKeys.length === 0) return unchanged('store account has no name to compare against')
 
   const booking = await prisma.booking.findUnique({
     where: { bookingRef },
@@ -131,7 +149,7 @@ export async function repairB2cLeadName(params: {
   const lead = booking.passengers[0]
   const leadKey = passengerNameKey(lead.name)
   if (leadKey === passengerNameKey(newName)) return unchanged('already the traveller name')
-  if (leadKey !== accountKey) return unchanged('lead name was changed in ops — left as is')
+  if (leadKey !== accountKey && !earlierKeys.includes(leadKey)) return unchanged('lead name was changed in ops — left as is')
 
   if (!apply) return { bookingRef, status: 'would-rename', from: lead.name, to: newName }
 

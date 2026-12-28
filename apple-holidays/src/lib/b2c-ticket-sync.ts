@@ -9,7 +9,7 @@
  *   · "Update Booking" matched no old tag and made every carried ticket twice.
  *
  * This pairs each ticket with a live line and brings the tickets in step:
- *   carried  → re-tagged; visit date, time and pax follow the order
+ *   carried  → re-tagged; package, visit date, time and pax follow the order
  *   new      → a DRAFT ticket
  *   gone     → switched off (activated=false) and marked, never deleted; it
  *              comes back by itself if a later version has the service again
@@ -21,6 +21,7 @@
 import { prisma } from '@/lib/prisma'
 import type { B2cOrderProduct } from '@/lib/b2c-db'
 import { B2C_LINE_TAG, STORE_BOOKED_PREFIX, notesHaveTag, pnlLineFor, ticketFromLine } from '@/lib/b2c-placement'
+import { PACKAGE_FACT } from '@/lib/b2c-package'
 import { clearNoTicketsMark } from '@/lib/no-tickets-clear'
 
 /** Same words the P&L sync puts on a line the store took off. */
@@ -82,7 +83,7 @@ function paxOf(notes: string | null | undefined): number | null {
   return m ? Number(m[1]) + Number(m[2]) : null
 }
 
-const LINE_FACTS = ['Visit:', 'Time:', 'Pax:', 'Country:', 'Location:']
+const LINE_FACTS = [PACKAGE_FACT, 'Visit:', 'Time:', 'Pax:', 'Country:', 'Location:']
 const ourFact = (p: string) => p.startsWith(B2C_LINE_TAG) || LINE_FACTS.some((l) => p.startsWith(l)) || p.startsWith(STORE_BOOKED_PREFIX)
 
 /** The line's own facts, then whatever staff added to the notes. */
@@ -165,17 +166,37 @@ export function planTicketSync(input: {
       const was = fact(t.notes, 'Visit:'), now = fact(l.t.notes, 'Visit:')
       const oldPax = paxOf(t.notes), newPax = l.t.qty
       const paxMoved = oldPax !== null && Math.max(1, oldPax) !== newPax
+      // Only a package we had written down can have changed; a ticket made
+      // before packages were read just gets it filled in.
+      const oldPkg = fact(t.notes, PACKAGE_FACT), newPkg = fact(l.t.notes, PACKAGE_FACT)
+      const pkgMoved = oldPkg !== null && oldPkg !== newPkg
+      const pkgText = `package ${oldPkg} → ${newPkg ?? 'the normal one'}`
       if (t.worked) {
         const off = [
           was && now && was !== now ? `date ${was} → ${now}` : null,
           paxMoved && t.qty !== newPax ? `quantity ${t.qty} → ${newPax}` : null,
+          pkgMoved ? pkgText : null,
         ].filter(Boolean)
         if (off.length && drop) plan.needsHand.push(`Ticket “${t.type}” was already worked on and the order changed: ${off.join(', ')}`)
         if (own !== l.id) data.notes = retag(t.notes, l.id)
+        // Same order line: what it was sold on is a fact, not a change. On a new
+        // line it could differ from what was bought, so it is not written.
+        else if (oldPkg === null && newPkg) data.notes = `${t.notes} · ${PACKAGE_FACT} ${newPkg}`
       } else {
         const notes = mergeNotes(t.notes, l.t.notes)
         if (notes !== t.notes) data.notes = notes
         if (was !== now && now) facts.push(`${was ?? 'no date'} → ${now}`)
+        if (pkgMoved) {
+          // Another package is another price — also when only the package changed.
+          facts.push(pkgText)
+          if (t.qty === newPax) {
+            data.costPerUnit = l.t.costPerUnit
+            data.totalCost = l.t.totalCost
+            data.currency = l.t.currency
+          } else if (!paxMoved && drop) {
+            plan.needsHand.push(`Ticket “${t.type}”: ${pkgText}, but the quantity here is ${t.qty} and the order has ${newPax} — check its cost`)
+          }
+        }
         // The quantity follows the order only while it still is what the order said.
         if (paxMoved && t.qty === Math.max(1, oldPax!)) {
           data.qty = newPax

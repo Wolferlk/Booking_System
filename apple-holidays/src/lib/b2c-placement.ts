@@ -34,6 +34,7 @@ import {
   type B2cFlightBooking, type B2cOrderProduct,
 } from '@/lib/b2c-db'
 import { toPnlCategory } from '@/lib/b2c-booking-map'
+import { PACKAGE_FACT, packageLabel } from '@/lib/b2c-package'
 import { resolveLiveOrderId } from '@/lib/b2c-order-chain'
 import { isB2cOriginBooking } from '@/lib/b2c-booking-sync'
 import { ticketDataFromRow } from '@/lib/flight-ticket/store-ticket'
@@ -147,8 +148,10 @@ export function ticketFromLine(p: B2cOrderProduct): {
   const qty = Math.max(1, adults + children || Math.trunc(num(p.quantity)) || 1)
   const cost = num(p.net_cost_amount)
   const storeBooked = storePortalOf(p.provider)
+  const pkg = packageLabel(p.package_name, p.package_type, p.product_name)
   const notes = [
     `${B2C_LINE_TAG}${p.id}`,
+    pkg ? `${PACKAGE_FACT} ${pkg}` : null,
     p.service_date ? `Visit: ${ymd(p.service_date) ?? p.service_date}` : null,
     p.time_slot ? `Time: ${String(p.time_slot).trim()}` : null,
     `Pax: ad ${adults} ch ${children}`,

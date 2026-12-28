@@ -144,6 +144,22 @@ export async function resolveLiveOrderId(orderId: number): Promise<{ liveOrderId
   }
 }
 
+/** Every order of one booking, oldest first. Empty when the columns cannot be read. */
+export async function fetchChainOrderIds(chainId: number): Promise<number[]> {
+  if (ids([chainId]).length === 0) return []
+  try {
+    const rows = await b2cQuery<mysql.RowDataPacket & { id: number }>(
+      `SELECT id FROM tbl_checkout_ids
+        WHERE deleted_at IS NULL AND (id = ${Number(chainId)} OR original_order_id = ${Number(chainId)})
+        ORDER BY id ASC`,
+    )
+    return rows.map((r) => Number(r.id))
+  } catch (err) {
+    console.warn('[b2c-order-chain] chain orders unreadable:', err instanceof Error ? err.message : err)
+    return []
+  }
+}
+
 /**
  * Amendment orders placed since `sinceDate` ('YYYY-MM-DD'), whatever their
  * travel date — the importer only reads trips still ahead, so a booking

@@ -24,6 +24,7 @@ import { hasPermission } from '@/lib/rbac'
 import { normalizeUploadUrl } from '@/lib/upload-path'
 import TicketFilesPanel, { type TicketExtraFile } from '@/components/tickets/ticket-files-panel'
 import type { TicketDayMovement, TicketDaySuggestion, MovementTicketStat } from '@/lib/ticket-days-match'
+import PackageChip from '@/components/tickets/package-chip'
 import {
   MovementDaySelect, SuggestionLine, computeTicketStats, isUploaded, movementLabel, movementWhat, shortDay,
 } from '@/components/tickets/movement-day'
@@ -44,6 +45,7 @@ export interface DrawerMovement {
 interface DrawerTicket {
   id: string
   type: string
+  notes?: string | null
   qty: number
   category: string | null
   status: string
@@ -249,6 +251,7 @@ export default function MovementTicketsDrawer({ movement, onClose, onStatsChange
   const ticketName = (t: DrawerTicket) => (
     <div className="min-w-0">
       <p className="truncate text-sm font-semibold text-slate-800" title={t.type}>{t.type}</p>
+      <PackageChip notes={t.notes} />
       <p className="text-[11px] text-slate-400">
         {t.qty} × {(t.category ?? t.pnlLine?.category ?? 'OTHER').replace('_', ' ').toLowerCase()}
         {t.costPerUnit ? ` · ${t.currency} ${Number(t.costPerUnit).toLocaleString()}` : ''}
