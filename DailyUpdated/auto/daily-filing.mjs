@@ -14,7 +14,7 @@
  *   logs\<date>.log    one log per run day
  *
  * Usage:
- *   node daily-filing.mjs                 today, full run
+ *   node daily-filing.mjs                 full run: today from 17:40, before that the last working day
  *   node daily-filing.mjs --date 2026-12-17
  *   node daily-filing.mjs --skip-generate use the existing report/uploadtext files
  *   node daily-filing.mjs --dry-run       Online Work checks everything but saves nothing
@@ -82,7 +82,19 @@ function prettyDate(date) {
   });
 }
 
-const DATE = argValue("--date") ?? localDate();
+/**
+ * Without --date: today, once the 17:45 run is due. Earlier than that, this is a
+ * missed run that Windows started late (laptop was off), so it belongs to the last
+ * working day. Filing today in the morning would close the day with half its commits.
+ */
+function pickDate(now = new Date()) {
+  if (now.getHours() * 60 + now.getMinutes() >= 17 * 60 + 40) return localDate(now);
+  const d = new Date(now);
+  d.setDate(d.getDate() - (d.getDay() === 1 ? 2 : 1)); // Monday goes back to Saturday
+  return localDate(d);
+}
+
+const DATE = argValue("--date") ?? pickDate();
 if (!/^\d{4}-\d{2}-\d{2}$/.test(DATE)) {
   console.error(`--date must be YYYY-MM-DD, got ${DATE}`);
   process.exit(2);
