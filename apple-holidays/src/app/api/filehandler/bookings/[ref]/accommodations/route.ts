@@ -1,6 +1,7 @@
 import { NextRequest } from 'next/server'
 import { prisma } from '@/lib/prisma'
 import { buildApiError, buildApiSuccess } from '@/lib/utils'
+import { readHotelStays, syncHotelNamesToAgenda } from '@/lib/agenda-hotel-name-sync'
 import { getFileHandlerSession } from '@/lib/filehandler-auth'
 
 export const dynamic = 'force-dynamic'
@@ -93,6 +94,7 @@ export async function PUT(req: NextRequest, { params }: { params: { ref: string 
   const err = validate(body)
   if (err) return buildApiError(err)
 
+  const staysBefore = await readHotelStays(booking.id)
   const acc = await prisma.accommodation.update({
     where: { id: accId },
     data: {
@@ -107,6 +109,7 @@ export async function PUT(req: NextRequest, { params }: { params: { ref: string 
       mealType: body.mealType?.trim() || null,
     },
   })
+  await syncHotelNamesToAgenda(booking.id, booking.bookingRef, staysBefore, { id: null, name: handler.name })
   await logHotel(handler, booking, `Updated hotel ${acc.hotel} (${acc.city})`)
   return buildApiSuccess(acc, 'Hotel updated')
 }

@@ -18,6 +18,7 @@ import { runReadonlySql } from './sql'
 import type { PassengerType } from '@prisma/client'
 import type { ServiceTypeValue as ServiceType } from '@/lib/service-types'
 import { autoLeisureFlag, leisureAutoEnabled } from '@/lib/leisure-auto'
+import { readHotelStays, syncHotelNamesToAgenda } from '@/lib/agenda-hotel-name-sync'
 import { agendaSealFor, sealMessage } from '@/lib/agenda-confirm'
 
 /**
@@ -474,7 +475,9 @@ async function runUpdateAccommodation(args: Record<string, unknown>, actor: OpsA
   }
   if (!changed.length) throw new OpsError('Nothing to change — no editable fields were provided.')
 
+  const staysBefore = await readHotelStays(acc.bookingId)
   await prisma.accommodation.update({ where: { id }, data })
+  await syncHotelNamesToAgenda(acc.bookingId, acc.booking.bookingRef, staysBefore, { id: actor.userId, name: actor.name })
   await logActivity({
     userId: actor.userId,
     action: 'BOOKING_UPDATED',

@@ -1084,7 +1084,7 @@ export default function AgendaPage() {
   // without a manual reload. Read-only, and only the light passengers route.
   const [passengerNotes, setPassengerNotes] = useState<Record<string, { note: string; updatedByName: string | null; updatedAt: string }>>({})
   const lastPaxRefresh = useRef(0)
-  // Hotel meal plans as last seen ("id=mealType|…"). A change made on the
+  // Hotels and meal plans as last seen ("id=hotel=mealType|…"). A change made on the
   // booking page is carried onto the movements server-side, so when it moves
   // the chart is re-read too — unless the desk is mid-edit here.
   const hotelMealSig = useRef<string | null>(null)
@@ -1103,7 +1103,7 @@ export default function AgendaPage() {
       if (Array.isArray(json.data.accommodations)) {
         const accs = json.data.accommodations as BookingDetails['accommodations']
         setBooking(b => b ? { ...b, accommodations: accs } : b)
-        const sig = accs.map(a => `${a.id}=${a.mealType ?? ''}`).join('|')
+        const sig = accs.map(a => `${a.id}=${a.hotel}=${a.mealType ?? ''}`).join('|')
         const changed = hotelMealSig.current !== null && hotelMealSig.current !== sig
         hotelMealSig.current = sig
         if (changed && !editModeRef.current) void loadAgenda()

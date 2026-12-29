@@ -1083,9 +1083,15 @@ export default function BookingDetailPage() {
       const json = await res.json()
       if (!json.success) throw new Error(json.error)
       const synced = Number(json.data?.agendaMealsSynced ?? 0)
-      toast.success(synced > 0
-        ? `Accommodation updated — meal plan updated on ${synced} agenda movement${synced !== 1 ? 's' : ''}`
-        : 'Accommodation updated')
+      const hotelRows = Number(json.data?.agendaHotels?.changed ?? 0)
+      const carried = [
+        hotelRows > 0 && `hotel updated on ${hotelRows} agenda line${hotelRows !== 1 ? 's' : ''}`,
+        synced > 0 && `meal plan updated on ${synced} agenda line${synced !== 1 ? 's' : ''}`,
+      ].filter(Boolean)
+      toast.success(['Accommodation updated', carried.join(', ')].filter(Boolean).join(' — '))
+      if (json.data?.agendaHotels?.held) {
+        toast.error('The agenda is confirmed, so it still shows the old hotel. Release the confirmation and change it there.', { duration: 9000 })
+      }
       setEditAccomModal(false)
       setAccomEdits({})
       setDeletedAccomIds([])

@@ -8,6 +8,7 @@ import { isInCountryScope, type OperationCountry } from '@/lib/country-detection
 import { mapQuoteToBooking, ASMappingError, carryForwardHotelNames } from '@/lib/as-booking-map'
 import { fetchQuoteForRef, ASLookupError } from '@/lib/as-quote-lookup'
 import { isB2cOriginBooking } from '@/lib/b2c-booking-sync'
+import { readHotelStays, syncHotelNamesToAgenda } from '@/lib/agenda-hotel-name-sync'
 import { logActivity, ACTION } from '@/lib/activity'
 
 export const dynamic = 'force-dynamic'
@@ -110,6 +111,7 @@ export async function POST(
   // blank out (or rename) a hotel someone already filled in here.
   const accommodations = carryForwardHotelNames(mapped.accommodations, previous)
 
+  const staysBefore = await readHotelStays(booking.id)
   await prisma.$transaction([
     prisma.accommodation.deleteMany({ where: { bookingId: booking.id } }),
     prisma.accommodation.createMany({
@@ -127,6 +129,8 @@ export async function POST(
       })),
     }),
   ])
+  await syncHotelNamesToAgenda(booking.id, booking.bookingRef, staysBefore,
+    { id: session.user.id, name: session.user.name || session.user.email || null })
 
   await logActivity({
     userId: session.user.id,

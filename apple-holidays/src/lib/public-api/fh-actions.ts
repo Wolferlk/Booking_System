@@ -11,6 +11,7 @@
  */
 
 import { prisma } from '@/lib/prisma'
+import { readHotelStays, syncHotelNamesToAgenda } from '@/lib/agenda-hotel-name-sync'
 import { quotationNoFromCntl } from '@/lib/as-booking-extras'
 import { normalizeIsNumber } from '@/lib/as-booking-map'
 import { CANCELLABLE_STATES } from '@/lib/state-machine'
@@ -498,7 +499,9 @@ export async function updateAccommodation(caller: FhCaller, booking: FhBooking, 
   const existing = await prisma.accommodation.findFirst({ where: { id: accId, bookingId: booking.id } })
   if (!existing) throw new FhApiError('Hotel not found on this booking', 404, 'HOTEL_NOT_FOUND')
 
+  const staysBefore = await readHotelStays(booking.id)
   const acc = await prisma.accommodation.update({ where: { id: accId }, data: readHotel(input) })
+  await syncHotelNamesToAgenda(booking.id, booking.bookingRef, staysBefore, { id: null, name: caller.name })
   await logFhAction(caller, booking, 'HOTEL_UPDATED', `Updated hotel ${acc.hotel} (${acc.city})`)
   return acc
 }

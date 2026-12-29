@@ -27,6 +27,7 @@ import { callsGoToAgent } from '@/lib/guest-route'
 import { followCallNumber } from '@/lib/guest-route-sync'
 import { logBookingSave, snapshotChildren } from '@/lib/booking-logs-save'
 import { logBookingEvent } from '@/lib/booking-logs'
+import { readHotelStays, syncHotelNamesToAgenda } from '@/lib/agenda-hotel-name-sync'
 import { syncHotelMealsToAgenda, type HotelMealChange } from '@/lib/agenda-hotel-meal-sync'
 
 export const dynamic = 'force-dynamic'
@@ -460,6 +461,12 @@ export async function PUT(
     }
   }
 
+  // Hotels as they were before any write below — the movement chart keeps its
+  // own copy of the names (see lib/agenda-hotel-name-sync).
+  const staysBefore = accommodations || accommodationUpdates || accommodationDeletes || accommodationAdds
+    ? await readHotelStays(booking.id)
+    : null
+
   if (isSuperAdmin && accommodations) {
     await prisma.accommodation.deleteMany({ where: { bookingId: booking.id } })
     if (accommodations.length > 0) {
@@ -532,6 +539,13 @@ export async function PUT(
       })),
     })
   }
+
+  // A hotel changed → the movements naming the old one show the new one. Runs
+  // before the meal sync, which looks for movements that name the hotel.
+  const agendaHotels = staysBefore
+    ? await syncHotelNamesToAgenda(booking.id, params.ref, staysBefore,
+        { id: session.user.id, name: session.user.name || session.user.email || null })
+    : { changed: 0, held: false }
 
   // A meal plan added, changed or removed on a hotel → the movement chart's
   // meal plans for those stay days follow (see lib/agenda-hotel-meal-sync).
@@ -664,7 +678,7 @@ export async function PUT(
     }
   }
 
-  return buildApiSuccess({ ...updated, aiCallsSync, guestEngage, agendaMealsSynced }, 'Booking updated')
+  return buildApiSuccess({ ...updated, aiCallsSync, guestEngage, agendaMealsSynced, agendaHotels }, 'Booking updated')
 }
 
 export async function DELETE(

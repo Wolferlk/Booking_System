@@ -5,7 +5,7 @@
 import { prisma } from '@/lib/prisma'
 import { diffFields, logBookingEvent, type LogChange } from '@/lib/booking-logs'
 
-type Actor = { id: string; name: string | null }
+type Actor = { id: string | null; name: string | null }
 
 interface MovementLike {
   date: Date | string | null
