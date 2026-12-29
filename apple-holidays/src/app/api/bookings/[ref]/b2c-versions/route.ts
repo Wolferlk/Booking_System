@@ -108,6 +108,8 @@ export async function GET(_req: NextRequest, { params }: { params: { ref: string
   const sameOrderIds = Array.from(new Set(link.versions.filter((v) => v.sameOrder).map((v) => v.orderId)))
   const changes = fresh && sameOrderIds.length > 0
     ? (await within(Promise.all(sameOrderIds.map(fetchLineChanges)), STORE_BUDGET_MS).catch(() => [])).flat()
+        // The store's free text can name people: matching only, never sent to the page.
+        .map(({ note: _note, ...c }) => c)
     : []
 
   return buildApiSuccess({ link, snapshots, fresh, liveStatus, changes })

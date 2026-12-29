@@ -20,6 +20,7 @@ interface Notice {
   previousOrderId: number | null
   sameOrder?: boolean
   reason?: string | null
+  detailsOnly?: boolean
   version: number
   amendedAt: string | null
   originAt: string | null
@@ -93,7 +94,10 @@ export default function B2cAmendmentAttention({ bookingRef, onChange }: { bookin
             {n.reason ? <> ({n.reason})</> : null}
             {n.originAt ? <> (first booked {n.originAt.slice(0, 10)})</> : null}.{' '}
             {n.autoApplied ? 'It was applied here automatically' : 'It was applied here'}
-            {n.appliedVersion ? <> as <b>V{n.appliedVersion}</b></> : null}. Check drivers, tickets, hotels and suppliers against the new version.
+            {n.appliedVersion ? <> as <b>V{n.appliedVersion}</b></> : null}.{' '}
+            {n.detailsOnly
+              ? 'Only booking details changed (name, contact, agency or remarks). No product, date or price moved.'
+              : 'Check drivers, tickets, hotels and suppliers against the new version.'}
           </p>
           {(n.appliedChanges?.length ?? 0) > 0 && (
             <ul className="ml-4 list-disc text-xs text-amber-900">

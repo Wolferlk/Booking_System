@@ -60,9 +60,16 @@ interface LiveStatus {
 
 const holder = (v: B2cVersionEntry) => v.heldBy ?? v.ref
 
-const CHANGE_WORDS: Record<string, string> = { added: 'Added', removed: 'Taken off', repriced: 'Repriced', rebooked: 'Rebooked' }
+const CHANGE_WORDS: Record<string, string> = { added: 'Added', removed: 'Taken off', repriced: 'Repriced', rebooked: 'Rebooked', renamed: 'Lead passenger renamed' }
+
+/** A rename is logged on every line of the order: once per version says it. */
+function oncePerRename(list: B2cLineChange[]): B2cLineChange[] {
+  const seen = new Set<number>()
+  return list.filter((c) => c.changeType !== 'renamed' || (!seen.has(c.version) && !!seen.add(c.version)))
+}
 
 function changeLine(c: B2cLineChange): string {
+  if (c.changeType === 'renamed') return CHANGE_WORDS.renamed
   const name = c.productName || `Line ${c.checkoutLineId}`
   const price = c.changeType === 'repriced' && c.oldTotal != null && c.newTotal != null
     ? ` · ${c.currency ?? ''} ${c.oldTotal.toLocaleString('en-US')} → ${c.newTotal.toLocaleString('en-US')}`.replace('  ', ' ')
@@ -253,7 +260,7 @@ export default function B2cVersionPanel({
   // Every version is on this one booking: nothing was replaced, nothing to go and open.
   const oneBooking = link.versions.every((v) => holder(v) === bookingRef)
   const liveEntry = link.versions.find((v) => v.live)
-  const shownChanges = [...changes].sort((a, b) => b.version - a.version)
+  const shownChanges = oncePerRename(changes).sort((a, b) => b.version - a.version)
 
   return (
     <div className="overflow-hidden rounded-2xl border border-emerald-200 bg-white shadow-sm">
@@ -304,7 +311,7 @@ export default function B2cVersionPanel({
       )}
       {(liveStatus?.needsHand?.length ?? 0) > 0 && (
         <div className="border-t border-amber-100 bg-amber-50 px-5 py-2.5 text-xs text-amber-900">
-          <b>Not changed by the amendment, because somebody may have worked on it:</b>
+          <b>For you to check, the amendment did not do these:</b>
           <ul className="ml-4 mt-1 list-disc space-y-0.5">{liveStatus!.needsHand!.map((t) => <li key={t}>{t}.</li>)}</ul>
         </div>
       )}

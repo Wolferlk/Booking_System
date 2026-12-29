@@ -125,6 +125,12 @@ export async function repairB2cLeadName(params: {
   accountName: string | null
   /** From `earlierLeadNames`. Only honoured when the desk confirmed `newName`. */
   earlierNames?: string[]
+  /**
+   * The store's own version log records the rename, or a person ticked it. Then
+   * a payment link counts as well: on a paid booking that is where the store
+   * keeps the lead passenger.
+   */
+  renameLogged?: boolean
   apply: boolean
   actorId: string
 }): Promise<LeadNameRepair> {
@@ -136,7 +142,8 @@ export async function repairB2cLeadName(params: {
   }
   const accountKey = accountName ? passengerNameKey(accountName) : ''
   // A weaker source may only be standing in for a confirmation that could not be read.
-  const earlierKeys = via === 'confirmation' ? (params.earlierNames ?? []).map(passengerNameKey).filter(Boolean) : []
+  const trusted = via === 'confirmation' || (via === 'payment-link' && !!params.renameLogged)
+  const earlierKeys = trusted ? (params.earlierNames ?? []).map(passengerNameKey).filter(Boolean) : []
   if (!accountKey && earlierKeys.length === 0) return unchanged('store account has no name to compare against')
 
   const booking = await prisma.booking.findUnique({

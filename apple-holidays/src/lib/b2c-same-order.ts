@@ -26,6 +26,7 @@
  */
 import type mysql from 'mysql2/promise'
 import { b2cQuery } from './b2c-db'
+import { passengerNameKey } from './passenger-note-key'
 
 export interface B2cStoreVersion {
   orderId: number
@@ -43,7 +44,7 @@ export interface B2cStoreVersion {
 export interface B2cLineChange {
   version: number
   checkoutLineId: number
-  /** 'added' | 'removed' | 'repriced' | 'rebooked' */
+  /** 'added' | 'removed' | 'repriced' | 'rebooked' | 'renamed' (new lead passenger, logged on every line) */
   changeType: string
   replacesLineId: number | null
   replacedByLineId: number | null
@@ -52,6 +53,52 @@ export interface B2cLineChange {
   oldTotal: number | null
   newTotal: number | null
   supplierHeld: boolean
+  /** The store's own words. For matching only: free text, never shown. */
+  note?: string | null
+}
+
+/**
+ * The lane of a "Change details" version: name, contact, agency or remarks.
+ * No product and no price moves, and the confirmation row is edited in place,
+ * so the store keeps no earlier copy of what it said before.
+ */
+export const DETAILS_LANE = 'details'
+
+/**
+ * Did nothing but details change after version `after`, up to `upTo`? Every
+ * version in between must be on record and say so. A missing or unfinished one
+ * answers false, which is the full amendment handling.
+ */
+export function onlyDetailsSince(versions: Pick<B2cStoreVersion, 'version' | 'lane' | 'status'>[], after: number, upTo: number): boolean {
+  if (upTo <= after) return false
+  for (let n = after + 1; n <= upTo; n++) {
+    const v = versions.find((x) => x.version === n)
+    if (!v || v.lane !== DETAILS_LANE || !WRITTEN_STATUSES.includes(v.status)) return false
+  }
+  return true
+}
+
+/**
+ * What the store's log proves about a renamed lead passenger:
+ *
+ *   'proven'   a rename entry names the person on our booking, so the store
+ *              itself called the lead that before: safe to replace
+ *   'renamed'  the store did rename the lead, but not provably from our name:
+ *              ops may have typed it, so a person decides
+ *   null       no rename on record
+ *
+ * The note's wording is the store's, so only whole names are looked for. A
+ * one-word name could be part of somebody else's and never proves anything.
+ */
+export function renameEvidence(
+  changes: Pick<B2cLineChange, 'changeType' | 'note'>[],
+  ourName: string | null | undefined,
+): 'proven' | 'renamed' | null {
+  const renames = changes.filter((c) => c.changeType === 'renamed')
+  if (renames.length === 0) return null
+  const ours = passengerNameKey(ourName ?? '')
+  if (!ours.includes(' ')) return 'renamed'
+  return renames.some((c) => ` ${passengerNameKey(c.note ?? '')} `.includes(` ${ours} `)) ? 'proven' : 'renamed'
 }
 
 /** A version the store finished writing: the header and lines stand on it. */
@@ -227,7 +274,7 @@ export async function fetchLineChanges(orderId: number): Promise<B2cLineChange[]
     if (!(await versionTablesReady())) return []
     const rows = await b2cQuery<mysql.RowDataPacket>(
       `SELECT version, checkout_line_id, change_type, replaces_line_id, replaced_by_line_id,
-              product_name, currency, old_total, new_total, supplier_held
+              product_name, currency, old_total, new_total, supplier_held, note
          FROM tbl_checkout_line_changes
         WHERE checkout_id = ${orderId}
         ORDER BY version, id`,
@@ -243,6 +290,7 @@ export async function fetchLineChanges(orderId: number): Promise<B2cLineChange[]
       oldTotal: num(r.old_total),
       newTotal: num(r.new_total),
       supplierHeld: Boolean(Number(r.supplier_held ?? 0)),
+      note: r.note ?? null,
     }))
   } catch (err) {
     console.warn('[b2c-same-order] line changes unreadable:', err instanceof Error ? err.message : err)

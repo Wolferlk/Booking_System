@@ -221,6 +221,8 @@ export interface B2cAmendmentNotice {
   sameOrder?: boolean
   /** The store's own summary of the version, e.g. "margin 16,207.45 → 4,051.86 LKR". */
   reason?: string | null
+  /** Only name, contact, agency or remarks changed since the last version applied here. */
+  detailsOnly?: boolean
   appliedAt?: string | null
   appliedVersion?: number | null
   /** Applied by the automation (store amendment auto-apply), not a person. */

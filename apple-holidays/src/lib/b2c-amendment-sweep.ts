@@ -17,6 +17,10 @@
  *   4. leaves the booking flagged "UPDATED — attention please" until somebody
  *      acknowledges it (old bookings; a same-day correction is applied quietly).
  *
+ * A version that changed only details (name, contact, agency, remarks) stops
+ * after step 2: no product moved, so tickets, hotels and agenda are not touched.
+ * A new lead passenger is named on the notice, because the store tells nobody.
+ *
  * Switch: SystemSetting `auto_b2c_amendment_apply` ('false' = file the notice
  * only). A failing booking is tried at most MAX_ATTEMPTS times, then left for a
  * person with the error on the notice. Reads the store only.
@@ -27,7 +31,7 @@ import { syncB2cBooking, type B2cChangeKey } from './b2c-booking-sync'
 import { B2cPlacementError, placeB2cOrder } from './b2c-placement'
 import { logBookingEvent } from './booking-logs'
 import { fetchOrderChainFacts, fetchRecentAmendmentIds, isLaterDay, type B2cOrderFact } from './b2c-order-chain'
-import { fetchRecentStoreVersions } from './b2c-same-order'
+import { fetchLineChanges, fetchRecentStoreVersions, fetchStoreVersions, onlyDetailsSince } from './b2c-same-order'
 import { rebuildUntouchedAgenda } from './agenda-auto-generate'
 import { getAmendmentNotice, recordAmendmentNotice, updateAmendmentNotice } from './b2c-amendments'
 
@@ -40,6 +44,29 @@ const READINESS_NOTE: Record<string, string> = {
   costing: 'Waiting for the store to finish this version\'s costs — applied automatically once it has.',
   stale: 'The store has not finished this version\'s costs. Check it in the store, then use Update Booking.',
   blocked: 'The store did not finish writing this version — somebody must check it in the store first.',
+}
+
+const RENAME_REMINDER = 'Lead passenger renamed in the store: tell the hotels, airlines and outside suppliers, the store does not contact them'
+
+/**
+ * What a same-order version means for this booking since the version last
+ * brought in step here (or the store's baseline). Unknown = a full amendment.
+ */
+async function versionKind(orderId: number, version: number): Promise<{ detailsOnly: boolean; renamed: boolean }> {
+  const [versions, changes] = await Promise.all([
+    fetchStoreVersions([orderId]).then((m) => m.get(orderId) ?? []),
+    fetchLineChanges(orderId),
+  ])
+  let after = versions[0]?.version ?? version
+  for (const v of versions) {
+    if (v.version <= after || v.version >= version) continue
+    const n = await getAmendmentNotice(orderId, v.version)
+    if (n?.appliedAt && n.servicesSyncedAt) after = v.version
+  }
+  return {
+    detailsOnly: onlyDetailsSince(versions, after, version),
+    renamed: changes.some((c) => c.changeType === 'renamed' && c.version > after && c.version <= version),
+  }
 }
 
 /** On unless switched off. */
@@ -95,11 +122,13 @@ export async function handleAmendment(
   const out = { ...base, bookingRef: original.bookingRef }
   if (opts.dryRun) return { ...out, action: duplicate ? 'duplicate' : 'noticed' }
 
+  const kind = f.sameOrder ? await versionKind(f.id, f.version) : { detailsOnly: false, renamed: false }
+
   await recordAmendmentNotice({
     bookingRef: original.bookingRef, orderId: f.id, previousOrderId: f.previousOrderId, version: f.version,
     amendedAt: f.checkoutDate, originAt: opts.originAt, isOld,
     duplicateRef: duplicate?.bookingRef ?? null, detectedAt: new Date().toISOString(),
-    ...(f.sameOrder && { sameOrder: true, reason: opts.reason ?? null }),
+    ...(f.sameOrder && { sameOrder: true, reason: opts.reason ?? null, ...(kind.detailsOnly && { detailsOnly: true }) }),
   })
 
   const notice = await getAmendmentNotice(f.id, sameOrderVersion)
@@ -109,8 +138,7 @@ export async function handleAmendment(
     // Likewise tickets, own flights and the agenda (QA, 26 Dec: 17007, 16832).
     // Only before travel: a trip under way is already run from what is here.
     if ((!notice.hotelsSyncedAt || !notice.servicesSyncedAt) && notice.appliedBy !== 'Own booking' && original.arrivalDate.getTime() > Date.now()) {
-      const placed = await placeAmendment(original.bookingRef)
-      await settleServices(f.id, sameOrderVersion, original.bookingRef, placed, notice.appliedChanges ?? [])
+      await finishServices(f.id, sameOrderVersion, original.bookingRef, kind, notice.appliedChanges ?? [])
     }
     return { ...out, action: 'already-applied' }
   }
@@ -160,7 +188,7 @@ export async function handleAmendment(
         appliedAt: new Date().toISOString(), appliedVersion: preview.version, autoApplied: true, appliedBy: ACTOR_NAME,
         appliedChanges: [], leftForReview, lastError: null,
       }, sameOrderVersion)
-      await settleServices(f.id, sameOrderVersion, original.bookingRef, await placeAmendment(original.bookingRef), [])
+      await finishServices(f.id, sameOrderVersion, original.bookingRef, kind, [])
       return { ...out, action: 'nothing-to-apply', newVersion: preview.version }
     }
 
@@ -177,13 +205,28 @@ export async function handleAmendment(
     // how a ticket finds its line. Own-arrangement hotels and flights have no
     // store line, so the store diff never sees them (QA 22 Dec). A crash here
     // leaves the notice unsettled and the next check does it.
-    await settleServices(f.id, sameOrderVersion, original.bookingRef, await placeAmendment(original.bookingRef), applied)
+    await finishServices(f.id, sameOrderVersion, original.bookingRef, kind, applied)
     return { ...out, action: 'applied', newVersion: result.newVersion }
   } catch (err) {
     const error = err instanceof Error ? err.message : String(err)
     await updateAmendmentNotice(f.id, { autoAttempts: (notice?.autoAttempts ?? 0) + 1, lastError: error }, sameOrderVersion).catch(() => null)
     return { ...out, action: 'failed', error }
   }
+}
+
+/** Step 3, or only the reminder when no product moved. */
+async function finishServices(
+  orderId: number, version: number | null, bookingRef: string,
+  kind: { detailsOnly: boolean; renamed: boolean }, before: string[],
+): Promise<void> {
+  const reminders = kind.renamed ? [RENAME_REMINDER] : []
+  if (kind.detailsOnly) {
+    const at = new Date().toISOString()
+    await updateAmendmentNotice(orderId, { hotelsSyncedAt: at, servicesSyncedAt: at, needsHand: reminders }, version)
+    return
+  }
+  const placed = await placeAmendment(bookingRef)
+  await settleServices(orderId, version, bookingRef, { ...placed, needsHand: [...reminders, ...placed.needsHand] }, before)
 }
 
 interface PlacedServices { changes: string[]; needsHand: string[]; ok: boolean }

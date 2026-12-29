@@ -693,6 +693,9 @@ export function mapB2cOrder(input: {
         countryResolvedVia: countryVia,
         paxResolvedVia: paxSource,
         leadPassengerResolvedVia: lead.via,
+        // Kept so a later rename in the store can be told from an ops edit: a
+        // details change overwrites the store's own copy of the old name.
+        leadPassengerName: lead.name,
         accountName: customer?.customer_name?.trim() || null,
         travellers: travellers?.adults ?? [],
         productLines: products.length,
