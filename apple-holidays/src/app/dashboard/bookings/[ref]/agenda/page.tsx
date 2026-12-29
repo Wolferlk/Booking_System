@@ -34,6 +34,8 @@ import type { UserRole } from '@prisma/client'
 import LogoSpinner from '@/components/shared/logo-spinner'
 import JourneyMap from '@/components/bookings/journey-map'
 import BookingVehicleCard from '@/components/bookings/booking-vehicle-card'
+import SoldLineStrip from '@/components/agenda/sold-line-strip'
+import { matchSoldLines, type SoldLine } from '@/lib/b2c-sold-lines'
 import { ComboInput } from '@/components/ui/combo-input'
 import { TimeInput } from '@/components/ui/time-input'
 import { MEAL_PLAN_OPTIONS, seedSuggestions, mergeSuggestions, mealPlanFullName } from '@/lib/agenda-suggestions'
@@ -1144,6 +1146,21 @@ export default function AgendaPage() {
   const dietTooltip = paxWithDiet
     .map(g => `${g.name}: ${[...g.prefs, ...(g.dietNote ? [g.dietNote] : [])].join(', ')}`)
     .join('\n')
+
+  // What the Aahaas order sold for each movement (vehicle and seats, package,
+  // hours, remark). Read on its own: a slow store never holds the chart, and
+  // nothing here is saved with it.
+  const [soldLines, setSoldLines] = useState<SoldLine[]>([])
+  useEffect(() => {
+    setSoldLines([])
+    const ctl = new AbortController()
+    fetch(`/api/bookings/${encodeURIComponent(ref)}/sold-lines`, { signal: ctl.signal })
+      .then(r => (r.ok ? r.json() : null))
+      .then(j => { if (Array.isArray(j?.data?.lines)) setSoldLines(j.data.lines) })
+      .catch(() => { /* the chart works without it */ })
+    return () => ctl.abort()
+  }, [ref])
+  const soldByRow = useMemo(() => (soldLines.length ? matchSoldLines(items, soldLines) : []), [items, soldLines])
 
   // VN Vendor Sync wrote (or undid) a tour vendor on the server: carry it into
   // the chart's own state, so it shows at once and the next Save keeps it.
@@ -3026,6 +3043,7 @@ export default function AgendaPage() {
                               onChange={v => editRowText(i, { toPoint: v })}
                               placeholder="Destination, or the full activity / package name — type anything; the list is only a shortcut"
                             />
+                            <SoldLineStrip line={soldByRow[i]} className="mt-1.5" />
                           </div>
                         </div>
 
@@ -3369,6 +3387,8 @@ export default function AgendaPage() {
                             {item.toPoint}
                           </p>
                         )}
+
+                        <SoldLineStrip line={soldByRow[i]} className="mt-1.5" />
 
                         {takesIncludes(item.serviceType, booking?.operationCountry) && (
                           <IncludeChips value={item.includes ?? []} />

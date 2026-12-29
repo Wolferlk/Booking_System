@@ -17,7 +17,7 @@
  * Self-contained and read-only: one GET, and any failure only affects this card.
  */
 import { useCallback, useEffect, useState } from 'react'
-import { Bus, Car, Loader2, Phone, RefreshCw, Route, UserCheck, Users, Info, Hash } from 'lucide-react'
+import { Bus, Car, Clock, Loader2, Phone, RefreshCw, Route, UserCheck, Users, Info, Hash } from 'lucide-react'
 import { readApiResponse, cn } from '@/lib/utils'
 import DriverAdvanceStrip from '@/components/bookings/driver-advance-strip'
 import { JourneyPanel } from '@/components/bookings/transport-journey'
@@ -62,7 +62,7 @@ function QuotedRow({ v }: { v: QuotedVehicle }) {
         <Bus className="w-4 h-4" />
       </div>
       <div className="min-w-0 flex-1">
-        <p className={cn('text-sm font-semibold truncate', v.resolved ? 'text-slate-800' : 'text-amber-700')}>{v.label}</p>
+        <p className={cn('text-sm font-semibold truncate', v.resolved ? 'text-slate-800' : 'text-amber-700')} title={v.fullLabel ?? v.label}>{v.fullLabel ?? v.label}</p>
         <div className="flex flex-wrap items-center gap-1 mt-0.5">
           <Chip tone="sky">{SOURCE_LABEL[v.source]}</Chip>
           {v.code && (
@@ -71,6 +71,14 @@ function QuotedRow({ v }: { v: QuotedVehicle }) {
             </Chip>
           )}
           {pax && <Chip tone="emerald"><Users className="w-2.5 h-2.5" />{pax}</Chip>}
+          {v.seats != null && !v.fullLabel && (
+            <Chip tone="emerald" title="Seats of this vehicle class in the Aahaas transport catalogue">
+              <Users className="w-2.5 h-2.5" />{v.seats} seat{v.seats === 1 ? '' : 's'}{(v.count ?? 1) > 1 ? ' each' : ''}
+            </Chip>
+          )}
+          {v.hours && <Chip title="Hours this rate runs. Not a confirmed pickup time."><Clock className="w-2.5 h-2.5" />Runs {v.hours}</Chip>}
+          {v.byHand && <Chip title="Picked by a person on Travel Quote GPT">Chosen by hand</Chip>}
+          {v.bookedAs && <Chip tone="amber" title="The quotation and the store order hold different packages. Check which one to arrange.">Order booked as {v.bookedAs}</Chip>}
           {v.basis && <Chip tone="violet">{v.basis === 'sic' ? 'SIC' : 'Private'}</Chip>}
           {v.category && <Chip>{v.category}</Chip>}
           {v.distanceKm != null && v.distanceKm > 0 && <Chip><Route className="w-2.5 h-2.5" />{fmtNum(v.distanceKm, 1)} km</Chip>}

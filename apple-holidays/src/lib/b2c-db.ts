@@ -1476,13 +1476,28 @@ export interface B2cOrderVehicleRow extends mysql.RowDataPacket {
   supplier_name: string | null
   package_name: string | null
   inventory_vehicle_type: string | null
+  /** Transport: seats of the vehicle class (`ai_transport_vehicle.seat_capacity`). */
+  seat_capacity?: number | null
+  // Lifestyle: the booked package row, its hours and the party — see b2c-sold-lines.
+  lifestyle_id?: number | null
+  lifestyle_name?: string | null
+  package_id?: number | null
+  total_occupancy?: number | null
+  max_adult_occupancy?: number | null
+  pickup_time?: string | null
+  adults?: number | null
+  children?: number | null
+  shared_ride?: number | null
 }
 
 export async function fetchOrderVehicles(orderIds: number[]): Promise<B2cOrderVehicleRow[]> {
   if (orderIds.length === 0) return []
   const ids = sanitizeIds(orderIds)
-  const [hasVersion, hasLabel] = await Promise.all([hasLineVersionColumn(), hasLifestyleLabelColumn()])
+  const [hasVersion, hasLabel, hasShared] = await Promise.all([
+    hasLineVersionColumn(), hasLifestyleLabelColumn(), hasLifestyleSharedRideColumn(),
+  ])
   const liveLine = hasVersion ? 'AND c.removed_in_version IS NULL' : ''
+  const sharedCol = hasShared ? 'lb.shared_ride' : 'NULL'
   const productName = hasLabel ? 'COALESCE(lb.display_label, l.lifestyle_name)' : 'l.lifestyle_name'
   const [transport, lifestyle] = await Promise.all([
     b2cQuery<B2cOrderVehicleRow>(
@@ -1491,9 +1506,10 @@ export async function fetchOrderVehicles(orderIds: number[]): Promise<B2cOrderVe
               'Private vehicle with driver' AS product_name,
               b.vehicle_label, b.vehicle_model, b.vehicle_count, b.transfer_basis,
               b.budget_category, b.km_chargeable, b.supplier_name,
-              NULL AS package_name, NULL AS inventory_vehicle_type
+              NULL AS package_name, NULL AS inventory_vehicle_type, v.seat_capacity
          FROM tbl_checkouts c
          JOIN ai_transport_booking b ON b.booking_id = c.related_order_id
+         LEFT JOIN ai_transport_vehicle v ON v.vehicle_id = b.vehicle_id
         WHERE c.checkout_id IN (${ids})
           AND c.main_category_id = ${TRANSPORT_CATEGORY_ID}
           AND c.deleted_at IS NULL
@@ -1509,7 +1525,11 @@ export async function fetchOrderVehicles(orderIds: number[]): Promise<B2cOrderVe
               ${productName} AS product_name,
               p.package_type AS vehicle_label, NULL AS vehicle_model, NULL AS vehicle_count,
               NULL AS transfer_basis, NULL AS budget_category, NULL AS km_chargeable, NULL AS supplier_name,
-              p.package_name, i.vehicle_type AS inventory_vehicle_type
+              p.package_name, i.vehicle_type AS inventory_vehicle_type,
+              lb.lifestyle_id, l.lifestyle_name, p.id AS package_id,
+              p.total_occupancy, p.max_adult_occupancy, i.pickup_time,
+              lb.lifestyle_adult_count AS adults, lb.lifestyle_children_count AS children,
+              ${sharedCol} AS shared_ride
          FROM tbl_checkouts c
          JOIN tbl_lifestyle_bookings lb ON lb.lifestyle_booking_id = c.related_order_id
          LEFT JOIN life_style_rates_packages p ON p.id = lb.lifestyle_package_rate_id
@@ -1525,6 +1545,42 @@ export async function fetchOrderVehicles(orderIds: number[]): Promise<B2cOrderVe
     ),
   ])
   return [...transport, ...lifestyle]
+}
+
+/**
+ * The days of the Travel Quote GPT version this order was placed from — its
+ * picked packages, vehicles and remarks. Null when the order did not come from
+ * a quotation. The version itself, never the latest draft: an amendment still
+ * being worked on is not what was sold. Same order → version lookup as
+ * {@link fetchQuotationTrips}. Read with `parseQuoteLines`. Read-only.
+ */
+export async function fetchOrderQuoteDays(orderId: number): Promise<unknown> {
+  const id = sanitizeIds([orderId])
+  const direct = await b2cQuery<mysql.RowDataPacket & { days: unknown }>(
+    `SELECT JSON_EXTRACT(trip_snapshot, '$.days') AS days
+       FROM tbl_future_travel_quotation
+      WHERE confirmed_order_id = ${id} AND trip_snapshot IS NOT NULL AND JSON_VALID(trip_snapshot)
+      ORDER BY version DESC
+      LIMIT 1`,
+  )
+  if (direct.length) return direct[0].days
+  // `cart_id` has no index on the register, so this step reads ids only, never
+  // the snapshots; the one snapshot is then read by primary key.
+  const viaCart = await b2cQuery<mysql.RowDataPacket & { id: number }>(
+    `SELECT q.id
+       FROM travel_ai_checkout_sessions s
+       JOIN tbl_future_travel_quotation q ON q.cart_id = s.cart_id
+      WHERE s.order_id = ${id}
+      ORDER BY s.id DESC, q.version DESC
+      LIMIT 1`,
+  )
+  if (!viaCart.length) return null
+  const saved = await b2cQuery<mysql.RowDataPacket & { days: unknown }>(
+    `SELECT JSON_EXTRACT(trip_snapshot, '$.days') AS days
+       FROM tbl_future_travel_quotation
+      WHERE id = ${sanitizeIds([Number(viaCart[0].id)])} AND trip_snapshot IS NOT NULL AND JSON_VALID(trip_snapshot)`,
+  )
+  return saved[0]?.days ?? null
 }
 
 /**

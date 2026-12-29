@@ -28,7 +28,10 @@ import {
 } from './booking-quoted-vehicle-store'
 import { isB2cOriginBooking } from './b2c-booking-sync'
 import { resolveLiveOrderId } from './b2c-order-chain'
-import { fetchOrderTransportJourneys, fetchOrderVehicles, isB2cConfigured } from './b2c-db'
+import {
+  fetchOrderQuoteDays, fetchOrderTransportJourneys, fetchOrderVehicles, isB2cConfigured, type B2cOrderVehicleRow,
+} from './b2c-db'
+import { buildSoldLines, parseQuoteLines, type QuoteLine, type SoldLine } from './b2c-sold-lines'
 import { withoutCosts, type TransportJourney } from './transport-cost'
 
 export interface QuotedVehicle {
@@ -56,6 +59,18 @@ export interface QuotedVehicle {
   distanceKm: number | null
   /** Was the code found in the vehicle catalogue? */
   resolved: boolean
+  /** Aahaas: seats of the vehicle sold (each, when several). */
+  seats?: number | null
+  /** Aahaas transfer: the vehicle with its seats in one phrase, "Regular (4 seats)". */
+  fullLabel?: string | null
+  /** The store names no real vehicle, only "Regular" / "Private": staff screens only. */
+  unnamed?: boolean
+  /** Hours the rate runs, "08:00-09:00". Not a pickup time. */
+  hours?: string | null
+  /** Picked by a person on Travel Quote GPT. */
+  byHand?: boolean
+  /** What the store order was booked on, when the quotation picked another. */
+  bookedAs?: string | null
   /** Money — only filled for users who may read the P&L. */
   rates?: {
     /** As quoted, in the quote currency (converted by Apple). */
@@ -121,14 +136,6 @@ const ymd = (d: Date | string | null | undefined): string | null => {
 
 /** Apple-imported ref: VN… / IS… / SG… / MY… + digits. */
 const APPLE_REF = /^(VN|IS|SG|MY)\s*\d+/i
-
-/** A storefront package_type that actually names a vehicle. */
-const VEHICLE_WORDS = /\b(car|cars|van|vans|minivan|seat|seats|seater|seaters|coach|bus|jeep|suv|sedan|mpv|vehicle|tuk|limo|limousine|taxi|cab|hiace|alphard|innova|prius)\b|\d+\s*-?\s*seat/i
-const NOT_A_VEHICLE = /\bticket\b|^non(e)?$/i
-export function looksLikeVehicle(value: string | null | undefined): boolean {
-  const v = String(value ?? '').trim()
-  return !!v && VEHICLE_WORDS.test(v) && !NOT_A_VEHICLE.test(v)
-}
 
 // ── AppleSystem quoted vehicle ───────────────────────────────────────────────
 // Saved in OPS (booking_quoted_vehicles) when the booking is created / re-synced.
@@ -238,58 +245,99 @@ async function appleQuotedVehicle(
 }
 
 // ── B2C sold vehicles ────────────────────────────────────────────────────────
-async function b2cQuotedVehicles(orderId: number): Promise<QuotedVehicle[]> {
-  const rows = await fetchOrderVehicles([orderId])
-  const out: QuotedVehicle[] = []
-  for (const r of rows) {
-    if (r.source === 'transport') {
-      const name = text(r.vehicle_label)
-      out.push({
-        source: 'b2c-transport',
-        code: null,
-        name,
-        label: [r.vehicle_count && Number(r.vehicle_count) > 1 ? `${r.vehicle_count} ×` : null, name ?? 'Vehicle', text(r.vehicle_model) ? `· ${text(r.vehicle_model)}` : null]
-          .filter(Boolean).join(' '),
-        typeId: null, paxMin: null, paxMax: null,
-        model: text(r.vehicle_model),
-        count: num(r.vehicle_count),
-        basis: text(r.transfer_basis),
-        category: text(r.budget_category),
-        supplier: text(r.supplier_name),
-        product: text(r.product_name),
-        date: ymd(r.service_date),
-        endDate: ymd(r.end_date),
-        distanceKm: num(r.km_chargeable),
-        resolved: !!name,
-      })
-      continue
-    }
-    // Lifestyle: the vehicle is the package type; inventory.vehicle_type only
-    // when the package says nothing (it is mostly blank / "Non" / wrong).
-    const pkg = text(r.vehicle_label)
-    const inv = text(r.inventory_vehicle_type)
-    const picked = looksLikeVehicle(pkg) ? pkg : (!pkg && looksLikeVehicle(inv) ? inv : null)
-    if (!picked) continue
-    // The store types "van" and "Van" for the same thing.
-    const vehicle = picked.charAt(0).toUpperCase() + picked.slice(1)
-    out.push({
-      source: 'b2c-lifestyle',
+const vehicleRowCache = new Map<number, { at: number; value: B2cOrderVehicleRow[] }>()
+async function vehicleRowsForOrder(orderId: number, refresh = false): Promise<B2cOrderVehicleRow[]> {
+  const hit = vehicleRowCache.get(orderId)
+  if (!refresh && hit && Date.now() - hit.at < QUOTE_TTL_MS) return hit.value
+  const value = await fetchOrderVehicles([orderId])
+  vehicleRowCache.set(orderId, { at: Date.now(), value })
+  return value
+}
+
+const quoteLineCache = new Map<number, { at: number; value: QuoteLine[] }>()
+/** The lines of the quotation version behind an order; [] when there is none or it cannot be read. */
+async function quoteLinesForOrder(orderId: number, refresh = false): Promise<QuoteLine[]> {
+  const hit = quoteLineCache.get(orderId)
+  if (!refresh && hit && Date.now() - hit.at < QUOTE_TTL_MS) return hit.value
+  try {
+    const value = parseQuoteLines(await fetchOrderQuoteDays(orderId))
+    quoteLineCache.set(orderId, { at: Date.now(), value })
+    return value
+  } catch (err) {
+    console.warn(`[booking-vehicles] quotation of order ${orderId} not read:`, err instanceof Error ? err.message : err)
+    return []
+  }
+}
+
+const lifestyleRows = (rows: B2cOrderVehicleRow[]) => rows.filter((r) => r.source === 'lifestyle')
+
+function transportVehicles(rows: B2cOrderVehicleRow[]): QuotedVehicle[] {
+  return rows.filter((r) => r.source === 'transport').map((r) => {
+    const name = text(r.vehicle_label)
+    return {
+      source: 'b2c-transport' as const,
       code: null,
-      name: vehicle,
-      label: vehicle,
+      name,
+      label: [r.vehicle_count && Number(r.vehicle_count) > 1 ? `${r.vehicle_count} ×` : null, name ?? 'Vehicle', text(r.vehicle_model) ? `· ${text(r.vehicle_model)}` : null]
+        .filter(Boolean).join(' '),
       typeId: null, paxMin: null, paxMax: null,
-      model: null, count: null,
-      basis: /\bsic\b/i.test(`${r.product_name ?? ''} ${r.package_name ?? ''}`) ? 'sic' : /private/i.test(`${r.product_name ?? ''}`) ? 'private' : null,
-      category: null,
-      supplier: null,
+      model: text(r.vehicle_model),
+      count: num(r.vehicle_count),
+      basis: text(r.transfer_basis),
+      category: text(r.budget_category),
+      supplier: text(r.supplier_name),
       product: text(r.product_name),
       date: ymd(r.service_date),
-      endDate: null,
-      distanceKm: null,
-      resolved: true,
-    })
-  }
-  return out
+      endDate: ymd(r.end_date),
+      distanceKm: num(r.km_chargeable),
+      resolved: !!name,
+      seats: num(r.seat_capacity) || null,
+    }
+  })
+}
+
+/** The lifestyle lines sold with a vehicle (transfers, private tours). */
+function lifestyleVehicles(lines: SoldLine[]): QuotedVehicle[] {
+  return lines.flatMap((l) => l.vehicle && l.vehicleName ? [{
+    source: 'b2c-lifestyle' as const,
+    code: null,
+    name: l.vehicleName,
+    label: l.vehicleName,
+    fullLabel: l.vehicle,
+    typeId: null, paxMin: null, paxMax: null,
+    model: null,
+    count: l.vehicleCount,
+    basis: l.titles.some((t) => /\bsic\b/i.test(t)) ? 'sic' : l.titles.some((t) => /private|\bpvt\b/i.test(t)) ? 'private' : null,
+    category: null,
+    supplier: null,
+    product: l.titles[0] ?? null,
+    date: l.date,
+    endDate: null,
+    distanceKm: null,
+    resolved: true,
+    seats: l.seats,
+    unnamed: !l.vehicleNamed,
+    hours: l.hours,
+    byHand: l.byHand,
+    bookedAs: l.bookedAs,
+  }] : [])
+}
+
+async function b2cQuotedVehicles(orderId: number, refresh = false): Promise<QuotedVehicle[]> {
+  const rows = await vehicleRowsForOrder(orderId, refresh)
+  return [...transportVehicles(rows), ...lifestyleVehicles(buildSoldLines(lifestyleRows(rows)))]
+}
+
+/** Every line of an Aahaas order with what it was sold as. [] for other bookings. Never a price. */
+export async function getBookingSoldLines(
+  booking: { id: string; bookingRef: string; isNumber: string | null; agent: string | null },
+): Promise<SoldLine[]> {
+  if (!isB2cConfigured() || !(await isB2cOriginBooking(booking.id, booking.agent).catch(() => false))) return []
+  const base = Number(/^\d+$/.test(booking.bookingRef) ? booking.bookingRef : booking.isNumber)
+  if (!Number.isInteger(base) || base <= 0) return []
+  const { liveOrderId } = await resolveLiveOrderId(base)
+  const [rows, quote] = await Promise.all([vehicleRowsForOrder(liveOrderId), quoteLinesForOrder(liveOrderId)])
+  return buildSoldLines(lifestyleRows(rows), quote)
 }
 
 // ── OPS assignments ──────────────────────────────────────────────────────────
@@ -427,6 +475,19 @@ export async function getBookingVehicleSummary(
   const sold = await soldVehiclesFor(booking, !!opts.refresh)
   notes.push(...sold.notes)
 
+  // This card also shows what the quotation picked (chosen by hand, another seat count).
+  if (sold.liveOrderId && sold.quoted.some(v => v.source === 'b2c-lifestyle')) {
+    try {
+      const [rows, quote] = await Promise.all([vehicleRowsForOrder(sold.liveOrderId), quoteLinesForOrder(sold.liveOrderId, !!opts.refresh)])
+      sold.quoted = [
+        ...sold.quoted.filter(v => v.source !== 'b2c-lifestyle'),
+        ...lifestyleVehicles(buildSoldLines(lifestyleRows(rows), quote)),
+      ]
+    } catch (err) {
+      console.error('[booking-vehicles] quotation vehicles', err)
+    }
+  }
+
   // Copies, never the cached objects — the cache serves users with P&L access too.
   const shown = sold.quoted.map(({ rates, ...rest }) => (opts.includeRates && rates ? { ...rest, rates: { ...rates } } : rest))
 
@@ -503,7 +564,7 @@ async function soldVehiclesFor(
       } else {
         try {
           const { liveOrderId } = await resolveLiveOrderId(base)
-          const value = await b2cQuotedVehicles(liveOrderId)
+          const value = await b2cQuotedVehicles(liveOrderId, refresh)
           b2cCache.set(base, { at: Date.now(), value, liveOrderId })
           live = liveOrderId
           quoted.push(...value)
@@ -551,7 +612,7 @@ export async function getSoldVehiclesForRefs(refs: string[], opts: { concurrency
       const b = bookings[next++]
       try {
         const sold = await soldVehiclesFor(b, false)
-        out.push({ bookingRef: b.bookingRef, channel: sold.channel, quoted: sold.quoted.map(({ rates: _r, ...rest }) => rest), notes: sold.notes })
+        out.push({ bookingRef: b.bookingRef, channel: sold.channel, quoted: sold.quoted.filter(v => !v.unnamed).map(({ rates: _r, ...rest }) => rest), notes: sold.notes })
       } catch (err) {
         out.push({ bookingRef: b.bookingRef, channel: 'other', quoted: [], notes: [`Vehicle could not be read: ${(err as Error)?.message ?? 'unknown error'}`] })
       }
