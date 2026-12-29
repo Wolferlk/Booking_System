@@ -10,7 +10,8 @@
  * Right: who is DRIVING it — the drivers, vehicles, plates and guides assigned
  * on the agenda (and the Sri Lanka whole-tour allocation).
  *
- * Below (B2C chauffeur trips): the road day by day, and what the vehicle cost
+ * Below: the driver's advance from Accounts (Sri Lanka).
+ * Below that (B2C chauffeur trips): the road day by day, and what the vehicle cost
  * for users who may read the P&L.
  *
  * Self-contained and read-only: one GET, and any failure only affects this card.
@@ -18,6 +19,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import { Bus, Car, Loader2, Phone, RefreshCw, Route, UserCheck, Users, Info, Hash } from 'lucide-react'
 import { readApiResponse, cn } from '@/lib/utils'
+import DriverAdvanceStrip from '@/components/bookings/driver-advance-strip'
 import { JourneyPanel } from '@/components/bookings/transport-journey'
 import type { BookingVehicleSummary, QuotedVehicle, AssignedCrew } from '@/lib/booking-vehicles'
 
@@ -136,6 +138,7 @@ export default function BookingVehicleCard({ bookingRef, hotelOnly = false, clas
   const [data, setData] = useState<BookingVehicleSummary | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [loading, setLoading] = useState(true)
+  const [refreshes, setRefreshes] = useState(0)
 
   const load = useCallback(async (refresh = false) => {
     setLoading(true)
@@ -173,7 +176,7 @@ export default function BookingVehicleCard({ bookingRef, hotelOnly = false, clas
             </Chip>
           )}
           <button
-            onClick={() => void load(true)}
+            onClick={() => { setRefreshes((n) => n + 1); void load(true) }}
             disabled={loading}
             className="inline-flex items-center gap-1 text-[11px] font-semibold text-sky-700 hover:text-sky-900 disabled:opacity-50"
             title="Re-read the quote / store vehicle"
@@ -205,6 +208,8 @@ export default function BookingVehicleCard({ bookingRef, hotelOnly = false, clas
           </div>
         </div>
       )}
+
+      {!hotelOnly && <DriverAdvanceStrip bookingRef={bookingRef} refreshKey={refreshes} />}
 
       {(data?.journeys ?? []).map((j) => <JourneyPanel key={j.bookingId} journey={j} />)}
 

@@ -23,7 +23,7 @@ import {
 } from '@/lib/transport-cost'
 
 /** Slides its content open and shut. Shut content is hidden from screen readers and find-in-page. */
-function Reveal({ open, children }: { open: boolean; children: ReactNode }) {
+export function Reveal({ open, children }: { open: boolean; children: ReactNode }) {
   return (
     <div
       aria-hidden={!open}
@@ -34,7 +34,7 @@ function Reveal({ open, children }: { open: boolean; children: ReactNode }) {
   )
 }
 
-function SizeButton({ open, onToggle, what }: { open: boolean; onToggle: () => void; what: string }) {
+export function SizeButton({ open, onToggle, what }: { open: boolean; onToggle: () => void; what: string }) {
   const Icon = open ? Minimize2 : Maximize2
   return (
     <button

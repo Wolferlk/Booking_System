@@ -13,6 +13,8 @@
  * written, so a failure is reported, not rolled back.
  */
 
+import type { AccountsB2cAdvance } from './booking-driver-advance'
+
 export interface AccountsPreview {
   order_id: number
   currency: string
@@ -101,6 +103,16 @@ async function call<T>(
  */
 export function fetchAccountsB2cPnl<T>(orderId: number) {
   return call<T>({ order_id: orderId }, '/api/integrations/b2c-pnl', 12_000)
+}
+
+/**
+ * The Sri Lankan driver's advance for a store booking, worked out by Accounts
+ * as it is asked (`POST /api/integrations/b2c-driver-advance`, read-only).
+ * `code: 'no_advance'` = a real "none"; a 404 without it = Accounts is older
+ * than that route.
+ */
+export function fetchAccountsB2cDriverAdvance(orderId: number) {
+  return call<AccountsB2cAdvance>({ order_id: orderId }, '/api/integrations/b2c-driver-advance', 15_000)
 }
 
 export function previewAccountsB2c(orderId: number) {

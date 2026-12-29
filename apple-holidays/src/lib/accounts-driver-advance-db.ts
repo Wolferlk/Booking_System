@@ -191,6 +191,26 @@ function toSummary(reference: string, r: SnapshotRow): DriverAdvanceSummary {
   }
 }
 
+/**
+ * Which row speaks for a booking that has several.
+ *
+ * Accounts keeps one row per P&L record, and an amended booking has a record
+ * per revision under the same IS number (386 bookings on 2026-12-29; IS49683
+ * read 21,000, 20,000 and 5,000). Only the current revision is still
+ * recomputed, so the newest calculation wins. A row with money already paid
+ * goes first: IS48451 is settled on one row and "advance due" on another, and
+ * showing the second would invite paying the driver twice.
+ */
+const BEST_FIRST = 'ORDER BY (COALESCE(paid_lkr, 0) > 0) DESC, computed_at DESC, id DESC'
+
+/** Rows by key, first (best) one kept. An IS number outranks a control number. */
+function indexByKey(rows: SnapshotRow[]): Map<string, SnapshotRow> {
+  const byKey = new Map<string, SnapshotRow>()
+  for (const r of rows) if (r.is_key && !byKey.has(r.is_key)) byKey.set(r.is_key, r)
+  for (const r of rows) if (r.control_key && !byKey.has(r.control_key)) byKey.set(r.control_key, r)
+  return byKey
+}
+
 // ── Queries ───────────────────────────────────────────────────────────────────
 
 /** What a booking is asked about under — IS number first, control number as backup. */
@@ -225,17 +245,12 @@ export async function fetchDriverAdvances(lookups: AdvanceLookup[]): Promise<Dri
   const rows = await accountsQuery<SnapshotRow>(
     `SELECT ${SUMMARY_COLUMNS}
        FROM sl_driver_advance_snapshots
-      WHERE is_key IN (${placeholders}) OR control_key IN (${placeholders})`,
+      WHERE is_key IN (${placeholders}) OR control_key IN (${placeholders})
+      ${BEST_FIRST}`,
     [...allKeys, ...allKeys],
   )
 
-  const byKey = new Map<string, SnapshotRow>()
-  for (const r of rows) {
-    if (r.is_key) byKey.set(r.is_key, r)
-    // The IS number is the stronger identifier, so a control-number key never
-    // displaces one already claimed by an IS key.
-    if (r.control_key && !byKey.has(r.control_key)) byKey.set(r.control_key, r)
-  }
+  const byKey = indexByKey(rows)
 
   return lookups.map(l => {
     for (const key of [...keysFor(l.reference), ...keysFor(l.controlNumber)]) {
@@ -264,6 +279,7 @@ export async function fetchDriverAdvanceDetail(
     `SELECT ${SUMMARY_COLUMNS}, payload
        FROM sl_driver_advance_snapshots
       WHERE is_key IN (${placeholders}) OR control_key IN (${placeholders})
+      ${BEST_FIRST}
       LIMIT 2`,
     [...keys, ...keys],
   )
@@ -341,16 +357,12 @@ export async function fetchDriverAdvanceEnvelopes(
   const rows = await accountsQuery<SnapshotRow>(
     `SELECT ${SUMMARY_COLUMNS}, payload
        FROM sl_driver_advance_snapshots
-      WHERE is_key IN (${placeholders}) OR control_key IN (${placeholders})`,
+      WHERE is_key IN (${placeholders}) OR control_key IN (${placeholders})
+      ${BEST_FIRST}`,
     [...allKeys, ...allKeys],
   )
 
-  const byKey = new Map<string, SnapshotRow>()
-  for (const r of rows) {
-    if (r.is_key) byKey.set(r.is_key, r)
-    // The IS number is the stronger identifier — see fetchDriverAdvances.
-    if (r.control_key && !byKey.has(r.control_key)) byKey.set(r.control_key, r)
-  }
+  const byKey = indexByKey(rows)
 
   for (const l of capped) {
     let row: SnapshotRow | undefined
