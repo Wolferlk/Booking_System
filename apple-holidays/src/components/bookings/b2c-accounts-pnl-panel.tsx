@@ -13,7 +13,7 @@
  *
  * Read-only: GET /api/bookings/[ref]/b2c-pnl.
  */
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import Link from 'next/link'
 import {
   Loader2, RefreshCw, TrendingUp, ChevronRight, ChevronDown, ExternalLink, Table2, AlertTriangle,
@@ -23,13 +23,15 @@ import { toast } from 'sonner'
 import { Card, CardHeader, CardBody } from '@/components/ui/card'
 import Button from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
+import { TransportCostLines } from '@/components/bookings/transport-journey'
+import type { TransportJourney } from '@/lib/transport-cost'
 import type { B2cAccountsPnl, B2cStatement, B2cStatementRow } from '@/lib/b2c-accounts-pnl'
 import { downloadB2cPnlExcel, downloadB2cPnlPdf, fmt, fmtRate, rowText } from '@/lib/b2c-pnl-export'
 
 type Payload =
   | { b2c: false }
   | { b2c: true; available: false; orderId: number; message: string; accountsUrl: string }
-  | ({ b2c: true; available: true; orderId: number; liveOrderId: number; pricedOrderId?: number; accountsUrl: string } & B2cAccountsPnl)
+  | ({ b2c: true; available: true; orderId: number; liveOrderId: number; pricedOrderId?: number; accountsUrl: string; transportJourneys?: TransportJourney[] } & B2cAccountsPnl)
 
 type OkPayload = Extract<Payload, { available: true }>
 
@@ -279,7 +281,7 @@ function FullCard({ data, error, loading, reload }: {
 
             {/* Lines by category */}
             {Object.entries(st.sections).map(([section, rows]) => (
-              <Section key={section} name={section} rows={rows} code={st.code} />
+              <Section key={section} name={section} rows={rows} code={st.code} journeys={ok.transportJourneys} />
             ))}
 
             <Totals st={st} />
@@ -407,7 +409,15 @@ function Kpis({ ok, st }: { ok: B2cAccountsPnl; st: B2cStatement }) {
   )
 }
 
-function Section({ name, rows, code }: { name: string; rows: B2cStatementRow[]; code: string }) {
+/** The store trip behind a Transport line, matched on its own booking id, never by position. */
+function journeyOf(r: B2cStatementRow, journeys: TransportJourney[] | undefined): TransportJourney | null {
+  const tr = r.detail?.transport
+  if (!tr) return null
+  const id = Number(tr.booking_id ?? r.detail?.product_id)
+  return journeys?.find((j) => j.bookingId === id) ?? null
+}
+
+function Section({ name, rows, code, journeys }: { name: string; rows: B2cStatementRow[]; code: string; journeys?: TransportJourney[] }) {
   const sale = rows.reduce((s, r) => s + r.sale_x, 0)
   const cost = rows.reduce((s, r) => s + r.cost_x, 0)
   const profit = rows.reduce((s, r) => s + r.profit_x, 0)
@@ -443,8 +453,10 @@ function Section({ name, rows, code }: { name: string; rows: B2cStatementRow[]; 
           <tbody className="divide-y divide-slate-100">
             {rows.map((r) => {
               const w = rowText(r)
+              const trip = journeyOf(r, journeys)
               return (
-                <tr key={`${r.n}-${r.line_id ?? ''}`} className="align-top">
+                <Fragment key={`${r.n}-${r.line_id ?? ''}`}>
+                <tr className="align-top">
                   <td className="px-3 py-2 text-slate-400">{r.n}</td>
                   <td className="px-3 py-2">
                     <p className="font-medium text-slate-800">{w.product}</p>
@@ -468,6 +480,14 @@ function Section({ name, rows, code }: { name: string; rows: B2cStatementRow[]; 
                   <td className="px-3 py-2 text-right text-slate-700">{fmt(r.cost_x)}</td>
                   <td className={`px-3 py-2 text-right font-semibold ${r.profit_x >= 0 ? 'text-green-700' : 'text-red-600'}`}>{fmt(r.profit_x)}</td>
                 </tr>
+                {trip?.costs && (
+                  <tr>
+                    <td colSpan={12} className="p-0">
+                      <TransportCostLines journey={trip} code={code} cost={r.cost_x} sale={r.sale_x} profit={r.profit_x} />
+                    </td>
+                  </tr>
+                )}
+                </Fragment>
               )
             })}
           </tbody>

@@ -28,7 +28,8 @@ import {
 } from './booking-quoted-vehicle-store'
 import { isB2cOriginBooking } from './b2c-booking-sync'
 import { resolveLiveOrderId } from './b2c-order-chain'
-import { fetchOrderVehicles, isB2cConfigured } from './b2c-db'
+import { fetchOrderTransportJourneys, fetchOrderVehicles, isB2cConfigured } from './b2c-db'
+import { withoutCosts, type TransportJourney } from './transport-cost'
 
 export interface QuotedVehicle {
   source: 'applesystem' | 'b2c-transport' | 'b2c-lifestyle'
@@ -94,6 +95,8 @@ export interface BookingVehicleSummary {
   /** Agenda movements that need a driver, and how many have one. */
   movementsNeedingDriver: number
   movementsWithDriver: number
+  /** B2C chauffeur trips: the road day by day, and (P&L readers only) the cost working. */
+  journeys: TransportJourney[]
   /** Non-fatal problems reading a source, for a small footnote. */
   notes: string[]
 }
@@ -353,7 +356,7 @@ function crewFromAgenda(items: ItemRow[]): AssignedCrew[] {
 // ── entry point ──────────────────────────────────────────────────────────────
 export async function getBookingVehicleSummary(
   bookingRef: string,
-  opts: { includeRates: boolean; refresh?: boolean },
+  opts: { includeRates: boolean; includeCosts?: boolean; refresh?: boolean },
 ): Promise<BookingVehicleSummary | null> {
   const booking = await prisma.booking.findUnique({
     where: { bookingRef },
@@ -427,9 +430,23 @@ export async function getBookingVehicleSummary(
   // Copies, never the cached objects — the cache serves users with P&L access too.
   const shown = sold.quoted.map(({ rates, ...rest }) => (opts.includeRates && rates ? { ...rest, rates: { ...rates } } : rest))
 
+  // The chauffeur trip behind a B2C vehicle. Only this card asks for it, not the
+  // allocation board; a failed read leaves the rest of the card as it was.
+  let journeys: TransportJourney[] = []
+  if (sold.liveOrderId && sold.quoted.some(v => v.source === 'b2c-transport')) {
+    try {
+      const all = await journeysForOrder(sold.liveOrderId, !!opts.refresh)
+      journeys = opts.includeCosts ? all : all.map(withoutCosts)
+    } catch (err) {
+      console.error('[booking-vehicles] transport journey', err)
+      notes.push('The trip route and cost could not be read from the Aahaas store right now.')
+    }
+  }
+
   return {
     bookingRef: booking.bookingRef,
     channel: sold.channel,
+    journeys,
     quoted: shown,
     crew,
     movementsNeedingDriver: needing.length,
@@ -451,17 +468,28 @@ type SoldVehicleBooking = {
 }
 
 /** B2C store vehicles change rarely; the board asks for many bookings at once. */
-const b2cCache = new Map<number, { at: number; value: QuotedVehicle[] }>()
+const b2cCache = new Map<number, { at: number; value: QuotedVehicle[]; liveOrderId: number }>()
+
+const journeyCache = new Map<number, { at: number; value: TransportJourney[] }>()
+/** A store order's chauffeur trips, WITH costs: strip them before they leave the server. */
+async function journeysForOrder(orderId: number, refresh = false): Promise<TransportJourney[]> {
+  const hit = journeyCache.get(orderId)
+  if (!refresh && hit && Date.now() - hit.at < QUOTE_TTL_MS) return hit.value
+  const value = await fetchOrderTransportJourneys([orderId])
+  journeyCache.set(orderId, { at: Date.now(), value })
+  return value
+}
 
 async function soldVehiclesFor(
   booking: SoldVehicleBooking,
   refresh: boolean,
-): Promise<{ channel: BookingVehicleSummary['channel']; quoted: QuotedVehicle[]; notes: string[] }> {
+): Promise<{ channel: BookingVehicleSummary['channel']; quoted: QuotedVehicle[]; notes: string[]; liveOrderId?: number }> {
   const notes: string[] = []
   const quoted: QuotedVehicle[] = []
   const isB2c = await isB2cOriginBooking(booking.id, booking.agent).catch(() => false)
 
   if (isB2c) {
+    let live: number | undefined
     const base = Number(/^\d+$/.test(booking.bookingRef) ? booking.bookingRef : booking.isNumber)
     if (!Number.isInteger(base) || base <= 0) {
       notes.push('Cannot tell which Aahaas store order this booking came from.')
@@ -471,18 +499,20 @@ async function soldVehiclesFor(
       const hit = b2cCache.get(base)
       if (!refresh && hit && Date.now() - hit.at < QUOTE_TTL_MS) {
         quoted.push(...hit.value)
+        live = hit.liveOrderId
       } else {
         try {
           const { liveOrderId } = await resolveLiveOrderId(base)
           const value = await b2cQuotedVehicles(liveOrderId)
-          b2cCache.set(base, { at: Date.now(), value })
+          b2cCache.set(base, { at: Date.now(), value, liveOrderId })
+          live = liveOrderId
           quoted.push(...value)
         } catch (err) {
           notes.push(`Aahaas store vehicles could not be read: ${(err as Error)?.message ?? 'unknown error'}`)
         }
       }
     }
-    return { channel: 'b2c', quoted, notes }
+    return { channel: 'b2c', quoted, notes, liveOrderId: live }
   }
 
   const lookupRef = (booking.isNumber || '').trim() || booking.bookingRef

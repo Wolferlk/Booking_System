@@ -19,6 +19,7 @@ import { hasPermission } from '@/lib/rbac'
 import { isB2cOriginBooking } from '@/lib/b2c-booking-sync'
 import { loadB2cBookingForOrder } from '@/lib/b2c-order-access'
 import { loadB2cAccountsPnl } from '@/lib/b2c-accounts-pnl'
+import { fetchOrderTransportJourneys } from '@/lib/b2c-db'
 import { accountsAppUrl } from '@/lib/accounts-b2c-client'
 import type { UserRole } from '@prisma/client'
 
@@ -65,12 +66,20 @@ export async function GET(req: NextRequest, { params }: { params: { ref: string 
     if (result.status === 'none') {
       return buildApiSuccess({ b2c: true, available: false, orderId: booking.baseOrderId, message: result.message, accountsUrl })
     }
+    // The working behind each Transport line, from the order version the P&L was
+    // priced on. An extra: a failed read never costs the statement itself.
+    const pricedOrderId = pricedFrom(result) ?? booking.baseOrderId
+    const transportJourneys = await fetchOrderTransportJourneys([pricedOrderId]).catch((err) => {
+      console.error('[GET /api/bookings/[ref]/b2c-pnl] transport working', err)
+      return []
+    })
     return buildApiSuccess({
       b2c: true,
       available: true,
+      transportJourneys,
       orderId: booking.baseOrderId,
       liveOrderId: booking.orderId,
-      pricedOrderId: pricedFrom(result) ?? booking.baseOrderId,
+      pricedOrderId,
       accountsUrl,
       ...result.data,
     })

@@ -10,11 +10,15 @@
  * Right: who is DRIVING it — the drivers, vehicles, plates and guides assigned
  * on the agenda (and the Sri Lanka whole-tour allocation).
  *
+ * Below (B2C chauffeur trips): the road day by day, and what the vehicle cost
+ * for users who may read the P&L.
+ *
  * Self-contained and read-only: one GET, and any failure only affects this card.
  */
 import { useCallback, useEffect, useState } from 'react'
 import { Bus, Car, Loader2, Phone, RefreshCw, Route, UserCheck, Users, Info, Hash } from 'lucide-react'
 import { readApiResponse, cn } from '@/lib/utils'
+import { JourneyPanel } from '@/components/bookings/transport-journey'
 import type { BookingVehicleSummary, QuotedVehicle, AssignedCrew } from '@/lib/booking-vehicles'
 
 const fmtDate = (d: string | null) => {
@@ -201,6 +205,8 @@ export default function BookingVehicleCard({ bookingRef, hotelOnly = false, clas
           </div>
         </div>
       )}
+
+      {(data?.journeys ?? []).map((j) => <JourneyPanel key={j.bookingId} journey={j} />)}
 
       {data && data.notes.length > 0 && (
         <div className="px-4 py-2 border-t border-sky-100 text-[11px] text-amber-700 flex items-start gap-1.5">

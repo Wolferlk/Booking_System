@@ -16,6 +16,8 @@
  * credentials are reused with the schema name overridden.
  */
 import mysql from 'mysql2/promise'
+import { buildTransportJourney } from './transport-cost'
+import type { TransportBookingRow, TransportJourney, TransportLegRow, TransportSeasonRow } from './transport-cost'
 import { flightDateSpan, parseFlightBooking } from './b2c-flight'
 import { cityFromAddress, cleanCity, looksLikeStreet, parseStayBlob, placeFromRatehawkRegion } from './b2c-hotel-place'
 
@@ -1523,6 +1525,55 @@ export async function fetchOrderVehicles(orderIds: number[]): Promise<B2cOrderVe
     ),
   ])
   return [...transport, ...lifestyle]
+}
+
+/**
+ * The chauffeur trip(s) on B2C orders with the full working behind the price:
+ * the transport booking's charges, its legs and the season uplifts. Shaped by
+ * {@link buildTransportJourney}. `day_plan` is never read (over 1 MB a booking).
+ * Read-only.
+ */
+export async function fetchOrderTransportJourneys(orderIds: number[]): Promise<TransportJourney[]> {
+  if (orderIds.length === 0) return []
+  const ids = sanitizeIds(orderIds)
+  const liveLine = (await hasLineVersionColumn()) ? 'AND c.removed_in_version IS NULL' : ''
+  const bookings = await b2cQuery<TransportBookingRow & mysql.RowDataPacket>(
+    `SELECT c.checkout_id AS order_id, b.booking_id, b.vehicle_label, b.vehicle_model, b.vehicle_count,
+            b.transfer_basis, b.pax_charged, b.adults, b.children, b.currency,
+            b.km_actual, b.km_chargeable, b.extra_km, b.rate_per_km_used, b.km_amount,
+            b.wait_hours, b.wait_amount, b.bata_days, b.bata_amount, b.driver_nights, b.driver_amount,
+            b.airport_runs, b.airport_amount, b.highway_drives, b.toll_amount, b.zone_flat_amount, b.night_amount,
+            b.net_amount, b.tax_amount, b.margin_pct, b.margin_amount, b.total_amount,
+            LEFT(b.travel_start_date, 10) AS travel_start_date, LEFT(b.travel_end_date, 10) AS travel_end_date
+       FROM tbl_checkouts c
+       JOIN ai_transport_booking b ON b.booking_id = c.related_order_id
+      WHERE c.checkout_id IN (${ids})
+        AND c.main_category_id = ${TRANSPORT_CATEGORY_ID}
+        AND c.deleted_at IS NULL
+        AND b.deleted_at IS NULL
+        AND b.booking_status <> 'cancelled'
+        ${liveLine}
+      ORDER BY c.checkout_id, b.travel_start_date, c.id
+      LIMIT 20`,
+  )
+  if (bookings.length === 0) return []
+  const bookingIds = sanitizeIds(bookings.map((b) => Number(b.booking_id)))
+  const [legs, seasons] = await Promise.all([
+    b2cQuery<TransportLegRow & mysql.RowDataPacket>(
+      `SELECT booking_id, seq, LEFT(travel_date, 10) AS travel_date, from_label, to_label,
+              distance_km, zone_multiplier, zone_note, note
+         FROM ai_transport_leg
+        WHERE booking_id IN (${bookingIds}) AND status <> 'stale'
+        ORDER BY booking_id, seq
+        LIMIT 1000`,
+    ),
+    // Inactive ones too: an order may have been priced before a season was switched off.
+    b2cQuery<TransportSeasonRow & mysql.RowDataPacket>(
+      `SELECT label, LEFT(valid_from, 10) AS valid_from, LEFT(valid_to, 10) AS valid_to, uplift_type, uplift_value
+         FROM ai_transport_season WHERE country_code = 'LK' LIMIT 50`,
+    ).catch(() => [] as (TransportSeasonRow & mysql.RowDataPacket)[]),
+  ])
+  return bookings.map((b) => buildTransportJourney(b, legs.filter((l) => Number(l.booking_id) === Number(b.booking_id)), seasons))
 }
 
 function sanitizeIds(ids: number[]): string {

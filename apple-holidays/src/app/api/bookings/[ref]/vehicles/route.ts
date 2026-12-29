@@ -2,7 +2,7 @@ import { NextRequest } from 'next/server'
 import { getServerSession } from 'next-auth'
 import { authOptions } from '@/lib/auth'
 import { prisma } from '@/lib/prisma'
-import { buildApiError, buildApiSuccess } from '@/lib/utils'
+import { buildApiError, buildApiSuccess, isClientPortalUnlocked } from '@/lib/utils'
 import { hasPermission } from '@/lib/rbac'
 import { isInCountryScope, type OperationCountry } from '@/lib/country-detection'
 import { getBookingVehicleSummary } from '@/lib/booking-vehicles'
@@ -17,6 +17,9 @@ export const maxDuration = 60
  * (AppleSystem quote vehicle code resolved to its name, or the Aahaas B2C
  * store's vehicle) and the drivers / vehicles / guides assigned in OPS.
  *
+ * For a B2C chauffeur trip it also carries the road day by day and the cost
+ * working (P&L readers only).
+ *
  * Read-only — nothing is written to OPS, AppleSystem or the store. Per-km and
  * bata figures are only returned to users who may read the P&L.
  */
@@ -28,7 +31,7 @@ export async function GET(req: NextRequest, { params }: { params: { ref: string 
 
   const booking = await prisma.booking.findUnique({
     where: { bookingRef: params.ref },
-    select: { operationCountry: true },
+    select: { operationCountry: true, arrivalDate: true },
   })
   if (!booking) return buildApiError('Booking not found', 404)
 
@@ -41,9 +44,14 @@ export async function GET(req: NextRequest, { params }: { params: { ref: string 
     return buildApiError('Forbidden — this booking belongs to another country.', 403)
   }
 
+  // The trip's cost and margin follow the P&L's own rule: Ground sees none before the portal unlocks.
+  const isGround = role === 'GT_USER' || role === 'GT_VN_USER'
+  const mayReadPnl = hasPermission(role, 'pnl:read')
+
   try {
     const summary = await getBookingVehicleSummary(params.ref, {
-      includeRates: hasPermission(role, 'pnl:read'),
+      includeRates: mayReadPnl,
+      includeCosts: mayReadPnl && (!isGround || isClientPortalUnlocked(booking.arrivalDate)),
       refresh: req.nextUrl.searchParams.get('refresh') === '1',
     })
     if (!summary) return buildApiError('Booking not found', 404)
