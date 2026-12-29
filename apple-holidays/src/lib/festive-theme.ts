@@ -13,6 +13,8 @@
  * Shared by the client and the server: no Prisma here.
  */
 
+import { nyPhase, nyRehearsing } from './new-year'
+
 export const FESTIVE_THEME_KEY = 'ops_festive_theme'
 
 /** Visual scenes. `rotate` picks one per calendar day, the same for everybody. */
@@ -34,6 +36,8 @@ export interface FestiveTheme {
   countdown: boolean
   /** Only show between 1 Dec and 6 Jan, even if left switched on. */
   seasonOnly: boolean
+  /** From 6 PM on 31 December the New Year look replaces Christmas, until 31 January. */
+  newYear: boolean
   updatedAt: string | null
   updatedBy: string | null
 }
@@ -47,6 +51,7 @@ export const DEFAULT_FESTIVE_THEME: FestiveTheme = {
   santaSound: true,
   countdown: true,
   seasonOnly: true,
+  newYear: true,
   updatedAt: null,
   updatedBy: null,
 }
@@ -77,6 +82,7 @@ export function parseFestiveTheme(raw: string | null | undefined): FestiveTheme 
       santaSound: bool(j.santaSound, d.santaSound),
       countdown: bool(j.countdown, d.countdown),
       seasonOnly: bool(j.seasonOnly, d.seasonOnly),
+      newYear: bool(j.newYear, d.newYear),
       updatedAt: typeof j.updatedAt === 'string' ? j.updatedAt : null,
       updatedBy: typeof j.updatedBy === 'string' ? j.updatedBy : null,
     }
@@ -95,9 +101,16 @@ export function isFestiveSeason(now = new Date()): boolean {
   return m === 11 || (m === 0 && now.getDate() <= 6)
 }
 
-/** Should the theme show right now (before any personal "hide for me")? */
-export function festiveActive(t: FestiveTheme, now = new Date()): boolean {
-  return t.enabled && (!t.seasonOnly || isFestiveSeason(now))
+/**
+ * Which look is due right now (before any personal "hide for me"). The New Year
+ * takes over from Christmas on the clock alone; see lib/new-year.ts, also for
+ * the ?newyear= rehearsal, which works even while the theme is switched off.
+ */
+export function festiveLook(t: FestiveTheme, now = new Date()): 'xmas' | 'newyear' | null {
+  if (nyRehearsing() && nyPhase(now)) return 'newyear'
+  if (!t.enabled) return null
+  if (t.newYear && nyPhase(now)) return 'newyear'
+  return !t.seasonOnly || isFestiveSeason(now) ? 'xmas' : null
 }
 
 /** `rotate` → one scene per calendar day, identical on every screen. */

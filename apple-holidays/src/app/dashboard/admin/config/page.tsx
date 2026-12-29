@@ -30,7 +30,7 @@ import ArrivalChangeReportSettings from '@/components/settings/arrival-change-re
 import MissingDetailsSettings from '@/components/settings/missing-details-settings'
 import CustomerBrandingCard from '@/components/settings/customer-branding-card'
 import FestiveThemeCard from '@/components/settings/festive-theme-card'
-import { FESTIVE_THEME_KEY, festiveActive, parseFestiveTheme } from '@/lib/festive-theme'
+import { FESTIVE_THEME_KEY, festiveLook, parseFestiveTheme } from '@/lib/festive-theme'
 import { BRAND_CHANNELS, CUSTOMER_BRANDING_KEY, parseCustomerBranding } from '@/lib/customer-branding'
 import TicketPortalCard from '@/components/settings/ticket-portal-card'
 import DataProtectionCard from '@/components/settings/data-protection-card'
@@ -809,7 +809,7 @@ export default function ConfigPage() {
     })(),
     'festive-theme': (() => {
       const f = parseFestiveTheme((settings as Record<string, string | undefined>)[FESTIVE_THEME_KEY])
-      return festiveActive(f) ? { label: 'On', tone: 'on' } : f.enabled ? { label: 'Waiting', tone: 'warn' } : { label: 'Off', tone: 'off' }
+      return festiveLook(f) ? { label: 'On', tone: 'on' } : f.enabled ? { label: 'Waiting', tone: 'warn' } : { label: 'Off', tone: 'off' }
     })(),
     'missing-details': (() => {
       try {

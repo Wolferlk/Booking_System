@@ -21,6 +21,7 @@ import { Eye, EyeOff, Gift, Settings2, Snowflake, Sparkles, Volume2, VolumeX, Wi
 import { SNOW_DENSITY, festiveCountdown } from '@/lib/festive-theme'
 import { useFestive } from './festive-provider'
 import Snowfall from './snowfall'
+import { NewYearChip, NewYearHat, NewYearLights, NewYearRail } from './new-year/new-year'
 import { santaSoundCheck } from './santa-sound'
 
 /* ── sidebar ─────────────────────────────────────────────────────────────── */
@@ -97,7 +98,8 @@ const STARS = Array.from({ length: 16 }, (_, i) => ({
 }))
 
 export function FestiveRail() {
-  const { on, theme, flurry } = useFestive()
+  const { on, newYearOn, theme, flurry } = useFestive()
+  if (newYearOn) return <NewYearRail />
   if (!on) return null
   const snow = theme.snow !== 'off' ? SNOW_DENSITY[theme.snow] : null
   return (
@@ -116,7 +118,8 @@ export function FestiveRail() {
 }
 
 export function FestiveHat() {
-  const { on } = useFestive()
+  const { on, newYearOn } = useFestive()
+  if (newYearOn) return <NewYearHat />
   if (!on) return null
   // eslint-disable-next-line @next/next/no-img-element -- decorative static art
   return <img src="/seasonal/xmas/santa-hat.webp" alt="" aria-hidden="true" className="ops-xmas-hat" draggable={false} />
@@ -141,7 +144,7 @@ const PERIOD = 54 // px between bulbs
 
 /** Fairy lights strung under the header's bottom edge. Its parent is positioned. */
 export function FestiveLights() {
-  const { on, theme } = useFestive()
+  const { on, newYearOn, theme } = useFestive()
   const ref = useRef<HTMLDivElement>(null)
   const [width, setWidth] = useState(0)
 
@@ -153,6 +156,7 @@ export function FestiveLights() {
     return () => ro.disconnect()
   }, [on, theme.lights])
 
+  if (newYearOn && theme.lights) return <NewYearLights />
   if (!on || !theme.lights) return null
   const n = Math.max(0, Math.ceil(width / PERIOD) + 1)
   const wire = Array.from({ length: n }, (_, i) => `M${i * PERIOD} 0 Q${i * PERIOD + PERIOD / 2} 13 ${(i + 1) * PERIOD} 0`).join(' ')
@@ -199,6 +203,7 @@ export function FestiveChip() {
     return () => { document.removeEventListener('mousedown', close); document.removeEventListener('keydown', esc) }
   }, [open])
 
+  if (f.newYear) return <NewYearChip />
   if (!f.active) return null
   const cd = festiveCountdown(now)
   const isAdmin = ['SUPER_ADMIN', 'ULTRA_SUPER_ADMIN'].includes(session?.user?.role ?? '')

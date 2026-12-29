@@ -8,10 +8,10 @@
  *
  * Purely visual — nothing here touches bookings, mail, WhatsApp or data.
  */
-import { Gift, Snowflake, Sparkles, CalendarRange, Lightbulb, Volume2 } from 'lucide-react'
+import { Gift, Snowflake, Sparkles, CalendarRange, Lightbulb, PartyPopper, Volume2 } from 'lucide-react'
 import { Card, CardHeader, CardBody } from '@/components/ui/card'
 import {
-  FESTIVE_SCENES, FESTIVE_THEME_KEY, festiveActive, isFestiveSeason, parseFestiveTheme, resolveScene,
+  FESTIVE_SCENES, FESTIVE_THEME_KEY, festiveLook, isFestiveSeason, parseFestiveTheme, resolveScene,
   serialiseFestiveTheme, type FestiveScene, type FestiveSceneChoice, type FestiveSnow, type FestiveTheme,
 } from '@/lib/festive-theme'
 import { FESTIVE_UPDATE_EVENT } from '@/components/festive/festive-provider'
@@ -95,7 +95,7 @@ export default function FestiveThemeCard({ settings, saving, onSave }: Props) {
   const t = parseFestiveTheme(settings[FESTIVE_THEME_KEY])
   const busy = saving === FESTIVE_THEME_KEY
   const inSeason = isFestiveSeason()
-  const live = festiveActive(t)
+  const live = festiveLook(t)
   const today = resolveScene(t.scene)
 
   async function save(patch: Partial<FestiveTheme>) {
@@ -124,7 +124,7 @@ export default function FestiveThemeCard({ settings, saving, onSave }: Props) {
       >
         <div className="flex items-center gap-2">
           <XmasTreeIcon className="h-5 w-5 text-emerald-700" />
-          <h3 className="font-semibold text-slate-900">Festive Theme — Christmas</h3>
+          <h3 className="font-semibold text-slate-900">Festive Theme — Christmas and New Year</h3>
         </div>
         <p className="mt-0.5 text-xs text-slate-500">
           Snow, fairy lights, a winter sidebar and Santa&rsquo;s sleigh on every OPS screen. Decoration only — it never
@@ -134,7 +134,9 @@ export default function FestiveThemeCard({ settings, saving, onSave }: Props) {
       <CardBody className="space-y-4">
         <div className={`flex items-center gap-2 rounded-xl px-3 py-2 text-[12px] ${live ? 'bg-emerald-50 text-emerald-800' : 'bg-slate-50 text-slate-600'}`}>
           <Gift className="h-4 w-4 flex-shrink-0" />
-          {live
+          {live === 'newyear'
+            ? <>On for everyone now — the New Year look, until 31 January. Staff can still hide it for themselves from the header chip.</>
+            : live
             ? <>On for everyone now — today&rsquo;s scene: <b>{FESTIVE_SCENES.find(s => s.id === today)?.label}</b>. Staff can still hide it for themselves from the header chip.</>
             : t.enabled && !inSeason
               ? <>Switched on, but waiting for the season (1 Dec – 6 Jan). Turn off &ldquo;Only in season&rdquo; to show it now.</>
@@ -196,6 +198,14 @@ export default function FestiveThemeCard({ settings, saving, onSave }: Props) {
             icon={<Gift className="h-4 w-4" />} label="Countdown chip" blurb="“12 days to Christmas” in the header; opens Let it snow / Call Santa / Hide for me" />
           <Toggle on={t.seasonOnly} disabled={busy} onClick={() => void save({ seasonOnly: !t.seasonOnly })}
             icon={<CalendarRange className="h-4 w-4" />} label="Only in season" blurb="Shows 1 Dec – 6 Jan, then switches itself off — nobody has to remember" />
+          <Toggle on={t.newYear} disabled={busy} onClick={() => void save({ newYear: !t.newYear })}
+            icon={<PartyPopper className="h-4 w-4" />} label="New Year takes over by itself" blurb="At 6 PM on 31 Dec Christmas makes way for a live countdown, fireworks at midnight, then the New Year look until 31 Jan" />
+          <div className="flex items-center gap-x-3 gap-y-1 flex-wrap rounded-xl border border-slate-200 p-3 text-[11.5px] text-slate-500">
+            <span className="font-semibold text-slate-900">Rehearse it, only on your screen:</span>
+            {[['evening', '6 PM switch'], ['midnight', 'Midnight'], ['january', 'January']].map(([id, label]) => (
+              <a key={id} href={`/dashboard?newyear=${id}`} target="_blank" rel="noreferrer" className="font-semibold text-indigo-700 underline-offset-2 hover:underline">{label}</a>
+            ))}
+          </div>
         </div>
       </CardBody>
     </Card>

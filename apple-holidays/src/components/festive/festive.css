@@ -318,3 +318,17 @@ html:not(.ops-xmas) .ops-xmas-chip { --fx-accent: #c8102e; --fx-accent-2: #d4a64
   html.ops-xmas body { background: #fff; }
   .ops-xmas-pagesnow, .ops-xmas-santa-layer, .ops-xmas-lights, .ops-xmas-rail, .ops-xmas-hat { display: none !important; }
 }
+
+/* ── New Year (new-year/new-year.css has the look; these are the OPS hooks) ── */
+html.ny-on [data-ops-shell],
+html.ny-on [data-ops-shell] main > .min-h-screen.bg-slate-50 { background: transparent; }
+html.ny-on.bk-dark body {
+  background:
+    radial-gradient(1100px 520px at 80% -14%, rgba(245, 196, 81, .16), transparent 60%),
+    radial-gradient(900px 480px at 10% -18%, rgba(130, 110, 230, .22), transparent 62%),
+    #0b1220;
+  background-attachment: fixed;
+}
+html.ny-on aside[data-festive-rail] { background: var(--fx-rail); border-right-color: rgba(245, 196, 81, .22); }
+html.ny-on aside[data-festive-rail] .border-slate-800 { border-color: rgba(255, 255, 255, .07); }
+html.ny-on:not(.ops-xmas) .ops-xmas-chip { --fx-accent: #40368f; --fx-accent-2: #e0a92e; }

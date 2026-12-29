@@ -1,7 +1,8 @@
 'use client'
 
 /**
- * FESTIVE THEME — the Christmas dressing for the OPS shell.
+ * FESTIVE THEME — the Christmas dressing for the OPS shell, and from 6 PM on
+ * 31 December the New Year one (new-year/), which swaps in by itself.
  *
  * Reads the admin switch (/api/festive-theme, Settings → Festive Theme,
  * DEFAULT OFF) and, only when it is on and in season, puts `ops-xmas` and
@@ -16,12 +17,15 @@
  */
 import { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react'
 import {
-  DEFAULT_FESTIVE_THEME, SNOW_DENSITY, festiveActive, resolveScene,
+  DEFAULT_FESTIVE_THEME, SNOW_DENSITY, festiveLook, resolveScene,
   type FestiveScene, type FestiveTheme,
 } from '@/lib/festive-theme'
+import { nyNextChange, nyNow } from '@/lib/new-year'
 import Snowfall from './snowfall'
 import FestiveSanta from './festive-santa'
+import { NewYearLayers } from './new-year/new-year'
 import './festive.css'
+import './new-year/new-year.css'
 
 const CACHE_KEY = 'ops-festive-theme'
 const MUTE_KEY = 'ops-festive-mute'
@@ -33,8 +37,11 @@ const POLL_MS = 5 * 60_000
 interface FestiveCtx {
   /** The admin switch says on, and it is in season. */
   active: boolean
-  /** active, and this person has not hidden it. Render decorations on this. */
+  /** Christmas is up, and this person has not hidden it. Render its decorations on this. */
   on: boolean
+  /** The New Year look is due (it replaces Christmas), and whether this person sees it. */
+  newYear: boolean
+  newYearOn: boolean
   theme: FestiveTheme
   scene: FestiveScene
   muted: boolean
@@ -49,7 +56,7 @@ interface FestiveCtx {
 }
 
 const OFF: FestiveCtx = {
-  active: false, on: false, theme: DEFAULT_FESTIVE_THEME, scene: 'pine', muted: false,
+  active: false, on: false, newYear: false, newYearOn: false, theme: DEFAULT_FESTIVE_THEME, scene: 'pine', muted: false,
   setMuted: () => {}, flurry: 0, letItSnow: () => {}, santaCall: 0, callSanta: () => {},
   sound: true, setSound: () => {},
 }
@@ -65,7 +72,8 @@ export function FestiveProvider({ children }: { children: React.ReactNode }) {
   const [flurry, setFlurry] = useState(0)
   const [santaCall, setSantaCall] = useState(0)
   const [sound, setSoundState] = useState(true)
-  const [now, setNow] = useState(() => new Date())
+  // Null until mounted: the server's clock, and a ?newyear= rehearsal, are not this screen's.
+  const [now, setNow] = useState<Date | null>(null)
 
   // Last known switch first (no flash on the next page load), then the server.
   useEffect(() => {
@@ -86,7 +94,6 @@ export function FestiveProvider({ children }: { children: React.ReactNode }) {
           try { localStorage.setItem(CACHE_KEY, JSON.stringify(j.data)) } catch { /* ignore */ }
         })
         .catch(() => { /* offline → keep what we have */ })
-      setNow(new Date())
     }
     load()
     const iv = window.setInterval(load, POLL_MS)
@@ -110,9 +117,20 @@ export function FestiveProvider({ children }: { children: React.ReactNode }) {
     try { localStorage.setItem(SOUND_KEY, v ? '1' : '0') } catch { /* ignore */ }
   }, [])
 
-  const active = festiveActive(theme, now)
-  const on = active && !muted
-  const scene = resolveScene(theme.scene, now)
+  // Wakes on the second the look changes (6 PM on the 31st, 1 February), and at
+  // least once a minute, since a sleeping laptop pauses its timers.
+  useEffect(() => {
+    if (!now) { setNow(nyNow()); return }
+    const t = window.setTimeout(() => setNow(nyNow()), Math.min(nyNextChange(nyNow()) + 20, 60_000))
+    return () => window.clearTimeout(t)
+  }, [now])
+
+  const look = now && festiveLook(theme, now)
+  const active = look !== null
+  const on = look === 'xmas' && !muted
+  const newYear = look === 'newyear'
+  const newYearOn = newYear && !muted
+  const scene = resolveScene(theme.scene, now ?? undefined)
 
   // The one switch the stylesheet listens to.
   useEffect(() => {
@@ -126,13 +144,17 @@ export function FestiveProvider({ children }: { children: React.ReactNode }) {
     }
     return () => { root.classList.remove('ops-xmas'); delete root.dataset.xmasScene }
   }, [on, scene])
+  useEffect(() => {
+    document.documentElement.classList.toggle('ny-on', newYearOn)
+    return () => document.documentElement.classList.remove('ny-on')
+  }, [newYearOn])
 
   const value = useMemo<FestiveCtx>(() => ({
-    active, on, theme, scene, muted, setMuted,
+    active, on, newYear, newYearOn, theme, scene, muted, setMuted,
     flurry, letItSnow: () => setFlurry(n => n + 1),
     santaCall, callSanta: () => setSantaCall(n => n + 1),
     sound, setSound,
-  }), [active, on, theme, scene, muted, setMuted, flurry, santaCall, sound, setSound])
+  }), [active, on, newYear, newYearOn, theme, scene, muted, setMuted, flurry, santaCall, sound, setSound])
 
   const snow = theme.snow !== 'off' ? SNOW_DENSITY[theme.snow] : null
 
@@ -152,6 +174,7 @@ export function FestiveProvider({ children }: { children: React.ReactNode }) {
           {theme.santa && <FestiveSanta call={santaCall} sound={theme.santaSound && sound} />}
         </>
       )}
+      {newYearOn && <NewYearLayers confetti={snow?.page ?? null} plane={theme.santa} light={flurry} fly={santaCall} />}
     </Ctx.Provider>
   )
 }
