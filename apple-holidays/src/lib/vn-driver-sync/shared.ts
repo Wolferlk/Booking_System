@@ -7,6 +7,10 @@
 export const DEFAULT_SHEET_URL = 'https://aahaas-my.sharepoint.com/:x:/p/sasindu/IQDIkQw88E9UT4JOTpObXQoQAX_wrmXZwvyg-6op_n1HrEQ?e=6oW6fw'
 export const DEFAULT_INTERVAL_MIN = 15
 export const DEFAULT_DAYS_AHEAD = 120
+/** A match at this % or more is assigned without a person (Settings → Auto-assign). */
+export const DEFAULT_AUTO_SCORE = 75
+/** Most drivers one sweep may write. A new month's tab brings 1 000+ lines at once. */
+export const DEFAULT_MAX_WRITES = 2000
 
 export const DRIVER_SYNC_SETTINGS = {
   mode: 'vn_driver_sync_mode',
@@ -15,6 +19,9 @@ export const DRIVER_SYNC_SETTINGS = {
   useAi: 'vn_driver_sync_use_ai',
   fillTime: 'vn_driver_sync_fill_time',
   fillContact: 'vn_driver_sync_fill_contact',
+  autoScore: 'vn_driver_sync_auto_score',
+  autoSure: 'vn_driver_sync_auto_sure',
+  maxWrites: 'vn_driver_sync_max_writes',
   sheet: 'vn_driver_sync_sheet',
   /** JSON: { at, hash, source, rows, tabs } of the last good sheet read. */
   sheetState: 'vn_driver_sync_sheet_state',
@@ -33,6 +40,12 @@ export interface DriverSyncConfig {
   fillTime: boolean
   /** Copy the sheet's guest phone onto a booking that has no guest contact at all. */
   fillContact: boolean
+  /** Matches at this % or more are assigned on their own (AUTO mode). */
+  autoScore: number
+  /** Also assign clear matches below autoScore (the matcher is sure: same trip, or the only line and movement that day). */
+  autoSure: boolean
+  /** Most drivers one sweep may write; the rest wait for the next sweep. */
+  maxWrites: number
   /** The workbook link the desk pasted (OneDrive / SharePoint share link, or a Google Sheet link). */
   sheet: string
 }

@@ -132,8 +132,9 @@ export default function ComplaintsBoard() {
       if (known.current) {
         const added = p.items.filter(i => !known.current!.has(i.id) && i.status === 'OPEN')
         if (added.length && quiet) {
+          const noun = kind === 'request' ? 'guest request' : 'complaint'
           setFresh(new Set(added.map(a => a.id)))
-          toast.warning(added.length === 1 ? `New complaint: ${added[0].title}` : `${added.length} new complaints`, {
+          toast.warning(added.length === 1 ? `New ${noun}: ${added[0].title}` : `${added.length} new ${noun}s`, {
             action: { label: 'Open', onClick: () => setOpenId(added[0].id) },
           })
         }
@@ -222,6 +223,43 @@ export default function ComplaintsBoard() {
 
   return (
     <div className="space-y-5">
+      {/* ── Complaints | Guest requests ──────────────────────────────────── */}
+      <div className="flex flex-wrap items-center gap-2">
+        <div className="inline-flex items-center gap-1 rounded-2xl border border-slate-200 bg-white p-1 shadow-sm">
+          {([
+            ['complaint', 'Complaints', Flame, 'Something went wrong or the guest is unhappy'],
+            ['request', 'Guest requests', Inbox, 'The guest asks us to arrange, change or send something (AI WhatsApp chat)'],
+          ] as const).map(([k, label, Icon, hint]) => {
+            const n = data?.kindCounts?.[k]
+            const off = k === 'request' && data?.requestsReady === false
+            return (
+              <button key={k} type="button" disabled={off} title={off ? 'Needs a one-time database step — ask your admin' : hint}
+                onClick={() => { setKind(k); setStatus('ALL') }}
+                className={cn('inline-flex items-center gap-1.5 rounded-xl px-3.5 py-1.5 text-sm font-bold transition disabled:cursor-not-allowed disabled:opacity-40',
+                  kind === k
+                    ? (k === 'request' ? 'bg-sky-600 text-white shadow' : 'bg-rose-600 text-white shadow')
+                    : 'text-slate-600 hover:bg-slate-100')}>
+                <Icon className="h-4 w-4" />{label}
+                {n !== undefined && !off && (
+                  <span className={cn('rounded-full px-1.5 py-0.5 text-[10px] font-black', kind === k ? 'bg-white/25' : 'bg-slate-100 text-slate-700')}>{n}</span>
+                )}
+              </button>
+            )
+          })}
+        </div>
+        {isRequests && (
+          <span className="text-xs text-slate-500">Requests guests made in the AI WhatsApp chat — arrange, change, send. Not counted as complaints.</span>
+        )}
+        {!isRequests && data?.requestsReady && data.canManage && (
+          <button type="button" onClick={() => setSortOpen(true)}
+            title="Let the AI re-read WhatsApp items filed as complaints and move the ones that are only requests"
+            className="ml-auto inline-flex items-center gap-1.5 rounded-xl border border-sky-200 bg-sky-50 px-3 py-1.5 text-xs font-semibold text-sky-700 hover:bg-sky-100">
+            <Inbox className="h-3.5 w-3.5" /> Sort existing WhatsApp items
+          </button>
+        )}
+      </div>
+      {sortOpen && <SortRequestsDialog onClose={() => setSortOpen(false)} onMoved={() => load(true)} />}
+
       {/* ── Hero ─────────────────────────────────────────────────────────── */}
       <section data-theme-keep className="relative overflow-hidden rounded-3xl bg-gradient-to-br from-slate-900 via-indigo-950 to-rose-900 text-white shadow-xl">
         <div className="pointer-events-none absolute -right-24 -top-24 h-72 w-72 rounded-full bg-fuchsia-500/20 blur-3xl" />
@@ -233,12 +271,12 @@ export default function ComplaintsBoard() {
                 <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-rose-400 opacity-75" />
                 <span className="relative inline-flex h-2.5 w-2.5 rounded-full bg-rose-400" />
               </span>
-              Complaint radar · live
+              {isRequests ? 'Guest requests · live' : 'Complaint radar · live'}
             </div>
             <h2 className="mt-2 text-2xl font-extrabold tracking-tight sm:text-3xl">{rangeLabel}</h2>
             <p className="mt-1 text-sm text-white/70">
               {!stats ? 'Loading…'
-                : !stats.total ? 'No guest complaints in this window. 🌤️'
+                : !stats.total ? isRequests ? 'No guest requests in this window.' : 'No guest complaints in this window. 🌤️'
                   : stats.open ? `${stats.open} waiting for someone to pick up · ${stats.high} high severity`
                     : 'Everything here has an owner. Keep closing them out.'}
             </p>
@@ -308,7 +346,7 @@ export default function ComplaintsBoard() {
                 const total = h.high + h.medium + h.low
                 const max = Math.max(1, ...stats.hourly.map(x => x.high + x.medium + x.low))
                 return (
-                  <div key={h.hour} className="group relative flex flex-1 flex-col justify-end" title={`${String(h.hour).padStart(2, '0')}:00 — ${total} complaint${total === 1 ? '' : 's'}`}>
+                  <div key={h.hour} className="group relative flex flex-1 flex-col justify-end" title={`${String(h.hour).padStart(2, '0')}:00 — ${total} ${isRequests ? 'request' : 'complaint'}${total === 1 ? '' : 's'}`}>
                     <div className="flex flex-col-reverse overflow-hidden rounded-t" style={{ height: `${Math.max(total ? 14 : 4, (total / max) * 100)}%` }}>
                       {total ? <>
                         <div className="bg-sky-300" style={{ flex: h.low }} />
@@ -344,7 +382,7 @@ export default function ComplaintsBoard() {
             <span className="text-3xl font-extrabold text-slate-900">{stats?.total ?? '–'}</span>
           </div>
           <div className="mt-2 text-sm font-semibold text-slate-800">All channels</div>
-          <div className="text-xs text-slate-500">Every complaint in one place</div>
+          <div className="text-xs text-slate-500">{isRequests ? 'Every guest request in one place' : 'Every complaint in one place'}</div>
         </button>
         {(['AI_CALL', 'FORM', 'WHATSAPP'] as ComplaintSource[]).map(s => {
           const Icon = SOURCE_ICON[s]
@@ -370,43 +408,6 @@ export default function ComplaintsBoard() {
           )
         })}
       </div>
-
-      {/* ── Complaints | Guest requests ──────────────────────────────────── */}
-      <div className="flex flex-wrap items-center gap-2">
-        <div className="inline-flex items-center gap-1 rounded-2xl border border-slate-200 bg-white p-1 shadow-sm">
-          {([
-            ['complaint', 'Complaints', Flame, 'Something went wrong or the guest is unhappy'],
-            ['request', 'Guest requests', Inbox, 'The guest asks us to arrange, change or send something (AI WhatsApp chat)'],
-          ] as const).map(([k, label, Icon, hint]) => {
-            const n = data?.kindCounts?.[k]
-            const off = k === 'request' && data?.requestsReady === false
-            return (
-              <button key={k} type="button" disabled={off} title={off ? 'Needs a one-time database step — ask your admin' : hint}
-                onClick={() => { setKind(k); setStatus('ALL') }}
-                className={cn('inline-flex items-center gap-1.5 rounded-xl px-3.5 py-1.5 text-sm font-bold transition disabled:cursor-not-allowed disabled:opacity-40',
-                  kind === k
-                    ? (k === 'request' ? 'bg-sky-600 text-white shadow' : 'bg-rose-600 text-white shadow')
-                    : 'text-slate-600 hover:bg-slate-100')}>
-                <Icon className="h-4 w-4" />{label}
-                {n !== undefined && !off && (
-                  <span className={cn('rounded-full px-1.5 py-0.5 text-[10px] font-black', kind === k ? 'bg-white/25' : 'bg-slate-100 text-slate-700')}>{n}</span>
-                )}
-              </button>
-            )
-          })}
-        </div>
-        {isRequests && (
-          <span className="text-xs text-slate-500">Requests guests made in the AI WhatsApp chat — arrange, change, send. Not counted as complaints.</span>
-        )}
-        {!isRequests && data?.requestsReady && data.canManage && (
-          <button type="button" onClick={() => setSortOpen(true)}
-            title="Let the AI re-read WhatsApp items filed as complaints and move the ones that are only requests"
-            className="ml-auto inline-flex items-center gap-1.5 rounded-xl border border-sky-200 bg-sky-50 px-3 py-1.5 text-xs font-semibold text-sky-700 hover:bg-sky-100">
-            <Inbox className="h-3.5 w-3.5" /> Sort existing WhatsApp items
-          </button>
-        )}
-      </div>
-      {sortOpen && <SortRequestsDialog onClose={() => setSortOpen(false)} onMoved={() => load(true)} />}
 
       {/* ── Toolbar ──────────────────────────────────────────────────────── */}
       <div className="flex flex-wrap items-center gap-2 rounded-2xl border border-slate-200 bg-white p-2.5 shadow-sm">
@@ -690,6 +691,7 @@ type SortCandidate = { id: string; title: string; quote: string | null; bookingR
 function SortRequestsDialog({ onClose, onMoved }: { onClose: () => void; onMoved: () => void }) {
   const [phase, setPhase] = useState<'checking' | 'ready' | 'moving' | 'error'>('checking')
   const [checked, setChecked] = useState(0)
+  const [total, setTotal] = useState(0)
   const [list, setList] = useState<SortCandidate[]>([])
   const [pick, setPick] = useState<Set<string>>(new Set())
   const [error, setError] = useState('')
@@ -698,12 +700,25 @@ function SortRequestsDialog({ onClose, onMoved }: { onClose: () => void; onMoved
     let alive = true
     void (async () => {
       try {
-        const res = await fetch('/api/complaints/sort-requests', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' })
-        const json = await res.json()
-        if (!json.success) throw new Error(json.error)
-        if (!alive) return
-        const c = json.data.candidates as SortCandidate[]
-        setChecked(json.data.checked as number); setList(c); setPick(new Set(c.map(x => x.id))); setPhase('ready')
+        // Batch by batch until every unresolved WhatsApp item is read.
+        let cursor: { at: string; id: string } | null = null
+        const seen = new Map<string, SortCandidate>()
+        let done = 0
+        do {
+          const res: Response = await fetch('/api/complaints/sort-requests', {
+            method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ cursor }),
+          })
+          const json = await res.json()
+          if (!json.success) throw new Error(json.error)
+          if (!alive) return
+          for (const c of json.data.candidates as SortCandidate[]) seen.set(c.id, c)
+          done += json.data.checked as number
+          if (!cursor) setTotal(json.data.total as number)
+          setChecked(done)
+          cursor = json.data.next as { at: string; id: string } | null
+        } while (cursor)
+        const c = Array.from(seen.values())
+        setList(c); setPick(new Set(c.map(x => x.id))); setPhase('ready')
       } catch (e) {
         if (alive) { setError(e instanceof Error ? e.message : 'Check failed'); setPhase('error') }
       }
@@ -714,13 +729,18 @@ function SortRequestsDialog({ onClose, onMoved }: { onClose: () => void; onMoved
   const move = async () => {
     setPhase('moving')
     try {
-      const res = await fetch('/api/complaints/sort-requests', {
-        method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ apply: true, ids: Array.from(pick) }),
-      })
-      const json = await res.json()
-      if (!json.success) throw new Error(json.error)
-      toast.success(`${json.data.moved} moved to Guest requests`)
+      const ids = Array.from(pick)
+      let moved = 0
+      for (let i = 0; i < ids.length; i += 200) {
+        const res = await fetch('/api/complaints/sort-requests', {
+          method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ apply: true, ids: ids.slice(i, i + 200) }),
+        })
+        const json = await res.json()
+        if (!json.success) throw new Error(json.error)
+        moved += json.data.moved as number
+      }
+      toast.success(`${moved} moved to Guest requests`)
       onMoved(); onClose()
     } catch (e) {
       toast.error(e instanceof Error ? e.message : 'Move failed'); setPhase('ready')
@@ -733,7 +753,7 @@ function SortRequestsDialog({ onClose, onMoved }: { onClose: () => void; onMoved
         <div className="border-b border-slate-100 px-5 py-4">
           <div className="text-base font-bold text-slate-900">Sort existing WhatsApp items</div>
           <div className="text-xs text-slate-500">
-            {phase === 'checking' ? 'The AI is re-reading the unresolved WhatsApp complaints…'
+            {phase === 'checking' ? `The AI is re-reading the unresolved WhatsApp complaints… ${total ? `${checked} of ${total}` : ''}`
               : phase === 'error' ? error
               : `${checked} checked · ${list.length} look like requests, not complaints. Untick any that is a real complaint.`}
           </div>

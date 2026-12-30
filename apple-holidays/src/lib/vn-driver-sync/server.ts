@@ -17,12 +17,14 @@
  *   - Only when the movement has no driver at all, or still holds the exact
  *     text this sync wrote. A driver from the directory, a vehicle vendor, or
  *     a name someone typed is KEPT. Every write is compare-and-set.
- *   - Only HIGH-confidence matches are written on their own; the rest wait
- *     ("To review"). Mode SUGGEST writes nothing.
+ *   - Written on their own: matches at or above the auto-assign % (a setting,
+ *     75 by default), plus HIGH-confidence ones below it (a switch, on by
+ *     default). A line dated another day than the movement needs HIGH. The rest
+ *     wait ("To review"). Mode SUGGEST writes nothing.
  *   - A sheet text without a phone number is never written.
  *   - A movement marked "No driver needed" is only suggested.
  *   - Only today and later. Every write keeps what was there before and can
- *     be undone, per movement or per run. At most MAX_WRITES_PER_RUN per run.
+ *     be undone, per movement or per run. At most `maxWrites` (a setting) per run.
  */
 import { Prisma, type VnDriverSyncLink, type VnDriverSyncRun } from '@prisma/client'
 import { prisma } from '@/lib/prisma'
@@ -36,7 +38,7 @@ import { readMovementSheet, serviceAccount, SheetAccessError, sheetServiceCode, 
 import { runsBackgroundJobs } from '@/lib/process-role'
 import { matchBooking, pairScore, type AiCacheEntry, type Movement, type Pick as MatchPick } from './match'
 import {
-  DEFAULT_DAYS_AHEAD, DEFAULT_INTERVAL_MIN, DEFAULT_SHEET_URL, DRIVER_SYNC_SETTINGS, isMicrosoftLink, sheetIdOf, sheetUrlOf,
+  DEFAULT_AUTO_SCORE, DEFAULT_DAYS_AHEAD, DEFAULT_INTERVAL_MIN, DEFAULT_MAX_WRITES, DEFAULT_SHEET_URL, DRIVER_SYNC_SETTINGS, isMicrosoftLink, sheetIdOf, sheetUrlOf,
   type DriverSyncConfig, type DriverSyncEventInfo, type DriverSyncLinkInfo, type DriverSyncMode, type DriverSyncOverview,
   type DriverSyncRunInfo, type EventAction, type LinkStatus, type SheetState, type UnmatchedRow, type BookingSheetLine,
   type BookingMovement, type MatchMethod, lineKeyOf,
@@ -44,7 +46,6 @@ import {
 
 export { isMissingTable }
 
-const MAX_WRITES_PER_RUN = 400
 const AI_CALLS_PER_RUN = 40
 const STALE_LOCK_MS = 10 * 60_000
 const CLOSED_STATUSES = ['CANCELLED', 'PENDING_CANCELLATION'] as const
@@ -62,6 +63,8 @@ export async function getDriverSyncConfig(): Promise<DriverSyncConfig> {
   const mode = String(map.get(DRIVER_SYNC_SETTINGS.mode) ?? 'AUTO').toUpperCase()
   const interval = Number(map.get(DRIVER_SYNC_SETTINGS.intervalMin))
   const days = Number(map.get(DRIVER_SYNC_SETTINGS.daysAhead))
+  const autoScore = Number(map.get(DRIVER_SYNC_SETTINGS.autoScore))
+  const maxWrites = Number(map.get(DRIVER_SYNC_SETTINGS.maxWrites))
   return {
     mode: (['AUTO', 'SUGGEST', 'OFF'].includes(mode) ? mode : 'AUTO') as DriverSyncMode,
     intervalMin: Number.isFinite(interval) && interval >= 5 && interval <= 240 ? interval : DEFAULT_INTERVAL_MIN,
@@ -72,6 +75,9 @@ export async function getDriverSyncConfig(): Promise<DriverSyncConfig> {
     // Undo of earlier TIME_FILLED events still works.
     fillTime: false,
     fillContact: map.get(DRIVER_SYNC_SETTINGS.fillContact) !== 'false',
+    autoScore: Number.isFinite(autoScore) && autoScore >= 50 && autoScore <= 100 ? autoScore : DEFAULT_AUTO_SCORE,
+    autoSure: map.get(DRIVER_SYNC_SETTINGS.autoSure) !== 'false',
+    maxWrites: Number.isFinite(maxWrites) && maxWrites >= 50 && maxWrites <= 5000 ? maxWrites : DEFAULT_MAX_WRITES,
     sheet: map.get(DRIVER_SYNC_SETTINGS.sheet) || DEFAULT_SHEET_URL,
   }
 }
@@ -94,6 +100,17 @@ export async function saveDriverSyncConfig(input: Partial<DriverSyncConfig>): Pr
   if (input.useAi !== undefined) await setSetting(DRIVER_SYNC_SETTINGS.useAi, input.useAi ? 'true' : 'false')
   if (input.fillTime !== undefined) await setSetting(DRIVER_SYNC_SETTINGS.fillTime, input.fillTime ? 'true' : 'false')
   if (input.fillContact !== undefined) await setSetting(DRIVER_SYNC_SETTINGS.fillContact, input.fillContact ? 'true' : 'false')
+  if (input.autoScore !== undefined) {
+    const v = Number(input.autoScore)
+    if (!Number.isFinite(v) || v < 50 || v > 100) throw new Error('The auto-assign match must be between 50% and 100%')
+    await setSetting(DRIVER_SYNC_SETTINGS.autoScore, String(Math.round(v)))
+  }
+  if (input.autoSure !== undefined) await setSetting(DRIVER_SYNC_SETTINGS.autoSure, input.autoSure ? 'true' : 'false')
+  if (input.maxWrites !== undefined) {
+    const v = Number(input.maxWrites)
+    if (!Number.isFinite(v) || v < 50 || v > 5000) throw new Error('The most drivers per sweep must be between 50 and 5000')
+    await setSetting(DRIVER_SYNC_SETTINGS.maxWrites, String(Math.round(v)))
+  }
   if (input.sheet !== undefined) {
     const link = String(input.sheet ?? '').trim()
     if (isMicrosoftLink(link)) {
@@ -521,12 +538,13 @@ async function doRun(opts: { trigger: DriverSyncTrigger; scope: string; triggere
         if (pick && row) counts.matched++
         const outcome = await decide({
           runId: run.id, mode, bookingRef: b.bookingRef, item, key, pick, row, rows: sheetRows, ai: result.ai,
-          link: linkByKey.get(`${b.bookingRef}::${key}`) ?? null, canWrite: writes < MAX_WRITES_PER_RUN,
+          link: linkByKey.get(`${b.bookingRef}::${key}`) ?? null, canWrite: writes < config.maxWrites,
+          autoScore: config.autoScore, autoSure: config.autoSure,
         })
         if (outcome.wrote) writes++
         if (outcome.count) counts[outcome.count]++
         // Meeting time: only onto a movement that has none, only from a sure match.
-        if (pick && row && pick.confidence === 'HIGH' && mode === 'AUTO' && config.fillTime && writes < MAX_WRITES_PER_RUN) {
+        if (pick && row && pick.confidence === 'HIGH' && mode === 'AUTO' && config.fillTime && writes < config.maxWrites) {
           const ev = await fillMeetingTime(run.id, b.bookingRef, key, item, row)
           if (ev) { writes++; extra.times++; events.push(ev); changes.push({ bookingRef: b.bookingRef, label: ev.movementLabel ?? '', action: 'TIME_FILLED', to: ev.toValue ?? null }) }
         }
@@ -549,7 +567,7 @@ async function doRun(opts: { trigger: DriverSyncTrigger; scope: string; triggere
     return await finish({
       status: 'SUCCESS', sheetNote: clip(sheetNote + sheetNoteExtra, 500),
       unmatchedJson: JSON.stringify(unmatched.slice(0, 500)),
-      error: writes >= MAX_WRITES_PER_RUN ? `Write limit of ${MAX_WRITES_PER_RUN} reached — the rest were left as suggestions` : null,
+      error: writes >= config.maxWrites ? `Write limit of ${config.maxWrites} reached — the rest wait for the next sweep` : null,
     })
   } catch (err) {
     const message = clip(err instanceof Error ? err.message : String(err), 4000)
@@ -658,8 +676,26 @@ interface DecideInput {
   ai: AiCacheEntry | null
   link: VnDriverSyncLink | null
   canWrite: boolean
+  autoScore: number
+  autoSure: boolean
 }
 type DecideOutput = { wrote: boolean; count: Counted | null; events: Prisma.VnDriverSyncEventCreateManyInput[] }
+
+/** Sure enough to write without a person? (Settings → Auto-assign.) */
+function sureEnough(p: DecideInput): boolean {
+  const { pick, row } = p
+  if (!pick || !row) return false
+  if (pick.confidence === 'HIGH' && p.autoSure) return true
+  // Another day in the sheet than on the movement: the % alone is not enough.
+  if (row.date !== iso(p.item.date) && pick.confidence !== 'HIGH') return false
+  return Math.round(pick.score * 100) >= p.autoScore
+}
+
+/** Why a match was left for a person. */
+function whyNotSure(p: DecideInput): string {
+  if (p.row && p.row.date !== iso(p.item.date)) return 'The sheet has another date than the movement — check and apply'
+  return `Below the ${p.autoScore}% auto-assign match — check and apply`
+}
 
 async function decide(p: DecideInput): Promise<DecideOutput> {
   if (isTicketOnly(p.item.serviceType)) return decideTicket(p)
@@ -783,7 +819,7 @@ async function decide(p: DecideInput): Promise<DecideOutput> {
 
   // ── Empty, or still ours with an older sheet text: write when sure.
   const noDriverNeeded = item.isLeisure === true && item.isHotelOnly === true
-  const sure = pick.confidence === 'HIGH' && p.mode === 'AUTO' && !noDriverNeeded
+  const sure = sureEnough(p) && p.mode === 'AUTO' && !noDriverNeeded
   if (sure && p.canWrite) {
     const ok = await writeDriver(item.id, ours ? cur.raw : null, { name: t.name, phone: t.phone })
     if (ok) {
@@ -801,8 +837,8 @@ async function decide(p: DecideInput): Promise<DecideOutput> {
 
   const why = noDriverNeeded ? 'The movement is marked "No driver needed"'
     : p.mode !== 'AUTO' ? 'Suggest mode — nothing is written automatically'
-      : !p.canWrite ? 'Write limit for this run reached'
-        : 'Not sure enough to write on its own'
+      : sure && !p.canWrite ? 'Write limit for this run reached — the next sweep assigns it'
+        : whyNotSure(p)
   const isNew = link?.status !== 'SUGGESTED' || sheetChanged
   await save('SUGGESTED', { note: why })
   if (isNew) ev('SUGGESTED', { fromValue: clip(cur.name, 191), toValue: t.name, score: pick.score, detail: clip(`${why} · ${pick.reason}`, 500) })
@@ -934,7 +970,7 @@ async function decideTicket(p: DecideInput): Promise<DecideOutput> {
   }
 
   // ── Empty, or still ours with an older sheet text: write when sure (a pin is sure).
-  const sure = p.mode === 'AUTO' && (pinned || pick?.confidence === 'HIGH')
+  const sure = p.mode === 'AUTO' && (pinned || sureEnough(p))
   if (sure && p.canWrite) {
     const ok = await writeTicketVendor(item.id, ours ? cur.raw : null, { name: t.name, phone: t.phone })
     if (ok) {
@@ -956,8 +992,8 @@ async function decideTicket(p: DecideInput): Promise<DecideOutput> {
   }
 
   const why = p.mode !== 'AUTO' ? 'Suggest mode — nothing is written automatically'
-    : !p.canWrite ? 'Write limit for this run reached'
-      : 'Not sure enough to write on its own'
+    : sure && !p.canWrite ? 'Write limit for this run reached — the next sweep assigns it'
+      : whyNotSure(p)
   const isNew = link?.status !== 'SUGGESTED' || sheetChanged
   await save('SUGGESTED', { note: `Ticket only · ${why}` })
   if (isNew) ev('SUGGESTED', { fromValue: clip(cur.name, 191), toValue: t.name, score, detail: clip(`Ticket vendor · ${why}${pick ? ` · ${pick.reason}` : ''}`, 500) })

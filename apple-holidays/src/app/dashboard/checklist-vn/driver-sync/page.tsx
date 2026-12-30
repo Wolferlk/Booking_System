@@ -603,6 +603,7 @@ export default function DriverSyncPage() {
   const [runId, setRunId] = useState<string | null>(null)
   const [cfg, setCfg] = useState<DriverSyncConfig | null>(null)
   const [saving, setSaving] = useState(false)
+  const [settingsOpen, setSettingsOpen] = useState(false)
   const [tab, setTab] = useState<'movements' | 'unmatched' | 'log'>('movements')
   const [f, setF] = useState<Filters>(NO_FILTERS)
   const [moreOpen, setMoreOpen] = useState(false)
@@ -730,15 +731,49 @@ export default function DriverSyncPage() {
     await load()
   }
 
-  async function saveCfg() {
-    if (!cfg) return
+  async function saveCfg(): Promise<boolean> {
+    if (!cfg) return false
     setSaving(true)
     try {
       setCfg(await post('/api/vn-driver-sync/settings', cfg))
       toast.success('Saved')
       await load()
-    } catch (err) { toast.error(err instanceof Error ? err.message : 'Could not save') } finally { setSaving(false) }
+      return true
+    } catch (err) { toast.error(err instanceof Error ? err.message : 'Could not save'); return false } finally { setSaving(false) }
   }
+
+  /** Auto-assign rules — the same fields in the Settings panel and behind the gear. */
+  const autoAssignFields = cfg && (
+    <div className="space-y-2.5 rounded-lg bg-emerald-50/60 p-2.5 text-xs ring-1 ring-emerald-100">
+      <div>
+        <div className="flex items-center justify-between gap-2">
+          <span className="font-medium text-slate-700">Assign on its own from</span>
+          <span className="flex items-center gap-1">
+            <input type="number" min={50} max={100} aria-label="Auto-assign match %" disabled={!data?.isAdmin} value={cfg.autoScore}
+              onChange={e => setCfg({ ...cfg, autoScore: Number(e.target.value) })}
+              className="w-16 rounded-lg border border-slate-200 bg-white px-2 py-1 text-right font-semibold" />
+            <span className="text-slate-500">%</span>
+          </span>
+        </div>
+        <input type="range" min={50} max={100} step={5} aria-label="Auto-assign match slider" disabled={!data?.isAdmin} value={cfg.autoScore}
+          onChange={e => setCfg({ ...cfg, autoScore: Number(e.target.value) })} className="mt-1.5 w-full accent-emerald-600" />
+        <p className="text-[10.5px] text-slate-400">Matches at this % or more get their driver without a click. A line whose sheet date differs from the movement still waits for a person, unless the match is sure.</p>
+      </div>
+      <label className="flex items-center justify-between gap-2">
+        <span><span className="font-medium text-slate-700">Also assign sure matches below it</span>
+          <span className="block text-[10.5px] text-slate-400">Clearly the same trip, or the only line and only movement that day. Off = the % alone decides</span></span>
+        <input type="checkbox" disabled={!data?.isAdmin} checked={cfg.autoSure} onChange={e => setCfg({ ...cfg, autoSure: e.target.checked })} className="h-4 w-4 rounded border-slate-300" />
+      </label>
+      <label className="flex items-center justify-between gap-2">
+        <span><span className="font-medium text-slate-700">Most drivers per sweep</span>
+          <span className="block text-[10.5px] text-slate-400">The rest are assigned by the next sweep</span></span>
+        <input type="number" min={50} max={5000} step={50} disabled={!data?.isAdmin} value={cfg.maxWrites} onChange={e => setCfg({ ...cfg, maxWrites: Number(e.target.value) })}
+          className="w-20 rounded-lg border border-slate-200 bg-white px-2 py-1 text-right" />
+      </label>
+      {cfg.mode !== 'AUTO' && <p className="text-[10.5px] font-medium text-amber-700">Mode is {cfg.mode === 'OFF' ? 'Off' : 'Suggest'} — nothing is assigned on its own until it is Auto.</p>}
+    </div>
+  )
+  const closeSettings = () => { setSettingsOpen(false); if (data) setCfg(data.config) }
 
   const totals = data?.totals ?? {}
   const lastRun = data?.runs.find(r => r.scope === 'ALL')
@@ -748,7 +783,7 @@ export default function DriverSyncPage() {
 
   return (
     <>
-      <Header title="VN Driver Sync" subtitle="Drivers on every Vietnam movement, from the VN team's Movement Chart workbook — every 15 minutes" />
+      <Header title="VN Driver Sync" subtitle={`Drivers on every Vietnam movement, from the VN team's Movement Chart workbook — every ${data?.config.intervalMin ?? 15} minutes`} />
       <div className="space-y-5 px-4 py-5 sm:px-8 sm:py-6">
 
         {/* Hero */}
@@ -768,6 +803,12 @@ export default function DriverSyncPage() {
                 <a href={data.access.sheetUrl} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1.5 rounded-lg bg-white/10 px-3 py-2 text-xs font-medium ring-1 ring-white/20 hover:bg-white/20">
                   <ExternalLink className="h-3.5 w-3.5" /> Open sheet
                 </a>
+              )}
+              {data && cfg && (
+                <button type="button" onClick={() => setSettingsOpen(true)} title="Auto-assign settings" aria-label="Auto-assign settings"
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-white/10 px-3 py-2 text-xs font-medium ring-1 ring-white/20 hover:bg-white/20">
+                  <Settings2 className="h-3.5 w-3.5" /> Auto-assign {data.config.autoScore}%+
+                </button>
               )}
               {data?.canEdit && data.installed && (
                 <button type="button" onClick={runAll} disabled={running}
@@ -856,9 +897,10 @@ export default function DriverSyncPage() {
                     ))}
                   </div>
                   <p className="mt-1 text-[10.5px] text-slate-400">
-                    {cfg.mode === 'AUTO' ? 'Sure matches are written; the rest wait for a person.' : cfg.mode === 'SUGGEST' ? 'Nothing is written — every match waits for a person.' : 'No sweeps. "Sync all now" still shows matches without writing.'}
+                    {cfg.mode === 'AUTO' ? 'Matches that pass the auto-assign rules below are written; the rest wait for a person.' : cfg.mode === 'SUGGEST' ? 'Nothing is written — every match waits for a person.' : 'No sweeps. "Sync all now" still shows matches without writing.'}
                   </p>
                 </div>
+                {autoAssignFields}
                 <label className="flex items-center justify-between gap-2 rounded-lg bg-slate-50 px-2.5 py-2">
                   <span><span className="flex items-center gap-1 font-medium text-slate-700"><Sparkles className="h-3.5 w-3.5 text-fuchsia-500" />AI for close calls</span>
                     <span className="text-[10.5px] text-slate-400">OpenAI decides only what the rules cannot; cached per booking</span></span>
@@ -907,6 +949,30 @@ export default function DriverSyncPage() {
           </section>
         </div>
 
+        {settingsOpen && cfg && (
+          <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4" onClick={closeSettings}>
+            <div role="dialog" aria-modal="true" aria-label="Auto-assign settings" onClick={e => e.stopPropagation()}
+              className="max-h-[90vh] w-full max-w-md overflow-y-auto rounded-2xl bg-white p-5 shadow-2xl">
+              <div className="mb-3 flex items-center gap-2">
+                <Settings2 className="h-4 w-4 text-slate-400" />
+                <h2 className="text-sm font-semibold text-slate-800">Auto-assign settings</h2>
+                <button type="button" onClick={closeSettings} aria-label="Close" className="ml-auto rounded-lg p-1 text-slate-400 hover:bg-slate-100"><X className="h-4 w-4" /></button>
+              </div>
+              {autoAssignFields}
+              {data?.isAdmin ? (
+                <div className="mt-4 flex flex-wrap justify-end gap-2 text-xs">
+                  <button type="button" disabled={saving} onClick={async () => { if (await saveCfg()) setSettingsOpen(false) }}
+                    className="rounded-lg border border-slate-200 px-3 py-2 font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-60">Save</button>
+                  <button type="button" disabled={saving || running} onClick={async () => { if (await saveCfg()) { setSettingsOpen(false); void runAll() } }}
+                    className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3 py-2 font-semibold text-white hover:bg-emerald-700 disabled:opacity-60">
+                    {saving ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <RefreshCw className="h-3.5 w-3.5" />} Save &amp; sync now
+                  </button>
+                </div>
+              ) : <p className="mt-3 text-[10.5px] text-slate-400">Only admins can change these.</p>}
+            </div>
+          </div>
+        )}
+
         {/* Movements / unmatched / log */}
         <section className="overflow-hidden rounded-2xl border border-slate-200 bg-white">
           <div className="flex flex-wrap items-center gap-2 border-b border-slate-100 px-4 py-3">
@@ -914,7 +980,13 @@ export default function DriverSyncPage() {
               <button key={k} type="button" onClick={() => setTab(k)}
                 className={cn('rounded-lg px-3 py-1.5 text-xs font-semibold', tab === k ? 'bg-slate-900 text-white' : 'text-slate-500 hover:bg-slate-100')}>{label}</button>
             ))}
-            <div className="relative ml-auto">
+            {data && cfg && (
+              <button type="button" onClick={() => setSettingsOpen(true)} title="Auto-assign settings" aria-label="Auto-assign settings"
+                className="ml-auto inline-flex items-center gap-1.5 rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs font-medium text-slate-600 hover:bg-slate-50">
+                <Settings2 className="h-3.5 w-3.5 text-slate-400" /> {data.config.mode === 'AUTO' ? `Auto-assign ${data.config.autoScore}%+` : 'Auto-assign off'}
+              </button>
+            )}
+            <div className={cn('relative', !(data && cfg) && 'ml-auto')}>
               <Search className="pointer-events-none absolute left-2 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
               <input value={ref} onChange={e => { setRef(e.target.value); setPage(1) }} placeholder="Booking ref" className="w-36 rounded-lg border border-slate-200 py-1.5 pl-7 pr-2 text-xs" />
             </div>

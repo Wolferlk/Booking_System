@@ -79,9 +79,9 @@ export async function GET(req: NextRequest) {
     const kind = filters.kind
     const requestsReady = await hasKindColumn()
     const [items, everyCountry, carried, testItems, otherKind] = await Promise.all([
-      listComplaints(filters, allDates || withPending ? 2000 : 500),
+      listComplaints(filters, allDates || withPending ? 5000 : 500),
       // Country chip counts match the board (pending from earlier days included).
-      listComplaints({ start: filters.start, end: filters.end, countries: viewer.countries, tests, withPending, kind }, allDates ? 5000 : 2000),
+      listComplaints({ start: filters.start, end: filters.end, countries: viewer.countries, tests, withPending, kind }, 5000),
       // Merged into the board → no separate "still open from earlier days" list.
       withPending || allDates
         ? Promise.resolve([])
@@ -90,7 +90,7 @@ export async function GET(req: NextRequest) {
       // The other section's count, for the Complaints / Guest requests switch.
       requestsReady
         ? listComplaints({ start: filters.start, end: filters.end, countries: viewer.countries, pickCountry, tests, withPending,
-            kind: kind === 'request' ? 'complaint' : 'request' }, allDates ? 5000 : 2000)
+            kind: kind === 'request' ? 'complaint' : 'request' }, 5000)
         : Promise.resolve([]),
     ])
     const byCountry: Record<ComplaintCountryPick, number> = { VIETNAM: 0, SRILANKA: 0, SGMY: 0, NONE: 0 }
