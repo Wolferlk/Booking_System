@@ -20,6 +20,7 @@ import { appendRunLog, getB2cImportSettings, runB2cImport } from './b2c-import'
 import type { B2cImportSummary } from './b2c-import'
 import { sweepB2cCancellations } from './b2c-cancel-watch'
 import { sweepB2cOwnFlights } from './b2c-own-flights'
+import { backfillStoreFlights } from './b2c-placement'
 import { syncB2cFileHandlers, sweepB2cFileHandlers } from './b2c-file-handler'
 import { getAutomationUserId } from './as-booking-import'
 import { pushAmendmentsToAccounts } from './b2c-amend-accounts'
@@ -137,6 +138,15 @@ export async function runB2cWatch(opts: {
       await sweepB2cCancellations(await getAutomationUserId())
     } catch (err) {
       console.error('[B2cWatch] cancellation sweep failed:', err instanceof Error ? err.message : err)
+    }
+    // Flights bought on the store, for bookings imported before placement existed.
+    try {
+      const fill = await backfillStoreFlights()
+      if (fill.filled.length || fill.failed) {
+        console.log(`[B2cWatch] store flights added on ${fill.filled.join(', ') || '—'}${fill.failed ? `, ${fill.failed} failed` : ''}`)
+      }
+    } catch (err) {
+      console.error('[B2cWatch] store-flight fill failed:', err instanceof Error ? err.message : err)
     }
     // The customer's own flights typed on Travel Quote GPT / Flow after the
     // order was imported (no store line, so nothing above sees them).

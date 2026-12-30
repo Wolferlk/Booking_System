@@ -38,6 +38,8 @@ import { PACKAGE_FACT, packageLabel } from '@/lib/b2c-package'
 import { resolveLiveOrderId } from '@/lib/b2c-order-chain'
 import { isB2cOriginBooking } from '@/lib/b2c-booking-sync'
 import { ticketDataFromRow } from '@/lib/flight-ticket/store-ticket'
+import type { FlightTicketData } from '@/lib/flight-ticket/types'
+import { B2C_AGENT_NAME } from '@/lib/booking-source'
 import { loadChildGuard } from '@/lib/data-protection-server'
 import { syncB2cTickets } from '@/lib/b2c-ticket-sync'
 import { cityFromAddress, cleanCity } from '@/lib/b2c-hotel-place'
@@ -235,6 +237,42 @@ export interface PlacementOptions {
   syncTickets?: boolean
 }
 
+type KnownFlight = { flightNo: string; date: Date; fromApt: string; toApt: string }
+
+/** The store booking's flights onto the booking. Create-only: one already there (number + date, else route + date) is left as it is. */
+async function addStoreFlights(
+  booking: { id: string; flights: KnownFlight[] },
+  data: FlightTicketData,
+): Promise<{ created: number; skipped: number; labels: string[] }> {
+  const out = { created: 0, skipped: 0, labels: [] as string[] }
+  for (const s of data.segments) {
+    const date = s.from.date
+    if (!date || !s.from.code || !s.to.code) continue
+    const flightNo = (s.flightNo ?? 'TBA').slice(0, 191)
+    const dup = booking.flights.some(f => day(f.date) === date && (
+      s.flightNo ? norm(f.flightNo) === norm(s.flightNo) : f.fromApt.toUpperCase() === s.from.code && f.toApt.toUpperCase() === s.to.code
+    ))
+    if (dup) { out.skipped++; continue }
+    await prisma.flight.create({
+      data: {
+        bookingId: booking.id,
+        flightNo,
+        date: new Date(`${date}T00:00:00Z`),
+        fromApt: s.from.code,
+        toApt: s.to.code,
+        depTime: s.from.time ?? '',
+        arrTime: s.to.time ?? '',
+        airline: s.airline?.slice(0, 191) ?? null,
+        notes: [data.bookingRef ? `Aahaas store PNR ${data.bookingRef}` : 'Aahaas store order', data.airlinePnr ? `Airline PNR ${data.airlinePnr}` : null, s.cabin].filter(Boolean).join(' · ').slice(0, 191),
+      },
+    })
+    booking.flights.push({ flightNo, date: new Date(`${date}T00:00:00Z`), fromApt: s.from.code, toApt: s.to.code })
+    out.created++
+    out.labels.push(`${flightNo} · ${date} · ${s.from.code} → ${s.to.code}`)
+  }
+  return out
+}
+
 export async function placeB2cOrder(bookingRef: string, opts: PlacementOptions = {}): Promise<PlacementReport> {
   const booking = await prisma.booking.findUnique({
     where: { bookingRef },
@@ -358,30 +396,9 @@ export async function placeB2cOrder(bookingRef: string, opts: PlacementOptions =
   if (latest) {
     const data = ticketDataFromRow(orderId, latest)
     if (!report.flights.locked) {
-      for (const s of data.segments) {
-        const date = s.from.date
-        if (!date || !s.from.code || !s.to.code) continue
-        const flightNo = (s.flightNo ?? 'TBA').slice(0, 191)
-        const dup = booking.flights.some(f => day(f.date) === date && (
-          s.flightNo ? norm(f.flightNo) === norm(s.flightNo) : f.fromApt.toUpperCase() === s.from.code && f.toApt.toUpperCase() === s.to.code
-        ))
-        if (dup) { report.flights.skipped++; continue }
-        await prisma.flight.create({
-          data: {
-            bookingId: booking.id,
-            flightNo,
-            date: new Date(`${date}T00:00:00Z`),
-            fromApt: s.from.code,
-            toApt: s.to.code,
-            depTime: s.from.time ?? '',
-            arrTime: s.to.time ?? '',
-            airline: s.airline?.slice(0, 191) ?? null,
-            notes: [data.bookingRef ? `Aahaas store PNR ${data.bookingRef}` : 'Aahaas store order', data.airlinePnr ? `Airline PNR ${data.airlinePnr}` : null, s.cabin].filter(Boolean).join(' · ').slice(0, 191),
-          },
-        })
-        booking.flights.push({ flightNo, date: new Date(`${date}T00:00:00Z`), fromApt: s.from.code, toApt: s.to.code })
-        report.flights.created++
-      }
+      const added = await addStoreFlights(booking, data)
+      report.flights.created += added.created
+      report.flights.skipped += added.skipped
     }
     if (!report.passengers.locked) {
       const known = new Set(booking.passengers.map(p => personKey(p.name)))
@@ -503,6 +520,89 @@ export async function placeOnceForImport(bookingRef: string): Promise<{ done: bo
     console.warn(`[b2c-placement] ${bookingRef}: ${message}`)
     return { done: false, message: `${bookingRef}: tickets/hotels/flights not placed — ${message}` }
   }
+}
+
+const FLIGHTS_FILLED_KEY = 'b2c_flights_filled:'
+/** Bookings read per tick; the backlog (about 95 on 30 Dec 2026) clears in under half an hour. */
+const MAX_FLIGHT_FILLS_PER_RUN = 20
+
+/** What the backfill reads besides the booking — swapped for fakes by its check script. */
+const FLIGHT_FILL_STORE = {
+  configured: isB2cConfigured,
+  locked: async (bookingId: string) => (await loadChildGuard(bookingId)).isLocked('flights'),
+  liveOrderId: async (orderId: number) => (await resolveLiveOrderId(orderId)).liveOrderId,
+  flightRows: fetchFlightBookings,
+}
+
+/**
+ * Store flights for bookings that were never placed. Placement began on
+ * 10 Nov 2026 and the 5-minute watch only looks at orders new to ops, so a
+ * booking imported before then kept an empty Flights card (13766). Flights
+ * only: its tickets and hotels have been worked by hand since, and "Update
+ * Booking" still offers the rest. Upcoming trips with no flight at all, each
+ * read once and remembered. Runs from the B2C watch.
+ */
+export async function backfillStoreFlights(store = FLIGHT_FILL_STORE): Promise<{ checked: number; filled: string[]; failed: number }> {
+  const out = { checked: 0, filled: [] as string[], failed: 0 }
+  if (!store.configured()) return out
+  const rows = await prisma.booking.findMany({
+    where: {
+      agent: B2C_AGENT_NAME,
+      status: { not: 'CANCELLED' },
+      departureDate: { gte: new Date(`${new Date().toISOString().slice(0, 10)}T00:00:00Z`) },
+      flights: { none: {} },
+    },
+    select: {
+      id: true, bookingRef: true, isNumber: true,
+      flights: { select: { flightNo: true, date: true, fromApt: true, toApt: true } },
+    },
+    orderBy: { arrivalDate: 'asc' },
+  })
+  if (!rows.length) return out
+  const done = new Set((await prisma.systemSetting.findMany({
+    where: { key: { in: rows.flatMap(b => [`${PLACED_KEY}${b.bookingRef}`, `${FLIGHTS_FILLED_KEY}${b.bookingRef}`]) } },
+    select: { key: true },
+  })).map(s => s.key.slice(s.key.indexOf(':') + 1)))
+  // Locked bookings are passed over before the store is read, and not remembered: unlocking lets them through.
+  const todo: typeof rows = []
+  for (const b of rows) {
+    if (todo.length >= MAX_FLIGHT_FILLS_PER_RUN) break
+    if (done.has(b.bookingRef) || !(baseOrderIdOf(b) > 0)) continue
+    if (!(await store.locked(b.id))) todo.push(b)
+  }
+  if (!todo.length) return out
+
+  // One read of the store for the whole batch; a failure here is retried next tick.
+  const orderOf = new Map<string, number>()
+  for (const b of todo) orderOf.set(b.bookingRef, await store.liveOrderId(baseOrderIdOf(b)))
+  const latest = new Map<number, B2cFlightBooking>()
+  for (const f of await store.flightRows(Array.from(orderOf.values()))) latest.set(Number(f.order_id), f)
+
+  for (const b of todo) {
+    try {
+      const orderId = orderOf.get(b.bookingRef)!
+      const row = latest.get(orderId)
+      const added = row
+        ? await addStoreFlights(b, ticketDataFromRow(orderId, row))
+        : { created: 0, skipped: 0, labels: [] as string[] }
+      out.checked++
+      const key = `${FLIGHTS_FILLED_KEY}${b.bookingRef}`
+      const value = JSON.stringify({ at: new Date().toISOString(), orderId, flights: added.created })
+      await prisma.systemSetting.upsert({ where: { key }, update: { value }, create: { key, value } })
+      if (!added.created) continue
+      out.filled.push(b.bookingRef)
+      await logBookingEvent({
+        bookingRef: b.bookingRef, section: 'flights', action: 'b2c_flight_fill',
+        summary: `Added ${added.created} flight${added.created === 1 ? '' : 's'} from store order ${orderId}: ${added.labels.join(', ')}`.slice(0, 500),
+        changes: added.labels.map(l => ({ field: 'Flight', from: null, to: l })), status: 'ok',
+        actor: null, source: 'B2C flight fill',
+      }).catch(() => { /* informational */ })
+    } catch (err) {
+      out.failed++
+      console.warn(`[b2c-placement] ${b.bookingRef}: store flights not added:`, err instanceof Error ? err.message : err)
+    }
+  }
+  return out
 }
 
 /** "MR JOHN SMITH" and "John Smith" are one traveller. */

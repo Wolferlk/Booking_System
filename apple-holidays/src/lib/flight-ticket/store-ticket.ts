@@ -104,7 +104,7 @@ function segmentFrom(o: Record<string, unknown>): RawSegment | null {
     arrive: whenOf(o, 'arrival') ?? whenOf(o, 'arrive'),
     carrier: carrier && carrier.length <= 3 ? carrier.toUpperCase() : carrier,
     number,
-    cabin: cabinKey ? str(o[cabinKey]) : null,
+    cabin: cabinKey ? str(obj(o[cabinKey])?.cabinName ?? (obj(o[cabinKey]) ? null : o[cabinKey])) : null,
   }
 }
 
@@ -131,7 +131,8 @@ function segmentsOf(root: unknown): RawSegment[] {
     const key = `${s.from}${s.to}${s.depart ?? ''}${s.number ?? ''}`
     if (!keys.has(key) && out.length < 12) { keys.add(key); out.push(s) }
   })
-  return out
+  // A searched journey (MAN → CMB, no number) beside its real flights is not a flight.
+  return out.some((s) => s.number) ? out.filter((s) => s.number) : out
 }
 
 const norm = (n: string) => n.toLowerCase().replace(/[^a-z]/g, '')
@@ -277,6 +278,121 @@ export function ticketFactsFromPnr(response: unknown, requestedPeople: TicketPas
   }
 }
 
+/* ── Verteil (NDC) orders ─────────────────────────────────────────────────────
+ * No `fetchPnr`. The order (`data.verteilOrderResponse`) and, once ticketed,
+ * the ticketing reply (`data.ticketing.response`) share one shape:
+ *   dataMap.datedMarketingSegments{}  carrierCode, flightNumber,
+ *                                     dep / arrival { stationCode, schedDateTime }
+ *   dataMap.paxSegments{}             segment id → marketing segment id
+ *   dataMap.passengers{}              ptc, individual { givenNames[], surname }
+ *   airOrders[]                       bookingRefs[], fare components (cabin per segment)
+ *   ticketDocInfos[]                  paxRefId → tickets[].ticketNumber
+ * The generic walker used to land on the search block and the shopping offer
+ * instead: a "TBA" row per journey beside the real flights, cabin
+ * "[object Object]" and no PNR (order 13766). */
+
+/** One value when every entry states the same, else null — never one leg's figure for all. */
+const agreed = (values: (string | null)[]) => {
+  const set = Array.from(new Set(values))
+  return set.length === 1 ? set[0] : null
+}
+
+/** 13-digit e-ticket number. Emirates sends 14: the last is the check digit (first 13 mod 7), dropped only when it agrees. */
+function eticketNumber(v: unknown): string | null {
+  const n = (str(v) ?? '').replace(/[\s-]/g, '')
+  if (/^\d{13}$/.test(n)) return n
+  return /^\d{14}$/.test(n) && Number(n.slice(0, 13)) % 7 === Number(n[13]) ? n.slice(0, 13) : null
+}
+
+function verteilBaggage(dataMap: Record<string, unknown>, type: 'CHECKED' | 'CARRY_ON'): string | null {
+  const entries = Object.values(obj(dataMap.baggageAllowances) ?? {}).map(obj).filter((b) => b?.type === type)
+  return agreed(entries.map((b) => {
+    const w = obj(arr(b!.weightAllowances)[0])
+    const kg = w && /^(kg.*)?$/i.test(str(w.unit) ?? '') ? Number(w.totalMaxWeight ?? w.maxWeight) || 0 : 0
+    const pcs = Number(obj(b!.pieceAllowance)?.totalQty) || 0
+    if (kg && pcs) return `${pcs} piece${pcs > 1 ? 's' : ''} · ${kg} kg`
+    return kg ? `${kg} kg` : pcs ? `${pcs} piece${pcs > 1 ? 's' : ''}` : null
+  }))
+}
+
+/** Ticket facts from a Verteil order. Null when the response is not one. Pure. */
+export function ticketFactsFromVerteil(response: unknown, requestedPeople: TicketPassenger[] = []): PnrTicketFacts | null {
+  const data = obj(obj(response)?.data)
+  const segmentsIn = (o: Record<string, unknown> | null) => Object.keys(obj(obj(o?.dataMap)?.datedMarketingSegments) ?? {}).length > 0
+  // The ticketing reply is the later word on the same order.
+  const ticketed = obj(obj(data?.ticketing)?.response)
+  const order = [ticketed, obj(data?.verteilOrderResponse)].find(segmentsIn)
+  if (!order) return null
+  const map = obj(order.dataMap)!
+  const airOrders = arr(order.airOrders).map(obj)
+
+  const cabinOf = new Map<string, string>()
+  const paxSegments = obj(map.paxSegments) ?? {}
+  for (const item of airOrders.flatMap((o) => arr(o?.orderItems))) {
+    for (const fare of arr(obj(item)?.fareDetails)) {
+      for (const c of arr(obj(fare)?.fareComponents)) {
+        const cabin = str(obj(obj(c)?.cabin)?.cabinName)
+        if (!cabin) continue
+        for (const ref of arr(obj(c)?.paxSegmentRefIds)) {
+          const marketing = str(obj(paxSegments[String(ref)])?.datedMarketingSegmentRefId)
+          if (marketing) cabinOf.set(marketing, /^eco$/i.test(cabin) ? 'Economy' : titleCase(cabin))
+        }
+      }
+    }
+  }
+
+  const checked = verteilBaggage(map, 'CHECKED')
+  const cabinBag = verteilBaggage(map, 'CARRY_ON')
+  const segments: TicketSegment[] = Object.entries(obj(map.datedMarketingSegments)!).flatMap(([id, raw]) => {
+    const s = obj(raw)
+    const dep = obj(s?.dep)
+    const arrival = obj(s?.arrival)
+    const from = airportOf(dep?.stationCode)
+    const to = airportOf(arrival?.stationCode)
+    if (!from || !to) return []
+    const carrier = str(s?.carrierCode)?.toUpperCase() ?? null
+    const num = str(s?.flightNumber)
+    return [{
+      airline: carrier ? AIRLINES[carrier] ?? carrier : null,
+      flightNo: num ? (carrier ? `${carrier} ${num}` : num) : null,
+      cabin: cabinOf.get(id) ?? null,
+      status: null,
+      from: point(from, str(dep?.schedDateTime)),
+      to: point(to, str(arrival?.schedDateTime)),
+      duration: null,
+      checkedBaggage: checked,
+      cabinBaggage: cabinBag,
+      meal: null,
+    }]
+  }).sort((a, b) => `${a.from.date ?? ''}${a.from.time ?? ''}`.localeCompare(`${b.from.date ?? ''}${b.from.time ?? ''}`))
+  if (segments.length === 0) return null
+
+  const ticketOf = new Map<string, string>()
+  for (const doc of arr(ticketed?.ticketDocInfos).map(obj)) {
+    for (const t of arr(doc?.tickets).map(obj)) {
+      const n = eticketNumber(t?.ticketNumber)
+      if (n && !/emd/i.test(String(t?.ticketDocType ?? ''))) ticketOf.set(String(doc?.paxRefId), n)
+    }
+  }
+  const byKey = new Map(requestedPeople.map((p) => [nameKey(p.name), p]))
+  const passengers: TicketPassenger[] = Object.entries(obj(map.passengers) ?? {}).map(([id, raw]) => {
+    const person = obj(obj(raw)?.individual)
+    const name = [...arr(person?.givenNames).map(str), str(person?.surname)].filter(Boolean).join(' ')
+    const known = byKey.get(nameKey(name))
+    return { name: known?.name ?? titleCase(name), type: typeName(obj(raw)?.ptc) ?? known?.type ?? null, eticket: ticketOf.get(id) ?? null }
+  }).filter((p) => p.name)
+
+  const airlineRef = airOrders.flatMap((o) => arr(o?.bookingRefs)).map(obj).find((r) => obj(r?.bookingEntity)?.carrierCode)
+  return {
+    airlinePnr: str(airlineRef?.bookingId)?.toUpperCase() ?? null,
+    ticketed: ticketOf.size > 0,
+    passengers,
+    segments,
+    refundable: null,
+    dateChange: null,
+  }
+}
+
 /** Null when the store has no flight booking for the order. */
 export async function ticketDataFromStore(orderId: number): Promise<FlightTicketData | null> {
   const rows = await fetchFlightBookings([orderId])
@@ -288,7 +404,7 @@ export async function ticketDataFromStore(orderId: number): Promise<FlightTicket
 /** One `aahaas_flight_bookingsv2` row → ticket data. Pure. */
 export function ticketDataFromRow(
   orderId: number,
-  row: { pnr: string | null; requested_data: string | null; response_data: string | null },
+  row: { pnr: string | null; pnr_number?: string | null; requested_data: string | null; response_data: string | null },
 ): FlightTicketData {
   const requested = obj(parse(row.requested_data)) ?? {}
   const response = parse(row.response_data)
@@ -312,7 +428,7 @@ export function ticketDataFromRow(
     .filter((p) => p.name)
 
   // The gateway's PNR read pairs every ticket with its traveller — exact, so it wins.
-  const pnr = ticketFactsFromPnr(response, requestedPeople)
+  const pnr = ticketFactsFromPnr(response, requestedPeople) ?? ticketFactsFromVerteil(response, requestedPeople)
   const passengers = pnr?.passengers.length ? pnr.passengers : requestedPeople
 
   if (!pnr && passengers.length === 1 && !passengers[0].eticket && tickets.length === 1) passengers[0].eticket = tickets[0]
@@ -370,7 +486,7 @@ export function ticketDataFromRow(
 
   return {
     orderId: String(orderId),
-    bookingRef: row.pnr?.trim().toUpperCase() || null,
+    bookingRef: (row.pnr?.trim() || row.pnr_number?.trim())?.toUpperCase() || null,
     airlinePnr: pnr?.airlinePnr ?? airlineLocator,
     status: pnr?.ticketed || tickets.length ? 'TICKETED' : null,
     issuedOn: null,

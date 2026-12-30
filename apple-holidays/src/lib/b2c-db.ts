@@ -320,7 +320,9 @@ export interface B2cOrderCustomer extends mysql.RowDataPacket {
  */
 export interface B2cFlightBooking extends mysql.RowDataPacket {
   order_id: number
+  /** Empty on current orders — the locator is in `pnr_number`. */
   pnr: string | null
+  pnr_number?: string | null
   flight_provider: string | null
   requested_data: string | null
   response_data: string | null
@@ -1076,7 +1078,7 @@ export async function fetchFlightBookings(orderIds: number[]): Promise<B2cFlight
   const ids = sanitizeIds(orderIds)
   const liveFlights = await liveFlightClause('f')
   return b2cQuery<B2cFlightBooking>(
-    `SELECT f.order_id, f.pnr, f.flight_provider, f.requested_data, f.response_data
+    `SELECT f.order_id, f.pnr, f.pnr_number, f.flight_provider, f.requested_data, f.response_data
        FROM aahaas_flight_bookingsv2 f
       WHERE f.order_id IN (${ids})
         ${liveFlights}
