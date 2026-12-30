@@ -86,17 +86,21 @@ export function driverBriefState(r: Pick<OpsDayRow, 'driverBrief'>): ReadinessSt
   }
 }
 
+type CallScope = Pick<OpsDayRow, 'hotelOnly'>
+  & Partial<Pick<OpsDayRow, 'flightOnly' | 'flightBooking' | 'callHotelOnly'>>
+
 /**
- * Whether a WhatsApp call request applies to this file. Not for a Hotel Only /
- * Flight Only file, and not for a flight booking (a B2C order that is only air
- * tickets): there is no tour to call the guest about.
+ * Whether a WhatsApp call request counts for this file. Never for a flight
+ * booking (Flight Only mark, or a B2C order that is only air tickets). A Hotel
+ * Only file counts unless the board setting is switched off: those guests do
+ * get the request, so leaving them out hid the ones not sent (30 Dec 2026).
  */
-export function callApplies(r: Pick<OpsDayRow, 'hotelOnly'> & { flightBooking?: boolean }): boolean {
-  return !r.hotelOnly && !r.flightBooking
+export function callApplies(r: CallScope): boolean {
+  if (r.flightOnly || r.flightBooking) return false
+  return !r.hotelOnly || r.callHotelOnly === true
 }
 
-export function callState(r: Pick<OpsDayRow, 'hotelOnly' | 'call'> & { flightBooking?: boolean }): ReadinessState {
-  // No call is ever placed for a room-only or flight-only file, so permission is moot.
+export function callState(r: CallScope & Pick<OpsDayRow, 'call'>): ReadinessState {
   if (!callApplies(r)) return 'NA'
   switch (r.call.approval) {
     case 'approved':      return 'DONE'

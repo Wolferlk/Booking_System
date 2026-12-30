@@ -294,14 +294,14 @@ export function reconfirmDetail(r: OpsDayRow): string {
 }
 
 export function callText(r: OpsDayRow): string {
-  if (r.hotelOnly) return markLabel(r)
-  if (r.flightBooking) return 'Flight booking'
+  if (!callApplies(r)) return r.hotelOnly ? markLabel(r) : 'Flight booking'
   return APPROVAL_LABEL[r.call.approval]
 }
 
 export function callDetail(r: OpsDayRow): string {
-  if (r.hotelOnly) return `${markLabel(r)} booking — no pre-tour call is placed for these files`
-  if (r.flightBooking) return 'Flight booking (air tickets only) — no WhatsApp call request applies'
+  if (!callApplies(r)) return r.hotelOnly
+    ? `${markLabel(r)} booking — not counted in Call Request`
+    : 'Flight booking (air tickets only) — no WhatsApp call request applies'
   const c = r.call
   const parts: string[] = []
 
@@ -525,9 +525,9 @@ export function inFocus(focus: FocusKey, r: OpsDayRow): boolean {
   // weeks ago on the gauge as "Not reconfirmed" (112 SL tours vs 35 arriving,
   // 15 Dec 2026). Arrivals only — the same rows as the daily report tile.
   if (focus === 'reconfirm') return r.isArrival
-  // Call Requests: only bookings a call request applies to. Flight bookings and
-  // Hotel / Flight Only files are not listed or counted at all (QA 18 Dec 2026)
-  // — the gauge already left them out of its X / Y.
+  // Call Requests: only bookings a call request applies to. Flight bookings
+  // are not listed or counted at all (QA 18 Dec 2026); Hotel Only files follow
+  // the board setting (on by default).
   if (focus === 'calls') return callApplies(r)
   return true
 }

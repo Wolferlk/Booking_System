@@ -47,6 +47,7 @@ import { bookingSourceOf, type BookingSource } from '@/lib/booking-source'
 import { BookingOriginBadge, useBookingOrigins } from '@/components/bookings/booking-sales-source'
 import OpsDrilldown from './ops-drilldown'
 import { BulkCallRequestBar } from './bulk-call-requests'
+import { BoardSettingsButton } from './board-settings'
 import {
   TicketSentCell, DriverBriefCell, CallsCell, GuestCommsStrip, GuestCommsPanel,
   useNow, useTicketSendsConfig,
@@ -1049,6 +1050,7 @@ export default function OperationsBoardPage() {
               {exporting ? <Loader2 className="w-4 h-4 animate-spin" /> : <Download className="w-4 h-4" />}
               <span className="hidden sm:inline">Excel</span>
             </button>
+            <BoardSettingsButton settings={board?.settings ?? null} onSaved={() => load({ silent: true })} />
           </div>
         }
       />
@@ -1695,7 +1697,7 @@ export default function OperationsBoardPage() {
           {hotelOnlyCount > 0 && (
             <span
               className="inline-flex items-center gap-1.5 px-2 py-1 rounded-lg bg-amber-50 text-amber-800 border border-amber-200 text-[11px] font-semibold"
-              title="Accommodation-only bookings. Every check is N/A on these, so they count as ready."
+              title="Accommodation-only bookings. The readiness checks are N/A on these, so they count as ready. Call Request follows the board setting."
             >
               <Hotel className="w-3 h-3" />
               {hotelOnlyCount} Hotel Only

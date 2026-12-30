@@ -14,7 +14,7 @@
  */
 import type { OpsDayBoard, OpsDayRow } from './ops-day-data'
 import type { ReadinessState } from '@/lib/booking-readiness'
-import { reconfirmState, callState } from './ops-board-states'
+import { reconfirmState, callState, callApplies } from './ops-board-states'
 import { APPROVAL_LABEL } from './reconfirm-filters'
 import { RECONFIRM_DUE_DAYS } from '@/lib/reconfirm-delay-shared'
 import { bookingSourceOf } from '@/lib/booking-source'
@@ -88,7 +88,7 @@ function fileCols(origins: NonNullable<OpsBoardExportOptions['origins']> = {}): 
     { header: 'Agenda confirm', width: 12, kind: 'state', value: r => st(r, r.agendaConfirm?.state ?? 'PENDING') },
     { header: 'Amended after confirm', width: 16, value: r => (!r.amended ? '' : r.amended.open ? `To review (${r.amended.open})` : 'Reviewed') },
     { header: 'Agenda confirmed by', width: 18, value: r => (r.agendaConfirm?.state === 'DONE' ? `${r.agendaConfirm.by ?? ''}${r.agendaConfirm.at ? ` · ${r.agendaConfirm.at.slice(0, 10)}` : ''}` : '') },
-    { header: 'WhatsApp call request', width: 12, kind: 'flag', value: r => (r.hotelOnly || r.flightBooking || r.cancelled ? '' : APPROVAL_LABEL[r.call.approval]) },
+    { header: 'WhatsApp call request', width: 12, kind: 'flag', value: r => (!callApplies(r) || r.cancelled ? '' : APPROVAL_LABEL[r.call.approval]) },
     { header: 'Call request', width: 11, kind: 'state', value: r => st(r, callState(r)) },
     { header: 'Driver / Vendor', width: 12, kind: 'state', value: r => st(r, r.driver.state) },
     { header: 'Transfers covered', width: 10, value: r => (r.driver.required ? `${r.driver.done}/${r.driver.required}` : '') },

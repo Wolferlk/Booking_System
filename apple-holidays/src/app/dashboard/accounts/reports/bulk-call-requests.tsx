@@ -15,6 +15,7 @@ import { toast } from 'sonner'
 import { PhoneOff, Send, Loader2, ChevronDown, CheckCircle2, MinusCircle, XCircle, ShieldCheck } from 'lucide-react'
 import { cn, formatDate } from '@/lib/utils'
 import type { OpsDayRow } from '@/lib/reports/ops-day-data'
+import { callApplies } from '@/lib/reports/ops-board-states'
 import { GUEST_AUTOMATION_ROLES } from '@/lib/guest-automation-roles'
 
 const MAX = 40
@@ -23,7 +24,7 @@ type Result = { bookingRef: string; status: 'sent' | 'already-allowed' | 'skippe
 
 /** A row whose call request should go out but has not. */
 export function callRequestNotSent(r: OpsDayRow): boolean {
-  return !r.cancelled && !r.hotelOnly && !r.flightBooking && !r.testFile && r.call.approval === 'not_requested'
+  return !r.cancelled && callApplies(r) && !r.testFile && r.call.approval === 'not_requested'
 }
 
 const RESULT_UI: Record<Result['status'], { icon: typeof CheckCircle2; cls: string; label: string }> = {
@@ -83,7 +84,7 @@ export function BulkCallRequestBar({ rows, onDone }: { rows: OpsDayRow[]; onDone
               : 'Call requests'}
           </p>
           <p className="text-[11px] text-slate-500">
-            The AI cannot call these guests until they tap Allow on the request. Cancelled, Hotel Only and test files are left out.
+            The AI cannot call these guests until they tap Allow on the request. Cancelled, flight{rows.some(r => r.hotelOnly && !r.flightOnly && !callApplies(r)) ? ', Hotel Only' : ''} and test files are left out.
           </p>
         </div>
         {pending.length > 0 && (

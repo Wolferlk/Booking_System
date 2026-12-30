@@ -70,6 +70,7 @@ import { loadGuestComms, type DriverBrief, type GuestCalls } from './ops-guest-c
 import { testBookingRefs } from '@/lib/test-bookings'
 import { loadB2cFlightOrders } from '@/lib/b2c-flight-orders'
 import { TEST_REGISTER_FIELD, callApplies } from './ops-board-states'
+import { OPS_BOARD_SETTINGS_KEY, parseOpsBoardSettings, type OpsBoardSettings } from './ops-board-settings'
 import { loadDeskSignals } from '@/lib/reconfirmation/desk-done'
 import { journeysForRefs } from '@/lib/trip-journey-server'
 import { applyJourneyQc, type TripJourney } from '@/lib/trip-journey'
@@ -194,6 +195,8 @@ export interface OpsDayRow {
    * count. Nothing else on the row changes for the auto-detected ones.
    */
   flightBooking: boolean
+  /** Board setting `callRequestHotelOnly`: Hotel Only files count under Call Request. */
+  callHotelOnly: boolean
   /**
    * The booking was cancelled. The row is still listed — ops asked to see
    * cancellations on the board rather than have them vanish, because a guest who
@@ -504,6 +507,8 @@ export interface OpsDayBoard {
   rows: OpsDayRow[]
   /** What the include switches hid. Everything above is counted without them. */
   hidden: OpsDayHidden
+  /** The shared board settings these counts were made with. */
+  settings: OpsBoardSettings
   /** True when the row cap was hit and the window is showing a partial picture. */
   truncated: boolean
 }
@@ -922,6 +927,12 @@ export async function collectOpsDay(opts: OpsDayOptions = {}): Promise<OpsDayBoa
     },
   })
 
+  // Shared board settings (the gear). Unreadable → the defaults.
+  const settings = parseOpsBoardSettings(
+    await prisma.systemSetting.findUnique({ where: { key: OPS_BOARD_SETTINGS_KEY } })
+      .then(r => r?.value).catch(() => null),
+  )
+
   const refs = bookings.map(b => b.bookingRef)
   const { map: calls, available: callDataAvailable } = await loadPreTourCalls(refs)
   // Needs the logged calls first: a written-up reconfirmation proves the number
@@ -1069,6 +1080,7 @@ export async function collectOpsDay(opts: OpsDayOptions = {}): Promise<OpsDayBoa
       hotelOnly: b.hotelOnly || b.flightOnly,
       flightOnly: b.flightOnly,
       flightBooking: b.flightOnly || flightOrders.has(b.bookingRef.trim().toUpperCase()),
+      callHotelOnly: settings.callRequestHotelOnly,
       cancelled,
       cancelPending: b.status === 'PENDING_CANCELLATION',
       testFile: registerTests.has(b.bookingRef.trim().toUpperCase())
@@ -1202,7 +1214,7 @@ export async function collectOpsDay(opts: OpsDayOptions = {}): Promise<OpsDayBoa
       .filter(r => r.cancelPending)
       .reduce((s, r) => s + (r.cancellation?.feeTotal ?? 0), 0),
     facets: countFacets(liveRows),
-    // Only the files a call request applies to — not Hotel / Flight Only, not flight bookings.
+    // Only the files a call request applies to — not flight bookings; Hotel Only per the board setting.
     callApproval: liveRows.filter(callApplies).reduce((acc, r) => {
       acc[r.call.approval] += 1
       return acc
@@ -1228,6 +1240,7 @@ export async function collectOpsDay(opts: OpsDayOptions = {}): Promise<OpsDayBoa
     summary,
     rows,
     hidden,
+    settings,
     truncated: bookings.length >= MAX_ROWS,
   }
 }

@@ -287,7 +287,7 @@ function buildCard(col: StatColumn, all: OpsDayRow[]): ColumnCard {
     }
 
     case 'Call Request': {
-      // Flight bookings and Hotel / Flight Only files never get a call request.
+      // Flight bookings never count; Hotel Only files follow the board setting.
       const asked = live.filter(callApplies)
       const ap = by(asked, r => r.call.approval)
       const items = stateItems(asked, callState, { DONE: 'Accepted', PARTIAL: 'Asked, waiting', PENDING: 'Not asked' })
@@ -302,7 +302,7 @@ function buildCard(col: StatColumn, all: OpsDayRow[]): ColumnCard {
             tone: ({ approved: 'emerald', pending: 'amber', not_requested: 'rose', unknown: 'slate' } as const)[k],
           })) },
         ],
-        note: [skipped ? `${skipped} flight / Hotel Only booking${skipped === 1 ? '' : 's'} not counted — no call request applies.` : '', cancelledNote]
+        note: [skipped ? `${skipped} ${live.some(r => r.hotelOnly && !r.flightOnly && !callApplies(r)) ? 'flight / Hotel Only' : 'flight'} booking${skipped === 1 ? '' : 's'} not counted.` : '', cancelledNote]
           .filter(Boolean).join(' ') || undefined,
       }
     }
