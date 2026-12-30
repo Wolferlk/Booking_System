@@ -14,6 +14,9 @@ import {
   type AgendaSettingsView, type OwnAgendaSettings, type RuleId, type RuleValues, type SettingChange, type SettingLogEntry,
 } from '@/lib/agenda-settings'
 
+import { SERVICE_TYPE_LIST_KEY, parseServiceTypeList } from '@/lib/service-type-list'
+import { applyTypeOps, cleanTypeOps, loadServiceTypeList, lockedTyped, typedServiceTypes } from '@/lib/service-type-list-server'
+
 const AUTOGEN_KEY = 'ai_auto_agenda_generate'
 /** MySQL TEXT stops at 65,535 bytes; stay clear of it. */
 const MAX_ROW_BYTES = 60_000
@@ -61,9 +64,14 @@ function valuesOf(raw: Map<string, string>): { values: RuleValues; own: OwnAgend
 }
 
 export async function loadAgendaSettingsView(canManage: boolean): Promise<AgendaSettingsView> {
-  const raw = await readRaw(prisma)
+  const [raw, list, typed] = await Promise.all([
+    readRaw(prisma),
+    loadServiceTypeList(),
+    typedServiceTypes().catch(() => [] as string[]),
+  ])
   const { values, own } = valuesOf(raw)
-  return { values, hotels: own.hotels, autoGenerate: raw.get(AUTOGEN_KEY) !== 'false', canManage }
+  return { values, hotels: own.hotels, autoGenerate: raw.get(AUTOGEN_KEY) !== 'false',
+    serviceTypes: list.types, typedServiceTypes: lockedTyped(typed, list), canManage }
 }
 
 export class AgendaSettingsError extends Error {
@@ -77,6 +85,8 @@ export interface SaveInput {
   base?: Record<string, unknown>
   addHotels?: unknown[]
   removeHotels?: unknown[]
+  /** Changes to the service type list (TypeOps). */
+  serviceTypes?: unknown
   note?: unknown
   bookingRef?: unknown
 }
@@ -103,6 +113,11 @@ export async function saveAgendaSettings(input: SaveInput, user: { id: string; n
   })
   const removeKeys = new Set((input.removeHotels ?? []).filter((h): h is string => typeof h === 'string').map(listedHotelKey))
 
+  const typeOps = cleanTypeOps(input.serviceTypes)
+  const typesTouched = typeOps.add.length + typeOps.edit.length + typeOps.remove.length > 0
+  // Read outside the transaction: it scans agenda lines and must not hold it open.
+  const typed = typeOps.add.length || typeOps.edit.length ? await typedServiceTypes() : []
+
   const changes = await prisma.$transaction(async tx => {
     const raw = await readRaw(tx)
     const { values: before, own } = valuesOf(raw)
@@ -128,12 +143,24 @@ export async function saveAgendaSettings(input: SaveInput, user: { id: string; n
     if (added.length || removed.length) {
       out.push({ id: 'hotels', label: 'Hotels without SIC transfers', added: slim(added), removed: slim(removed) })
     }
+    // Service type list
+    let nextTypes: string | null = null
+    if (typesTouched) {
+      const row = await tx.systemSetting.findUnique({ where: { key: SERVICE_TYPE_LIST_KEY } })
+      const r = applyTypeOps(parseServiceTypeList(row?.value), typeOps, typed, user.name, at)
+      if ('error' in r) throw new AgendaSettingsError(r.error, r.stale ? 409 : 400)
+      if (r.changes.added.length || r.changes.removed.length || r.changes.edited.length) {
+        out.push({ id: 'serviceTypes', label: 'Service Type dropdown', types: r.changes })
+        nextTypes = JSON.stringify({ ...r.next, updatedAt: at, updatedBy: user.name })
+      }
+    }
     if (!out.length) return out
 
     const put = async (key: string, value: string) => {
-      if (Buffer.byteLength(value) > MAX_ROW_BYTES) throw new AgendaSettingsError('The hotel list is too long to save. Remove some hotels or shorten the reasons.')
+      if (Buffer.byteLength(value) > MAX_ROW_BYTES) throw new AgendaSettingsError(key === SERVICE_TYPE_LIST_KEY ? 'The service type list is too long to save. Remove some types.' : 'The hotel list is too long to save. Remove some hotels or shorten the reasons.')
       await tx.systemSetting.upsert({ where: { key }, update: { value }, create: { key, value } })
     }
+    if (nextTypes) await put(SERVICE_TYPE_LIST_KEY, nextTypes)
     const ownTouched = AGENDA_RULES.some(r => r.store === 'own' && touched.has(r.id))
     if (ownTouched || added.length || removed.length) {
       const rules: Partial<Record<RuleId, boolean>> = { ...own.rules }

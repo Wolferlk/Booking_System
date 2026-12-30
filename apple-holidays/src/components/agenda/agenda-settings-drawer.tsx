@@ -13,12 +13,14 @@ import { createPortal } from 'react-dom'
 import { toast } from 'sonner'
 import {
   Ban, BusFront, Check, Clock3, FileText, History, ListChecks, Loader2, Lock, Minus, Plus, RotateCcw, Search,
-  Settings, Sparkles, TriangleAlert, Undo2, X,
+  Settings, Sparkles, Tags, TriangleAlert, Undo2, X,
 } from 'lucide-react'
 import {
   AGENDA_RULES, DEFAULT_RULE_VALUES, RULE_BY_ID, RULE_GROUPS, listedHotelFor, listedHotelKey, valueText,
   type AgendaRule, type AgendaSettingsView, type RuleGroup, type RuleScope, type RuleValues, type SettingChange, type SettingLogEntry,
 } from '@/lib/agenda-settings'
+import { NO_TYPE_OPS, typeKey, type TypeOps } from '@/lib/service-type-list'
+import ServiceTypesTab from '@/components/agenda/service-types-tab'
 
 const RULES = AGENDA_RULES as readonly AgendaRule[]
 const GROUP_ICON: Record<RuleGroup, typeof Clock3> = { sic: BusFront, services: ListChecks, times: Clock3, text: FileText }
@@ -26,8 +28,8 @@ const SCOPE_TEXT: Record<RuleScope, string> = { ALL: '', VIETNAM: 'Vietnam', SRI
 const API = '/api/agenda-settings'
 
 interface HotelDraft { hotel: string; note: string }
-interface Draft { values: RuleValues; add: HotelDraft[]; remove: string[] }
-const EMPTY: Draft = { values: {}, add: [], remove: [] }
+interface Draft { values: RuleValues; add: HotelDraft[]; remove: string[]; types: TypeOps }
+const EMPTY: Draft = { values: {}, add: [], remove: [], types: NO_TYPE_OPS }
 
 const when = (iso: string) => new Date(iso).toLocaleString('en-GB', { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' })
 
@@ -57,7 +59,7 @@ function Drawer({ bookingRef, hotels, onSaved, onClose }: { bookingRef: string; 
   const [draft, setDraft] = useState<Draft>(EMPTY)
   const [note, setNote] = useState('')
   const [saving, setSaving] = useState(false)
-  const [tab, setTab] = useState<'rules' | 'history'>('rules')
+  const [tab, setTab] = useState<'rules' | 'types' | 'history'>('rules')
   const [q, setQ] = useState('')
   const [changedOnly, setChangedOnly] = useState(false)
   const [askClose, setAskClose] = useState(false)
@@ -98,6 +100,18 @@ function Drawer({ bookingRef, hotels, onSaved, onClose }: { bookingRef: string; 
         ? [{ id: r.id, label: r.label, from: view.values[r.id], to: draft.values[r.id] }] : [])
     if (draft.add.length || draft.remove.length) {
       out.push({ id: 'hotels', label: 'Hotels without SIC transfers', added: draft.add, removed: draft.remove.map(hotel => ({ hotel, note: '' })) })
+    }
+    const { types } = draft
+    if (types.add.length || types.edit.length || types.remove.length) {
+      const byId = new Map(view.serviceTypes.map(t => [t.id, t]))
+      out.push({
+        id: 'serviceTypes', label: 'Service Type dropdown',
+        types: {
+          added: types.add,
+          removed: types.remove.flatMap(id => byId.get(id) ?? []),
+          edited: types.edit.flatMap(e => { const from = byId.get(e.id); return from ? [{ from, to: e }] : [] }),
+        },
+      })
     }
     return out
   }, [view, draft])
@@ -142,21 +156,30 @@ function Drawer({ bookingRef, hotels, onSaved, onClose }: { bookingRef: string; 
   /** Old values of a log entry → the draft. Nothing is saved until Save. */
   function undo(entry: SettingLogEntry) {
     if (!view) return
-    const next: Draft = { values: {}, add: [], remove: [] }
+    const next: Draft = { values: {}, add: [], remove: [], types: { add: [], edit: [], remove: [] } }
+    const typeNow = (name: string) => view.serviceTypes.find(t => typeKey(t.name) === typeKey(name))
     const have = new Set(view.hotels.map(h => listedHotelKey(h.hotel)))
     for (const c of entry.changes) {
       if ('added' in c) {
         next.remove.push(...c.added.filter(h => have.has(listedHotelKey(h.hotel))).map(h => h.hotel))
         next.add.push(...c.removed.filter(h => !have.has(listedHotelKey(h.hotel))))
+      } else if ('types' in c) {
+        next.types.remove.push(...c.types.added.flatMap(t => typeNow(t.name)?.id ?? []))
+        next.types.add.push(...c.types.removed.filter(t => !typeNow(t.name)))
+        for (const e of c.types.edited) {
+          const cur = typeNow(e.to.name)
+          if (cur) next.types.edit.push({ ...e.from, id: cur.id, was: cur.name })
+        }
       } else if ('from' in c && RULE_BY_ID.has(c.id) && view.values[c.id] !== c.from) next.values[c.id] = c.from
     }
-    if (!Object.keys(next.values).length && !next.add.length && !next.remove.length) {
+    if (!Object.keys(next.values).length && !next.add.length && !next.remove.length
+      && !next.types.add.length && !next.types.edit.length && !next.types.remove.length) {
       toast.info('Already back to how it was before that change')
       return
     }
     setDraft(next)
     setNote(`Undo of ${entry.by}’s change, ${when(entry.at)}`)
-    setTab('rules')
+    setTab(entry.changes.every(c => c.id === 'serviceTypes') ? 'types' : 'rules')
     toast.info('Old values loaded. Check them, then Save.')
   }
 
@@ -170,17 +193,23 @@ function Drawer({ bookingRef, hotels, onSaved, onClose }: { bookingRef: string; 
         body: JSON.stringify({
           values: draft.values,
           base: Object.fromEntries(Object.keys(draft.values).map(id => [id, view.values[id]])),
-          addHotels: draft.add, removeHotels: draft.remove, note, bookingRef,
+          addHotels: draft.add, removeHotels: draft.remove, serviceTypes: draft.types, note, bookingRef,
         }),
       })
       const j = await res.json().catch(() => ({}))
       if (!res.ok || !j.success) {
         toast.error(j.error || 'Could not save. Nothing was changed.')
-        if (res.status === 409) void loadView()
+        if (res.status === 409) {
+          // The list moved under this draft: its type edits no longer point at what is stored.
+          setDraft(d => ({ ...d, types: { ...d.types, edit: [], remove: [] } }))
+          void loadView()
+        }
         return
       }
       setView(j.data); setDraft(EMPTY); setNote('')
-      toast.success('Agenda settings saved', { description: 'Used for agendas generated from now on. Saved agendas are unchanged.' })
+      toast.success('Agenda settings saved', { description: pending.every(c => c.id === 'serviceTypes')
+        ? 'The Service Type dropdown is updated. Saved agendas are unchanged.'
+        : 'Used for agendas generated from now on. Saved agendas are unchanged.' })
       onSaved()
       void loadLog()
     } catch { toast.error('Could not reach the server. Nothing was changed.') } finally { setSaving(false) }
@@ -220,7 +249,7 @@ function Drawer({ bookingRef, hotels, onSaved, onClose }: { bookingRef: string; 
             </dl>
           )}
           <div className="mt-3 flex gap-5" role="tablist">
-            {([['rules', 'Rules', Settings], ['history', 'History', History]] as const).map(([id, text, Icon]) => (
+            {([['rules', 'Rules', Settings], ['types', 'Service types', Tags], ['history', 'History', History]] as const).map(([id, text, Icon]) => (
               <button key={id} type="button" role="tab" aria-selected={tab === id} onClick={() => setTab(id)}
                 className={`-mb-px flex items-center gap-1.5 border-b-2 pb-2 text-[13px] font-semibold ${tab === id ? 'border-indigo-600 text-indigo-700' : 'border-transparent text-slate-500 hover:text-slate-800'}`}>
                 <Icon className="h-3.5 w-3.5" /> {text}
@@ -237,6 +266,13 @@ function Drawer({ bookingRef, hotels, onSaved, onClose }: { bookingRef: string; 
             <div className="rounded-lg bg-rose-50 px-3 py-2 text-[12.5px] text-rose-700">{error} <button type="button" onClick={() => void loadView()} className="font-semibold underline">Try again</button></div>
           ) : !view ? (
             <div className="space-y-3">{[0, 1, 2, 3, 4].map(i => <div key={i} className="h-20 animate-pulse rounded-xl bg-slate-100" />)}</div>
+          ) : tab === 'types' ? (
+            <>
+              {!canManage && (
+                <p className="mb-4 flex items-center gap-2 text-[12px] text-slate-600"><Lock className="h-3.5 w-3.5" /> You can view this list. Only admins can change it.</p>
+              )}
+              <ServiceTypesTab view={view} ops={draft.types} disabled={!canManage || saving} onChange={types => setDraft(d => ({ ...d, types }))} />
+            </>
           ) : (
             <div className="space-y-6">
               <div className="flex items-center gap-2">
@@ -450,6 +486,13 @@ function ChangeLines({ changes }: { changes: SettingChange[] }) {
           {c.label}
           {c.added.map(h => <span key={`a${h.hotel}`} className="block pl-3 text-emerald-800">Added {h.hotel}{h.note && `: ${h.note}`}</span>)}
           {c.removed.map(h => <span key={`r${h.hotel}`} className="block pl-3 text-rose-700">Removed {h.hotel}</span>)}
+        </div>
+      ) : 'types' in c ? (
+        <div key={i} className="text-[12px] text-slate-700">
+          {c.label}
+          {c.types.added.map(t => <span key={`a${t.name}`} className="block pl-3 text-emerald-800">Added {t.name}</span>)}
+          {c.types.edited.map(e => <span key={`e${e.from.name}`} className="block pl-3 text-slate-900">{e.from.name !== e.to.name ? `Renamed ${e.from.name} → ${e.to.name}` : `New look for ${e.to.name}`}</span>)}
+          {c.types.removed.map(t => <span key={`r${t.name}`} className="block pl-3 text-rose-700">Removed {t.name}</span>)}
         </div>
       ) : 'text' in c ? (
         <p key={i} className="text-[12px] text-slate-700">{c.label}: <b className="text-slate-900">{c.text}</b></p>

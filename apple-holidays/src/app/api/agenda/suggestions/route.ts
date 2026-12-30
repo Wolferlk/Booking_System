@@ -4,7 +4,8 @@ import { authOptions } from '@/lib/auth'
 import { prisma } from '@/lib/prisma'
 import { buildApiError, buildApiSuccess } from '@/lib/utils'
 import { mergeSuggestions, seedSuggestions, isVietnamCountry, mealPlanFullName } from '@/lib/agenda-suggestions'
-import { SERVICE_TYPE_VALUES, matchBuiltInServiceType } from '@/lib/service-types'
+import type { TypeLook } from '@/lib/service-type-list'
+import { loadServiceTypeList, lockedTyped, typedServiceTypes } from '@/lib/service-type-list-server'
 
 export const dynamic = 'force-dynamic'
 
@@ -67,21 +68,16 @@ export async function GET(req: NextRequest) {
 
   // Service types the desk typed in themselves — every country, most used first.
   // Built-in codes are left out; the page lists those itself.
+  // Types made in Agenda settings come separately with their colour and icon;
+  // names renamed or removed there are not offered again.
   let serviceTypes: string[] = []
+  let addedServiceTypes: TypeLook[] = []
+  let retiredServiceTypes: string[] = []
   try {
-    const rows = await prisma.$queryRawUnsafe<Row[]>(
-      `SELECT TRIM(serviceType) AS value
-         FROM agenda_items
-        WHERE TRIM(serviceType) <> ''
-        GROUP BY value
-        ORDER BY COUNT(*) DESC
-        LIMIT ?`,
-      PER_FIELD,
-    )
-    const builtIn = new Set<string>(SERVICE_TYPE_VALUES)
-    // Near-misses of a built-in label ("…another vendo") are that built-in type,
-    // not a second option (QA 18 Dec 2026).
-    serviceTypes = rows.map(r => String(r.value)).filter(v => v && !builtIn.has(v) && !matchBuiltInServiceType(v))
+    const list = await loadServiceTypeList()
+    addedServiceTypes = list.types.map(({ name, color, icon }) => ({ name, color, icon }))
+    retiredServiceTypes = list.retired
+    serviceTypes = lockedTyped(await typedServiceTypes(), list)
   } catch {
     // Convenience only — the built-in list still works.
   }
@@ -109,6 +105,8 @@ export async function GET(req: NextRequest) {
 
   return buildApiSuccess({
     serviceTypes,
+    addedServiceTypes,
+    retiredServiceTypes,
     mealPlans,
     location:  mergeSuggestions(past.location,  seedSuggestions('location',  country)),
     fromPoint: mergeSuggestions(past.fromPoint, seedSuggestions('fromPoint', country)),

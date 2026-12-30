@@ -51,6 +51,8 @@ import IncludePicker, { IncludeChips, UnplacedIncludesNotice } from '@/component
 import MovementWhatsAppModal, { MovementWhatsAppButton, type MovementSendSummary } from '@/components/agenda/movement-whatsapp-modal'
 import { type VendorSyncUpdate } from '@/components/agenda/vn-vendor-sync-panel'
 import { takesIncludes, type AgendaInclude } from '@/lib/vn-includes/shared'
+import { TYPE_ICON, TYPE_LOOK } from '@/components/agenda/service-type-look'
+import { typeKey, type TypeLook } from '@/lib/service-type-list'
 import AgendaSettingsButton from '@/components/agenda/agenda-settings-drawer'
 import SectionLogsButton from '@/components/logs/section-logs-button'
 import ExcelMcGenerate, { type ExcelMcApply } from '@/components/agenda/excel-mc-generate'
@@ -861,20 +863,28 @@ export default function AgendaPage() {
   })
   /** Service types the desk has typed in on past agendas (any country). */
   const [savedCustomServiceTypes, setSavedCustomServiceTypes] = useState<string[]>([])
+  /** Types made in Agenda settings, and the names renamed or removed there. */
+  const [addedServiceTypes, setAddedServiceTypes] = useState<TypeLook[]>([])
+  const [retiredServiceTypes, setRetiredServiceTypes] = useState<string[]>([])
+  const [suggestionsVersion, setSuggestionsVersion] = useState(0)
   /** Meal plans used on past agendas (any country), as full names. */
   const [savedMealPlans, setSavedMealPlans] = useState<string[]>([])
 
   /**
-   * Service Type dropdown: the built-in list, then custom types saved on past
-   * agendas, then ones typed on this chart but not saved yet — so a new type
+   * Service Type dropdown: the built-in list, then the types made in Agenda
+   * settings, then custom types saved on past agendas, then ones typed on this chart but not saved yet — so a new type
    * typed on one movement can be picked on the next straight away.
    */
+  const addedTypeByKey = new Map(addedServiceTypes.map(t => [typeKey(t.name), t]))
+  const retiredTypeKeys = new Set(retiredServiceTypes.map(typeKey))
   const serviceTypeOptions = Array.from(new Set([
     ...SERVICE_TYPES.map(s => s.label),
+    ...addedServiceTypes.map(t => t.name),
     // A near-miss of a built-in label ("…another vendo") is that type, not a
     // second option (QA 18 Dec 2026).
     ...savedCustomServiceTypes.filter(v => !matchBuiltInServiceType(v)),
-    ...items.map(x => (x.serviceType ?? '').trim()).filter(v => v && !isBuiltInServiceType(v) && !matchBuiltInServiceType(v)),
+    ...items.map(x => (x.serviceType ?? '').trim()).filter(v => v && !isBuiltInServiceType(v) && !matchBuiltInServiceType(v)
+      && !addedTypeByKey.has(typeKey(v)) && !retiredTypeKeys.has(typeKey(v))),
   ]))
   /** Labels left out of the dropdown on a movement at a hotel with no SIC pickup. */
   const sicPickupLabels = new Set<string>(SIC_PICKUP_TYPES.map(t => SERVICE_TYPE_LABELS[t]))
@@ -930,6 +940,8 @@ export default function AgendaPage() {
       .then(json => {
         if (!live || !json.success) return
         setSavedCustomServiceTypes(Array.isArray(json.data.serviceTypes) ? json.data.serviceTypes : [])
+        setAddedServiceTypes(Array.isArray(json.data.addedServiceTypes) ? json.data.addedServiceTypes : [])
+        setRetiredServiceTypes(Array.isArray(json.data.retiredServiceTypes) ? json.data.retiredServiceTypes : [])
         setSavedMealPlans(Array.isArray(json.data.mealPlans) ? json.data.mealPlans : [])
         setRouteOptions(o => ({
           location:  mergeSuggestions(json.data.location,  o.location),
@@ -939,7 +951,7 @@ export default function AgendaPage() {
       })
       .catch(() => { /* keep the seed list — suggestions are a convenience */ })
     return () => { live = false }
-  }, [booking?.operationCountry])
+  }, [booking?.operationCountry, suggestionsVersion])
 
   async function loadCcDefaults() {
     setCcLoading(true)
@@ -2181,7 +2193,7 @@ export default function AgendaPage() {
               <AgendaSettingsButton
                 bookingRef={ref}
                 hotels={(booking?.accommodations ?? []).map(a => a.hotel)}
-                onSaved={() => { loadAgendaRules(); noSicStays.reload() }}
+                onSaved={() => { loadAgendaRules(); noSicStays.reload(); setSuggestionsVersion(v => v + 1) }}
                 className="self-center"
               />
             )}
@@ -2846,10 +2858,12 @@ export default function AgendaPage() {
 
         {/* ── MOVEMENT ITEMS ── */}
         {!generating && items.map((item, i) => {
-          // A custom (typed-in) type has no entry of its own — show it as a plain badge.
+          // A type made in Agenda settings has its own colour and icon; one typed
+          // straight into a line is a plain badge.
+          const addedType  = isBuiltInServiceType(item.serviceType) ? undefined : addedTypeByKey.get(typeKey(item.serviceType))
           const svcType    = SERVICE_TYPES.find(s => s.value === item.serviceType)
             ?? (item.serviceType.trim()
-              ? { value: item.serviceType, label: item.serviceType, color: 'gray' as const, icon: MapPin }
+              ? { value: item.serviceType, label: item.serviceType, color: addedType?.color ?? 'gray' as const, icon: addedType ? TYPE_ICON[addedType.icon] : MapPin }
               : undefined)
           const isAssigning = assigningIdx === i
           // Stay marked "No SIC pickup" on this booking → SIC Tour / SIC Transfer not offered.
@@ -2895,6 +2909,7 @@ export default function AgendaPage() {
                 )}
                 {(() => {
                   const strip = SERVICE_STRIP[item.serviceType]
+                    ?? (addedType ? { ...TYPE_LOOK[addedType.color], icon: TYPE_ICON[addedType.icon] } : undefined)
                   return (
                     <div className={`w-9 flex-shrink-0 flex items-start justify-center pt-4 ${strip?.bg ?? 'bg-slate-200'}`}>
                       <span className={`w-6 h-6 rounded-full flex items-center justify-center ${strip?.iconBg ?? 'bg-slate-100'} ${strip?.iconColor ?? 'text-slate-500'}`}>
@@ -2941,18 +2956,22 @@ export default function AgendaPage() {
                             value={serviceTypeLabel(item.serviceType) || item.serviceType}
                             // This row's own half-typed text is not a suggestion.
                             options={serviceTypeOptions.filter(o =>
-                              (o !== item.serviceType.trim() || savedCustomServiceTypes.includes(o)) &&
+                              (o !== item.serviceType.trim() || savedCustomServiceTypes.includes(o) || addedTypeByKey.has(typeKey(o))) &&
                               !(noSic && sicPickupLabels.has(o)))}
                             onChange={text => {
                               // A built-in label (any case) becomes its code; anything
                               // else is kept exactly as typed — the server tidies it.
                               const code = normaliseServiceType(text)
-                              const next = code && isBuiltInServiceType(code) ? code : text
+                              const next = code && isBuiltInServiceType(code) ? code
+                                // Same for a type made in settings; a trailing space is still being typed.
+                                : text === text.trim() ? addedTypeByKey.get(typeKey(text))?.name ?? text : text
                               editRowText(i, { serviceType: next })
                             }}
                           />
-                          {item.serviceType.trim() && !isBuiltInServiceType(item.serviceType) && (
-                            <p className="mt-0.5 text-[10px] text-amber-600">Custom type — saved as typed and added to the list</p>
+                          {item.serviceType.trim() && !isBuiltInServiceType(item.serviceType) && !addedType && (
+                            <p className="mt-0.5 text-[10px] text-amber-600">{retiredTypeKeys.has(typeKey(item.serviceType))
+                              ? 'No longer in the list. This line keeps it until you change it.'
+                              : 'Custom type — saved as typed and added to the list'}</p>
                           )}
                           {noSic && (
                             isSicPickupType(item.serviceType)

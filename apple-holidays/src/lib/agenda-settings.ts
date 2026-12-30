@@ -18,6 +18,7 @@
  *
  * Pure: shared by the generator, the API and the agenda page.
  */
+import type { AddedServiceType, TypeLook } from '@/lib/service-type-list'
 import { ARRIVAL_MIN_RANGE, DEFAULT_FLIGHT_PICKUP_RULES, DEPARTURE_MIN_RANGE, durationLabel } from './flight-pickup-rules'
 import { hotelTokens, namesHotel } from './no-sic-hotels'
 import { stayKeyOf, type NoSicStayMark, type StayLike } from './no-sic-stays'
@@ -254,6 +255,7 @@ export function mergeMarks(manual: NoSicStayMark[], fromList: NoSicStayMark[]): 
 export type SettingChange =
   | { id: string; label: string; from: boolean | number; to: boolean | number }
   | { id: 'hotels'; label: string; added: { hotel: string; note: string }[]; removed: { hotel: string; note: string }[] }
+  | { id: 'serviceTypes'; label: string; types: { added: TypeLook[]; removed: TypeLook[]; edited: { from: TypeLook; to: TypeLook }[] } }
   /** Edited on the Settings page in a way this panel has no single value for. */
   | { id: 'other'; label: string; text: string }
 
@@ -284,5 +286,9 @@ export interface AgendaSettingsView {
   hotels: ListedHotel[]
   /** Settings → AI Token Controls → Auto-Generate Agenda. Password-protected there, so shown only. */
   autoGenerate: boolean
+  /** Service types made in settings: the only ones that can be renamed or removed. */
+  serviceTypes: AddedServiceType[]
+  /** Service types typed on past agendas: in the dropdown, locked. */
+  typedServiceTypes: string[]
   canManage: boolean
 }
