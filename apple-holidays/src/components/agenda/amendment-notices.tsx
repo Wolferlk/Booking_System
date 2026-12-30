@@ -13,7 +13,9 @@
  *                           page (components/layout/amendment-global-notices.tsx,
  *                           2026-12-18); there "Open" goes to the desk.
  *   <AmendmentPoster>       All Bookings: a poster across the top listing every
- *                           confirmed booking that needs updating.
+ *                           confirmed booking that needs updating. Test bookings
+ *                           are left out; its "Show tests" switch (off by
+ *                           default, kept per browser) brings them in here only.
  *
  * Acknowledge everywhere = POST /api/bookings/[ref]/agenda/confirm {action:'ack'}.
  * After that the booking leaves the popup and the side stack, and moves to the
@@ -23,7 +25,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import Link from 'next/link'
 import { toast } from 'sonner'
 import {
-  AlertTriangle, ArrowRight, BellRing, CheckCheck, ChevronDown, ChevronUp, CloudDownload, Eye, Lock,
+  AlertTriangle, ArrowRight, BellRing, CheckCheck, ChevronDown, ChevronUp, CloudDownload, Eye, FlaskConical, Lock,
   RefreshCw, X,
 } from 'lucide-react'
 import type { AmendFeedItem, AmendFeedPayload } from '@/lib/agenda-amendments-shared'
@@ -32,18 +34,22 @@ const POLL_MS = 60_000
 
 // ─── data ────────────────────────────────────────────────────────────────────
 
-export function useAmendmentFeed() {
+export function useAmendmentFeed(includeTests = false) {
   const [data, setData] = useState<AmendFeedPayload>({ items: [], canAck: false })
   const [loaded, setLoaded] = useState(false)
   const [busy, setBusy] = useState<string | null>(null)
 
+  // Only the newest request may set the list, so a slow answer from before the
+  // tests switch was flipped cannot overwrite the new one.
+  const latest = useRef(0)
   const load = useCallback(async () => {
+    const mine = ++latest.current
     try {
-      const res = await fetch('/api/agenda-amendments', { cache: 'no-store' })
+      const res = await fetch(`/api/agenda-amendments${includeTests ? '?tests=include' : ''}`, { cache: 'no-store' })
       const json = await res.json()
-      if (json?.success) setData(json.data as AmendFeedPayload)
+      if (json?.success && mine === latest.current) setData(json.data as AmendFeedPayload)
     } catch { /* quiet — the next poll tries again */ } finally { setLoaded(true) }
-  }, [])
+  }, [includeTests])
 
   useEffect(() => {
     void load()
@@ -328,14 +334,45 @@ export function AmendmentSideNotices({ feed, onOpen }: { feed: AmendmentFeed; on
 // ─── poster (All Bookings) ───────────────────────────────────────────────────
 
 const POSTER_KEY = 'amend-poster-folded:v1'
+const POSTER_TESTS_KEY = 'amend-poster-tests:v1'
+
+/** Show / hide test bookings in the poster. `plain` = on the light bar, not the coloured header. */
+function TestsSwitch({ on, count, onChange, plain }: { on: boolean; count: number; onChange: (v: boolean) => void; plain?: boolean }) {
+  return (
+    <button type="button" role="switch" aria-checked={on} onClick={() => onChange(!on)}
+      title={on ? 'Test bookings are shown in this notice. Switch off to hide them.' : 'Test bookings are hidden from this notice. Switch on to show them.'}
+      className={`inline-flex h-8 items-center gap-2 rounded-lg px-2.5 text-[11px] font-bold ring-1 ${plain
+        ? 'bg-white text-violet-700 ring-violet-200 hover:bg-violet-50'
+        : 'bg-white/15 text-white ring-white/30 hover:bg-white/25'}`}>
+      <FlaskConical className="h-3.5 w-3.5" />
+      Show tests ({count})
+      <span className={`relative h-4 w-7 rounded-full transition-colors ${on ? 'bg-emerald-500' : plain ? 'bg-slate-300' : 'bg-black/30'}`}>
+        <span className={`absolute top-0.5 h-3 w-3 rounded-full bg-white shadow transition-all ${on ? 'left-3.5' : 'left-0.5'}`} />
+      </span>
+    </button>
+  )
+}
 
 export function AmendmentPoster() {
-  const feed = useAmendmentFeed()
+  const [showTests, setShowTests] = useState(false)
+  useEffect(() => { try { setShowTests(localStorage.getItem(POSTER_TESTS_KEY) === '1') } catch { /* ignore */ } }, [])
+  const toggleTests = (v: boolean) => { setShowTests(v); try { localStorage.setItem(POSTER_TESTS_KEY, v ? '1' : '0') } catch { /* ignore */ } }
+  const feed = useAmendmentFeed(showTests)
+  const testCount = feed.testCount ?? 0
   const [folded, setFolded] = useState(false)
   useEffect(() => { try { setFolded(localStorage.getItem(POSTER_KEY) === '1') } catch { /* ignore */ } }, [])
   const fold = (v: boolean) => { setFolded(v); try { localStorage.setItem(POSTER_KEY, v ? '1' : '0') } catch { /* ignore */ } }
 
-  if (!feed.items.length) return null
+  if (!feed.items.length) {
+    // Only test bookings are open: no poster, just the way to see them.
+    if (!testCount) return null
+    return (
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-violet-200 bg-violet-50/60 px-4 py-2">
+        <p className="text-[12px] text-violet-900">No confirmed agendas to update. {testCount} test booking{testCount === 1 ? ' is' : 's are'} hidden.</p>
+        <TestsSwitch plain on={showTests} count={testCount} onChange={toggleTests} />
+      </div>
+    )
+  }
   const hot = feed.fresh.length > 0
 
   return (
@@ -371,6 +408,7 @@ export function AmendmentPoster() {
                 <div className="text-[9.5px] font-bold uppercase tracking-wide">to update</div>
               </div>
             )}
+            {testCount > 0 && <TestsSwitch on={showTests} count={testCount} onChange={toggleTests} />}
             <button type="button" onClick={() => fold(!folded)}
               className="grid h-8 w-8 place-items-center rounded-lg bg-white/15 text-white ring-1 ring-white/30 hover:bg-white/25"
               title={folded ? 'Show the bookings' : 'Fold — the counts stay'}>
@@ -397,7 +435,10 @@ export function AmendmentPoster() {
                     {i.bookingRef}
                   </Link>
                 </div>
-                <p className="mt-0.5 truncate text-[11px] text-slate-500">{i.guest ?? '—'}{i.isNumber ? ` · ${i.isNumber}` : ''}</p>
+                <p className="mt-0.5 truncate text-[11px] text-slate-500">
+                  {i.isTest && <span className="mr-1 rounded bg-violet-600 px-1.5 py-px text-[9px] font-black uppercase tracking-wide text-white">Test</span>}
+                  {i.guest ?? '—'}{i.isNumber ? ` · ${i.isNumber}` : ''}
+                </p>
                 <p className="mt-1.5 line-clamp-2 text-[11.5px] font-semibold text-slate-800" title={i.latest.summary}>{i.latest.summary}</p>
                 <div className="mt-1 flex flex-wrap gap-1 text-[9.5px] font-bold">
                   <span className="rounded bg-amber-100 px-1.5 py-px text-amber-800">{i.latest.source}</span>

@@ -37,9 +37,13 @@ export interface AmendFeedItem extends AmendFeedEntry {
   dMinus: number
   /** An Apple System update was found and is waiting for a person. */
   asPending: boolean
+  /** On the Test Bookings register — only sent when tests were asked for. */
+  isTest?: boolean
 }
 
 export interface AmendFeedPayload {
   items: AmendFeedItem[]
+  /** Test bookings with an open amendment (in this user's countries), shown or not. */
+  testCount?: number
   canAck: boolean
 }
