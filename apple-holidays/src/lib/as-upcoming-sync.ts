@@ -484,6 +484,11 @@ export function largeChangeHold(p: AsSyncResult, today: string): { notes: string
     fields.add('contactEmail')
   }
 
+  if (p.leadGuestAsk && field('leadGuest')) {
+    notes.push(p.leadGuestAsk)
+    fields.add('leadGuest')
+  }
+
   for (const s of p.sections) {
     if (s.skipped) continue
     if (s.section === 'itinerary' && s.previousCount >= 4 && s.newCount < s.previousCount * HOLD_ROWS_SHARE) {

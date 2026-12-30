@@ -189,7 +189,7 @@ export async function repairB2cLeadName(params: {
  * "admin6611" would otherwise disappear from the booking page. It follows the
  * rename unless the traveller already has a note of their own.
  */
-async function moveSpecialNote(bookingRef: string, fromName: string, toName: string): Promise<void> {
+export async function moveSpecialNote(bookingRef: string, fromName: string, toName: string): Promise<void> {
   const fromKey = passengerNameKey(fromName)
   const toKey = passengerNameKey(toName)
   try {

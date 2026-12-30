@@ -324,35 +324,3 @@ export async function withFlowParties(mapped: MappedBookingInput): Promise<Mappe
     return mapped
   }
 }
-
-const nameKey = (v: unknown) => String(v ?? '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim()
-
-/**
- * The lead guest on an EXISTING booking, corrected to Flow's — but only while it
- * still holds AppleSystem's own guest name. A name somebody typed in OPS is a
- * decision and is never overwritten. One row, by primary key. Never throws.
- */
-export async function correctLeadGuestFromFlow(
-  bookingId: string,
-  mapped: MappedBookingInput,
-): Promise<boolean> {
-  try {
-    const guest = flowGuestDisplay(mapped.flowParties?.parties)
-    const appleName = mapped.flowParties?.appleGuestName
-    if (!guest || !appleName) return false
-    const { prisma } = await import('@/lib/prisma')
-    const lead = await prisma.passenger.findFirst({
-      where: { bookingId, isLead: true },
-      select: { id: true, name: true },
-    })
-    if (!lead) return false
-    if (nameKey(lead.name) === nameKey(guest)) return false
-    if (nameKey(lead.name) !== nameKey(appleName)) return false // edited in OPS — leave it
-    await prisma.passenger.update({ where: { id: lead.id }, data: { name: guest } })
-    console.log(`[flow-parties] ${mapped.bookingRef}: lead guest set from AI Quotation`)
-    return true
-  } catch (err) {
-    console.warn('[flow-parties] lead guest not corrected:', err instanceof Error ? err.message : err)
-    return false
-  }
-}

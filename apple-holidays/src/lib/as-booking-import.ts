@@ -203,7 +203,7 @@ export async function importMappedBooking(
     },
   })
 
-  await saveAsExtras(booking.bookingRef, mapped)
+  await saveAsExtras(booking.bookingRef, mapped, { guestName: mapped.passengers.find((p) => p.isLead)?.name })
 
   // The vehicle the quote was costed on ("Mini Coach - Standard (12 - 12)"),
   // saved now so the booking page reads it from OPS. Never throws.

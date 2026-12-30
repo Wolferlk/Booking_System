@@ -322,6 +322,7 @@ const AS_FIELD_LABEL: Record<string, string> = {
   quotedTotal: 'total', agent: 'agent', fileHandler: 'file handler', itinerary: 'itinerary',
   accommodations: 'hotels', passengers: 'guests', terms: 'terms', packageIncludes: 'includes',
   packageExcludes: 'excludes', valueAddedServices: 'value-added', contactEmail: 'contact email',
+  leadGuest: 'lead guest',
 }
 
 /**

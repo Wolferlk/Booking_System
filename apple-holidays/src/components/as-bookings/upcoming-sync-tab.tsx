@@ -118,7 +118,7 @@ const FIELD_LABEL: Record<string, string> = {
   quotedTotal: 'Total', currency: 'Currency', agent: 'Agent', agentBookingId: 'Agent ref',
   agentEmail: 'Agent email', fileHandler: 'File handler', isNumber: 'IS number', cntlNumber: 'Control no',
   terms: 'Terms', packageIncludes: 'Includes', packageExcludes: 'Excludes', valueAddedServices: 'Value-added',
-  contactEmail: 'Contact email', itinerary: 'Itinerary', accommodations: 'Hotels',
+  contactEmail: 'Contact email', leadGuest: 'Lead guest', itinerary: 'Itinerary', accommodations: 'Hotels',
   passengers: 'Guests', emergencyContacts: 'Emergency contacts',
 }
 const label = (f: string) => FIELD_LABEL[f] ?? f

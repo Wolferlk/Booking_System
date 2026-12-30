@@ -114,7 +114,7 @@ function humanField(f: string): string {
 
 const FIELD_SECTION: [RegExp, string][] = [
   [/^contact|^agent(Email|Phone|Whatsapp|Address)/i, 'contact'],
-  [/^passenger|^pax/i, 'passengers'],
+  [/^passenger|^pax|^leadGuest/i, 'passengers'],
   [/^flight/i, 'flights'],
   [/^accommodation|^hotel/i, 'accommodation'],
   [/^agenda|^itinerary/i, 'agenda'],

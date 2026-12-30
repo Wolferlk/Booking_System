@@ -729,6 +729,7 @@ export const FIELD_LABELS: Record<string, string> = {
   packageExcludes: 'Package excludes',
   valueAddedServices: 'Value-added services',
   contactEmail: 'Contact email',
+  leadGuest: 'Lead guest name',
 }
 
 export const SECTION_LABELS: Record<SectionChange['section'], string> = {

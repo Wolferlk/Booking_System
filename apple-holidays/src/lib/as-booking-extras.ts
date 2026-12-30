@@ -10,6 +10,8 @@
  *   dayRoutes    ← itinerary[].route              ("Hanoi -> Da Nang( City Center)")
  *   guestEmail   ← the Client Email last read     (tells an email Apple gave us
  *                  from one typed in OPS — see contactEmail in as-booking-sync)
+ *   guestName    ← the lead guest the last import / sync put on the booking
+ *                  (same purpose — see as-lead-guest.ts)
  *
  * They live in `system_settings` under `as_extras:<bookingRef>` as one JSON
  * blob — the same no-migration approach as `as_sync_state:` in
@@ -45,6 +47,8 @@ export interface AsBookingExtras {
   dayRoutes: AsDayRoute[]
   /** AppleSystem's own guest email, as last read. Not necessarily the booking's. */
   guestEmail?: string | null
+  /** The lead guest name the last import / sync left on the booking. */
+  guestName?: string | null
   updatedAt: string
 }
 
@@ -62,6 +66,7 @@ export async function getAsExtras(bookingRef: string): Promise<AsBookingExtras |
       salesPerson: v.salesPerson ?? null,
       dayRoutes: Array.isArray(v.dayRoutes) ? v.dayRoutes : [],
       guestEmail: v.guestEmail ?? null,
+      guestName: v.guestName ?? null,
       updatedAt: v.updatedAt ?? row.updatedAt.toISOString(),
     }
   } catch (err) {
@@ -73,8 +78,15 @@ export async function getAsExtras(bookingRef: string): Promise<AsBookingExtras |
 /**
  * Store the extras from a freshly mapped quote. Same non-destructive rule as
  * the sync: an empty upstream value never blanks one already stored.
+ *
+ * `guestName` is passed only by a caller that knows the booking now carries that
+ * name; an itinerary-only refresh must not claim a rename it did not make.
  */
-export async function saveAsExtras(bookingRef: string, mapped: MappedBookingInput): Promise<void> {
+export async function saveAsExtras(
+  bookingRef: string,
+  mapped: MappedBookingInput,
+  opts: { guestName?: string | null } = {},
+): Promise<void> {
   try {
     // Agent ID / Sales Person as the voucher prints them, for callers that did
     // not already ask the AI Quotation system (refetch, public API). Import and
@@ -86,6 +98,7 @@ export async function saveAsExtras(bookingRef: string, mapped: MappedBookingInpu
       salesPerson: mapped.salesPerson ?? prev?.salesPerson ?? null,
       dayRoutes: mapped.dayRoutes.length > 0 ? mapped.dayRoutes : prev?.dayRoutes ?? [],
       guestEmail: mapped.contactEmail ?? prev?.guestEmail ?? null,
+      guestName: opts.guestName || prev?.guestName || null,
       updatedAt: new Date().toISOString(),
     }
     const value = JSON.stringify(next)
@@ -119,6 +132,7 @@ export async function fillAsExtrasBlanks(
       salesPerson,
       dayRoutes: prev?.dayRoutes ?? [],
       guestEmail: prev?.guestEmail ?? null,
+      guestName: prev?.guestName ?? null,
       updatedAt: new Date().toISOString(),
     }
     const value = JSON.stringify(next)

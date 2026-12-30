@@ -39,6 +39,9 @@
  *   • Passengers and emergency contacts are only *seeded* when the booking has
  *     none. AppleSystem sends the lead guest name alone, so overwriting a
  *     manually-built pax list with one name would be pure data loss.
+ *   • The lead passenger's NAME follows AppleSystem when it is changed there —
+ *     that one value, and only while ours came from AppleSystem. A name typed
+ *     in OPS is proposed, never replaced unattended — see `as-lead-guest.ts`.
  *
  * ── Preview, then pick ───────────────────────────────────────────────────────
  * The manual button runs this twice. `preview: true` computes every change and
@@ -62,7 +65,9 @@ import { mapQuoteToBooking, ASMappingError, carryForwardHotelNames, type MappedB
 import { fetchQuoteForRef, ASLookupError } from '@/lib/as-quote-lookup'
 import { getAsExtras, saveAsExtras } from '@/lib/as-booking-extras'
 import { saveQuotedVehicleFromMapped } from '@/lib/booking-quoted-vehicle-store'
-import { withFlowParties, correctLeadGuestFromFlow } from '@/lib/flow-parties'
+import { withFlowParties } from '@/lib/flow-parties'
+import { leadGuestChange, leadIsAlready } from '@/lib/as-lead-guest'
+import { moveSpecialNote } from '@/lib/b2c-lead-name'
 import { logActivity, ACTION } from '@/lib/activity'
 import { isB2cOriginBooking } from '@/lib/b2c-booking-sync'
 import {
@@ -254,6 +259,8 @@ export interface AsSyncResult {
    * in OPS, or its origin is unknown). A person decides; unattended runs keep ours.
    */
   guestEmailTyped?: boolean
+  /** Why the `leadGuest` change needs a person; unattended runs keep ours. */
+  leadGuestAsk?: string | null
   /** True when nothing at all differed from what we already had. */
   unchanged: boolean
   syncedAt: string
@@ -276,6 +283,33 @@ export class AsSyncStaleError extends AsSyncError {
     super('AppleSystem or this booking changed since you reviewed it. Nothing was written — please review the changes again.', 409)
     this.name = 'AsSyncStaleError'
   }
+}
+
+/** When the activity log started to name the sections of every booking page save. */
+const PASSENGER_EDITS_LOGGED_SINCE = new Date('2026-06-10T00:00:00Z')
+
+/**
+ * Imported from AppleSystem, and nothing on record has touched the passengers
+ * since. Only asked for bookings imported before `guestName` was kept. Anything
+ * uncertain answers false, which means "ask a person".
+ */
+async function passengersUntouchedSinceImport(
+  b: { id: string; bookingRef: string; version: number; createdAt: Date; passengers: unknown[] },
+): Promise<boolean> {
+  if (b.version !== 1 || b.passengers.length !== 1 || b.createdAt < PASSENGER_EDITS_LOGGED_SINCE) return false
+  const [imported, edited] = await Promise.all([
+    prisma.statusEvent.findFirst({
+      where: { bookingId: b.id, note: { startsWith: 'Imported from AppleSystem' } },
+      select: { id: true },
+    }),
+    // Page saves are filed under the ref, API saves under the id. Both list the
+    // sections sent: "passengers", "passengerUpdates", "passengerAdds"…
+    prisma.activityLog.findFirst({
+      where: { entityId: { in: [b.bookingRef, b.id] }, details: { contains: '"passenger' } },
+      select: { id: true },
+    }),
+  ])
+  return !!imported && !edited
 }
 
 // ── Core ─────────────────────────────────────────────────────────────────────
@@ -327,6 +361,8 @@ export async function syncBookingFromAs(
       valueAddedServices: true,
       contactEmail: true,
       status: true,
+      version: true,
+      createdAt: true,
       itineraryItems: {
         orderBy: [{ dayNo: 'asc' }, { date: 'asc' }],
         select: { dayNo: true, date: true, title: true, description: true, inclusions: true, exclusions: true },
@@ -338,7 +374,7 @@ export async function syncBookingFromAs(
           roomType: true, mealType: true, address: true, contact: true, ownArrangement: true,
         },
       },
-      passengers: { select: { id: true } },
+      passengers: { select: { id: true, name: true, isLead: true, passport: true } },
       emergencyContacts: { select: { id: true } },
     },
   })
@@ -513,8 +549,24 @@ export async function syncBookingFromAs(
   // typed in OPS is only proposed, and never replaced by an unattended run.
   setText('contactEmail', booking.contactEmail, mapped.contactEmail)
   const emailChange = fields.find((f) => f.field === 'contactEmail')
-  const guestEmailTyped = !!emailChange?.from &&
-    norm(emailChange.from) !== norm((await getAsExtras(booking.bookingRef))?.guestEmail)
+  const lastExtras = await getAsExtras(booking.bookingRef)
+  const guestEmailTyped = !!emailChange?.from && norm(emailChange.from) !== norm(lastExtras?.guestEmail)
+
+  // Lead guest's name — a passenger row, not a booking column, so it never goes
+  // into `data`; it is written on its own below.
+  const incomingLead = mapped.passengers.find((p) => p.isLead)?.name ?? null
+  const leadInput = {
+    passengers: booking.passengers,
+    incoming: incomingLead,
+    appleName: mapped.flowParties?.appleGuestName,
+    lastSynced: lastExtras?.guestName,
+    untouchedSinceImport: false,
+  }
+  let leadChange = leadGuestChange(leadInput)
+  if (leadChange?.ask && !lastExtras?.guestName && await passengersUntouchedSinceImport(booking)) {
+    leadChange = leadGuestChange({ ...leadInput, untouchedSinceImport: true })
+  }
+  if (leadChange) fields.push({ field: 'leadGuest', from: leadChange.from, to: leadChange.to })
 
   // ── Itinerary ─────────────────────────────────────────────────────────────
   const sections: SectionChange[] = []
@@ -695,6 +747,7 @@ export async function syncBookingFromAs(
       sections,
       conflicts,
       guestEmailTyped,
+      leadGuestAsk: leadChange?.ask ?? null,
       unchanged: fields.length === 0 && conflicts.length === 0 &&
         !itinChanged && !accChanged && !seedPassengers && !seedEmergency,
       syncedAt: new Date().toISOString(),
@@ -754,10 +807,16 @@ export async function syncBookingFromAs(
     if (accChanged && !keepSection.has('accommodations')) { accChanged = false; decline('accommodations') }
     if (doSeedPassengers && !keepSection.has('passengers')) { doSeedPassengers = false; decline('passengers') }
     if (doSeedEmergency && !keepSection.has('emergencyContacts')) { doSeedEmergency = false; decline('emergencyContacts') }
-  } else if (guestEmailTyped && emailChange) {
-    delete data.contactEmail
-    fields.splice(fields.indexOf(emailChange), 1)
-    declined.push('contactEmail')
+  } else {
+    if (guestEmailTyped && emailChange) {
+      delete data.contactEmail
+      fields.splice(fields.indexOf(emailChange), 1)
+      declined.push('contactEmail')
+    }
+    if (leadChange?.ask) {
+      fields.splice(fields.findIndex((f) => f.field === 'leadGuest'), 1)
+      declined.push('leadGuest')
+    }
   }
 
   // ── Write ─────────────────────────────────────────────────────────────────
@@ -846,19 +905,35 @@ export async function syncBookingFromAs(
     )
   }
 
-  if (ops.length > 0) await prisma.$transaction(ops)
+  // Conditional on the name we compared, so an edit made meanwhile wins.
+  const renameLead = leadChange && fields.some((f) => f.field === 'leadGuest') ? leadChange : null
+  if (renameLead) {
+    ops.push(prisma.passenger.updateMany({
+      where: { id: renameLead.passengerId, bookingId: booking.id, name: renameLead.from },
+      data: { name: renameLead.to },
+    }))
+  }
+
+  const written = ops.length > 0 ? await prisma.$transaction(ops) : []
+  // The rename is the last op.
+  const leadRenamed = !!renameLead && (written[written.length - 1] as Prisma.BatchPayload).count === 1
+  if (renameLead && !leadRenamed) {
+    fields.splice(fields.findIndex((f) => f.field === 'leadGuest'), 1)
+    declined.push('leadGuest')
+  }
+  // Special notes are filed under the passenger's name — take them along.
+  if (renameLead && leadRenamed) await moveSpecialNote(booking.bookingRef, renameLead.from, renameLead.to)
   if (overridden.length > 0) await clearFieldEdits(booking.bookingRef, overridden)
 
   // Agent id, sales person and day routes have no column — refreshed every
   // sync so a booking imported before they were read picks them up.
-  await saveAsExtras(booking.bookingRef, mapped)
+  // The guest name is recorded only when the booking really carries it now.
+  await saveAsExtras(booking.bookingRef, mapped, {
+    guestName: leadRenamed || doSeedPassengers || leadIsAlready(booking.passengers, incomingLead) ? incomingLead : null,
+  })
 
   // A revision can change the vehicle — keep the stored quoted vehicle current.
   await saveQuotedVehicleFromMapped(booking.bookingRef, mapped)
-
-  // The lead guest on a booking imported before Flow was read — only while it
-  // still holds AppleSystem's own name; a name typed in OPS is left alone.
-  if (!doSeedPassengers) await correctLeadGuestFromFlow(booking.id, mapped)
 
   // ── Marker + audit trail ──────────────────────────────────────────────────
   const changed = [
