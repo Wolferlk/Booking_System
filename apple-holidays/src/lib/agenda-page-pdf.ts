@@ -25,10 +25,13 @@ import { prisma } from '@/lib/prisma'
 import { putUpload, getUpload } from '@/lib/storage'
 import { generateAgendaPdf } from '@/lib/generate-agenda-pdf'
 import { loadFlightPickupRules } from '@/lib/flight-pickup-rules-server'
+import { guestTripDetails } from '@/lib/booking-vehicles'
+import { soldDocTexts } from '@/lib/b2c-sold-lines'
 
 export const PAGE_PDF_KEY_PREFIX = 'agenda_page_pdf:'
-/** 2 = 26 Dec 2026: free days without a time, one meeting time per transfer (VN43582). */
-const PAGE_LAYOUT = 2
+/** 2 = 26 Dec 2026: free days without a time, one meeting time per transfer (VN43582).
+ *  3 = 30 Dec 2026: vehicle sold, and package details under each movement. */
+const PAGE_LAYOUT = 3
 /** A real agenda is well under this; anything bigger is refused. */
 export const PAGE_PDF_MAX_BYTES = 15 * 1024 * 1024
 
@@ -127,7 +130,9 @@ export async function agendaDocFingerprint(ref: string): Promise<string | null> 
   const payload = stable({ ...b, tickets })
   // The page also prints the airport timing rules. Raise LAYOUT when the print
   // page itself changes, so a copy drawn by the old one is not sent.
-  const drawn = { layout: PAGE_LAYOUT, rules: await loadFlightPickupRules(), payload }
+  const [rules, trip] = await Promise.all([loadFlightPickupRules(), guestTripDetails(b.bookingRef)])
+  const sold = { vehicles: trip.vehicles, rows: soldDocTexts(b.tourAgenda?.items ?? [], trip.lines) }
+  const drawn = { layout: PAGE_LAYOUT, rules, sold, payload }
   return createHash('sha256').update(JSON.stringify(drawn)).digest('hex').slice(0, 32)
 }
 

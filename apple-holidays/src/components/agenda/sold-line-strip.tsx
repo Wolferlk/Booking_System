@@ -4,7 +4,8 @@ import type { SoldLine } from '@/lib/b2c-sold-lines'
 /**
  * What the Aahaas order sold for one agenda row: vehicle and seats, package,
  * running hours and the desk's remark, as Travel Quote GPT shows them.
- * Read-only: nothing here is saved on the agenda or sent to the guest.
+ * Read-only: nothing here is saved on the agenda. Documents print a shorter,
+ * guest-safe version of it (`soldDocText`).
  */
 export default function SoldLineStrip({ line, className = '' }: { line: SoldLine | null | undefined; className?: string }) {
   if (!line || !(line.vehicle || line.package || line.hours || line.remark)) return null

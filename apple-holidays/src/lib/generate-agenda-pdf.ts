@@ -23,6 +23,8 @@ import { customerEmailForDisplay } from './booking-source'
 import { guestDriver } from '@/lib/guest-driver'
 import { passengerNoteLookup } from '@/lib/passenger-notes'
 import { mealCellText } from '@/lib/passenger-meal'
+import { guestTripDetails } from './booking-vehicles'
+import { soldDocTexts } from './b2c-sold-lines'
 
 // ── Palette (matches generate-booking-pdf.ts) ────────────────────────────────
 const HEADER_BG = '#0F172A'
@@ -220,6 +222,9 @@ export async function generateAgendaPdf(
 
   // Same reason: load passenger Special Notes before rendering starts.
   const noteFor = await passengerNoteLookup(ref)
+  // Vehicle sold for the trip, and the package behind each movement.
+  const trip = await guestTripDetails(ref)
+  const soldOf = new Map(soldDocTexts(items, trip.lines).map((text, i) => [items[i], sanitizeText(text)]))
 
   return new Promise<Buffer>((resolve, reject) => {
     const chunks: Buffer[] = []
@@ -424,6 +429,15 @@ export async function generateAgendaPdf(
       doc.moveDown(0.6)
     }
 
+    if (trip.vehicles.length > 0) {
+      const vy = doc.y
+      doc.fillColor('#94A3B8').font('Helvetica-Bold').fontSize(6.5)
+        .text(trip.vehicles.length > 1 ? 'VEHICLES' : 'VEHICLE', MARGIN, vy + 1.5, { width: 50, lineBreak: false })
+      doc.fillColor(DARK).font('Helvetica-Bold').fontSize(8.5)
+        .text(sanitizeText(trip.vehicles.join(',  ')), MARGIN + 50, vy, { width: CONTENT_W - 50 })
+      doc.moveDown(0.6)
+    }
+
     // ── Passengers ─────────────────────────────────────────────────────────
     // Meal Preference = the meal chips plus a dietary Special Note ("Only veg"),
     // so a need typed as a note on the booking page still reaches the agenda.
@@ -601,7 +615,11 @@ export async function generateAgendaPdf(
           const flightH = flightNote
             ? doc.font('Helvetica').fontSize(7.5).heightOfString(flightNote, { width: CONTENT_W - 30, lineGap: 1.5 }) + 8
             : 0
-          const rowH = 14 + fromToH + detailsH + driverH + flightH
+          const soldText = soldOf.get(item) ?? ''
+          const soldH = soldText
+            ? doc.font('Helvetica-Bold').fontSize(7.5).heightOfString(soldText, { width: CONTENT_W - 82 }) + 4
+            : 0
+          const rowH = 14 + fromToH + soldH + detailsH + driverH + flightH
 
           ensureSpace(rowH + 4)
           const ry = doc.y
@@ -636,6 +654,14 @@ export async function generateAgendaPdf(
             .text(SVC_LABEL[svc] ?? svc.replace(/_/g, ' '), MARGIN + 443, ry + 12, { width: 70, lineBreak: false })
 
           let cursor = ry + 12 + fromToH + 2
+
+          if (soldH > 0) {
+            doc.fillColor('#94A3B8').font('Helvetica-Bold').fontSize(6.5)
+              .text('BOOKED', MARGIN + 8, cursor + 0.5, { width: 66, lineBreak: false })
+            doc.fillColor(BRAND).font('Helvetica-Bold').fontSize(7.5)
+              .text(soldText, MARGIN + 74, cursor, { width: CONTENT_W - 82 })
+            cursor += soldH
+          }
 
           allocLines.forEach((l, i) => {
             const unassigned = l.text === 'Not assigned'

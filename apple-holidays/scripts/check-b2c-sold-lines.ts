@@ -1,6 +1,6 @@
 /** Checks for the sold-as details on agenda rows (no database): npx tsx scripts/check-b2c-sold-lines.ts */
 import assert from 'node:assert/strict'
-import { buildSoldLines, matchSoldLines, parseQuoteLines, vehicleLabel, type StoreLine } from '../src/lib/b2c-sold-lines'
+import { buildSoldLines, matchSoldLines, parseQuoteLines, soldDocList, soldDocText, soldDocTexts, vehicleLabel, type StoreLine } from '../src/lib/b2c-sold-lines'
 
 let n = 0
 const eq = (a: unknown, b: unknown, m: string) => { assert.deepEqual(a, b, m); n++ }
@@ -52,4 +52,13 @@ eq(matchSoldLines([
   { date: '2027-02-20', fromPoint: 'Universal Studios', toPoint: 'Hotel' },
   { date: '2027-02-20', fromPoint: 'Hotel', toPoint: 'Universal Studios' },
 ], legs).map((l) => l?.titles[0]), ['Universal Studios to Hotel – Private Transfer', 'Hotel to Universal Studios – Private Transfer'], 'direction kept')
+// Documents.
+const ninh = buildSoldLines([row({ product_name: 'SIC - Ninh Binh Day Tour (Hoa Lu - Tam Coc) with local lunch', lifestyle_id: 24413, package_name: 'Limousine transfer', vehicle_label: 'Per Pax', pickup_time: '07:30-18:20', adults: 2, shared_ride: 1 })])
+eq(soldDocText({ ...ninh[0], remark: 'internal', byHand: true }), 'Package: Limousine transfer  ·  Runs 7:30 AM – 6:20 PM  ·  2 travelling', '17176, nothing internal')
+eq(soldDocText(lines[0]), '', '17166 transfer: vehicle not settled, nothing printed')
+eq(soldDocText(buildSoldLines(store)[0]), 'Vehicle: Private vehicle (8 seats)  ·  2 travelling', '"Regular" is no name for a guest, no pickup window')
+eq(soldDocText(legs[0]), 'Vehicle: Car (3 seats)', 'named vehicle')
+eq(soldDocTexts([{ date: '2027-02-22', toPoint: 'Day at leisure' }, { date: '2027-02-21', toPoint: cruise }], lines).map(Boolean), [false, true], 'row texts')
+eq(soldDocTexts([{ date: '2027-02-22' }], []), [''], 'other bookings')
+eq(soldDocList(lines).map((l) => l.date), ['2027-02-21'], 'list')
 console.log(`${n} checks passed`)

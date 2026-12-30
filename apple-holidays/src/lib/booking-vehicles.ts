@@ -31,7 +31,7 @@ import { resolveLiveOrderId } from './b2c-order-chain'
 import {
   fetchOrderQuoteDays, fetchOrderTransportJourneys, fetchOrderVehicles, isB2cConfigured, type B2cOrderVehicleRow,
 } from './b2c-db'
-import { buildSoldLines, parseQuoteLines, type QuoteLine, type SoldLine } from './b2c-sold-lines'
+import { buildSoldLines, parseQuoteLines, type GuestTripDetails, type QuoteLine, type SoldLine } from './b2c-sold-lines'
 import { withoutCosts, type TransportJourney } from './transport-cost'
 
 export interface QuotedVehicle {
@@ -622,32 +622,51 @@ export async function getSoldVehiclesForRefs(refs: string[], opts: { concurrency
   return out
 }
 
-/**
- * Guest-facing vehicle line(s) for the Tour Confirmation — the vehicle TYPE
- * only (name, never a code, rate or bata). AppleSystem names that could not be
- * resolved from the catalogue ("AppleSystem vehicle #981") are left out.
- * Never throws; gives up after `timeoutMs` so a slow AppleSystem never holds a PDF.
- */
-export async function guestVehicleLines(bookingRef: string, timeoutMs = 12_000): Promise<string[]> {
-  let timer: ReturnType<typeof setTimeout> | undefined
-  try {
-    const work = getSoldVehiclesForRefs([bookingRef], { concurrency: 1 }).catch(() => [] as SoldVehicles[])
-    const giveUp = new Promise<SoldVehicles[]>(resolve => { timer = setTimeout(() => resolve([]), timeoutMs) })
-    const [sold] = await Promise.race([work, giveUp])
-    const seen = new Set<string>()
-    const lines: string[] = []
-    for (const v of sold?.quoted ?? []) {
-      if (!v.resolved) continue
-      const line = v.source === 'applesystem' ? (v.name ?? v.label) : v.label
-      const key = line.trim().toLowerCase()
-      if (!key || seen.has(key)) continue
-      seen.add(key)
-      lines.push(line.trim())
-    }
-    return lines.slice(0, 4)
-  } catch {
-    return []
-  } finally {
-    if (timer) clearTimeout(timer)
+/** Last good answer per booking, so a store or AppleSystem hiccup does not drop details from a document. */
+const lastTripDetails = new Map<string, GuestTripDetails>()
+
+async function readTripDetails(bookingRef: string): Promise<GuestTripDetails> {
+  const empty: GuestTripDetails = { vehicles: [], lines: [] }
+  const booking = await prisma.booking.findUnique({
+    where: { bookingRef },
+    select: { id: true, bookingRef: true, isNumber: true, agent: true, operationCountry: true, hotelOnly: true },
+  })
+  if (!booking) return empty
+  const sold = booking.hotelOnly ? { channel: null, quoted: [], notes: [] } : await soldVehiclesFor(booking, false)
+  if (!sold.quoted.length && sold.notes.length) throw new Error(sold.notes[0])
+  const lines = sold.channel === 'applesystem' ? [] : await getBookingSoldLines(booking)
+
+  // A vehicle the quotation and the order disagree on is not promised to a guest.
+  const quoted: QuotedVehicle[] = sold.channel === 'b2c'
+    ? [...sold.quoted.filter(v => v.source === 'b2c-transport'), ...lifestyleVehicles(lines.filter(l => !l.bookedAs))]
+    : sold.quoted
+  const names = new Map<string, string>()
+  for (const v of quoted) {
+    if (!v.resolved || v.unnamed) continue
+    const name = (v.source === 'applesystem' ? v.name ?? v.label
+      : v.fullLabel ?? (v.seats ? `${v.label} (${v.seats} seats${(v.count ?? 1) > 1 ? ' each' : ''})` : v.label)).trim()
+    if (name && !names.has(name.toLowerCase())) names.set(name.toLowerCase(), name)
   }
+  return { vehicles: Array.from(names.values()).slice(0, 4), lines }
+}
+
+/**
+ * Vehicle(s) and package details for every booking / agenda document: PDF,
+ * Word, print page and automatic sends. Never a code, rate or bata. Render the
+ * lines with `soldDocText`, which leaves out what is internal.
+ * Never throws; gives up after `timeoutMs` so a slow source never holds a
+ * document, and then answers with the last good details if there are any.
+ */
+export async function guestTripDetails(bookingRef: string, timeoutMs = 12_000): Promise<GuestTripDetails> {
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const work = readTripDetails(bookingRef)
+    .then(value => { lastTripDetails.set(bookingRef, value); return value })
+    .catch(err => {
+      console.warn(`[booking-vehicles] document details of ${bookingRef}:`, err instanceof Error ? err.message : err)
+      return null
+    })
+  const giveUp = new Promise<null>(resolve => { timer = setTimeout(() => resolve(null), timeoutMs) })
+  const value = await Promise.race([work, giveUp])
+  if (timer) clearTimeout(timer)
+  return value ?? lastTripDetails.get(bookingRef) ?? { vehicles: [], lines: [] }
 }

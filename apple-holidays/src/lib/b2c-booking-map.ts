@@ -209,6 +209,9 @@ export function resolvePax(
   return { paxAdults: 1, paxChildren: 0, paxInfants: 0, paxSource: 'defaulted' }
 }
 
+/** Store category of a hotel line. */
+const HOTEL_CATEGORY = 4
+
 /**
  * Country for the order, walking the confidence chain in `b2c-country.ts`.
  *
@@ -221,6 +224,29 @@ export function resolveOrderCountry(
   products: B2cOrderProduct[],
   flights: ParsedFlightBooking[],
 ): { country: OperationCountry | null; via: string; destinationLabel: string | null } {
+  // 0. Every line votes when they disagree. One line must not decide alone: a
+  //    hotel's product_country can belong to an unrelated product with the same
+  //    id, which filed a Kuala Lumpur trip (14881) under Sri Lanka / Kandy.
+  const votes = new Map<OperationCountry, number>()
+  const vote = (c: OperationCountry | null, weight: number) => {
+    if (c) votes.set(c, (votes.get(c) ?? 0) + weight)
+  }
+  const textOf = (p: B2cOrderProduct) => operationCountryFromText(
+    p.product_name, p.service_location, p.hotel_address,
+  )
+  for (const p of products) {
+    vote(operationCountryFromIso(p.product_country), Number(p.category_id) === HOTEL_CATEGORY ? 1 : 2)
+    vote(textOf(p), 2)
+  }
+  for (const f of flights) vote(operationCountryFromAirportCode(f.destinationCode), 2)
+  const ranked = Array.from(votes.entries()).sort((a, b) => b[1] - a[1])
+  if (ranked.length > 1 && ranked[0][1] > ranked[1][1]) {
+    const country = ranked[0][0]
+    const line = products.find((p) => p.product_city &&
+      operationCountryFromIso(p.product_country) === country && (textOf(p) ?? country) === country)
+    return { country, via: 'majority', destinationLabel: line?.product_city ?? null }
+  }
+
   // 1. An explicit product country (Lifestyle / most Hotels).
   for (const p of products) {
     const c = operationCountryFromIso(p.product_country)

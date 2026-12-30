@@ -1268,6 +1268,8 @@ export async function identifyCustomerOrigin(
 Rules:
 - The tour operates in "tourOperatingIn"; that is the DESTINATION, never the origin. Ignore it as an origin candidate.
 - The strongest signal is the first inbound flight: its departure airport ("fromApt") is closest to the customer's home country. Map airport IATA codes or city names to their country (e.g. BOM/DEL → India, LHR → United Kingdom, DXB → United Arab Emirates, SIN → Singapore).
+- If only the flight home is listed (it leaves the tour country, or is dated at the end of the trip), its ARRIVAL airport is the home country.
+- Flights inside the tour country say nothing about the origin. If nothing else is known, return an empty iso2.
 - If a flight connects (e.g. DEL→DXB→CMB), the ORIGINAL departure airport of the earliest inbound segment indicates the home country.
 - Use agentCountry, contactCountry and passenger nationalities to confirm or break ties.
 - Return your best single answer even with partial data; set confidence accordingly.

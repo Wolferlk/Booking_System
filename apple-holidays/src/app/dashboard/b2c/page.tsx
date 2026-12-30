@@ -117,6 +117,7 @@ const STATUS_STYLE: Record<PreviewOrder['status'], { label: string; cls: string 
 }
 
 const VIA_LABEL: Record<string, string> = {
+  majority: 'most of the order',
   'product-country': 'product',
   'flight-airport': 'flight route',
   text: 'name match',

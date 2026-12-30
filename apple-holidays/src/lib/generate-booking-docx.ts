@@ -21,6 +21,8 @@ import { guestEmergencyContactsFor } from './guest-emergency-contacts'
 import { serviceTypeShortLabel } from './service-types'
 import { filledPackageNotes } from './booking-package-notes'
 import { guestDriver } from '@/lib/guest-driver'
+import { guestTripDetails } from './booking-vehicles'
+import { soldDocList, soldDocTexts, type GuestTripDetails } from './b2c-sold-lines'
 
 // ── Colours (same palette as the PDF) ────────────────────────────────────────
 const CLR = {
@@ -144,6 +146,10 @@ function body(text: string, opts?: { color?: string; italic?: boolean; size?: nu
 
 async function buildDocx(booking: any, includeDriversAndTickets: boolean): Promise<Buffer> {
   const children: (Paragraph | Table)[] = []
+  const trip: GuestTripDetails = booking?.bookingRef
+    ? await guestTripDetails(String(booking.bookingRef))
+    : { vehicles: [], lines: [] }
+  const vehicles = booking?.hotelOnly ? [] : trip.vehicles
 
   // ── Header ────────────────────────────────────────────────────────────────
   children.push(new Paragraph({
@@ -187,6 +193,7 @@ async function buildDocx(booking: any, includeDriversAndTickets: boolean): Promi
     ...infoRow('Arrival', fmt(booking.arrivalDate)),
     ...infoRow('Departure', fmt(booking.departureDate)),
     ...infoRow('Passengers', `${booking.paxAdults ?? 0} Adults, ${booking.paxChildren ?? 0} Children`),
+    ...infoRow(vehicles.length > 1 ? 'Vehicle Types' : 'Vehicle Type', vehicles.join(',  ')),
     ...infoRow('Agent Booking ID', booking.agentBookingId),
   )
 
@@ -344,7 +351,8 @@ async function buildDocx(booking: any, includeDriversAndTickets: boolean): Promi
   const agendaItems: any[] = booking.tourAgenda?.items ?? []
   if (agendaItems.length > 0) {
     children.push(sectionTitle('Tour Agenda — Activity Schedule'))
-    agendaItems.forEach(item => {
+    const soldTexts = soldDocTexts(agendaItems, trip.lines)
+    agendaItems.forEach((item, i) => {
       const svc = item.serviceType && item.serviceType !== 'OWN_ARRANGEMENT'
         ? serviceTypeShortLabel(item.serviceType)
         : ''
@@ -357,6 +365,7 @@ async function buildDocx(booking: any, includeDriversAndTickets: boolean): Promi
         ],
         spacing: { before: 100, after: 30 },
       }))
+      if (soldTexts[i]) children.push(...body(soldTexts[i], { color: CLR.amber }))
       if (item.details) children.push(...body(item.details, { color: CLR.mid }))
       if (item.mealPlan) {
         children.push(new Paragraph({
@@ -364,6 +373,16 @@ async function buildDocx(booking: any, includeDriversAndTickets: boolean): Promi
           spacing: { after: 40 },
         }))
       }
+    })
+  }
+
+  // No agenda yet: list what was booked on its own.
+  const booked = agendaItems.length ? [] : soldDocList(trip.lines)
+  if (booked.length) {
+    children.push(sectionTitle('Packages & Vehicles Booked'))
+    booked.forEach(l => {
+      children.push(...body(`${fmt(l.date)}   ${l.title}`))
+      children.push(...body(l.text, { color: CLR.amber }))
     })
   }
 

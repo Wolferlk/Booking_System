@@ -15,8 +15,10 @@
  * (seatCapacityOf / vehicleLabel); keep the wording the same in both.
  *
  * Pure and client-safe: no DB. Shown only, never written into the agenda.
+ * What documents (PDF, Word, print, automatic sends) print is `soldDocText`.
  */
 import { packageLabel } from './b2c-package'
+import { to12h } from './clock-time'
 
 /** One Lifestyle line of the store order (from `fetchOrderVehicles`). */
 export interface StoreLine {
@@ -310,4 +312,57 @@ export function matchSoldLines(rows: AgendaRowLike[], lines: SoldLine[]): (SoldL
     used.add(hits[0].l)
   })
   return out
+}
+
+// ─── Documents ───────────────────────────────────────────────────────────────
+
+/** What a booking / agenda document prints about the sale. Built by `guestTripDetails`. */
+export interface GuestTripDetails {
+  /** Vehicle(s) sold for the trip: "Van 9 seater", "Car (3 seats)". */
+  vehicles: string[]
+  lines: SoldLine[]
+}
+
+/** "07:30-18:20" → "7:30 AM – 6:20 PM". Text already in 12-hour form is left alone. */
+function docHours(hours: string): string {
+  if (/[ap]\.?m\b/i.test(hours)) return hours
+  return hours.replace(/\b\d{1,2}:\d{2}(?::\d{2})?\b/g, (t) => to12h(t)).replace(/\s*[-–]\s*/g, ' – ')
+}
+
+/**
+ * One sold line in the words a guest may read:
+ * "Package: Limousine transfer  ·  Runs 7:30 AM – 6:20 PM  ·  2 travelling".
+ * '' when there is nothing to say. Kept out on purpose:
+ *   • the desk's remark, product number and "chosen by hand" (internal);
+ *   • vehicle and package when quotation and order disagree (`bookedAs`): the
+ *     desk has not settled which one the guest gets;
+ *   • the pickup window of a vehicle, which reads like a second meeting time.
+ */
+export function soldDocText(line: SoldLine | null | undefined): string {
+  if (!line || line.quoteOnly) return ''
+  const settled = !line.bookedAs
+  const vehicle = !settled || !line.vehicle ? null
+    : line.vehicleNamed ? line.vehicle
+    : line.seats ? `${line.vehicleCount ? `${line.vehicleCount} × ` : ''}${vehicleLabel('Private vehicle', line.seats)}` : null
+  const parts = [
+    vehicle ? `Vehicle: ${vehicle}` : null,
+    settled && line.package ? `Package: ${line.package}` : null,
+    !line.vehicle && line.hours ? `Runs ${docHours(line.hours)}` : null,
+  ].filter(Boolean)
+  if (!parts.length) return ''
+  if (line.travelling) parts.push(`${line.travelling} travelling`)
+  return parts.join('  ·  ')
+}
+
+/** The document text for each agenda row, '' where nothing was sold or matched. */
+export function soldDocTexts(rows: AgendaRowLike[], lines: SoldLine[]): string[] {
+  return lines.length ? matchSoldLines(rows, lines).map(soldDocText) : rows.map(() => '')
+}
+
+/** For a document made before the agenda exists: every sold line on its own. */
+export function soldDocList(lines: SoldLine[]): { date: string | null; title: string; text: string }[] {
+  return lines
+    .map((l) => ({ date: l.date, title: l.titles[0] ?? '', text: soldDocText(l) }))
+    .filter((l) => l.title && l.text)
+    .sort((a, b) => (a.date ?? '').localeCompare(b.date ?? ''))
 }

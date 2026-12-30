@@ -6,6 +6,7 @@ import { useSession } from 'next-auth/react'
 import Image from 'next/image'
 import { formatDate, formatCurrency, computePNLTotals } from '@/lib/utils'
 import { PACKAGE_NOTE_SECTIONS, filledPackageNotes, type PackageNoteKey } from '@/lib/booking-package-notes'
+import { soldDocList, soldDocTexts, type GuestTripDetails } from '@/lib/b2c-sold-lines'
 
 // ── Ticket types & colours (mirrors /print/tickets/[ref]/page.tsx)
 interface PrintTicket {
@@ -67,6 +68,8 @@ export default function PrintBookingPage() {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const [booking, setBooking] = useState<any>(null)
   const [printTickets, setPrintTickets] = useState<PrintTicket[]>([])
+  // Vehicle sold, and the package behind each movement.
+  const [trip, setTrip] = useState<GuestTripDetails>({ vehicles: [], lines: [] })
   const [loading, setLoading] = useState(true)
   const [phase, setPhase] = useState<'select' | 'preview'>('select')
   const [sel, setSel] = useState<Sel>(DEFAULT_SEL)
@@ -77,7 +80,9 @@ export default function PrintBookingPage() {
     Promise.all([
       fetch(`/api/bookings/${ref}`).then(r => r.json()),
       fetch(`/api/tickets?bookingRef=${ref}`).then(r => r.json()),
-    ]).then(([bj, tj]) => {
+      fetch(`/api/bookings/${ref}/sold-lines?doc=1`).then(r => r.json()).catch(() => ({ success: false })),
+    ]).then(([bj, tj, dj]) => {
+      if (dj.success && Array.isArray(dj.data?.lines)) setTrip(dj.data)
       if (bj.success) setBooking(bj.data)
       if (tj.success) setPrintTickets((tj.data as PrintTicket[]).filter(t => t.pnlLine !== null || t.fileUrl !== null || t.reference !== null))
     }).finally(() => setLoading(false))
@@ -110,6 +115,8 @@ export default function PrintBookingPage() {
   const agendaItems: any[] = booking.tourAgenda?.items ?? []
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const payments: any[] = booking.payments ?? []
+  const soldTexts = soldDocTexts(agendaItems, trip.lines)
+  const booked = agendaItems.length ? [] : soldDocList(trip.lines)
   const pnl = booking.pnl && canSeePnl ? computePNLTotals(booking.pnl) : null
 
   const confirmedPayments = payments.filter(p => p.status === 'CONFIRMED')
@@ -250,6 +257,7 @@ export default function PrintBookingPage() {
                 <Field label="Currency" value={booking.currency} />
                 <Field label="Adults" value={String(booking.paxAdults ?? 0)} />
                 <Field label="Children" value={String(booking.paxChildren ?? 0)} />
+                {trip.vehicles.length > 0 && <Field label={trip.vehicles.length > 1 ? 'Vehicle Types' : 'Vehicle Type'} value={trip.vehicles.join(', ')} />}
                 {show('quotedTotal') && <Field label="Quoted Total" value={formatCurrency(booking.quotedTotal, booking.currency)} />}
               </div>
               {booking.amendmentNote && (
@@ -377,14 +385,35 @@ export default function PrintBookingPage() {
                   </tr>
                 </thead>
                 <tbody>
-                  {agendaItems.map(item => (
+                  {agendaItems.map((item, i) => (
                     <tr key={item.id} className="border-b border-slate-100 avoid-break">
                       <Td>{formatDate(item.date)}</Td>
                       <Td>{item.time ?? '—'}</Td>
                       <Td>{item.meetingTime ?? '—'}</Td>
-                      <Td className="font-medium">{item.title}</Td>
+                      <Td className="font-medium">
+                        {item.title ?? item.toPoint}
+                        {soldTexts[i] && <span className="block text-[10px] font-semibold text-amber-800">{soldTexts[i]}</span>}
+                      </Td>
                       <Td>{item.location ?? '—'}</Td>
                       <Td className="text-slate-400">{item.notes ?? '—'}</Td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </PrintSection>
+          )}
+
+          {/* ── BOOKED (no agenda yet) ── */}
+          {show('tourAgenda') && booked.length > 0 && (
+            <PrintSection title="Packages & Vehicles Booked">
+              <table className="w-full text-xs border-collapse">
+                <thead><tr className="bg-slate-100"><Th>Date</Th><Th>Activity</Th><Th>Booked</Th></tr></thead>
+                <tbody>
+                  {booked.map((l, i) => (
+                    <tr key={i} className="border-b border-slate-100 avoid-break">
+                      <Td>{l.date ? formatDate(l.date) : '—'}</Td>
+                      <Td className="font-medium">{l.title}</Td>
+                      <Td>{l.text}</Td>
                     </tr>
                   ))}
                 </tbody>

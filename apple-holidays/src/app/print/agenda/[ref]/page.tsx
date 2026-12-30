@@ -12,6 +12,7 @@ import { movementTimeText } from '@/lib/movement-time'
 import { DEFAULT_FLIGHT_PICKUP_RULES, type FlightPickupRules } from '@/lib/flight-pickup-rules'
 import { flightLine, linkFlight, transferDescription, type LinkableFlight } from '@/lib/agenda-flight-link'
 import { customerEmailForDisplay } from '@/lib/booking-source'
+import { soldDocTexts, type GuestTripDetails } from '@/lib/b2c-sold-lines'
 
 // ── Types ─────────────────────────────────────────────────────────────────────
 
@@ -267,6 +268,8 @@ export default function PrintAgendaPage() {
   // The airport timing rules from Settings, not the built-in ones.
   const [pickupRules, setPickupRules] = useState<FlightPickupRules>(DEFAULT_FLIGHT_PICKUP_RULES)
   const [tickets, setTickets] = useState<StubTicket[]>([])
+  // Vehicle sold, and the package behind each movement.
+  const [trip,    setTrip]    = useState<GuestTripDetails>({ vehicles: [], lines: [] })
   const [ready,   setReady]   = useState(false)
 
   useEffect(() => {
@@ -276,7 +279,9 @@ export default function PrintAgendaPage() {
       // Tickets are a best-effort extra: a failure here must not block the agenda.
       fetch(`/api/tickets?bookingRef=${ref}`).then(r => r.json()).catch(() => ({ success: false })),
       fetch('/api/settings/flight-pickup').then(r => r.json()).catch(() => ({ success: false })),
-    ]).then(([agendaJson, bookingJson, ticketJson, rulesJson]) => {
+      fetch(`/api/bookings/${ref}/sold-lines?doc=1`).then(r => r.json()).catch(() => ({ success: false })),
+    ]).then(([agendaJson, bookingJson, ticketJson, rulesJson, tripJson]) => {
+      if (tripJson.success && Array.isArray(tripJson.data?.lines)) setTrip(tripJson.data)
       if (rulesJson.success && rulesJson.data) setPickupRules(rulesJson.data)
       if (agendaJson.success) {
         setItems((agendaJson.data?.items ?? []).map((i: AgendaItem) => ({
@@ -359,6 +364,8 @@ export default function PrintAgendaPage() {
   // A B2C booking can still hold the desk's own inbox — never print it as the customer's.
   const customerEmail = customerEmailForDisplay(booking.agent, booking.contactEmail)
 
+  const soldTexts = soldDocTexts(items, trip.lines)
+
   // Check if any notes/terms sections have content
   const hasNotes = !!(
     booking.packageIncludes || booking.packageExcludes || booking.terms ||
@@ -439,6 +446,15 @@ export default function PrintAgendaPage() {
           </div>
         ))}
       </div>
+
+      {trip.vehicles.length > 0 && (
+        <div style={{ marginBottom: 14, border: '1px solid #bae6fd', background: '#f0f9ff', borderRadius: 6, padding: '6px 10px' }}>
+          <p style={{ fontSize: 7.5, color: '#0369a1', fontWeight: 700, textTransform: 'uppercase', letterSpacing: 0.5 }}>
+            {trip.vehicles.length > 1 ? 'Vehicles' : 'Vehicle'}
+          </p>
+          <p style={{ fontSize: 9.5, fontWeight: 700, color: '#0f172a', marginTop: 1 }}>{trip.vehicles.join(',  ')}</p>
+        </div>
+      )}
 
       {/* ══════════════════════════════════════════════════════
           CONTACT INFO
@@ -648,6 +664,7 @@ export default function PrintAgendaPage() {
                   const transfer = link ? transferDescription(link, item.meetingTime) : ''
 
                   const hasDetails = item.details && item.details.trim()
+                  const soldText = soldTexts[items.indexOf(item)]
 
                   return (
                     <div key={idx} style={{
@@ -787,6 +804,13 @@ export default function PrintAgendaPage() {
                           </div>
                         )}
                       </div>
+
+                      {/* What was booked for this movement: vehicle, package, hours. */}
+                      {soldText && (
+                        <div style={{ borderTop: '1px dashed #e2e8f0', background: '#fffbeb', padding: '4px 10px 5px 10px' }}>
+                          <p style={{ fontSize: 8, fontWeight: 700, color: '#92400e', lineHeight: 1.6 }}>{soldText}</p>
+                        </div>
+                      )}
 
                       {/* Flight block — the sector, and the pickup rule that
                           follows from its departure time for a transfer row. */}

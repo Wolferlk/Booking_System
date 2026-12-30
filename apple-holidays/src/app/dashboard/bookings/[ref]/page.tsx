@@ -571,7 +571,7 @@ export default function BookingDetailPage() {
   async function detectOrigin(auto = false) {
     setOriginLoading(true)
     try {
-      const res = await fetch(`/api/bookings/${ref}/customer-origin`, { method: 'POST' })
+      const res = await fetch(`/api/bookings/${ref}/customer-origin${auto ? '?auto=1' : ''}`, { method: 'POST' })
       const text = await res.text()
       let json: { success?: boolean; error?: string; data?: CustomerOrigin } = {}
       try { json = text ? JSON.parse(text) : {} } catch { /* non-JSON body — handled below */ }

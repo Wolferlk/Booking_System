@@ -31,6 +31,8 @@ import { loadFlightPickupRules } from '@/lib/flight-pickup-rules-server'
 import { customerEmailForDisplay } from '@/lib/booking-source'
 import { passengerNoteLookup } from '@/lib/passenger-notes'
 import { mealCellText } from '@/lib/passenger-meal'
+import { guestTripDetails } from './booking-vehicles'
+import { soldDocTexts } from './b2c-sold-lines'
 import { guestDriver } from '@/lib/guest-driver'
 import { countryLabel, type OperationCountry } from '@/lib/country-detection'
 
@@ -225,6 +227,9 @@ export async function generateAgendaDocx(ref: string, showDrivers = true): Promi
   if (!booking) throw new Error('Booking not found')
 
   const items   = booking.tourAgenda?.items ?? []
+  // Vehicle sold for the trip, and the package behind each movement.
+  const trip = await guestTripDetails(ref)
+  const soldTexts = soldDocTexts(items, trip.lines)
   const lead    = booking.passengers.find(p => p.isLead) ?? booking.passengers[0]
   const totalPax = booking.paxAdults + booking.paxChildren + (booking.paxInfants ?? 0)
 
@@ -288,6 +293,9 @@ export async function generateAgendaDocx(ref: string, showDrivers = true): Promi
   )
 
   children.push(new Paragraph({ text: '', spacing: { after: 100 } }))
+  if (trip.vehicles.length) {
+    children.push(kv(trip.vehicles.length > 1 ? 'Vehicles' : 'Vehicle', trip.vehicles.join(',  ')))
+  }
 
   // ── CONTACT INFO ──────────────────────────────────────────────────────────
   const contactPhone    = (booking as any).contactPhone    as string | null
@@ -505,6 +513,22 @@ export async function generateAgendaDocx(ref: string, showDrivers = true): Promi
             }
 
             const rowCells = [new TableRow({ children: rows })]
+
+            // Package sub-row — what was booked for this movement.
+            const soldText = soldTexts[items.indexOf(item)]
+            if (soldText) {
+              rowCells.push(new TableRow({
+                children: [new TableCell({
+                  columnSpan: showDrivers ? 6 : 5,
+                  children: [new Paragraph({
+                    children: [new TextRun({ text: soldText, size: 16, color: CLR.amber, font: 'Arial', bold: true })],
+                    spacing: { before: 40, after: 40 },
+                  })],
+                  shading: { type: ShadingType.CLEAR, color: 'auto', fill: 'FFFBEB' },
+                  margins: { top: 60, bottom: 60, left: 120, right: 80 },
+                })],
+              }))
+            }
 
             // Flight sub-row — the sector and, for a transfer, the pickup rule
             // that follows from its departure time.

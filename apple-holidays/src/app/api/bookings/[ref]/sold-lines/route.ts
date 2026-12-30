@@ -6,7 +6,7 @@ import { buildApiError, buildApiSuccess } from '@/lib/utils'
 import { hasPermission } from '@/lib/rbac'
 import type { UserRole } from '@prisma/client'
 import { isInCountryScope, type OperationCountry } from '@/lib/country-detection'
-import { getBookingSoldLines } from '@/lib/booking-vehicles'
+import { getBookingSoldLines, guestTripDetails } from '@/lib/booking-vehicles'
 
 export const dynamic = 'force-dynamic'
 export const maxDuration = 60
@@ -18,8 +18,11 @@ export const maxDuration = 60
  * package, running hours, the desk's remark. The agenda page shows it under the
  * matching movement. Empty for every other booking. Never carries a price.
  * Read-only.
+ *
+ * ?doc=1 answers what the print pages show (`GuestTripDetails`): the same lines
+ * plus the vehicles sold, for Apple System bookings too.
  */
-export async function GET(_req: NextRequest, { params }: { params: { ref: string } }) {
+export async function GET(req: NextRequest, { params }: { params: { ref: string } }) {
   const session = await getServerSession(authOptions)
   if (!session?.user) return buildApiError('Unauthorized', 401)
   const role = session.user.role as UserRole
@@ -36,6 +39,7 @@ export async function GET(_req: NextRequest, { params }: { params: { ref: string
   }
 
   try {
+    if (req.nextUrl.searchParams.get('doc') === '1') return buildApiSuccess(await guestTripDetails(booking.bookingRef))
     return buildApiSuccess({ lines: await getBookingSoldLines(booking) })
   } catch (err) {
     console.error('[GET /api/bookings/[ref]/sold-lines]', err)

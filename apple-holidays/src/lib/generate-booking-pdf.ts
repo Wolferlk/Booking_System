@@ -7,7 +7,8 @@ import { guestEmergencyContactsFor } from './guest-emergency-contacts'
 import type { ResolvedEmergencyContact } from './emergency-contacts'
 import { loadVoucherFiles, readStoredUpload, publicFileUrl, sniffFile, type VoucherFile } from './voucher-files'
 import { guestDriver } from '@/lib/guest-driver'
-import { guestVehicleLines } from './booking-vehicles'
+import { guestTripDetails } from './booking-vehicles'
+import { soldDocList, soldDocTexts, type GuestTripDetails } from './b2c-sold-lines'
 
 /**
  * The two customer documents sent from "Send via WhatsApp":
@@ -232,9 +233,12 @@ async function buildPdf(booking: any, full: boolean): Promise<Buffer> {
   // The vehicle TYPE the guest was sold (AppleSystem quote / Aahaas store) —
   // same as the booking page's "Vehicle quoted", never a code, rate or bata.
   // Empty (row left out) for Hotel Only files or when it cannot be read in time.
-  const vehicleLines: string[] = booking?.hotelOnly || !booking?.bookingRef
-    ? []
-    : await guestVehicleLines(String(booking.bookingRef)).catch(() => [])
+  // With it, the package behind each agenda movement (Aahaas bookings).
+  const trip: GuestTripDetails = booking?.bookingRef
+    ? await guestTripDetails(String(booking.bookingRef))
+    : { vehicles: [], lines: [] }
+  const vehicleLines = booking?.hotelOnly ? [] : trip.vehicles
+  const soldTexts = soldDocTexts(agendaItems, trip.lines)
 
   const tickets: any[] = full
     ? (booking.tickets ?? []).filter((t: any) => t.activated === true || t.fileUrl || t.reference)
@@ -611,7 +615,7 @@ async function buildPdf(booking: any, full: boolean): Promise<Buffer> {
       // ── 8. Tour Agenda — Activity Schedule ──────────────────────────────
       if (agendaItems.length > 0) {
         sectionTitle('Tour Agenda — Activity Schedule')
-        agendaItems.forEach((item: any) => {
+        agendaItems.forEach((item: any, i: number) => {
           doc.font('Helvetica').fontSize(8.5)
           const detailsH = item.details ? doc.heightOfString(safe(item.details), { width: CONTENT_W - 105 }) : 0
           ensure(Math.min(18 + detailsH, 120))
@@ -630,6 +634,11 @@ async function buildPdf(booking: any, full: boolean): Promise<Buffer> {
               .text(`Meet: ${safe(meet)}`, MARGIN, ay + 1, { width: CONTENT_W, align: 'right', lineBreak: false })
           }
           doc.y = ay + 13
+          if (soldTexts[i]) {
+            doc.font('Helvetica-Bold').fontSize(8).fillColor(BRAND)
+              .text(safe(soldTexts[i]), MARGIN + 100, doc.y, { width: CONTENT_W - 105 })
+            doc.y += 2
+          }
           if (item.details) {
             doc.font('Helvetica').fontSize(8.5).fillColor('#334155')
               .text(safe(item.details), MARGIN + 100, doc.y, { width: CONTENT_W - 105, lineGap: 1.5 })
@@ -640,6 +649,25 @@ async function buildPdf(booking: any, full: boolean): Promise<Buffer> {
             doc.font('Helvetica-Bold').fontSize(8).fillColor(GREEN)
               .text(`Meals: ${safe(item.mealPlan)}`, MARGIN + 100, doc.y, { width: CONTENT_W - 105 })
           }
+          doc.y += 3
+          divider()
+        })
+      }
+
+      // No agenda yet: list what was booked on its own.
+      const booked = agendaItems.length ? [] : soldDocList(trip.lines)
+      if (booked.length) {
+        sectionTitle('Packages & Vehicles Booked')
+        booked.forEach(l => {
+          const title = safe(l.title)
+          const text = safe(l.text)
+          const h = doc.font('Helvetica-Bold').fontSize(8.5).heightOfString(title, { width: CONTENT_W - 105 })
+            + doc.fontSize(8).heightOfString(text, { width: CONTENT_W - 105 })
+          ensure(h + 12)
+          const y = doc.y
+          doc.font('Helvetica-Bold').fontSize(9).fillColor(BRAND).text(fmt(l.date), MARGIN + 5, y, { width: 90, lineBreak: false })
+          doc.font('Helvetica-Bold').fontSize(8.5).fillColor(DARK).text(title, MARGIN + 100, y, { width: CONTENT_W - 105 })
+          doc.font('Helvetica').fontSize(8).fillColor(MUTED).text(text, MARGIN + 100, doc.y, { width: CONTENT_W - 105 })
           doc.y += 3
           divider()
         })
