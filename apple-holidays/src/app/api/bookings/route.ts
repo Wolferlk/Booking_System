@@ -752,6 +752,9 @@ export async function GET(req: NextRequest) {
           activeRef: l.activeRef,
           /** The amended order, when it is not the number this booking is filed under. */
           amendedOrderId: l.state === 'active' && l.liveOrderId && String(l.liveOrderId) !== b.bookingRef ? l.liveOrderId : null,
+          /** Amended in place: the live version is a later version of this same order number. */
+          amendedSameOrder: l.state === 'active' && String(l.liveOrderId) === b.bookingRef
+            && l.versions.some((v: { live: boolean; sameOrder?: boolean; version: number }) => v.live && v.sameOrder && v.version > 1),
           quotationNo: l.versions.find((v: { live: boolean }) => v.live)?.quotationNo ?? null,
           replacedRefs: l.versions.filter((v: { ref: string | null }) => v.ref && v.ref !== l.activeRef).map((v: { ref: string | null }) => v.ref),
         }
