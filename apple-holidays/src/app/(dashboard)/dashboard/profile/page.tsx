@@ -12,8 +12,10 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useSession } from 'next-auth/react'
 import Image from 'next/image'
-import { Camera, Check, Loader2, ShieldCheck, Trash2, Upload, User2 } from 'lucide-react'
+import { BellRing, Camera, Check, Loader2, PanelLeft, ShieldCheck, Trash2, Upload, User2 } from 'lucide-react'
 import Header from '@/components/layout/header'
+import AlertPreferences from '@/components/profile/alert-preferences'
+import SidebarPreferences from '@/components/profile/sidebar-preferences'
 import { ROLE_LABELS } from '@/lib/rbac'
 import { getInitials } from '@/lib/utils'
 import type { UserRole } from '@prisma/client'
@@ -31,8 +33,27 @@ interface Profile {
 
 const MAX_MB = 4
 
+const TABS = [
+  { id: 'profile', label: 'Profile', icon: User2 },
+  { id: 'notifications', label: 'Notifications', icon: BellRing },
+  { id: 'sidebar', label: 'Sidebar', icon: PanelLeft },
+] as const
+type TabId = (typeof TABS)[number]['id']
+
 export default function ProfilePage() {
   const { data: session, update: refreshSession } = useSession()
+
+  // `?tab=` so a tab can be linked and survives a refresh. Read after mount: the
+  // server render has no query string here.
+  const [tab, setTab] = useState<TabId>('profile')
+  useEffect(() => {
+    const t = new URLSearchParams(window.location.search).get('tab')
+    if (TABS.some(x => x.id === t)) setTab(t as TabId)
+  }, [])
+  const openTab = (id: TabId) => {
+    setTab(id)
+    window.history.replaceState(window.history.state, '', id === 'profile' ? window.location.pathname : `?tab=${id}`)
+  }
 
   const [profile, setProfile] = useState<Profile | null>(null)
   const [name, setName] = useState('')
@@ -143,7 +164,7 @@ export default function ProfilePage() {
     <>
       <Header
         title="My Profile"
-        subtitle="Your name, phone and photo — the photo follows you into chat, in Operations and in Accounts"
+        subtitle="Your details and photo, the notifications you get, and the pages in your sidebar"
       />
 
       <div className="px-4 sm:px-8 py-6 max-w-5xl">
@@ -192,7 +213,23 @@ export default function ProfilePage() {
           </div>
         </div>
 
-        {note && (
+        <div role="tablist" aria-label="My profile" className="mt-6 flex gap-1 overflow-x-auto border-b border-slate-200">
+          {TABS.map(({ id, label, icon: Icon }) => (
+            <button
+              key={id} type="button" role="tab" aria-selected={tab === id} onClick={() => openTab(id)}
+              className={`-mb-px inline-flex items-center gap-2 whitespace-nowrap border-b-2 px-4 py-2.5 text-sm font-semibold transition-colors ${
+                tab === id ? 'border-brand-600 text-slate-900' : 'border-transparent text-slate-500 hover:text-slate-800'
+              }`}
+            >
+              <Icon className="h-4 w-4" /> {label}
+            </button>
+          ))}
+        </div>
+
+        {tab === 'notifications' && <div className="mt-6"><AlertPreferences /></div>}
+        {tab === 'sidebar' && <div className="mt-6"><SidebarPreferences /></div>}
+
+        {tab === 'profile' && note && (
           <div
             className={`mt-5 rounded-xl px-4 py-3 text-sm font-medium ${
               note.tone === 'ok'
@@ -204,6 +241,7 @@ export default function ProfilePage() {
           </div>
         )}
 
+        {tab === 'profile' && (
         <div className="mt-6 grid gap-6 lg:grid-cols-[1fr_20rem]">
           {/* Details */}
           <form
@@ -343,6 +381,7 @@ export default function ProfilePage() {
             </p>
           </div>
         </div>
+        )}
       </div>
     </>
   )

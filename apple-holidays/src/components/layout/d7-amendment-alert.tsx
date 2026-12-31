@@ -25,6 +25,7 @@ import Link from 'next/link'
 import { AnimatePresence, motion, useReducedMotion } from 'framer-motion'
 import { AlertTriangle, ArrowRight, BellOff, Check, CheckCheck, Clock, FilePenLine, Loader2, Volume2, VolumeX, X } from 'lucide-react'
 import { readApiResponse } from '@/lib/utils'
+import { useUiPrefs, setAlertOn } from '@/lib/ui-prefs-client'
 import {
   MUTE_CHOICES, isMuted, muteAlert, onAlertPrefsChange, readAlertPrefs, setAlertSound, type LastMinuteAlertPrefs,
 } from '@/lib/last-minute-alert-prefs'
@@ -81,14 +82,19 @@ export default function D7AmendmentAlert() {
     return onAlertPrefsChange(sync)
   }, [])
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  const muted = useMemo(() => isMuted(prefs), [prefs, tick])
+  const mutedHere = useMemo(() => isMuted(prefs), [prefs, tick])
+  // My Profile → Notifications: this person's own switches. The chip always stays.
+  const ui = useUiPrefs()
+  const popupOff = !ui.on('d7.popup')
+  const muted = mutedHere || popupOff
+  const soundOn = prefs.soundOn && ui.on('d7.sound')
 
   const alerts = useMemo(() => feed?.alerts ?? [], [feed])
   const count = alerts.length
   const worst: D7Tier = alerts.some(a => a.tier === 'CRITICAL') ? 'CRITICAL' : alerts.some(a => a.tier === 'URGENT') ? 'URGENT' : 'NOTICE'
 
   const play = useCallback((harsh: boolean) => {
-    if (!prefs.soundOn || muted) return
+    if (!soundOn || muted) return
     try {
       const AC = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext
       const ctx = audioCtxRef.current ?? (audioCtxRef.current = new AC())
@@ -110,7 +116,7 @@ export default function D7AmendmentAlert() {
         osc.start(t); osc.stop(t + 0.32)
       }
     } catch { /* audio blocked — the popup still shows */ }
-  }, [prefs.soundOn, muted])
+  }, [soundOn, muted])
 
   useEffect(() => {
     const unlock = () => {
@@ -148,7 +154,7 @@ export default function D7AmendmentAlert() {
   // announced before jumps the snooze. A mute suppresses the popup (chip stays).
   useEffect(() => {
     if (count === 0) { setOpen(false); return }
-    if (open) return
+    if (open || !ui.ready) return
     const ids = alerts.flatMap(a => a.items.map(i => i.id))
     if (muted) { ids.forEach(id => announcedRef.current.add(id)); return }
     const freshAlerts = alerts.filter(a => a.items.some(i => !announcedRef.current.has(i.id)))
@@ -159,7 +165,7 @@ export default function D7AmendmentAlert() {
     ids.forEach(id => announcedRef.current.add(id))
     setOpen(true)
     play(TIER_META[loudest].harsh)
-  }, [alerts, count, open, worst, play, muted, tick])
+  }, [alerts, count, open, worst, play, muted, ui.ready, tick])
 
   // Count in the tab title too, like the last-minute alert, so someone working
   // in another tab still sees it. Only ever strips its OWN prefix (never restores
@@ -233,7 +239,7 @@ export default function D7AmendmentAlert() {
           initial={reduceMotion ? false : { opacity: 0, scale: 0.8 }}
           animate={{ opacity: 1, scale: 1 }}
           onClick={() => { snoozeUntilRef.current = 0; setOpen(true) }}
-          title={`${count} booking${count === 1 ? '' : 's'} amended inside D-7 awaiting acknowledgement${muted ? ' — pop-ups muted on this browser' : ''}`}
+          title={`${count} booking${count === 1 ? '' : 's'} amended inside D-7 awaiting acknowledgement${popupOff ? ' — pop-ups are off in My Profile' : muted ? ' — pop-ups muted on this browser' : ''}`}
           className={`relative flex items-center gap-1.5 pl-2 pr-2.5 py-1.5 rounded-lg text-xs font-bold border transition-colors ${
             muted ? 'bg-slate-100 text-slate-500 border-slate-300 hover:bg-slate-200'
               : critical > 0 ? 'bg-red-600 text-white border-red-700 hover:bg-red-700'
@@ -288,12 +294,12 @@ export default function D7AmendmentAlert() {
                   </div>
                   <div className="flex items-center gap-0.5 shrink-0">
                     <button
-                      onClick={() => setAlertSound(!prefs.soundOn)}
-                      aria-label={prefs.soundOn ? 'Mute the alert sound' : 'Unmute the alert sound'}
-                      title={prefs.soundOn ? 'Mute the alert sound on this browser' : 'Unmute the alert sound on this browser'}
+                      onClick={() => { setAlertSound(!soundOn); if (!soundOn) setAlertOn('d7.sound', true) }}
+                      aria-label={soundOn ? 'Mute the alert sound' : 'Unmute the alert sound'}
+                      title={soundOn ? 'Mute the alert sound on this browser' : 'Unmute the alert sound on this browser'}
                       className="p-1.5 rounded-lg text-white/70 hover:text-white hover:bg-white/15 transition-colors"
                     >
-                      {prefs.soundOn ? <Volume2 className="w-4 h-4" /> : <VolumeX className="w-4 h-4" />}
+                      {soundOn ? <Volume2 className="w-4 h-4" /> : <VolumeX className="w-4 h-4" />}
                     </button>
                     <div className="relative">
                       <button

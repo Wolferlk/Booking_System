@@ -14,6 +14,7 @@ import { createPortal } from 'react-dom'
 import { AnimatePresence, motion } from 'framer-motion'
 import { AlarmClock, Check, Loader2, StickyNote, X } from 'lucide-react'
 import { cn } from '@/lib/utils'
+import { useUiPrefs } from '@/lib/ui-prefs-client'
 import { COLOR_STYLES, PRIORITY_STYLES, timeAgo, type NotesSummary, type NoteView } from '@/lib/notes/note-types'
 import { emitNotesChanged, notesApi, playChime } from './notes-client'
 import PersonAvatar from './person-avatar'
@@ -51,10 +52,16 @@ export default function NoteAlerts({
   const [busy, setBusy] = useState<string | null>(null)
   const timers = useRef(new Map<string, ReturnType<typeof setTimeout>>())
   useEffect(() => setMounted(true), [])
+  // My Profile → Notifications.
+  const ui = useUiPrefs()
+  const showDue = ui.may('notes.reminders')
+  const showNew = ui.may('notes.new')
+  const soundRef = useRef(true)
+  soundRef.current = ui.on('notes.sound')
 
   const due = useMemo(
-    () => (summary?.dueReminders ?? []).filter(n => !gone.has(dueKey(n))).slice(0, 3),
-    [summary, gone],
+    () => (showDue ? summary?.dueReminders ?? [] : []).filter(n => !gone.has(dueKey(n))).slice(0, 3),
+    [summary, gone, showDue],
   )
 
   // Chime + desktop notification for newly due reminders.
@@ -62,14 +69,14 @@ export default function NoteAlerts({
     for (const n of due) {
       if (chimed.has(dueKey(n))) continue
       chimed.add(dueKey(n))
-      playChime()
+      if (soundRef.current) playChime()
       desktopNotify(`⏰ Reminder — ${n.title ?? 'note'}`, `${n.authorName}: ${n.body}`)
     }
   }, [due])
 
   // Peek new notes once.
   useEffect(() => {
-    if (!summary?.latestUnread?.length || !userId) return
+    if (!showNew || !summary?.latestUnread?.length || !userId) return
     const seen = readPeeked(userId)
     const fresh = summary.latestUnread.filter(n =>
       !seen.includes(n.id) && !n.isAuthor &&
@@ -79,13 +86,13 @@ export default function NoteAlerts({
     if (!fresh.length) return
     writePeeked(userId, [...seen, ...fresh.map(n => n.id)])
     setPeeks(p => [...fresh.slice(0, 2), ...p].slice(0, 2))
-    if (fresh.some(n => n.priority !== 'NORMAL')) playChime()
+    if (soundRef.current && fresh.some(n => n.priority !== 'NORMAL')) playChime()
     desktopNotify(`📝 New note from ${fresh[0].authorName}`, fresh[0].title ?? fresh[0].body)
     for (const n of fresh) {
       const t = setTimeout(() => setPeeks(p => p.filter(x => x.id !== n.id)), PEEK_MS)
       timers.current.set(n.id, t)
     }
-  }, [summary, userId, due])
+  }, [summary, userId, due, showNew])
 
   useEffect(() => () => { timers.current.forEach(t => clearTimeout(t)) }, [])
 

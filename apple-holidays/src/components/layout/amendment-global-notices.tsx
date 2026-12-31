@@ -12,6 +12,7 @@
  * desk's sessionStorage key, so snoozing on one page quiets every page.
  */
 import { useCallback } from 'react'
+import { useUiPrefs } from '@/lib/ui-prefs-client'
 import { usePathname, useRouter } from 'next/navigation'
 import { AmendmentPopup, AmendmentSideNotices, useAmendmentFeed } from '@/components/agenda/amendment-notices'
 
@@ -23,11 +24,14 @@ const HIDE_ON = [
 export default function AmendmentGlobalNotices() {
   const pathname = usePathname() ?? ''
   const hidden = HIDE_ON.some(p => pathname === p || pathname.startsWith(`${p}/`))
-  return hidden ? null : <Notices />
+  // My Profile → Notifications. With both switched off nothing is polled either.
+  const ui = useUiPrefs()
+  const cards = ui.may('agendaAmended.cards')
+  return hidden || (!cards && !ui.may('agendaAmended.popup')) ? null : <Notices cards={cards} />
 }
 
 /** Split out so the feed only polls on pages that show it. */
-function Notices() {
+function Notices({ cards }: { cards: boolean }) {
   const router = useRouter()
   const feed = useAmendmentFeed()
   const open = useCallback((ref: string) => {
@@ -38,7 +42,7 @@ function Notices() {
   return (
     <>
       <AmendmentPopup feed={feed} onOpen={open} />
-      <AmendmentSideNotices feed={feed} onOpen={open} />
+      {cards && <AmendmentSideNotices feed={feed} onOpen={open} />}
     </>
   )
 }

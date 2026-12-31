@@ -21,6 +21,7 @@
  * either system knowing the other exists.
  */
 
+import { alertIsOn } from '@/lib/ui-prefs-client'
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
 import type { ChatConfig, ChatConversation, ChatPerson, ChatSettings } from './types'
 
@@ -410,14 +411,14 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
       const mine = meRef.current && data.from === meRef.current.key
       if (mine || String(data.kind) === 'system') return
 
-      if (settingsRef.current.sound_enabled) chime()
+      if (settingsRef.current.sound_enabled && alertIsOn('chat.sound')) chime()
 
       const openIds = new Set(dockRef.current.filter(e => !e.minimized).map(e => e.id))
       if (openIds.has(conversationId)) return
       if (window.location.pathname.startsWith('/dashboard/chat')) return
 
       const conv = convRef.current.find(c => c.id === conversationId)
-      if (conv?.is_muted) return
+      if (conv?.is_muted || !alertIsOn('chat.popup')) return
 
       toast(
         `${conv?.title ?? String(data.from_name ?? 'New message')}: ${String(data.preview ?? '')}`.trim(),
@@ -611,11 +612,11 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
         await refresh().catch(() => {})
 
         if (grew) {
-          if (settingsRef.current.sound_enabled) chime()
+          if (settingsRef.current.sound_enabled && alertIsOn('chat.sound')) chime()
           const openIds = new Set(dockRef.current.filter(e => !e.minimized).map(e => e.id))
           movedIds.forEach(id => {
             const conv = convRef.current.find(c => c.id === id)
-            if (!conv || conv.is_muted || openIds.has(id)) return
+            if (!conv || conv.is_muted || openIds.has(id) || !alertIsOn('chat.popup')) return
             if (window.location.pathname.startsWith('/dashboard/chat')) return
             toast(`${conv.title}: ${conv.last_message.preview ?? 'New message'}`, 'info', () => openInDock(id))
           })

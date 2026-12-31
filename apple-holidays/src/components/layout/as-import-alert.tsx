@@ -20,6 +20,7 @@ import { useRouter } from 'next/navigation'
 import { AnimatePresence, motion } from 'framer-motion'
 import { AlertTriangle, ArrowRight, Check, Loader2, Mail, MailWarning, X } from 'lucide-react'
 import { readApiResponse } from '@/lib/utils'
+import { useUiPrefs } from '@/lib/ui-prefs-client'
 
 interface AsImportAlert {
   id: string
@@ -71,6 +72,8 @@ function fmt(iso: string): string {
 
 export default function AsImportAlert() {
   const { status } = useSession()
+  // Off in My Profile = this person is not interrupted; the alert stays open for the team.
+  const allowed = useUiPrefs().may('asImport.popup')
   const router = useRouter()
   const [alerts, setAlerts] = useState<AsImportAlert[]>([])
   const [open, setOpen] = useState(false)
@@ -97,11 +100,11 @@ export default function AsImportAlert() {
   }, [])
 
   useEffect(() => {
-    if (status !== 'authenticated') return
+    if (status !== 'authenticated' || !allowed) return
     load()
     const iv = setInterval(load, POLL_MS)
     return () => clearInterval(iv)
-  }, [status, load])
+  }, [status, allowed, load])
 
   const acknowledge = useCallback(async () => {
     setAcking(true)

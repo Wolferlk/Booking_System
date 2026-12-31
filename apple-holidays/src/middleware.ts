@@ -44,6 +44,7 @@ const GT_VN_ALLOWED_PAGES = [
   '/dashboard/ai-messages',       // AI Messages — every WhatsApp sent, status / template / reason (read-only)
   '/dashboard/journey',           // Trip Journey — every trip by stage of the condition-based flow
   '/dashboard/help',              // Help Guide — read-only desk handbook for the pages above
+  '/dashboard/profile',           // My Profile — own name, photo, notifications and sidebar (own record only)
   '/dashboard/notes',             // Notes board — the page behind the header Notes icon
   '/dashboard/vn-suppliers',      // VN Suppliers — supplier requests / answers / reassign + directory
 ] as const

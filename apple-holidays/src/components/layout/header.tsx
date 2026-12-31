@@ -7,6 +7,7 @@ import { Menu } from 'lucide-react'
 import { ROLE_LABELS } from '@/lib/rbac'
 import { getInitials } from '@/lib/utils'
 import { useSidebar } from '@/hooks/use-sidebar'
+import { useUiPrefs } from '@/lib/ui-prefs-client'
 import NotificationsBell from '@/components/layout/notifications-bell'
 import LastMinuteAlert from '@/components/layout/last-minute-alert'
 import LateFilesPanel from '@/components/layout/late-files-panel'
@@ -29,6 +30,8 @@ export default function Header({ title, subtitle, actions, toolbar }: HeaderProp
   const { data: session } = useSession()
   const role = session?.user?.role as UserRole | undefined
   const { openMobile } = useSidebar()
+  // Icons this person switched off in My Profile → Notifications.
+  const { on } = useUiPrefs()
   const userId = session?.user?.id
   const [photoFailed, setPhotoFailed] = useState(false)
 
@@ -85,18 +88,18 @@ export default function Header({ title, subtitle, actions, toolbar }: HeaderProp
           {/* ONE permanent icon for both late boards (merged 2026-12-18):
               tabs All · Last minute (sold inside D-4) · Amendments (D-7).
               Stays after the alarms above are acknowledged. */}
-          <LateFilesPanel />
+          {on('header.lateFiles') && <LateFilesPanel />}
 
           {/* Aahaas B2C bookings amended in the store (old bookings re-opened)
               that nobody has checked yet. Renders nothing when there are none. */}
-          <B2cAmendmentChip />
+          {on('header.b2c') && <B2cAmendmentChip />}
 
           {/* Staff notes — sticky notes between the team (or to yourself),
               with fade times and reminders. Quiet until the notes SQL is applied. */}
           <NotesHeaderButton />
 
           {/* Live traveller-experience alerts (complaints raised on AI calls) */}
-          <NotificationsBell />
+          {on('header.traveller') && <NotificationsBell />}
 
           {/* The user chip is the way in to /dashboard/profile — the photo set
               there is the same one the Accounts system shows in chat. It falls

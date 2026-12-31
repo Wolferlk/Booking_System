@@ -11,6 +11,7 @@ import {
   Mic, Square, AudioLines, PhoneOff, MicOff,
 } from 'lucide-react'
 import { cn } from '@/lib/utils'
+import { useUiPrefs } from '@/lib/ui-prefs-client'
 import ActionCard from './action-card'
 import LookupResult from './lookup-result'
 import { openOpsAiTour } from './ops-ai-tour'
@@ -60,6 +61,8 @@ export default function OpsAI() {
   }, [pathname])
 
   // The copilot is staff-only; clients get the read-only portal instead.
+  // The corner button can be hidden in My Profile; Ctrl+J still opens the panel.
+  const showButton = useUiPrefs().on('header.opsAi')
   const enabled = Boolean(session?.user) && session?.user?.role !== 'CLIENT'
 
   // ── Global hotkey ───────────────────────────────────────────────────────
@@ -276,7 +279,7 @@ export default function OpsAI() {
 
   return (
     <>
-      <Launcher open={open} onToggle={() => setOpen(o => !o)} />
+      {(showButton || open) && <Launcher open={open} onToggle={() => setOpen(o => !o)} />}
 
       <AnimatePresence>
         {open && (

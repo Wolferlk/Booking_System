@@ -22,6 +22,8 @@ import { ROLE_LABELS } from '@/lib/rbac'
 import { canManageMailbox, canUseMailbox } from '@/lib/mailbox/access'
 import { useCountryFilter, type CountryFilter } from '@/hooks/use-country-filter'
 import { useSidebar } from '@/hooks/use-sidebar'
+import { useUiPrefs } from '@/lib/ui-prefs-client'
+import { visibleMenu } from '@/lib/ui-prefs'
 import type { UserRole } from '@prisma/client'
 import { CountryFlag } from '@/components/ui/country-flag'
 import { FestiveHat, FestiveRail } from '@/components/festive/festive-decor'
@@ -35,7 +37,7 @@ const COUNTRY_PILLS: { value: CountryFilter; short: string }[] = [
   { value: 'SINGAPORE_MALAYSIA', short: 'SG & MY' },
 ]
 
-const ICON_MAP: Record<string, React.ComponentType<{ className?: string }>> = {
+export const ICON_MAP: Record<string, React.ComponentType<{ className?: string }>> = {
   BookOpen, LayoutDashboard, FileText, PlusCircle, AlertCircle, ClipboardCheck,
   MapPin, Ticket, Car, Phone, Bell, CreditCard, BarChart2, BarChart3, TrendingUp,
   Users, Shield, Settings, Globe, Truck, Home, Download, Mail,
@@ -438,7 +440,7 @@ const COUNTRY_META: Record<string, { name: string; code: string; color: string }
             MALAYSIA:           { name: 'Malaysia',             code: 'MMT_MY',    color: 'border-emerald-500/25 bg-emerald-500/8' },
           }
 
-type NavItem = (typeof NAV_ITEMS)[UserRole][number]
+export type NavItem = (typeof NAV_ITEMS)[UserRole][number]
 
 /* ─────────────────────────── Category model ───────────────────────────
  * The per-role lists above stay the single source of truth for *access*.
@@ -447,7 +449,7 @@ type NavItem = (typeof NAV_ITEMS)[UserRole][number]
  * Quick Access rail at the top of the sidebar.
  * ------------------------------------------------------------------- */
 
-type NavGroupId = 'quick' | 'bookings' | 'ops' | 'te' | 'finance' | 'reports' | 'comms' | 'admin' | 'danger' | 'dev'
+export type NavGroupId = 'quick' | 'bookings' | 'ops' | 'te' | 'finance' | 'reports' | 'comms' | 'admin' | 'danger' | 'dev'
 
 /** Pages still being built — parked in their own group at the very bottom. */
 const UNDER_DEVELOPMENT_HREFS = new Set<string>([
@@ -484,7 +486,7 @@ const QUICK_ACCESS_HREFS = [
 
 const QUICK_RANK = new Map<string, number>(QUICK_ACCESS_HREFS.map((href, i) => [href, i]))
 
-const GROUP_META: Record<NavGroupId, {
+export const GROUP_META: Record<NavGroupId, {
   label: string
   icon: React.ComponentType<{ className?: string }>
   accent: string
@@ -688,32 +690,55 @@ function NavRow({
   )
 }
 
+/** Every page this role may open from the menu. Also the list My Profile → Sidebar offers. */
+export function navItemsForRole(role: UserRole | undefined): NavItem[] {
+  const items = role ? NAV_ITEMS[role] ?? [] : []
+  // Internal chat is deliberately not in the per-role lists: it is shared with
+  // the Accounts system, and a messenger only works if everybody is reachable.
+  // A role that cannot be messaged is a role nobody can ask a question of.
+  // CLIENT is the one exception — external users get the portal, not staff chat.
+  if (!role || role === 'CLIENT') return items
+  const withChats = AI_MESSAGES_ROLES.includes(role) ? [...items, AI_MESSAGES_NAV_ITEM] : items
+  const withMessages = canUseMailbox(role) ? [...withChats, AI_MAILS_NAV_ITEM] : withChats
+  const withComplaints = COMPLAINTS_ROLES.includes(role) ? [...withMessages, COMPLAINTS_NAV_ITEM] : withMessages
+  const withReconfirm = COMPLAINTS_ROLES.includes(role) ? [...withComplaints, RECONFIRM_NAV_ITEM, AGENDA_CONFIRM_NAV_ITEM, MISSING_DETAILS_NAV_ITEM] : withComplaints
+  const base = [...withReconfirm, JOURNEY_NAV_ITEM]
+  // Mail Box settings, likewise appended rather than repeated across the role
+  // arrays — the desks that maintain templates and the agent directory are
+  // defined once in `lib/mailbox/access.ts`, and editing ten arrays to add a
+  // link is ten chances to widen the wrong role by accident.
+  return canManageMailbox(role)
+    ? [...base, MAILBOX_NAV_ITEM, CHAT_NAV_ITEM, NOTES_NAV_ITEM, HELP_NAV_ITEM]
+    : [...base, CHAT_NAV_ITEM, NOTES_NAV_ITEM, HELP_NAV_ITEM]
+}
+
+export interface NavGroup { id: NavGroupId; items: NavItem[] }
+
+/** The standard sections and order, before anybody's own choices. */
+export function defaultNavGroups(navItems: NavItem[]): NavGroup[] {
+  const buckets = new Map<NavGroupId, NavItem[]>()
+  for (const item of navItems) {
+    if (item.href === '/dashboard') continue
+    const id = classifyNavItem(item)
+    const bucket = buckets.get(id)
+    if (bucket) bucket.push(item)
+    else buckets.set(id, [item])
+  }
+  buckets.get('quick')?.sort(
+    (a, b) => (QUICK_RANK.get(a.href) ?? 99) - (QUICK_RANK.get(b.href) ?? 99),
+  )
+  return GROUP_ORDER
+    .filter(id => (buckets.get(id)?.length ?? 0) > 0)
+    .map(id => ({ id, items: buckets.get(id)! }))
+}
+
 export default function Sidebar() {
   const pathname = usePathname()
   const router = useRouter()
   const { data: session } = useSession()
   const role = session?.user?.role as UserRole | undefined
   const [avatarFailed, setAvatarFailed] = useState(false)
-  const navItems = useMemo(() => {
-    const items = role ? NAV_ITEMS[role] ?? [] : []
-    // Internal chat is deliberately not in the per-role lists: it is shared with
-    // the Accounts system, and a messenger only works if everybody is reachable.
-    // A role that cannot be messaged is a role nobody can ask a question of.
-    // CLIENT is the one exception — external users get the portal, not staff chat.
-    if (!role || role === 'CLIENT') return items
-    const withChats = AI_MESSAGES_ROLES.includes(role) ? [...items, AI_MESSAGES_NAV_ITEM] : items
-    const withMessages = canUseMailbox(role) ? [...withChats, AI_MAILS_NAV_ITEM] : withChats
-    const withComplaints = COMPLAINTS_ROLES.includes(role) ? [...withMessages, COMPLAINTS_NAV_ITEM] : withMessages
-    const withReconfirm = COMPLAINTS_ROLES.includes(role) ? [...withComplaints, RECONFIRM_NAV_ITEM, AGENDA_CONFIRM_NAV_ITEM, MISSING_DETAILS_NAV_ITEM] : withComplaints
-    const base = [...withReconfirm, JOURNEY_NAV_ITEM]
-    // Mail Box settings, likewise appended rather than repeated across the role
-    // arrays — the desks that maintain templates and the agent directory are
-    // defined once in `lib/mailbox/access.ts`, and editing ten arrays to add a
-    // link is ten chances to widen the wrong role by accident.
-    return canManageMailbox(role)
-      ? [...base, MAILBOX_NAV_ITEM, CHAT_NAV_ITEM, NOTES_NAV_ITEM, HELP_NAV_ITEM]
-      : [...base, CHAT_NAV_ITEM, NOTES_NAV_ITEM, HELP_NAV_ITEM]
-  }, [role])
+  const navItems = useMemo(() => navItemsForRole(role), [role])
   const { countryFilter, setCountryFilter, canFilter, allowedCountries } = useCountryFilter()
   const { isCollapsed, isPinned, isMobileOpen, toggleCollapse, setHovered, closeMobile } = useSidebar()
   const hoverTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
@@ -764,22 +789,13 @@ export default function Sidebar() {
   // The overview link sits above the categories rather than inside one.
   const overviewItem = useMemo(() => navItems.find(i => i.href === '/dashboard'), [navItems])
 
-  const groups = useMemo(() => {
-    const buckets = new Map<NavGroupId, NavItem[]>()
-    for (const item of navItems) {
-      if (item.href === '/dashboard') continue
-      const id = classifyNavItem(item)
-      const bucket = buckets.get(id)
-      if (bucket) bucket.push(item)
-      else buckets.set(id, [item])
-    }
-    buckets.get('quick')?.sort(
-      (a, b) => (QUICK_RANK.get(a.href) ?? 99) - (QUICK_RANK.get(b.href) ?? 99),
-    )
-    return GROUP_ORDER
-      .filter(id => (buckets.get(id)?.length ?? 0) > 0)
-      .map(id => ({ id, items: buckets.get(id)! }))
-  }, [navItems])
+  // This person's own order and hidden pages (My Profile → Sidebar). `navItems`
+  // stays complete, so the menu search still finds a hidden page.
+  const { prefs: uiPrefs } = useUiPrefs()
+  const groups = useMemo(
+    () => visibleMenu<NavItem, NavGroup>(defaultNavGroups(navItems), uiPrefs.sidebar),
+    [navItems, uiPrefs.sidebar],
+  )
 
   const quickItems = useMemo(
     () => groups.find(g => g.id === 'quick')?.items ?? [],

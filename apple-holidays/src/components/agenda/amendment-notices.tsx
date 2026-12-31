@@ -21,6 +21,7 @@
  * After that the booking leaves the popup and the side stack, and moves to the
  * "update" column of the poster until it is done or the agenda is re-confirmed.
  */
+import { useUiPrefs } from '@/lib/ui-prefs-client'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import Link from 'next/link'
 import { toast } from 'sonner'
@@ -138,6 +139,8 @@ const SNOOZE_MS = 15 * 60_000
 export function AmendmentPopup({ feed, onOpen }: { feed: AmendmentFeed; onOpen: (ref: string) => void }) {
   const [shown, setShown] = useState(false)
   const lastIds = useRef<string>('')
+  // Own choice in My Profile; the desk's list and side cards are separate.
+  const allowed = useUiPrefs().may('agendaAmended.popup')
 
   useEffect(() => {
     if (!feed.loaded) return
@@ -160,7 +163,7 @@ export function AmendmentPopup({ feed, onOpen }: { feed: AmendmentFeed; onOpen: 
     setShown(false)
   }
 
-  if (!shown || !feed.fresh.length) return null
+  if (!allowed || !shown || !feed.fresh.length) return null
   return (
     <div className="fixed inset-0 z-[70] flex items-center justify-center bg-slate-900/50 p-4 backdrop-blur-[2px]">
       <div className="w-full max-w-2xl overflow-hidden rounded-2xl bg-white shadow-2xl ring-1 ring-amber-200">

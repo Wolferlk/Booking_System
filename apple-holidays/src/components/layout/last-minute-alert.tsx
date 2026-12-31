@@ -44,6 +44,7 @@ import {
   Clock, Loader2, Users, Volume2, VolumeX, X, Zap,
 } from 'lucide-react'
 import { readApiResponse } from '@/lib/utils'
+import { useUiPrefs, setAlertOn } from '@/lib/ui-prefs-client'
 import { LAST_MINUTE_TIERS, arrivalSentence, leadLabel, leadSentence } from '@/lib/last-minute-shared'
 import {
   MUTE_CHOICES, isMuted, muteAlert, muteLabel, onAlertPrefsChange,
@@ -144,8 +145,15 @@ export default function LastMinuteAlert() {
   // Re-evaluated on every tick as well as on every preference change, so a
   // timed mute lapses on its own without waiting for a poll.
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  const muted = useMemo(() => isMuted(prefs), [prefs, tick])
-  useEffect(() => { soundOnRef.current = prefs.soundOn }, [prefs.soundOn])
+  const mutedHere = useMemo(() => isMuted(prefs), [prefs, tick])
+  // My Profile → Notifications: this person's own switches, on every computer.
+  // Same rule as a mute: only the interruption stops, the chip always stays.
+  const ui = useUiPrefs()
+  const popupOff = !ui.on('lastMinute.popup')
+  const muted = mutedHere || popupOff
+  const mayPopUp = !muted && ui.ready
+  const soundOn = prefs.soundOn && ui.on('lastMinute.sound')
+  useEffect(() => { soundOnRef.current = soundOn }, [soundOn])
   useEffect(() => { mutedRef.current = muted }, [muted])
 
   const alerts = useMemo(() => feed?.alerts ?? [], [feed])
@@ -249,9 +257,9 @@ export default function LastMinuteAlert() {
   // below is never hidden.
   useEffect(() => {
     if (count === 0) { setOpen(false); return }
-    if (open) return
+    if (open || !ui.ready) return
 
-    if (muted) {
+    if (!mayPopUp) {
       // Still mark them seen, so un-muting does not replay an old backlog as
       // though it had just landed.
       alerts.forEach(a => announcedRef.current.add(a.bookingRef))
@@ -269,7 +277,7 @@ export default function LastMinuteAlert() {
     alerts.forEach(a => announcedRef.current.add(a.bookingRef))
     setOpen(true)
     play(LAST_MINUTE_TIERS[loudest as keyof typeof LAST_MINUTE_TIERS].alarm)
-  }, [alerts, count, open, worst, play, muted, tick])
+  }, [alerts, count, open, worst, play, mayPopUp, ui.ready, tick])
 
   // Say it in the tab title too, so an operator working in another tab still
   // sees it. Restored on unmount and as soon as the last file is acknowledged.
@@ -326,7 +334,11 @@ export default function LastMinuteAlert() {
     }
   }, [load])
 
-  const toggleSound = useCallback(() => setAlertSound(!prefs.soundOn), [prefs.soundOn])
+  const toggleSound = useCallback(() => {
+    setAlertSound(!soundOn)
+    // Switched off in My Profile too: turning it on here must really turn it on.
+    if (!soundOn) setAlertOn('lastMinute.sound', true)
+  }, [soundOn])
 
   /** Mute for `hours`, or — with no argument — until it is switched back on. */
   const applyMute = useCallback((hours?: number) => {
@@ -365,7 +377,7 @@ export default function LastMinuteAlert() {
           onClick={() => { snoozeUntilRef.current = 0; setOpen(true) }}
           title={
             muted
-              ? `${count} last-minute booking${count === 1 ? '' : 's'} awaiting acknowledgement — alerts are muted on this browser`
+              ? `${count} last-minute booking${count === 1 ? '' : 's'} awaiting acknowledgement — pop-ups are ${popupOff ? 'off in My Profile' : 'muted on this browser'}`
               : `${count} last-minute booking${count === 1 ? '' : 's'} awaiting acknowledgement`
           }
           className={`group relative flex items-center gap-1.5 pl-2 pr-2.5 py-1.5 rounded-lg text-xs font-bold border overflow-hidden transition-colors ${
@@ -501,11 +513,11 @@ export default function LastMinuteAlert() {
                     <motion.button
                       whileTap={reduceMotion ? undefined : { scale: 0.88 }}
                       onClick={toggleSound}
-                      aria-label={prefs.soundOn ? 'Mute the alert sound' : 'Unmute the alert sound'}
-                      title={prefs.soundOn ? 'Mute the alert sound on this browser' : 'Unmute the alert sound on this browser'}
+                      aria-label={soundOn ? 'Mute the alert sound' : 'Unmute the alert sound'}
+                      title={soundOn ? 'Mute the alert sound on this browser' : 'Unmute the alert sound on this browser'}
                       className="p-1.5 rounded-lg text-white/70 hover:text-white hover:bg-white/15 transition-colors"
                     >
-                      {prefs.soundOn ? <Volume2 className="w-4 h-4" /> : <VolumeX className="w-4 h-4" />}
+                      {soundOn ? <Volume2 className="w-4 h-4" /> : <VolumeX className="w-4 h-4" />}
                     </motion.button>
 
                     {/* Mute menu — the popup-level twin of the Settings card. */}
