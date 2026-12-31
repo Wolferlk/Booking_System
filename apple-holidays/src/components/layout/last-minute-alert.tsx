@@ -35,6 +35,7 @@
  */
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
 import { useSession } from 'next-auth/react'
 import Link from 'next/link'
 import { AnimatePresence, motion, useReducedMotion } from 'framer-motion'
@@ -407,6 +408,10 @@ export default function LastMinuteAlert() {
       )}
 
       {/* ── The dialog ───────────────────────────────────────────────────────── */}
+      {/* Drawn on <body>, not in the header: the header's `backdrop-blur` makes it
+          the frame for `position: fixed`, which squeezed this popup into the
+          header strip and cut its top off (QA, 2026-12-31). */}
+      {feed && createPortal(
       <AnimatePresence>
         {open && count > 0 && (
           <motion.div
@@ -440,7 +445,7 @@ export default function LastMinuteAlert() {
               className={`relative w-full max-w-2xl bg-white rounded-3xl overflow-hidden flex flex-col max-h-[88vh] ring-1 ${band.ring} ${band.glow}`}
             >
               {/* ── Header — coloured by the worst file in the list ── */}
-              <div className={`relative px-6 py-5 overflow-hidden ${band.gradient}`}>
+              <div className={`relative shrink-0 px-6 py-5 overflow-hidden ${band.gradient}`}>
                 {/* Diagonal sheen sweeping across the band. */}
                 {!reduceMotion && (
                   <motion.div
@@ -741,7 +746,9 @@ export default function LastMinuteAlert() {
             </motion.div>
           </motion.div>
         )}
-      </AnimatePresence>
+      </AnimatePresence>,
+        document.body,
+      )}
     </>
   )
 }

@@ -19,6 +19,7 @@
  */
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
 import { useSession } from 'next-auth/react'
 import Link from 'next/link'
 import { AnimatePresence, motion, useReducedMotion } from 'framer-motion'
@@ -34,10 +35,10 @@ const POLL_MS = 60_000
 const TICK_MS = 15_000
 const SNOOZE_MS: Record<D7Tier, number> = { CRITICAL: 5 * 60_000, URGENT: 10 * 60_000, NOTICE: 20 * 60_000 }
 
-const TIER_META: Record<D7Tier, { label: string; badge: string; band: string; harsh: boolean }> = {
-  CRITICAL: { label: 'Today / tomorrow / on tour', badge: 'bg-red-600 text-white border-red-700', band: 'bg-gradient-to-br from-rose-500 via-red-600 to-red-700', harsh: true },
-  URGENT:   { label: '2–3 days out', badge: 'bg-orange-100 text-orange-800 border-orange-300', band: 'bg-gradient-to-br from-amber-500 via-orange-500 to-orange-600', harsh: true },
-  NOTICE:   { label: '4–7 days out', badge: 'bg-violet-100 text-violet-800 border-violet-300', band: 'bg-gradient-to-br from-violet-500 via-indigo-600 to-indigo-700', harsh: false },
+const TIER_META: Record<D7Tier, { label: string; badge: string; band: string; glow: string; harsh: boolean }> = {
+  CRITICAL: { label: 'Today / tomorrow / on tour', badge: 'bg-red-600 text-white border-red-700', band: 'bg-gradient-to-br from-rose-500 via-red-600 to-red-700', glow: 'ring-red-500/30 shadow-[0_0_60px_-12px_rgba(225,29,72,0.85)]', harsh: true },
+  URGENT:   { label: '2–3 days out', badge: 'bg-orange-100 text-orange-800 border-orange-300', band: 'bg-gradient-to-br from-amber-500 via-orange-500 to-orange-600', glow: 'ring-orange-500/30 shadow-[0_0_60px_-12px_rgba(249,115,22,0.8)]', harsh: true },
+  NOTICE:   { label: '4–7 days out', badge: 'bg-violet-100 text-violet-800 border-violet-300', band: 'bg-gradient-to-br from-violet-500 via-indigo-600 to-indigo-700', glow: 'ring-violet-500/30 shadow-[0_0_60px_-12px_rgba(99,102,241,0.8)]', harsh: false },
 }
 
 function fmtDate(iso: string): string {
@@ -181,6 +182,9 @@ export default function D7AmendmentAlert() {
     if (!open) return
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== 'Escape') return
+      // The last-minute popup sits on top when both are open: Escape closes that
+      // one only, so this one is still seen.
+      if (document.getElementById('last-minute-alert-title')) return
       if (muteMenu) { setMuteMenu(false); return }
       snooze()
     }
@@ -244,6 +248,10 @@ export default function D7AmendmentAlert() {
         </motion.button>
       )}
 
+      {/* Drawn on <body>, not in the header: the header's `backdrop-blur` makes it
+          the frame for `position: fixed`, which squeezed this popup into the
+          header strip and cut its top off (QA, 2026-12-31). */}
+      {feed && createPortal(
       <AnimatePresence>
         {open && count > 0 && (
           <motion.div
@@ -260,9 +268,9 @@ export default function D7AmendmentAlert() {
               role="alertdialog"
               aria-modal="true"
               aria-labelledby="d7-amend-alert-title"
-              className="relative w-full max-w-2xl bg-white rounded-3xl overflow-hidden flex flex-col max-h-[88vh] shadow-2xl"
+              className={`relative w-full max-w-2xl bg-white rounded-3xl overflow-hidden flex flex-col max-h-[88vh] ring-1 ${TIER_META[worst].glow}`}
             >
-              <div className={`relative px-6 py-5 ${TIER_META[worst].band}`}>
+              <div className={`relative shrink-0 px-6 py-5 ${TIER_META[worst].band}`}>
                 <div className="flex items-start gap-3">
                   <div className="w-11 h-11 shrink-0 rounded-2xl bg-white/20 flex items-center justify-center">
                     <FilePenLine className="w-5 h-5 text-white" />
@@ -330,6 +338,17 @@ export default function D7AmendmentAlert() {
                       <X className="w-4 h-4" />
                     </button>
                   </div>
+                </div>
+                {/* How many in each group, same as the last-minute popup. */}
+                <div className="mt-3 flex items-center gap-1.5 flex-wrap">
+                  {(['CRITICAL', 'URGENT', 'NOTICE'] as D7Tier[]).map(t => {
+                    const n = alerts.filter(a => a.tier === t).length
+                    return n > 0 && (
+                      <span key={t} className="inline-flex items-center gap-1.5 rounded-full bg-white/15 px-2.5 py-1 text-[10px] font-semibold text-white">
+                        <span className="font-bold tabular-nums">{n}</span> {TIER_META[t].label}
+                      </span>
+                    )
+                  })}
                 </div>
               </div>
 
@@ -428,7 +447,9 @@ export default function D7AmendmentAlert() {
             </motion.div>
           </motion.div>
         )}
-      </AnimatePresence>
+      </AnimatePresence>,
+        document.body,
+      )}
     </>
   )
 }

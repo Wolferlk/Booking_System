@@ -337,7 +337,7 @@ export default function LateFilesPanel() {
             className="fixed left-2 right-2 top-16 sm:absolute sm:left-auto sm:right-0 sm:top-full sm:mt-2 sm:w-[36rem] z-50 rounded-2xl bg-white shadow-2xl ring-1 ring-slate-900/10 overflow-hidden flex flex-col max-h-[80vh]"
           >
             {/* ── Header ── */}
-            <div className="relative px-4 py-3.5 bg-gradient-to-br from-slate-900 via-slate-800 to-indigo-950 overflow-hidden">
+            <div className="relative shrink-0 px-4 py-3.5 bg-gradient-to-br from-slate-900 via-slate-800 to-indigo-950 overflow-hidden">
               {!still && (
                 <>
                   <motion.span
