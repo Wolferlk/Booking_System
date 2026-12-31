@@ -5,6 +5,7 @@
  * verified against the booking ref. Returns a client-safe view of the booking:
  * everything a traveller needs, with all cost / profit / P&L data stripped out.
  */
+import { alignPickupText } from '@/lib/pickup-text'
 import { NextRequest } from 'next/server'
 import { prisma } from '@/lib/prisma'
 import { buildApiError, buildApiSuccess } from '@/lib/utils'
@@ -97,7 +98,7 @@ export async function GET(
             location: item.location,
             fromPoint: item.fromPoint,
             toPoint: item.toPoint,
-            details: item.details,
+            details: alignPickupText(item),
             mealPlan: item.mealPlan,
             meetingTime: item.meetingTime,
             timeFrom: item.timeFrom,

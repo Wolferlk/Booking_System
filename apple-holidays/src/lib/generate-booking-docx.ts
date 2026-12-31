@@ -6,7 +6,7 @@
  *   • generateConfirmationDocx  → Send 1 · Tour Confirmation (no drivers/tickets)
  *   • generateFullDetailsDocx   → Send 2 · Full Details + Drivers & Vouchers
  */
-import { movementTimeText } from '@/lib/movement-time'
+import { movementDetailsText, movementTimeText } from '@/lib/movement-time'
 import { brandGuard, guardDocx } from '@/lib/customer-branding-server'
 import {
   Document, Packer, Paragraph, Table, TableRow, TableCell,
@@ -366,7 +366,7 @@ async function buildDocx(booking: any, includeDriversAndTickets: boolean): Promi
         spacing: { before: 100, after: 30 },
       }))
       if (soldTexts[i]) children.push(...body(soldTexts[i], { color: CLR.amber }))
-      if (item.details) children.push(...body(item.details, { color: CLR.mid }))
+      if (item.details) children.push(...body(movementDetailsText(item), { color: CLR.mid }))
       if (item.mealPlan) {
         children.push(new Paragraph({
           children: [new TextRun({ text: `Meals: ${item.mealPlan}`, bold: true, size: 16, color: CLR.green, font: 'Arial' })],

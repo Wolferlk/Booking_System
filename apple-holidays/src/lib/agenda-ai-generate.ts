@@ -34,6 +34,7 @@ import { EMPTY_PRODUCT_DESCRIPTIONS, isSharedRideFor, productDescriptionFor, wit
 import { loadB2cProductDescriptions } from '@/lib/b2c-product-description-server'
 import { fixSameDayTimes, fixToursBeforeArrival } from '@/lib/agenda-same-day-times'
 import { airportCoveredSources, untimedAirportDetails } from '@/lib/agenda-airport-coverage'
+import { alignPickupText } from '@/lib/pickup-text'
 import { titleOnlyDetails } from '@/lib/agenda-title-only-details'
 import { marksFromList, mergeMarks, ruleOn, type RuleId } from '@/lib/agenda-settings'
 import { loadOwnAgendaSettings } from '@/lib/agenda-settings-server'
@@ -935,7 +936,12 @@ ${tqDocumentText
     // …and its details lose the flight line and pickup time the model made up
     // for it (VN43915: "Pickup from hotel lobby at 10:30 (3 hours before
     // departure)" with no flight on the booking). See lib/agenda-airport-coverage.ts.
-    const details = untimed ? untimedAirportDetails(item, sourceDescriptionRows) : item.details
+    // A timed departure: the model's own pickup time in the text ("03:20 (3 hrs
+    // before departure)") follows the meeting time set just above (17197).
+    const details = untimed
+      ? untimedAirportDetails(item, sourceDescriptionRows)
+      : alignPickupText({ serviceType: item.serviceType, meetingTime, details: item.details },
+          link?.role === 'departure' && meetingTime === link.suggestedPickup ? durationWords(link.bufferMinutes) : null)
     return {
       ...item,
       details,

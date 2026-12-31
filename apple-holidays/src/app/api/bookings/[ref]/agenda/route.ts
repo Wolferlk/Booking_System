@@ -27,6 +27,7 @@ import { normaliseServiceType } from '@/lib/service-types'
 import { carryTicketsControl } from '@/lib/tickets-control'
 import { snapshotTicketDays, carryTicketDays } from '@/lib/ticket-days'
 import { carryMcDetails } from '@/lib/mc-details'
+import { alignPickupText } from '@/lib/pickup-text'
 import { carryTransRecon } from '@/lib/trans-recon/server'
 import { carryMcDone } from '@/lib/mc-done'
 import { queueAgendaFlightTimeSync } from '@/lib/agenda-flight-time-sync'
@@ -223,6 +224,17 @@ export async function POST(
         success: false, code: 'AGENDA_CONFIRMED', seal: { by: seal.by, at: seal.at },
         error: sealMessage(seal),
       }, { status: 423 })
+    }
+  }
+
+  // A pickup time written in the details follows the meeting time (lib/pickup-text.ts).
+  // Not on a confirmed chart: its text is part of the seal's fingerprint.
+  if (!seal) {
+    for (const item of items as Record<string, unknown>[]) {
+      if (typeof item.details !== 'string') continue
+      item.details = alignPickupText({
+        serviceType: normaliseServiceType(item.serviceType), meetingTime: normaliseClock(item.meetingTime), details: item.details,
+      })
     }
   }
 

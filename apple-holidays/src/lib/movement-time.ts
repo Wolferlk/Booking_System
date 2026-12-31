@@ -14,6 +14,7 @@
  */
 import { range12h, to12h } from '@/lib/clock-time'
 import { detectLeisureDay, isGuestFreeDay } from '@/lib/leisure-day'
+import { alignPickupText } from '@/lib/pickup-text'
 
 export interface TimedMovement {
   serviceType?: string | null
@@ -43,6 +44,11 @@ export function isFreeDayMovement(m: TimedMovement): boolean {
   if (isGuestFreeDay(m)) return true
   if (!m.details || somebodyIsOnIt(m.assignment)) return false
   return detectLeisureDay({ serviceType: m.serviceType, toPoint: m.details, details: m.details }, { broad: true })
+}
+
+/** The details a document prints: a pickup time written in them follows the meeting time. */
+export function movementDetailsText(m: TimedMovement): string {
+  return (alignPickupText(m) ?? '').trim()
 }
 
 export function movementTimeText(m: TimedMovement): string {

@@ -1,3 +1,4 @@
+import { alignPickupText } from '@/lib/pickup-text'
 import { NextRequest } from 'next/server'
 import { getServerSession } from 'next-auth'
 import { authOptions } from '@/lib/auth'
@@ -70,7 +71,7 @@ export async function GET(
             location: item.location,
             fromPoint: item.fromPoint,
             toPoint: item.toPoint,
-            details: item.details,
+            details: alignPickupText(item),
             mealPlan: item.mealPlan,
             meetingTime: item.meetingTime,
             serviceType: item.serviceType,

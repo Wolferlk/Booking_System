@@ -6,6 +6,7 @@
  * Tickets are excluded unless opts.includeTickets = true.
  */
 
+import { alignPickupText } from '@/lib/pickup-text'
 import { withoutRetiredContacts } from './emergency-contacts'
 import { guestDriverFields } from '@/lib/guest-driver'
 
@@ -242,7 +243,7 @@ export function generateBookingHtml(booking: any, opts: BookingHtmlOptions = {})
           <td>${esc(item.fromPoint)}</td>
           <td>${esc(item.location)}</td>
           <td>${esc(item.mealPlan)}</td>
-          <td class="muted">${esc(item.details)}</td>
+          <td class="muted">${esc(alignPickupText(item))}</td>
         </tr>`}).join('')}
       </tbody>
     </table>

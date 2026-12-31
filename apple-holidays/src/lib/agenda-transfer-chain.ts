@@ -142,6 +142,8 @@ function pointScore(point: unknown, end: string, date: string, resolve: ResolveP
 export function transferLegOf(row: ChainSource, src: number): TransferLeg | null {
   const title = row.title.replace(REPEAT_TAG_RE, '').trim()
   if (!MOVE_RE.test(title)) return null
+  // "… or Vice Versa" is sold for either direction, so it is not a leg going one way.
+  if (/\bvice[\s-]*versa\b/i.test(title)) return null
   const route = splitRouteLabel(title.replace(/^\s*(private|pvt|sic|shared)\s+transfer\s*:\s*/i, ''))
   if (!route) return null
   const from = cleanPlace(route.from)

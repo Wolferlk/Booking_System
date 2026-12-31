@@ -31,7 +31,7 @@ import { soldDocTexts } from '@/lib/b2c-sold-lines'
 export const PAGE_PDF_KEY_PREFIX = 'agenda_page_pdf:'
 /** 2 = 26 Dec 2026: free days without a time, one meeting time per transfer (VN43582).
  *  3 = 30 Dec 2026: vehicle sold, and package details under each movement. */
-const PAGE_LAYOUT = 3
+const PAGE_LAYOUT = 4
 /** A real agenda is well under this; anything bigger is refused. */
 export const PAGE_PDF_MAX_BYTES = 15 * 1024 * 1024
 

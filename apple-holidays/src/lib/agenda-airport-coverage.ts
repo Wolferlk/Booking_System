@@ -17,8 +17,16 @@
  * one line only, and a row whose words already matched another airport line
  * that day is used up, so a real second transfer on one day is still put back.
  *
+ * Two-way products (QA 31 Dec 2026, 17197): the store sells "Hanoi Airport –
+ * Hanoi Centre or Vice Versa Transfer", which names no direction, so it never
+ * counted as present and was added again next to the model's own airport row.
+ * Such a line stands for a row at the SAME airport going either way. The airport
+ * has to match because one day can have a drop at Da Nang and a pickup at Hanoi.
+ *
  * Pure: no database, no network.
  */
+
+import { airportByName } from './ops-geo'
 
 export type AirportDirection = 'arrival' | 'departure'
 
@@ -80,43 +88,62 @@ export type CoverageSource = {
   textCovered: boolean
 }
 
+/** "Hanoi Airport – Hanoi Centre or Vice Versa Transfer": one airport transfer, either way. */
+export function isTwoWayAirportTitle(title: string): boolean {
+  const text = String(title ?? '')
+  return AIRPORT_RE.test(text) && /\bvice[\s-]*versa\b|[↔⇄⇆]/i.test(text)
+}
+
+const airportCode = (text: unknown): string | null => airportByName(String(text ?? ''))?.iata ?? null
+
 /**
  * Indexes of `sources` that the word check missed but that an airport row on
- * the same date and in the same direction stands for.
+ * the same date and in the same direction stands for (either direction for a
+ * two-way product, at the same airport).
  */
 export function airportCoveredSources(sources: CoverageSource[], rows: AirportRowLike[]): Set<number> {
-  const keyOf = (date: unknown, dir: AirportDirection) => `${dayOf(date)}|${dir}`
-
-  const rowCount = new Map<string, number>()
+  type Row = { day: string; dir: AirportDirection; code: string | null; used: boolean }
+  const pool: Row[] = []
   for (const row of rows) {
     const dir = airportDirectionOfRow(row)
     const day = dayOf(row.date)
     if (!dir || !day) continue
-    const k = keyOf(row.date, dir)
-    rowCount.set(k, (rowCount.get(k) ?? 0) + 1)
+    pool.push({ day, dir, code: airportCode(dir === 'arrival' ? row.fromPoint : row.toPoint), used: false })
   }
 
-  // Rows already claimed by airport lines the word check found.
-  const claimed = new Map<string, number>()
-  const candidates: { idx: number; key: string }[] = []
+  type Line = { idx: number; day: string; dir: AirportDirection | 'either'; code: string | null; textCovered: boolean; done: boolean }
+  const lines: Line[] = []
   sources.forEach((s, idx) => {
-    const dir = airportDirectionOfTitle(s.title)
+    const dir = isTwoWayAirportTitle(s.title) ? 'either' as const : airportDirectionOfTitle(s.title)
     const day = dayOf(s.date)
     if (!dir || !day) return
-    const k = keyOf(s.date, dir)
-    if (s.textCovered) claimed.set(k, (claimed.get(k) ?? 0) + 1)
-    else candidates.push({ idx, key: k })
+    lines.push({ idx, day, dir, code: airportCode(s.title), textCovered: s.textCovered, done: false })
   })
 
   const out = new Set<number>()
-  const free = new Map<string, number>()
-  for (const c of candidates) {
-    if (!free.has(c.key)) free.set(c.key, Math.max(0, (rowCount.get(c.key) ?? 0) - (claimed.get(c.key) ?? 0)))
-    const left = free.get(c.key) ?? 0
-    if (left <= 0) continue
-    free.set(c.key, left - 1)
-    out.add(c.idx)
+  const claim = (textCovered: boolean, fits: (l: Line, r: Row) => boolean) => {
+    for (const l of lines) {
+      if (l.done || l.textCovered !== textCovered) continue
+      const row = pool.find(r => !r.used && r.day === l.day && fits(l, r))
+      if (!row) continue
+      row.used = true
+      l.done = true
+      if (!textCovered) out.add(l.idx)
+    }
   }
+  const sameWay = (l: Line, r: Row) => l.dir === 'either' || l.dir === r.dir
+  const sameAirport = (l: Line, r: Row) => l.code !== null && l.code === r.code
+  const maybeSameAirport = (l: Line, r: Row) => l.code === null || r.code === null || l.code === r.code
+
+  // Lines the word check found use up their own rows first, best match first.
+  claim(true, (l, r) => sameWay(l, r) && sameAirport(l, r))
+  // …a one-way product sold for the opposite trip ("Da Nang Airport to Beach
+  // Hotel" on the day the guest leaves from Da Nang) still belongs to that airport.
+  claim(true, sameAirport)
+  claim(true, (l, r) => sameWay(l, r) && maybeSameAirport(l, r))
+  // Then the missed ones.
+  claim(false, (l, r) => sameWay(l, r) && sameAirport(l, r))
+  claim(false, (l, r) => sameWay(l, r) && (l.dir !== 'either' || maybeSameAirport(l, r)))
   return out
 }
 

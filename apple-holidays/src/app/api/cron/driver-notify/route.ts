@@ -4,6 +4,7 @@
  * Sends today's movement details to each assigned driver.
  * Also triggered hourly to catch "3 hours before trip" window.
  */
+import { alignPickupText } from '@/lib/pickup-text'
 import { NextRequest, NextResponse } from 'next/server'
 import { prisma } from '@/lib/prisma'
 import { sendWhatsAppText, formatDriverMovementMessage, normalisePhone } from '@/lib/whatsapp'
@@ -106,7 +107,7 @@ export async function GET(req: NextRequest) {
       location:      item.location,
       fromPoint:     item.fromPoint,
       toPoint:       item.toPoint,
-      details:       item.details,
+      details:       alignPickupText(item),
       meetingTime:   item.meetingTime,
       paxAdults:     booking.paxAdults,
       paxChildren:   booking.paxChildren,

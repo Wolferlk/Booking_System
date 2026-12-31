@@ -24,7 +24,7 @@ import { resolveIsLeisure } from '@/lib/leisure-day'
 import { resolveIsHotelOnly, resolveNoDriverNeeded } from '@/lib/driver-requirement'
 import { withoutRetiredContacts } from '@/lib/emergency-contacts'
 import { SERVICE_TYPE_LABELS } from '@/lib/service-types'
-import { movementTimeText } from '@/lib/movement-time'
+import { movementDetailsText, movementTimeText } from '@/lib/movement-time'
 import { to12h } from '@/lib/clock-time'
 import { flightLine, linkFlight, transferDescription, type LinkableFlight } from '@/lib/agenda-flight-link'
 import { loadFlightPickupRules } from '@/lib/flight-pickup-rules-server'
@@ -563,7 +563,7 @@ export async function generateAgendaDocx(ref: string, showDrivers = true): Promi
                   columnSpan: showDrivers ? 6 : 5,
                   children: [new Paragraph({
                     children: [new TextRun({
-                      text: item.details,
+                      text: movementDetailsText(item),
                       size: 16,
                       color: CLR.mid,
                       font: 'Arial',

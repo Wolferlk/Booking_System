@@ -19,6 +19,7 @@
  * on a screen a driver can see and a driver never sees our rates — the same
  * rule the driver-facing WhatsApp messages follow.
  */
+import { alignPickupText } from '@/lib/pickup-text'
 import { prisma } from '@/lib/prisma'
 import openai, { logAiUsage } from '@/lib/openai'
 import { resolveIsHotelOnly, movementNeedsDriver } from '@/lib/driver-requirement'
@@ -421,7 +422,7 @@ export async function buildDriverBrief(bookingRef: string): Promise<DriverBriefP
       location: it.location,
       fromPoint: it.fromPoint,
       toPoint: it.toPoint,
-      details: it.details,
+      details: alignPickupText(it),
       serviceType: it.serviceType,
       serviceLabel: serviceTypeLabel(it.serviceType),
       timeFrom: it.timeFrom,

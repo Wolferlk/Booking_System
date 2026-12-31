@@ -12,7 +12,7 @@ import { readUploadAsBuffer, imageDimensions, fitImage } from './local-upload'
 import { withoutRetiredContacts } from './emergency-contacts'
 import { SERVICE_TYPE_SHORT_LABELS } from './service-types'
 import { to12h } from './clock-time'
-import { movementTimeText } from './movement-time'
+import { movementDetailsText, movementTimeText } from './movement-time'
 import { flightLinePlain, linkFlight, transferDescription, type LinkableFlight } from './agenda-flight-link'
 import { loadFlightPickupRules } from './flight-pickup-rules-server'
 import {
@@ -605,7 +605,7 @@ export async function generateAgendaPdf(
             doc.font('Helvetica-Bold').fontSize(8.5).heightOfString(txt(item.fromPoint), { width: 150 }),
             doc.font('Helvetica-Bold').fontSize(8.5).heightOfString(txt(item.toPoint), { width: 150 }),
           )
-          const details  = item.details?.trim() ? sanitizeText(item.details.trim()) : ''
+          const details  = sanitizeText(movementDetailsText(item))
           const detailsH = details
             ? doc.font('Helvetica').fontSize(8).heightOfString(details, { width: CONTENT_W - 20, lineGap: 1.5 }) + 8
             : 0

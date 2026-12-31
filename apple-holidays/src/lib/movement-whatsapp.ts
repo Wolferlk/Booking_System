@@ -13,6 +13,7 @@
  *     every send is redirected to the test number.
  *   - The agreed driver rate is never read here, let alone sent.
  */
+import { alignPickupText } from '@/lib/pickup-text'
 import { prisma } from '@/lib/prisma'
 import {
   normalisePhone,
@@ -156,7 +157,7 @@ export async function loadMovement(bookingRef: string, itemId: string, config: M
     location:         item.location,
     fromPoint:        item.fromPoint,
     toPoint:          item.toPoint,
-    details:          item.details,
+    details:          alignPickupText(item),
     mealPlan:         item.mealPlan ? mealPlanFullName(item.mealPlan) : null,
     isLeisure:        item.isLeisure === true,
     isHotelOnly:      item.isHotelOnly === true,

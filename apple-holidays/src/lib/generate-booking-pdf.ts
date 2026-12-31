@@ -1,5 +1,5 @@
 import { ensurePdfkitDataFiles, loadPdfDocumentCtor, loadLogo } from './pdfkit-boot'
-import { movementTimeText } from '@/lib/movement-time'
+import { movementDetailsText, movementTimeText } from '@/lib/movement-time'
 import { brandGuard, guardPdfText } from './customer-branding-server'
 import { serviceTypeShortLabel } from './service-types'
 import { filledPackageNotes } from './booking-package-notes'
@@ -617,7 +617,7 @@ async function buildPdf(booking: any, full: boolean): Promise<Buffer> {
         sectionTitle('Tour Agenda — Activity Schedule')
         agendaItems.forEach((item: any, i: number) => {
           doc.font('Helvetica').fontSize(8.5)
-          const detailsH = item.details ? doc.heightOfString(safe(item.details), { width: CONTENT_W - 105 }) : 0
+          const detailsH = item.details ? doc.heightOfString(safe(movementDetailsText(item)), { width: CONTENT_W - 105 }) : 0
           ensure(Math.min(18 + detailsH, 120))
           const ay = doc.y
           doc.font('Helvetica-Bold').fontSize(9).fillColor(BRAND)
@@ -641,7 +641,7 @@ async function buildPdf(booking: any, full: boolean): Promise<Buffer> {
           }
           if (item.details) {
             doc.font('Helvetica').fontSize(8.5).fillColor('#334155')
-              .text(safe(item.details), MARGIN + 100, doc.y, { width: CONTENT_W - 105, lineGap: 1.5 })
+              .text(safe(movementDetailsText(item)), MARGIN + 100, doc.y, { width: CONTENT_W - 105, lineGap: 1.5 })
             doc.y += 2
           }
           if (item.mealPlan) {

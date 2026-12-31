@@ -18,6 +18,7 @@
  * Server-only: importing this pulls in Prisma and the WhatsApp layer. The
  * shapes the UI renders live in `driver-precheck-shared.ts`.
  */
+import { alignPickupText } from '@/lib/pickup-text'
 import { prisma } from './prisma'
 import { formatDriverMovementMessage, normalisePhone } from './whatsapp'
 import { resolveIsLeisure } from './leisure-day'
@@ -151,7 +152,7 @@ export async function buildDriverPrecheck(bookingRef: string): Promise<DriverPre
     const leisure = resolveIsLeisure({
       isLeisure: item.isLeisure,
       location: item.location,
-      details: item.details,
+      details: alignPickupText(item),
       serviceType: item.serviceType,
     })
     const driverNotRequired = leisure || item.isHotelOnly === true
@@ -182,7 +183,7 @@ export async function buildDriverPrecheck(bookingRef: string): Promise<DriverPre
       location: item.location,
       fromPoint: item.fromPoint,
       toPoint: item.toPoint,
-      details: item.details,
+      details: alignPickupText(item),
       meetingTime: item.meetingTime,
       serviceType: item.serviceType,
       driverNotRequired,
@@ -226,7 +227,7 @@ export async function buildDriverPrecheck(bookingRef: string): Promise<DriverPre
         location: item.location,
         fromPoint: item.fromPoint,
         toPoint: item.toPoint,
-        details: item.details,
+        details: alignPickupText(item),
         meetingTime: item.meetingTime,
         paxAdults: booking.paxAdults,
         paxChildren: booking.paxChildren,

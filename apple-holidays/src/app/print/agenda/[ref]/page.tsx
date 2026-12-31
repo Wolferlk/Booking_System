@@ -8,7 +8,7 @@ import Image from 'next/image'
 import { TicketStub, type StubTicket } from '@/components/tickets/ticket-stub'
 import { isPurchasedTicket, ticketFileKind } from '@/lib/ticket-notes'
 import { to12h } from '@/lib/clock-time'
-import { movementTimeText } from '@/lib/movement-time'
+import { movementDetailsText, movementTimeText } from '@/lib/movement-time'
 import { DEFAULT_FLIGHT_PICKUP_RULES, type FlightPickupRules } from '@/lib/flight-pickup-rules'
 import { flightLine, linkFlight, transferDescription, type LinkableFlight } from '@/lib/agenda-flight-link'
 import { customerEmailForDisplay } from '@/lib/booking-source'
@@ -852,7 +852,7 @@ export default function PrintAgendaPage() {
                             lineHeight: 1.65,
                             whiteSpace: 'pre-wrap' as const,
                           }}>
-                            {item.details}
+                            {movementDetailsText(item)}
                           </p>
                         </div>
                       )}
