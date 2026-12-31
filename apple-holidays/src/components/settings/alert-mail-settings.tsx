@@ -10,6 +10,7 @@
  * subject prefix, look. lib/alert-mail, /api/admin/alert-mail.
  */
 import { useCallback, useEffect, useMemo, useState } from 'react'
+import { createPortal } from 'react-dom'
 import { toast } from 'sonner'
 import {
   BellRing, CheckCircle2, ChevronDown, CircleSlash, Copy, Eye, History, Loader2, MailWarning, Plus,
@@ -25,10 +26,14 @@ import {
 
 const newId = () => `issue_${Math.random().toString(36).slice(2, 10)}${Date.now().toString(36).slice(-4)}`
 
-type Health = 'live' | 'no-recipients' | 'off'
-const healthOf = (t: AlertMailType): Health => !t.enabled ? 'off' : t.to.length || ((t.trigger === 'reconfirm_human' || t.trigger === 'agenda_amended') && t.ccFileHandler) ? 'live' : 'no-recipients'
+type Health = 'live' | 'file-handler' | 'no-recipients' | 'off'
+/** These two still go to the booking's file handler when no To address is set. */
+const fallsBackToFileHandler = (t: AlertMailType) => (t.trigger === 'reconfirm_human' || t.trigger === 'agenda_amended') && t.ccFileHandler
+const healthOf = (t: AlertMailType): Health => !t.enabled ? 'off' : t.to.length ? 'live' : fallsBackToFileHandler(t) ? 'file-handler' : 'no-recipients'
 const HEALTH: Record<Health, { label: string; dot: string; text: string }> = {
   live:            { label: 'Live',            dot: 'bg-emerald-500', text: 'text-emerald-700' },
+  // Not "Live": nobody on the team is set up, and a booking without a file handler email mails no one.
+  'file-handler':  { label: 'File handler only', dot: 'bg-amber-400', text: 'text-amber-700' },
   'no-recipients': { label: 'Needs a To address', dot: 'bg-amber-400', text: 'text-amber-700' },
   off:             { label: 'Off',             dot: 'bg-slate-300',  text: 'text-slate-500' },
 }
@@ -77,6 +82,13 @@ export default function AlertMailSettings() {
   useEffect(() => { void load() }, [load])
 
   const dirty = useMemo(() => JSON.stringify(cfg) !== JSON.stringify(saved), [cfg, saved])
+  // Closing or reloading the tab with unsaved addresses asks first.
+  useEffect(() => {
+    if (!dirty) return
+    const warn = (e: BeforeUnloadEvent) => { e.preventDefault(); e.returnValue = '' }
+    window.addEventListener('beforeunload', warn)
+    return () => window.removeEventListener('beforeunload', warn)
+  }, [dirty])
   const savedIds = useMemo(() => new Set(saved?.types.map(t => t.id) ?? []), [saved])
 
   if (!cfg) {
@@ -325,8 +337,8 @@ export default function AlertMailSettings() {
               <div className="space-y-1.5">
                 <p className="text-xs font-medium text-slate-600">To <span className="text-rose-500">*</span></p>
                 <EmailChips value={type.to} onChange={v => patch({ to: v })} tone="indigo" placeholder="ops.manager@aahaas.com" />
-                {!type.to.length && (type.trigger === 'reconfirm_human' || type.trigger === 'agenda_amended') && type.ccFileHandler && <p className="text-[11px] text-slate-500">No To address — it goes to the booking&apos;s file handler when one is known.</p>}
-                {!type.to.length && !((type.trigger === 'reconfirm_human' || type.trigger === 'agenda_amended') && type.ccFileHandler) && <p className="text-[11px] text-amber-700 flex items-center gap-1"><AlertTriangle className="w-3 h-3" />Add at least one address — until then nothing is sent.</p>}
+                {!type.to.length && fallsBackToFileHandler(type) && <p className="text-[11px] text-amber-700 flex items-center gap-1"><AlertTriangle className="w-3 h-3 shrink-0" />No team address saved — only the booking&apos;s file handler is emailed, and nobody when the booking has none.</p>}
+                {!type.to.length && !fallsBackToFileHandler(type) && <p className="text-[11px] text-amber-700 flex items-center gap-1"><AlertTriangle className="w-3 h-3" />Add at least one address — until then nothing is sent.</p>}
               </div>
               <div className="space-y-1.5">
                 <p className="text-xs font-medium text-slate-600">CC</p>
@@ -378,6 +390,11 @@ export default function AlertMailSettings() {
                 <Toggle on={type.skipTestBookings} onChange={v => patch({ skipTestBookings: v })}
                   label="Skip test bookings" hint="Bookings on the Test Bookings register never send this mail." />
               </div>
+            )}
+
+            {(type.trigger === 'agenda_amended' || type.trigger === 'reconfirm_human') && (
+              <Toggle on={type.skipTestBookings} onChange={v => patch({ skipTestBookings: v })}
+                label="Skip test bookings" hint="Bookings on the Test Bookings register never send this mail. Turn it off to try the alert on a test booking." />
             )}
 
             {/* Try it */}
@@ -447,6 +464,20 @@ export default function AlertMailSettings() {
           )}
         </div>
       </CardBody>
+
+      {/* The Save button at the top is off-screen while the addresses are being
+          typed, so unsaved changes get their own bar. On <body>: always in view. */}
+      {dirty && createPortal(
+        <div role="status" className="fixed bottom-5 left-1/2 z-50 flex w-max max-w-[calc(100vw-2rem)] -translate-x-1/2 items-center gap-3 rounded-2xl bg-slate-900 px-4 py-3 text-white shadow-2xl">
+          <AlertTriangle className="w-4 h-4 shrink-0 text-amber-400" />
+          <span className="text-sm">Alert Auto Mail has <strong>unsaved changes</strong>. New addresses get no mail until you save.</span>
+          <button type="button" onClick={() => setCfg(saved)} disabled={busy !== null}
+            className="shrink-0 rounded-lg px-2.5 py-1.5 text-xs font-medium text-slate-300 hover:text-white disabled:opacity-40">Discard</button>
+          <button type="button" onClick={save} disabled={busy !== null}
+            className="inline-flex shrink-0 items-center gap-1.5 rounded-lg bg-emerald-500 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-emerald-400 disabled:opacity-40">
+            {busy === 'save' ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Save className="w-3.5 h-3.5" />} Save changes
+          </button>
+        </div>, document.body)}
     </Card>
   )
 }

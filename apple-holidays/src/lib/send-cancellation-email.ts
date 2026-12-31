@@ -360,3 +360,44 @@ export async function sendCancellationRecoveredEmail(
     bodyHtml,
   })
 }
+
+/**
+ * The approval request is off: the trip was confirmed again in TravelQuoteGPT
+ * before Accounts decided. Goes to the people who were asked to approve it.
+ */
+export async function sendCancellationWithdrawnEmail(
+  i: {
+    bookingRef: string
+    leadPassenger: string | null
+    arrivalDate: Date | string
+    departureDate: Date | string
+    restoredStatus: string
+    note: string
+  },
+  approvers: string[],
+): Promise<void> {
+  const list = approvers.filter(e => e?.includes('@'))
+  const status = i.restoredStatus.replace(/_/g, ' ')
+  await sendMailViaGraph({
+    audience: 'internal',
+    track: { kind: 'booking', bookingRef: i.bookingRef, label: 'Cancellation (auto)' },
+    to: list[0] ?? CANCELLATION_APPROVAL_FALLBACK,
+    cc: list.slice(1),
+    subject: `NO APPROVAL NEEDED — ${i.bookingRef} is live again, cancellation withdrawn`,
+    bodyHtml: `
+<div style="background:#f1f5f9;padding:28px 0;font-family:Segoe UI,Arial,sans-serif;">
+  <div style="max-width:640px;margin:0 auto;background:#ffffff;border-radius:14px;overflow:hidden;">
+    <div style="background:#047857;padding:26px 30px;font:700 24px/1.25 Segoe UI,Arial,sans-serif;color:#ffffff;">Cancellation withdrawn: ${esc(i.bookingRef)}</div>
+    <div style="padding:26px 30px;">
+      <p style="margin:0 0 20px;font:400 15px/1.65 Segoe UI,Arial,sans-serif;color:#334155;">${esc(i.note)}</p>
+      <table cellpadding="0" cellspacing="0" style="width:100%;border-collapse:collapse;border:1px solid #e2e8f0;">
+        ${row('Booking Ref', esc(i.bookingRef))}
+        ${row('Lead Passenger', esc(i.leadPassenger ?? '—'))}
+        ${row('Travel Dates', `${esc(fmtDate(i.arrivalDate))} &rarr; ${esc(fmtDate(i.departureDate))}`)}
+        ${row('Status Now', esc(status))}
+      </table>
+    </div>
+  </div>
+</div>`,
+  })
+}

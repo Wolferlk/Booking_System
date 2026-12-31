@@ -34,19 +34,30 @@
  * closed or already waiting for Accounts.
  *
  * A ledger in `system_settings` (no schema change) remembers every booking it
- * asked about, so a request Accounts rejected is never raised again.
+ * asked about, so a request Accounts rejected is not raised again, unless the
+ * trip was put back and cancelled anew after that decision.
+ *
+ * ## And back again (QA 31 Dec 2026, order 17214)
+ *
+ * The desk can move a cancelled trip to Pending and then Confirmed. The booking
+ * then follows, see {@link reinstateReconfirmed}:
+ *   - still waiting for Accounts: the request is withdrawn, the booking returns
+ *     to the status it had, and the same approvers are told;
+ *   - Accounts already approved it: money was settled, so it is not reopened
+ *     here. The cancelled banner says it was confirmed again; people use Recover.
+ * Pending alone does nothing: it is the step on the way to Confirmed.
  *
  * Switch: `b2c_cancel_action_enabled`, on unless set to 'false'. Off = detect
  * and list only. The store is only read (b2cQuery refuses anything else).
  */
 import type mysql from 'mysql2/promise'
-import type { BookingStatus } from '@prisma/client'
+import { Prisma, type BookingStatus } from '@prisma/client'
 import { prisma } from '@/lib/prisma'
 import { b2cQuery, isB2cConfigured } from '@/lib/b2c-db'
-import { fetchOrderChainFacts } from '@/lib/b2c-order-chain'
+import { fetchChainOrderIds, fetchOrderChainFacts, resolveLiveOrderId } from '@/lib/b2c-order-chain'
 import { isB2cOriginBooking } from '@/lib/b2c-booking-sync'
 import { CANCELLABLE_STATES } from '@/lib/state-machine'
-import { sendCancellationApprovalEmail } from '@/lib/send-cancellation-email'
+import { sendCancellationApprovalEmail, sendCancellationWithdrawnEmail } from '@/lib/send-cancellation-email'
 import { logActivity, ACTION } from '@/lib/activity'
 
 export const B2C_CANCEL_ACTION_ENABLED = 'b2c_cancel_action_enabled'
@@ -62,7 +73,7 @@ const MAX_BYTES = 40_000
 
 const CLOSED_HERE: BookingStatus[] = ['CANCELLED', 'PENDING_CANCELLATION', 'COMPLETED', 'AMENDED']
 
-export type B2cCancelState = 'awaiting' | 'requested' | 'approved' | 'declined' | 'skipped' | 'failed'
+export type B2cCancelState = 'awaiting' | 'requested' | 'approved' | 'declined' | 'skipped' | 'failed' | 'reinstated'
 
 export interface B2cCancelEntry {
   ref: string
@@ -89,6 +100,8 @@ export interface B2cCancelSweepSummary {
   skipped: number
   failed: number
   refs: string[]
+  /** Bookings put back because TravelQuoteGPT confirmed the trip again. */
+  reinstated: string[]
 }
 
 // ── Ledger (system_settings KV) ──────────────────────────────────────────────
@@ -373,16 +386,205 @@ async function requestCancellation(
   return { ok: true, prevStatus, emailFailed }
 }
 
+// ── Confirmed again in TravelQuoteGPT ────────────────────────────────────────
+
+const REOPENED_MARK = 'Confirmed again in TravelQuoteGPT'
+
+interface Reconfirmed {
+  portfolioId: string
+  quotationRef: string | null
+  at: string | null
+  by: string | null
+}
+
+/**
+ * The confirmed trip that holds this booking now, or null.
+ *
+ * A trip whose newest order belongs to ANOTHER booking does not count: it was
+ * cancelled as an order and booked again as a new one, which is imported on its
+ * own. Reopening the old booking as well would put the tour in OPS twice.
+ */
+async function confirmedTripFor(chainId: number): Promise<Reconfirmed | null> {
+  const chain = toIds([chainId, ...(await fetchChainOrderIds(chainId))])
+  const list = chain.join(',') // integers only
+  const trips = await b2cQuery<mysql.RowDataPacket>(
+    `SELECT s.portfolio_id, s.quotation_ref, s.booking_status_at,
+            (SELECT MAX(GREATEST(COALESCE(n.confirmed_order_id, 0), COALESCE(n.paid_order_id, 0)))
+               FROM tbl_future_travel_quotation n WHERE n.portfolio_id = s.portfolio_id) AS newest_order,
+            (SELECT e.actor_name FROM tbl_future_travel_quote_event e
+              WHERE e.portfolio_id = s.portfolio_id AND e.kind = 'booking_status' AND e.to_value = 'confirmed'
+              ORDER BY e.id DESC LIMIT 1) AS actor_name
+       FROM tbl_future_travel_quote_state s
+      WHERE s.booking_status = 'confirmed'
+        AND s.portfolio_id IN (
+          SELECT q.portfolio_id FROM tbl_future_travel_quotation q
+           WHERE q.confirmed_order_id IN (${list}) OR q.paid_order_id IN (${list}))
+      ORDER BY s.booking_status_at DESC
+      LIMIT 20`,
+  )
+  const t = trips.find((row) => chain.includes(Number(row.newest_order)))
+  if (!t) return null
+  return {
+    portfolioId: String(t.portfolio_id),
+    quotationRef: t.quotation_ref ? String(t.quotation_ref) : null,
+    at: stamp(t.booking_status_at),
+    by: t.actor_name ? String(t.actor_name) : null,
+  }
+}
+
+/** Is the store order itself cancelled (suppliers released), not only the desk status? */
+async function storeOrderCancelled(chainId: number): Promise<boolean> {
+  const { fact } = await resolveLiveOrderId(chainId)
+  return (fact.checkoutStatus ?? '').trim().toLowerCase() === 'cancelled'
+}
+
+/**
+ * Bookings this watch sent to Accounts whose trip is confirmed again.
+ * Only its own requests (`cancelledByName`): a cancellation a person made in OPS
+ * is never undone from here.
+ */
+async function reinstateReconfirmed(
+  ledger: B2cCancelEntry[],
+  actorId: string,
+  summary: B2cCancelSweepSummary,
+): Promise<{ list: B2cCancelEntry[]; changed: boolean }> {
+  const rows = await prisma.booking.findMany({
+    where: { cancelledByName: B2C_CANCEL_ACTOR, status: { in: ['PENDING_CANCELLATION', 'CANCELLED'] } },
+    select: { ...BOOKING_SELECT, cancelPrevStatus: true, cancellationReason: true, cancelledAt: true },
+    orderBy: { cancelRequestedAt: 'desc' },
+    take: 100,
+  })
+  let list = ledger
+  let changed = false
+
+  for (const b of rows) {
+    const chainId = Number(b.bookingRef)
+    if (!Number.isInteger(chainId) || chainId <= 0) continue
+    try {
+      const trip = await confirmedTripFor(chainId)
+      if (!trip) continue
+      const said = `${REOPENED_MARK}${trip.by ? ` by ${trip.by}` : ''}${trip.at ? ` on ${trip.at} UTC` : ''}`
+      const orderNote = (await storeOrderCancelled(chainId))
+        ? ` Warning: store order ${chainId} itself is still Cancelled, so check that the services are booked again.`
+        : ''
+
+      if (b.status === 'CANCELLED') {
+        // Accounts closed it. Say so where people look, once, and leave it closed.
+        if (b.cancellationReason?.includes(REOPENED_MARK)) continue
+        await prisma.booking.updateMany({
+          where: { id: b.id, status: 'CANCELLED' },
+          data: {
+            cancellationReason:
+              `${b.cancellationReason ?? ''}\n\n${said}, after Accounts approved the cancellation. ` +
+              `Recover the booking if the tour is going ahead.${orderNote}`,
+          },
+        })
+        continue
+      }
+
+      const restoreTo: BookingStatus = b.cancelPrevStatus ?? 'BT_CONFIRMED'
+      const now = new Date()
+      const note =
+        `${said} (quotation ${trip.quotationRef ?? trip.portfolioId}, order ${chainId}). ` +
+        `The cancellation request was withdrawn before Accounts decided, and the booking is live again.${orderNote}`
+
+      const done = await prisma.$transaction(async (tx) => {
+        // Accounts may be deciding at this moment: whoever is first wins.
+        const { count } = await tx.booking.updateMany({
+          where: { id: b.id, status: 'PENDING_CANCELLATION', cancelledByName: B2C_CANCEL_ACTOR },
+          data: {
+            status: restoreTo,
+            cancelPrevStatus: null,
+            cancelRequestedAt: null,
+            cancelledAt: null,
+            cancelledById: null,
+            cancelledByName: null,
+            cancelledByEmail: null,
+            cancellationReason: null,
+            cancellationFees: Prisma.JsonNull,
+            cancellationFeeTotal: null,
+            cancelMailSentAt: null,
+          },
+        })
+        if (count !== 1) return false
+        await tx.statusEvent.create({
+          data: { bookingId: b.id, fromState: 'PENDING_CANCELLATION', toState: restoreTo, actorId, note },
+        })
+        return true
+      })
+      if (!done) continue
+
+      summary.reinstated.push(b.bookingRef)
+      const entry = list.find((e) => e.ref === b.bookingRef)
+      if (entry) {
+        list = upsertEntry(list, { ...entry, state: 'reinstated', decidedAt: now.toISOString(), note })
+        changed = true
+      }
+
+      // The booking is already live; a mail failure must not undo that.
+      try {
+        const approvers = await prisma.user.findMany({ where: { role: 'AC_USER', isActive: true }, select: { email: true } })
+        await sendCancellationWithdrawnEmail({
+          bookingRef: b.bookingRef,
+          leadPassenger: b.passengers[0]?.name ?? null,
+          arrivalDate: b.arrivalDate,
+          departureDate: b.departureDate,
+          restoredStatus: restoreTo,
+          note,
+        }, approvers.map((a) => a.email))
+      } catch (err) {
+        console.error(`[B2cCancelWatch] withdrawal email failed for ${b.bookingRef}:`, err)
+      }
+
+      await logActivity({
+        userId: actorId,
+        action: ACTION.STATUS_CHANGED,
+        entityType: 'Booking',
+        entityId: b.id,
+        details: {
+          op: 'b2c_cancel_withdrawn',
+          bookingRef: b.bookingRef,
+          portfolioId: trip.portfolioId,
+          confirmedBy: trip.by,
+          restoredTo: restoreTo,
+          withdrawnReason: b.cancellationReason,
+        },
+      }).catch(() => { /* the StatusEvent is the record */ })
+    } catch (err) {
+      summary.failed++
+      console.error(`[B2cCancelWatch] reinstate ${b.bookingRef}:`, err instanceof Error ? err.message : err)
+    }
+  }
+  return { list, changed }
+}
+
+/** Cancelled in TravelQuoteGPT after Accounts last decided = a new cancellation. */
+function cancelledSince(q: CancelledQuote, decidedAt: string | null): boolean {
+  if (!q.cancelledAt || !decidedAt) return false
+  return Date.parse(`${q.cancelledAt.replace(' ', 'T')}Z`) > Date.parse(decidedAt)
+}
+
 // ── The sweep ────────────────────────────────────────────────────────────────
 
 let running = false
 
 /** Never throws: it runs on the B2C watch tick, whose first job is importing. */
 export async function sweepB2cCancellations(actorId: string): Promise<B2cCancelSweepSummary> {
-  const summary: B2cCancelSweepSummary = { cancelledQuotes: 0, matched: 0, requested: 0, awaiting: 0, skipped: 0, failed: 0, refs: [] }
+  const summary: B2cCancelSweepSummary = { cancelledQuotes: 0, matched: 0, requested: 0, awaiting: 0, skipped: 0, failed: 0, refs: [], reinstated: [] }
   if (!isB2cConfigured() || running) return summary
   running = true
   try {
+    let ledger = await readLedger()
+    const actionOn = await getB2cCancelActionEnabled()
+    // First, and before Accounts' decisions are read back: a booking restored
+    // here must not look like one they rejected.
+    if (actionOn) {
+      const back = await reinstateReconfirmed(ledger, actorId, summary)
+      ledger = back.list
+      if (back.changed) await writeLedger(ledger).catch((err) => console.error('[B2cCancelWatch] ledger write failed:', err))
+      if (summary.reinstated.length) console.log(`[B2cCancelWatch] confirmed again in TravelQuoteGPT, restored: ${summary.reinstated.join(', ')}`)
+    }
+
     let quotes: CancelledQuote[]
     try {
       quotes = await fetchCancelledQuotes()
@@ -393,12 +595,10 @@ export async function sweepB2cCancellations(actorId: string): Promise<B2cCancelS
     summary.cancelledQuotes = quotes.length
     if (quotes.length === 0) return summary
 
-    let ledger = await readLedger()
     const refreshed = await refreshDecisions(ledger)
     ledger = refreshed.list
     let dirty = refreshed.changed
 
-    const actionOn = await getB2cCancelActionEnabled()
     const facts = await fetchOrderChainFacts(quotes.flatMap((q) => q.orderIds))
     const now = new Date()
     const nowIso = now.toISOString()
@@ -415,7 +615,8 @@ export async function sweepB2cCancellations(actorId: string): Promise<B2cCancelS
           summary.matched++
 
           const existing = ledger.find((e) => e.ref === ref)
-          if (existing && (existing.state === 'approved' || existing.state === 'declined')) continue
+          if (existing && (existing.state === 'approved' || existing.state === 'declined')
+            && !cancelledSince(q, existing.decidedAt)) continue
 
           const base: B2cCancelEntry = {
             ref,

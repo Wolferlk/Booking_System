@@ -229,11 +229,13 @@ export const ISSUE_TEMPLATES: Pick<AlertMailType, 'name' | 'description' | 'emoj
 ]
 
 const EMAIL_RE = /^[^\s@<>,;]+@[^\s@<>,;]+\.[^\s@<>,;]{2,}$/
+/** Hidden characters that come along when an address is pasted from Teams / Outlook; they make it bounce. */
+export const INVISIBLE_RE = /[\u200B-\u200F\u202A-\u202E\u2060-\u2064\uFEFF\u00AD]/g
 function emails(v: unknown): string[] {
   const raw = Array.isArray(v) ? v : String(v ?? '').split(/[,;\s]+/)
   const out: string[] = []
   for (const x of raw) {
-    const s = String(x ?? '').trim().toLowerCase()
+    const s = String(x ?? '').replace(INVISIBLE_RE, '').trim().toLowerCase()
     if (s && EMAIL_RE.test(s) && !out.includes(s)) out.push(s)
   }
   return out.slice(0, 30)

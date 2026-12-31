@@ -3,6 +3,7 @@
 /** Email chips: type / paste addresses, Enter or comma to add, × to remove. */
 import { useState } from 'react'
 import { X } from 'lucide-react'
+import { INVISIBLE_RE } from '@/lib/alert-mail/types'
 
 const EMAIL_RE = /^[^\s@<>,;]+@[^\s@<>,;]+\.[^\s@<>,;]{2,}$/
 
@@ -20,7 +21,7 @@ export default function EmailChips({ value, onChange, placeholder, tone = 'slate
     : tone === 'violet' ? 'border-violet-200 bg-violet-50 text-violet-800' : 'border-slate-200 bg-slate-50 text-slate-700'
 
   function add(raw: string) {
-    const parts = raw.split(/[,;\s]+/).map(s => s.trim()).filter(Boolean)
+    const parts = raw.replace(INVISIBLE_RE, '').split(/[,;\s]+/).map(s => s.trim()).filter(Boolean)
     if (!parts.length) return
     const invalid = parts.filter(p => !EMAIL_RE.test(p))
     const next = [...value]
