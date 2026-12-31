@@ -7,6 +7,8 @@ import { sendAgentConfirmationEmail } from '@/lib/send-agent-email'
 import { generateConfirmationPdf } from '@/lib/generate-booking-pdf'
 import { putUpload } from '@/lib/storage'
 import { emergencyContactsBlockFor } from '@/lib/guest-emergency-contacts'
+import { isClientConfirmed } from '@/lib/state-machine'
+import type { BookingStatus } from '@prisma/client'
 import { messageTargetsFor, type RouteContacts } from '@/lib/guest-route'
 
 export const dynamic = 'force-dynamic'
@@ -22,9 +24,7 @@ function computeQCStatus(booking: {
   } | null
   tickets: Array<{ activated: boolean; status: string }>
 }) {
-  const confirmedStatuses = ['GT_VERIFIED', 'OPERATIONS_READY', 'CLIENT_LIVE', 'IN_PROGRESS', 'COMPLETED']
-
-  const clientConfirmed = confirmedStatuses.includes(booking.status)
+  const clientConfirmed = isClientConfirmed(booking.status as BookingStatus)
 
   const agendaItems = booking.tourAgenda?.items ?? []
   const driverItems = agendaItems.filter(i => i.serviceType !== 'OWN_ARRANGEMENT')

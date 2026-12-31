@@ -289,6 +289,16 @@ export function getCurrentStep(status: BookingStatus): number {
   return LIFECYCLE_STEPS.find(s => s.status === status)?.step ?? 0
 }
 
+/**
+ * True once the client has confirmed: "Client Confirmed" and every step after
+ * it. The QC check used a hand-written list that ended at In Progress, so a
+ * booking taken on to QC2 Pass lost its QC pass (QA 31 Dec 2026). Cancelled and
+ * amended files have no lifecycle step, so they are never "confirmed" here.
+ */
+export function isClientConfirmed(status: BookingStatus): boolean {
+  return getCurrentStep(status) >= getCurrentStep('GT_VERIFIED')
+}
+
 // Statuses an incoming amendment must never overwrite — terminal or out-of-band.
 const AMENDMENT_LOCKED_STATES: BookingStatus[] = ['CANCELLED', 'PENDING_CANCELLATION', 'COMPLETED', 'AMENDED']
 

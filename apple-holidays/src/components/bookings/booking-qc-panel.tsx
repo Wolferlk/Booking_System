@@ -1,6 +1,8 @@
 'use client'
 
 import { CheckCircle2, XCircle, MinusCircle, Send, Loader2, Clock, Mail, MessageCircle } from 'lucide-react'
+import type { BookingStatus } from '@prisma/client'
+import { isClientConfirmed } from '@/lib/state-machine'
 import { NO_TICKETS_DONE, isNoTicketsBooking } from '@/lib/no-tickets'
 
 interface QCCheck {
@@ -22,10 +24,8 @@ function computeQCChecks(booking: BookingQCPanelProps['booking']): {
   checks: QCCheck[]
   allPass: boolean
 } {
-  const confirmedStatuses = ['GT_VERIFIED', 'OPERATIONS_READY', 'CLIENT_LIVE', 'IN_PROGRESS', 'COMPLETED']
-
   // Check 1: Client Confirmation
-  const clientConfirmed = confirmedStatuses.includes(booking.status as string)
+  const clientConfirmed = isClientConfirmed(booking.status as BookingStatus)
   const clientCheck: QCCheck = {
     label: 'Client Confirmation',
     passed: clientConfirmed,

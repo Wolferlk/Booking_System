@@ -140,7 +140,7 @@ export default function QcFastTrack({ bookingRef, status, role, onDone }: {
         className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-700 bg-emerald-600 px-3 py-1.5 text-xs font-bold text-white hover:bg-emerald-700"
         title={`Runs the ${manual} Workflow step(s) up to ${steps[steps.length - 1].label} in one go`}
       >
-        <ClipboardCheck className="h-3.5 w-3.5" /> Complete QC · {manual} step{manual === 1 ? '' : 's'}
+        <ClipboardCheck className="h-3.5 w-3.5" /> {blocked ? 'Run QC steps' : 'Complete QC'} · 2 clicks
       </button>
 
       {open && (

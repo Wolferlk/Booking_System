@@ -1995,6 +1995,13 @@ Wishing you a wonderful trip! ✈️
             {/* Action buttons — grouped so the eye finds the right one */}
             <div className="min-w-0 space-y-2">
               <ActionGroup label="Workflow" icon={Zap} tone="brand">
+              {/* QA 19 Dec: QC in a few clicks — runs the remaining Workflow steps
+                  (up to QC2 Pass) through their own endpoints in one go. First in the row:
+                  after the single-step buttons it was overlooked (QA 31 Dec). */}
+              {!isCancelled && !isPendingCancel && (
+                <QcFastTrack bookingRef={ref} status={status} role={role} onDone={load} />
+              )}
+
               {transitions.map(t => {
                 // New step-through statuses use the advance-status endpoint
                 // QC1_PASS and QC2_PASS are auto-triggered — never show as manual buttons
@@ -2049,12 +2056,6 @@ Wishing you a wonderful trip! ✈️
                   </Button>
                 )
               })}
-
-              {/* QA 19 Dec: QC in a few clicks — runs the remaining Workflow steps
-                  (up to QC2 Pass) through their own endpoints in one go. */}
-              {!isCancelled && !isPendingCancel && (
-                <QcFastTrack bookingRef={ref} status={status} role={role} onDone={load} />
-              )}
 
               {/* Get Feedback — always visible after trip is in operational post-phase */}
               {!isVnGroundLimited && (['MSG_SENT_CUSTOMER', 'FEEDBACK_DONE', 'QC2_PASS', 'COMPLETED'] as string[]).includes(status) && (
