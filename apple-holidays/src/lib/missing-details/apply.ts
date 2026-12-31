@@ -26,6 +26,7 @@ import {
   type ExtractedDetails, type MissingKey,
 } from './shared'
 import { isOwnArrangement } from '@/lib/own-arrangement'
+import { readHotelStays, syncHotelNamesToAgenda } from '@/lib/agenda-hotel-name-sync'
 
 export type ApplySource = 'guest-link' | 'email-ai' | 'staff'
 
@@ -175,6 +176,7 @@ export async function applyDetails(
   }
 
   // ── Own-arrangement hotel names ──
+  const staysBefore = details.hotels?.length ? await readHotelStays(b.id) : null
   for (const h of (details.hotels ?? []).slice(0, 12)) {
     const name = clip(h.hotel, 190)
     const stay = b.accommodations.find(a => a.id === h.stayId)
@@ -199,6 +201,12 @@ export async function applyDetails(
     result.filled.push('own_hotel')
     await log('accommodation', 'missing_details_hotel', `Own-arrangement hotel in ${stay.city} named "${name}" (${SOURCE_NOTE[source]})`,
       [{ field: 'hotel', from: stay.hotel || null, to: name }])
+  }
+  // The agenda lines built without the name now show it (a confirmed agenda is
+  // left alone and the change is logged as held).
+  if (staysBefore && result.filled.includes('own_hotel')) {
+    await syncHotelNamesToAgenda(b.id, b.bookingRef, staysBefore,
+      { id: actor?.id ?? null, name: actor?.name ?? SOURCE_NOTE[source] })
   }
 
   result.filled = Array.from(new Set(result.filled))

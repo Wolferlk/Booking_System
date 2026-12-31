@@ -608,14 +608,15 @@ export interface ReconfirmSection {
   d6: {
     days: number; fromDate: string; toDate: string; total: number; completed: number; pending: number
     /**
-     * Of `pending`: one signal only (client confirmed OR pre-tour call), or
-     * late with a recorded reason — the board's PARTIAL. The Ops Board ring
-     * counts these as done, so ring = completed + partial. Optional: stored
-     * data from before 19 Dec 2026 has none.
+     * Of `pending`: one signal only (client confirmed OR pre-tour call). Not in
+     * the headline, which is `completed` alone, like the Ops Board ring.
+     * Optional: stored data from before 19 Dec 2026 has none.
      */
     partial?: number
-    /** Of `pending`: nothing in yet — the board's PENDING. */
+    /** Of `pending`: no signal at all, a recorded delay reason included. */
     notStarted?: number
+    /** Of `notStarted`: late, with only a delay reason recorded (31 Dec 2026). */
+    reasonOnly?: number
     /**
      * The same split per country, biggest first. The Ops Board is usually open
      * on one country, so its ring matches a line here, not the total (28 Dec
@@ -1643,7 +1644,7 @@ async function collectReconfirm(w: ReportWindow, countries: string[], maxRows: n
   const d6Lines = statusLines.filter(l => l.daysToArrival >= 1 && l.daysToArrival <= RECONFIRM_D6_DAYS)
   const d6State = (l: ReconfirmStatusLine): 'completed' | 'partial' | 'notStarted' =>
     l.deskMethod != null || (l.clientConfirmed && l.preTourCalled) ? 'completed'
-      : l.clientConfirmed || l.preTourCalled || (l.stage === 'OVERDUE' && !!l.delay) ? 'partial'
+      : l.clientConfirmed || l.preTourCalled ? 'partial'
         : 'notStarted'
   const d6Done = d6Lines.filter(l => d6State(l) === 'completed').length
   const d6Partial = d6Lines.filter(l => d6State(l) === 'partial').length
@@ -1661,11 +1662,11 @@ async function collectReconfirm(w: ReportWindow, countries: string[], maxRows: n
     total: d6Lines.length,
     completed: d6Done,
     pending: d6Lines.length - d6Done,
-    // The board's PARTIAL (reconfirmState): not desk-closed, and one signal
-    // only, or no signal but late with a reason. On 19 Dec 2026 the mail said
-    // 59/181 and the Ops Board ring 133/181 — the ring counts these 74 as done.
+    // Counted by `reconfirmCountState` (ops-board-states.ts), like the board
+    // ring: one signal is partly done, a delay reason alone is still pending.
     partial: d6Partial,
     notStarted: d6Lines.length - d6Done - d6Partial,
+    reasonOnly: d6Lines.filter(l => d6State(l) === 'notStarted' && l.stage === 'OVERDUE' && !!l.delay).length,
     byCountry: Array.from(d6Country.values()).sort((a, b) => b.total - a.total || a.label.localeCompare(b.label)),
   }
 

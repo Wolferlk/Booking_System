@@ -20,7 +20,7 @@ import type { RowDataPacket } from 'mysql2/promise'
 import { prisma } from '@/lib/prisma'
 import { b2cQuery } from '@/lib/b2c-db'
 import { getFlightOnlyMarks } from '@/lib/b2b-flight-only'
-import { B2C_AGENT_NAME, bookingSourceWhere } from '@/lib/booking-source'
+import { B2C_AGENT_NAME, B2C_IMPORT_NOTE_PREFIX, bookingSourceWhere } from '@/lib/booking-source'
 
 const STORE_TTL_MS = 10 * 60_000
 const STORE_RETRY_MS = 60_000
@@ -59,6 +59,36 @@ async function portalOrderIds(): Promise<Set<string>> {
   return storeIds
 }
 
+let renamedCache: { at: number; refs: string[] } | null = null
+
+/**
+ * Store orders whose agent was changed on the booking page from "Aahaas B2C" to
+ * the agency's name (17197 -> "Swiggy Crew"). They are still store orders: the
+ * importer's status note, which nobody can edit, says so. Never throws.
+ */
+export async function renamedStoreRefs(): Promise<string[]> {
+  if (renamedCache && Date.now() - renamedCache.at < REFS_TTL_MS) return renamedCache.refs
+  try {
+    const rows = await prisma.booking.findMany({
+      where: {
+        OR: [{ agent: { not: B2C_AGENT_NAME } }, { agent: null }],
+        statusEvents: { some: { note: { startsWith: B2C_IMPORT_NOTE_PREFIX } } },
+      },
+      select: { bookingRef: true },
+    })
+    renamedCache = { at: Date.now(), refs: rows.map(r => r.bookingRef) }
+    return renamedCache.refs
+  } catch (err) {
+    console.warn('[flight-portal] renamed store orders unavailable:', err instanceof Error ? err.message : err)
+    return renamedCache?.refs ?? []
+  }
+}
+
+/** Every store order in OPS, whatever its agent field says now. */
+async function storeOrderWhere() {
+  return { OR: [{ agent: B2C_AGENT_NAME }, { bookingRef: { in: await renamedStoreRefs() } }] }
+}
+
 let refsCache: { at: number; refs: string[] } | null = null
 
 /** OPS booking refs that are flight-portal orders. */
@@ -68,7 +98,7 @@ export async function flightPortalRefs(): Promise<string[]> {
     const [ids, marks, files] = await Promise.all([
       portalOrderIds(),
       getFlightOnlyMarks(),
-      prisma.booking.findMany({ where: { agent: B2C_AGENT_NAME }, select: { bookingRef: true } }),
+      storeOrderWhere().then(where => prisma.booking.findMany({ where, select: { bookingRef: true } })),
     ])
     const refs = files
       .map(f => f.bookingRef)
@@ -90,10 +120,13 @@ export async function flightPortalRefs(): Promise<string[]> {
  */
 export async function bookingListSourceWhere(source: string | null | undefined): Promise<Record<string, unknown> | null> {
   if (source === 'B2C_PORTAL') {
-    return { AND: [{ agent: B2C_AGENT_NAME }, { bookingRef: { in: await flightPortalRefs() } }] }
+    return { AND: [await storeOrderWhere(), { bookingRef: { in: await flightPortalRefs() } }] }
   }
   if (source === 'B2C') {
-    return { AND: [{ agent: B2C_AGENT_NAME }, { bookingRef: { notIn: await flightPortalRefs() } }] }
+    return { AND: [await storeOrderWhere(), { bookingRef: { notIn: await flightPortalRefs() } }] }
+  }
+  if (source === 'B2B') {
+    return { AND: [bookingSourceWhere('B2B')!, { bookingRef: { notIn: await renamedStoreRefs() } }] }
   }
   return bookingSourceWhere(source)
 }

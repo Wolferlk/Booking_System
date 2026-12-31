@@ -22,7 +22,7 @@ import { FLIGHT_ONLY_LABEL } from '@/lib/flight-only'
 
 /** Which reduced-checklist mark a row carries — `hotelOnly` covers both. */
 const markLabel = (r: { flightOnly?: boolean }) => (r.flightOnly ? FLIGHT_ONLY_LABEL : HOTEL_ONLY_LABEL)
-import { reconfirmState, callState, callApplies, qcRoundState } from '@/lib/reports/ops-board-states'
+import { reconfirmState, reconfirmCountState, reconfirmReasonOnly, callState, callApplies, qcRoundState } from '@/lib/reports/ops-board-states'
 import { RECONFIRM_DUE_DAYS, delaySummary } from '@/lib/reconfirm-delay-shared'
 import { deskDetailText, deskShortText } from '@/lib/reconfirmation/desk-done-shared'
 
@@ -249,7 +249,7 @@ export const FOCUS_META: Record<FocusKey, {
 
 // The two derived states live in a server-safe module so the daily mail can
 // grade a booking exactly the way this board does.
-export { reconfirmState, callState }
+export { reconfirmState, reconfirmCountState, reconfirmReasonOnly, callState }
 
 export function reconfirmText(r: OpsDayRow): string {
   if (r.hotelOnly) return markLabel(r)
@@ -366,7 +366,9 @@ export function qcTick(r: OpsDayRow, round: 1 | 2): ReadinessState {
 /** The state a row contributes to a given focus. Movement views grade on overall readiness. */
 export function stateForFocus(focus: FocusKey, r: OpsDayRow): ReadinessState {
   switch (focus) {
-    case 'reconfirm': return reconfirmState(r)
+    // Counted state: a delay reason alone is pending. The row chip stays amber
+    // through `chipStateForFocus`.
+    case 'reconfirm': return reconfirmCountState(r)
     case 'calls': return callState(r)
     case 'driver': return r.driver.state
     case 'tickets': return r.tickets.state
@@ -376,6 +378,11 @@ export function stateForFocus(focus: FocusKey, r: OpsDayRow): ReadinessState {
     case 'agenda': return r.agendaConfirm.state
     default: return r.ready ? 'DONE' : 'PENDING'
   }
+}
+
+/** The colour a row's chip shows: as counted, but amber when a delay reason is on record. */
+export function chipStateForFocus(focus: FocusKey, r: OpsDayRow): ReadinessState {
+  return focus === 'reconfirm' ? reconfirmState(r) : stateForFocus(focus, r)
 }
 
 /** Short cell text for a focus. */

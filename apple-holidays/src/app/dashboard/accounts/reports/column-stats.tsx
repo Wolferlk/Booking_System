@@ -20,7 +20,7 @@ import type { OpsDayRow } from '@/lib/reports/ops-day-data'
 import type { ReadinessState } from '@/lib/booking-readiness'
 import { bookingSourceOf } from '@/lib/booking-source'
 import { APPROVAL_LABEL } from '@/lib/reports/reconfirm-filters'
-import { reconfirmState, callState, callApplies } from '@/lib/reports/ops-board-states'
+import { reconfirmState, reconfirmCountState, callState, callApplies } from '@/lib/reports/ops-board-states'
 import { qcTick } from './ops-board-parts'
 
 // ─── Vocabulary ──────────────────────────────────────────────────────────────
@@ -240,7 +240,7 @@ function buildCard(col: StatColumn, all: OpsDayRow[]): ColumnCard {
       // accounts is left out too — no guest to reconfirm (QA #8).
       const rc = live.filter(r => !r.cancelPending)
       const cancelling = live.length - rc.length
-      const items = stateItems(rc, reconfirmState, { DONE: 'Reconfirmed', PARTIAL: 'Partly / reason recorded', PENDING: 'Not reconfirmed' })
+      const items = stateItems(rc, reconfirmCountState, { DONE: 'Reconfirmed', PARTIAL: 'Partly done', PENDING: 'Not reconfirmed' })
       const inScope = rc.filter(r => reconfirmState(r) !== 'NA').length
       const reconfirmed = rc.filter(r => reconfirmState(r) === 'DONE').length
       return {

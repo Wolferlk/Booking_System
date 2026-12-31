@@ -10,13 +10,18 @@
  *    the rest of the sentence is kept.
  *  - From / To also follow when they spell the same hotel a little differently
  *    ("Rivendell Kandy" for "Rivendell Hotel Kandy"), or, for a stay that had no
- *    name yet, when they just say "Hotel".
+ *    name yet, when they hold the stand-in the chart was built with: "Hotel",
+ *    "Hanoi Hotel", "Hotel in Hanoi", the bare town "Kandy", or (From only)
+ *    "Guest's own arrangement" (VN44381).
+ *  - A stand-in that could mean either hotel on a changeover day is left alone:
+ *    a vague line is better than the wrong hotel.
  *  - A hotel removed and another added for the same nights counts as a change.
  *    A hotel removed with nothing in its place changes nothing.
  *  - All swaps are worked out from the original text, so A→B and B→C in one
  *    save never chain into A→C.
  */
 import { hotelTokens } from './no-sic-hotels'
+import { ownStayNameMissing } from './missing-details/shared'
 
 export interface HotelStay {
   id: string
@@ -68,13 +73,69 @@ function onlyNamesTheCity(s: Span): boolean {
 
 /** A From / To point that is this hotel, spelled a little differently. */
 function sameHotelPoint(s: Span, point: string): boolean {
-  if (!s.hotel) return /^(the |your |guest'?s? )?hotel$/i.test(point)
+  if (ownStayNameMissing(s.hotel)) return false // stand-ins: see standInStay
   if (onlyNamesTheCity(s)) return false
   const need = hotelTokens(s.hotel)
   const have = hotelTokens(point)
   const city = new Set(hotelTokens(s.city))
   return need.length > 0 && need.every(t => have.includes(t))
     && have.every(t => need.includes(t) || city.has(t))
+}
+
+const compact = (t: string) => hotelTokens(t).join('')
+const AREA_WORDS = new Set(['city', 'center', 'centre', 'town'])
+const cityWords = (s: Span) => hotelTokens(s.city).filter(t => !AREA_WORDS.has(t))
+
+/** The text is only this stay's town: "Ho Chi Minh", "Danang", "Da Nang( City Center)". */
+function isTheCity(s: Span, text: string): boolean {
+  const have = hotelTokens(text).filter(t => !AREA_WORDS.has(t))
+  const city = cityWords(s)
+  if (!have.length || !city.length) return false
+  return have.every(t => city.includes(t)) || have.join('') === city.join('')
+}
+
+/** The town is named somewhere in the text. */
+function mentionsCity(s: Span, text: string): boolean {
+  const city = cityWords(s).join('')
+  return city.length > 2 && compact(text).includes(city)
+}
+
+const PLAIN_HOTEL_RE = /^(the |your |guest['\u2019]?s? )?hotel$/i
+const OWN_POINT_RE = /^((the )?guest['\u2019]?s? )?own[ _-]arrangements?$/i
+
+/**
+ * The unnamed stay a stand-in point means, or null when it means none or when
+ * it is not clear which. `here` are all of the day's stays.
+ */
+function standInStay(here: Span[], row: ChartRow, field: 'fromPoint' | 'toPoint', night: string): Span | null {
+  const point = clean(row[field])
+  const unnamed = here.filter(s => ownStayNameMissing(s.hotel))
+  if (!unnamed.length) return null
+  const slept = here.find(s => sleeps(s, night))
+
+  if (PLAIN_HOTEL_RE.test(point) || (field === 'fromPoint' && OWN_POINT_RE.test(point))) {
+    let stay = slept ?? here[0]
+    if (field === 'fromPoint' && here.length > 1) {
+      // Changeover day: does this line leave the old hotel, or is it a local
+      // tour once the guest is in the new town?
+      const to = clean(row.toPoint)
+      const origin = to.match(/\bfrom\s+(.+)$/i)?.[1]
+      const startsIn = origin ? here.filter(s => mentionsCity(s, origin)) : []
+      if (startsIn.length === 1) stay = startsIn[0]
+      else if (!slept || !(/\bairport\b/i.test(to) || mentionsCity(slept, to) || isTheCity(slept, clean(row.location)))) return null
+    }
+    return unnamed.includes(stay) ? stay : null
+  }
+
+  // "Hanoi Hotel" / "Hotel in Hanoi" says it is the hotel. The bare town is only
+  // the hotel when they leave from where they slept, or arrive in it to check in;
+  // otherwise ("Hotel → Da Nang" mid-stay) it is a place they visit.
+  const saysHotel = /\bhotel\b/i.test(point)
+  const from = clean(row.fromPoint)
+  const bareTownIsHotel = (s: Span) => sleeps(s, night)
+    && (field === 'fromPoint' || (s.from === ymd(row.date) && (/\bairport\b/i.test(from) || !mentionsCity(s, from))))
+  const hits = unnamed.filter(s => isTheCity(s, point) && (saysHotel || bareTownIsHotel(s)))
+  return hits.find(s => sleeps(s, night)) ?? hits[0] ?? null
 }
 
 /** Each hotel change the save made, as "Old → New" (for messages and logs). */
@@ -148,7 +209,10 @@ export function planHotelNameSync(before: HotelStay[], after: HotelStay[], rows:
             return swap(o => phraseKey(o.hotel) === key && (isPoint || !onlyNamesTheCity(o)), night) ?? hit
           })
         : text
-      if (!named && isPoint) next = swap(o => sameHotelPoint(o, clean(text)), night) ?? text
+      if (!named && isPoint) {
+        const standIn = standInStay(here, row, field, night)
+        next = swap(o => (standIn ? o === standIn : sameHotelPoint(o, clean(text))), night) ?? text
+      }
       if (next !== text) data[field] = next
     }
     if (Object.keys(data).length) patches.push({ id: row.id, data })

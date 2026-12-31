@@ -40,7 +40,7 @@ import { accountsQuery } from '@/lib/accounts-db'
 import { fetchOrderChainFacts } from '@/lib/b2c-order-chain'
 import { inSelectedCountries } from './booking-lines'
 import { collectOpsDay, type OpsDayRow } from './ops-day-data'
-import { callApplies, callState, reconfirmState } from './ops-board-states'
+import { callApplies, callState, reconfirmCountState, reconfirmReasonOnly, reconfirmState } from './ops-board-states'
 import { countFacets, type ReconfirmFacet } from './reconfirm-filters'
 import { formatReportDate, shiftDate, type ReportWindow } from './report-window'
 
@@ -58,7 +58,7 @@ export interface BoardCheck {
   na: number
   /** done + partial + pending — N/A rows are out of scope. */
   scope: number
-  /** done + partial — the board ring's numerator. */
+  /** The board ring's numerator: done + partial, but done only for Reconfirmation. */
   covered: number
   /** The same pair, per channel. */
   b2b: { covered: number; scope: number; pending: number }
@@ -67,7 +67,7 @@ export interface BoardCheck {
 
 /**
  * The board's Reconfirmation pop-up, in numbers. `done` / `partial` /
- * `pending` / `na` are `reconfirmState` over live arrivals; `facets` are the
+ * `pending` / `na` are `reconfirmCountState` over live arrivals; `facets` are the
  * pop-up's filter chips (`countFacets`) over the same rows.
  */
 export interface BoardReconfirm {
@@ -75,6 +75,8 @@ export interface BoardReconfirm {
   done: number
   partial: number
   pending: number
+  /** Of `pending`: late with a recorded reason and no signal. Optional: older stored data has none. */
+  reasonOnly?: number
   /** Hotel / Flight Only, DRAFT, cancellation pending, test register. */
   na: number
   /** DRAFT files left out — the desk does not work them yet. */
@@ -285,7 +287,7 @@ async function b2cInvoiceFilter(rows: OpsDayRow[]): Promise<{ drop: Set<string>;
 
 /** The board's own labels and hints, so the mail reads like the screen. */
 export const BOARD_CHECKS: { key: BoardCheckKey; label: string; hint: string; pick: (r: BoardRow) => ReadinessState }[] = [
-  { key: 'reconfirm', label: 'Reconfirmation', hint: 'Reconfirmation desk (AI call / WhatsApp / email), or client confirm + pre-tour call', pick: r => r.reconfirmState },
+  { key: 'reconfirm', label: 'Reconfirmation', hint: 'Reconfirmation desk (AI call / WhatsApp / email), or client confirm + pre-tour call', pick: r => reconfirmCountState(r) },
   { key: 'calls', label: 'Call Requests', hint: 'WhatsApp permission to call the guest', pick: r => r.callState },
   { key: 'driver', label: 'Driver / Vendor', hint: 'A driver or vendor on the movement chart', pick: r => r.driver.state },
   { key: 'tickets', label: 'Tickets Issued', hint: 'Every active ticket purchased or paid', pick: r => r.tickets.state },
@@ -315,19 +317,22 @@ function tallyCheck(live: BoardRow[], def: (typeof BOARD_CHECKS)[number]): Board
     B2B: { covered: 0, scope: 0, pending: 0 },
     B2C: { covered: 0, scope: 0, pending: 0 },
   }
+  // Reconfirmation counts only fully reconfirmed files as done; one signal on
+  // its own is shown beside it, not inside it.
+  const strict = def.key === 'reconfirm'
   for (const r of live) {
     const s = def.pick(r)
     counts[s] += 1
     if (s === 'NA') continue
     ch[r.source].scope += 1
     if (s === 'PENDING') ch[r.source].pending += 1
-    else ch[r.source].covered += 1
+    else if (s === 'DONE' || !strict) ch[r.source].covered += 1
   }
   return {
     key: def.key, label: def.label, hint: def.hint,
     done: counts.DONE, partial: counts.PARTIAL, pending: counts.PENDING, na: counts.NA,
     scope: counts.DONE + counts.PARTIAL + counts.PENDING,
-    covered: counts.DONE + counts.PARTIAL,
+    covered: strict ? counts.DONE : counts.DONE + counts.PARTIAL,
     b2b: ch.B2B, b2c: ch.B2C,
   }
 }
@@ -409,7 +414,7 @@ function buildView(
 }
 
 function reconfirmBlock(arrivals: BoardRow[]): BoardReconfirm {
-  const by = (st: ReadinessState) => arrivals.filter(r => r.reconfirmState === st)
+  const by = (st: ReadinessState) => arrivals.filter(r => reconfirmCountState(r) === st)
   const inScope = arrivals.filter(r => r.reconfirmState !== 'NA')
   const done = by('DONE')
   return {
@@ -417,6 +422,7 @@ function reconfirmBlock(arrivals: BoardRow[]): BoardReconfirm {
     done: done.length,
     partial: by('PARTIAL').length,
     pending: by('PENDING').length,
+    reasonOnly: arrivals.filter(reconfirmReasonOnly).length,
     na: by('NA').length,
     draft: arrivals.filter(r => r.status === 'DRAFT' && !r.hotelOnly).length,
     facets: countFacets(arrivals),
@@ -458,7 +464,7 @@ function perDay(rows: BoardRow[], from: string, days: number): BoardDay[] {
       ready: live.filter(r => r.ready).length,
       driverDone: live.filter(r => r.driver.state === 'DONE' || r.driver.state === 'PARTIAL').length,
       driverPending: live.filter(r => r.driver.state === 'PENDING').length,
-      reconfirmPending: arr.filter(r => r.reconfirmState === 'PENDING').length,
+      reconfirmPending: arr.filter(r => reconfirmCountState(r) === 'PENDING').length,
     })
   }
   return out

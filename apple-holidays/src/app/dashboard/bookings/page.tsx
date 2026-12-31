@@ -48,6 +48,7 @@ import {
   type QuickFilter,
 } from '@/lib/booking-quick-filters'
 import type { BookingStatus } from '@prisma/client'
+import { AMENDED_KIND_LABELS, AMENDED_LABELS, isAmendedFilter, type AmendedFilter, type AmendedReason } from '@/lib/amended-bookings-shared'
 import { AmendmentPoster } from '@/components/agenda/amendment-notices'
 
 // Real statuses plus the two derived post-travel states, which the bookings API
@@ -131,6 +132,8 @@ interface Booking {
   invoicePayment?: InvoicePaymentSummary | null
   /** An agent's flight from the Aahaas flight portal, not a customer order. */
   flightPortal?: boolean
+  /** An Aahaas order whose agent was changed from "Aahaas B2C" to the agency's name. */
+  storeOrderRenamed?: boolean
   /**
    * Aahaas B2C store versions (b2c-version-links). `superseded` = an older
    * version replaced by `activeRef`; it only shows when searched for.
@@ -162,6 +165,8 @@ interface Booking {
   guestFeedback: { submittedAt: string } | null
   /** TE agenda seal: sealed = confirmed by `by`; !sealed = slid back by `by`; null = never confirmed. */
   agendaConfirm?: { sealed: boolean; by: string | null; at: string | null } | null
+  /** Why the row is on the Amended list — only while that filter is on. */
+  amended?: AmendedReason[] | null
   tourAgenda: {
     id: string
     items?: { location: string; fromPoint: string | null; toPoint: string | null; details: string | null }[]
@@ -478,6 +483,11 @@ function BookingsPageInner({ seed }: { seed: URLSearchParams }) {
     const v = searchParams.get('agendaConfirm') ?? ''
     return v === 'confirmed' || v === 'pending' || v === 'none' ? v : ''
   })
+  // Amended bookings — all, or one kind of amendment.
+  const [amended, setAmended] = useState<AmendedFilter | ''>(() => {
+    const v = searchParams.get('amended')
+    return isAmendedFilter(v) ? v : ''
+  })
   // "Updated from AppleSystem" — today / yesterday / last 7 days / needs review.
   // Seeded from the URL so the Upcoming Updates tab can deep-link here.
   const [asUpdated, setAsUpdated] = useState<string>(() => {
@@ -582,6 +592,7 @@ function BookingsPageInner({ seed }: { seed: URLSearchParams }) {
     if (testsOnly)                                      params.set('tests',         'only')
     if (!showPortal)                                    params.set('hidePortal',    '1')
     if (asUpdated)                                      params.set('asUpdated',     asUpdated)
+    if (amended)                                        params.set('amended',       amended)
     if (agendaConfirm)                                  params.set('agendaConfirm', agendaConfirm)
     if (countryFilter && countryFilter !== 'ALL')       params.set('country',       countryFilter)
     // The cohort *is* a date question, asked of the accounts ledger rather than
@@ -622,7 +633,7 @@ function BookingsPageInner({ seed }: { seed: URLSearchParams }) {
     } finally {
       setLoading(false)
     }
-  }, [search, refSearch, contentSearch, phoneSide, status, source, agents, hotelOnlyFilter, flightOnlyFilter, activityOnlyFilter, detailedPnlFilter, testsOnly, showPortal, asUpdated, agendaConfirm, dateFilter, dateBasis, dateFrom, dateTo, sortBy, sortDir, countryFilter, quick, cohort, page, limit])
+  }, [search, refSearch, contentSearch, phoneSide, status, source, agents, hotelOnlyFilter, flightOnlyFilter, activityOnlyFilter, detailedPnlFilter, testsOnly, showPortal, asUpdated, amended, agendaConfirm, dateFilter, dateBasis, dateFrom, dateTo, sortBy, sortDir, countryFilter, quick, cohort, page, limit])
 
   // Remember the filters for this tab, so leaving for a booking (or any other
   // page) and coming back to All Bookings lands on the same list. Country is
@@ -643,6 +654,7 @@ function BookingsPageInner({ seed }: { seed: URLSearchParams }) {
     if (testsOnly)         p.set('tests',         'only')
     if (showPortal)        p.set('portal',        'show')
     if (asUpdated)         p.set('asUpdated',     asUpdated)
+    if (amended)           p.set('amended',       amended)
     if (agendaConfirm)     p.set('agendaConfirm', agendaConfirm)
     if (quick)             p.set('quick',         quick)
     if (dateFilter)        p.set('dateFilter',    dateFilter)
@@ -654,7 +666,7 @@ function BookingsPageInner({ seed }: { seed: URLSearchParams }) {
     if (page > 1)          p.set('page',          String(page))
     if (limit !== 50)      p.set('limit',         String(limit))
     try { sessionStorage.setItem(FILTER_STORE_KEY, p.toString()) } catch { /* private mode / full — just not remembered */ }
-  }, [search, refSearch, contentSearch, phoneSide, status, source, agents, hotelOnlyFilter, flightOnlyFilter, activityOnlyFilter, detailedPnlFilter, testsOnly, showPortal, asUpdated, agendaConfirm, quick, dateFilter, dateBasis, dateFrom, dateTo, sortBy, sortDir, page, limit])
+  }, [search, refSearch, contentSearch, phoneSide, status, source, agents, hotelOnlyFilter, flightOnlyFilter, activityOnlyFilter, detailedPnlFilter, testsOnly, showPortal, asUpdated, amended, agendaConfirm, quick, dateFilter, dateBasis, dateFrom, dateTo, sortBy, sortDir, page, limit])
 
   // Card counts follow the scope filters only (country + channel) — never the
   // search box — so the row of numbers stays a steady operational readout.
@@ -853,6 +865,7 @@ function BookingsPageInner({ seed }: { seed: URLSearchParams }) {
     ...agents.map(a => ({ key: `agent-${a}`, label: `Agent: ${a}`, onClear: () => { setAgents(agents.filter(x => x !== a)); setPage(1) } })),
     ...(asUpdated
       ? [{ key: 'as', label: AS_UPDATED_LABELS[asUpdated] ?? asUpdated, onClear: () => { setAsUpdated(''); setPage(1) } }] : []),
+    ...(amended ? [{ key: 'amended', label: AMENDED_LABELS[amended], onClear: () => { setAmended(''); setPage(1) } }] : []),
     ...(hotelOnlyFilter ? [{ key: 'hotel', label: HOTEL_ONLY_LABEL, onClear: () => { setHotelOnlyFilter(false); setPage(1) } }] : []),
     ...(flightOnlyFilter ? [{ key: 'flight', label: FLIGHT_ONLY_LABEL, onClear: () => { setFlightOnlyFilter(false); setPage(1) } }] : []),
     ...(activityOnlyFilter ? [{ key: 'activity', label: ACTIVITY_ONLY_LABEL, onClear: () => { setActivityOnlyFilter(false); setPage(1) } }] : []),
@@ -872,7 +885,7 @@ function BookingsPageInner({ seed }: { seed: URLSearchParams }) {
   ]
   function clearAllFilters() {
     setDisplaySearch(''); setSearch(''); setRefSearch(''); setContentSearch('')
-    setStatus(''); setSource(''); setAgents([]); setAsUpdated('')
+    setStatus(''); setSource(''); setAgents([]); setAsUpdated(''); setAmended('')
     setHotelOnlyFilter(false); setFlightOnlyFilter(false); setActivityOnlyFilter(false); setDetailedPnlFilter(false); setTestsOnly(false); setShowPortal(false)
     setAgendaConfirm('')
     setCohort(null); setQuick(null); setDateFilter(''); setDateFrom(''); setDateTo('')
@@ -951,6 +964,7 @@ function BookingsPageInner({ seed }: { seed: URLSearchParams }) {
     if (activityOnlyFilter)                       params.set('activityOnly',  '1')
     if (detailedPnlFilter)                        params.set('detailedPnl',   '1')
     if (!showPortal)                              params.set('hidePortal',    '1')
+    if (amended)                                  params.set('amended',       amended)
     if (dateFilter)                               params.set('dateFilter',    dateFilter)
     if (dateFilter || dateFrom || dateTo)         params.set('dateField',     dateBasis)
     if (dateFrom)                                 params.set('dateFrom',      dateFrom)
@@ -979,6 +993,7 @@ function BookingsPageInner({ seed }: { seed: URLSearchParams }) {
       if (activityOnlyFilter)                       params.set('activityOnly',  '1')
       if (detailedPnlFilter)                        params.set('detailedPnl',   '1')
       if (!showPortal)                              params.set('hidePortal',    '1')
+      if (amended)                                  params.set('amended',       amended)
       if (dateFilter)                               params.set('dateFilter',    dateFilter)
       if (dateFilter || dateFrom || dateTo)         params.set('dateField',     dateBasis)
       if (dateFrom)                                 params.set('dateFrom',      dateFrom)
@@ -1203,6 +1218,18 @@ function BookingsPageInner({ seed }: { seed: URLSearchParams }) {
               <option value="7d">Updated from AS · Last 7 days</option>
               <option value="review">AS update · Needs review</option>
             </select>
+            {/* Amended — Apple System, Aahaas order, or changed after the agenda was confirmed. */}
+            <select
+              value={amended}
+              onChange={e => { setAmended(isAmendedFilter(e.target.value) ? e.target.value : ''); setPage(1) }}
+              className={`form-select w-full sm:w-56 ${amended ? 'border-amber-400 bg-amber-50 text-amber-900 font-semibold' : ''}`}
+              title="Bookings whose dates, pax, guest name, total, hotels or itinerary were amended, a newer Aahaas order version, or a change after the agenda was confirmed"
+            >
+              <option value="">Amended: any</option>
+              {Object.entries(AMENDED_LABELS).map(([value, label]) => (
+                <option key={value} value={value}>{label}</option>
+              ))}
+            </select>
             {/* Agenda confirmed — the TE "slide to confirm" seal on the Movement Chart. */}
             <select
               value={agendaConfirm}
@@ -1393,7 +1420,7 @@ function BookingsPageInner({ seed }: { seed: URLSearchParams }) {
                 preset={quick === 'created_today' ? 'today' : quick === 'created_yesterday' ? 'yesterday' : null}
                 from={!quick && dateBasis === 'createdAt' ? (dateFrom || null) : null}
                 to={!quick && dateBasis === 'createdAt' ? (dateTo || dateFrom || null) : null}
-                narrowed={!!(search || refSearch || contentSearch || status || source || agents.length || hotelOnlyFilter || flightOnlyFilter || activityOnlyFilter || detailedPnlFilter || asUpdated || (countryFilter && countryFilter !== 'ALL'))}
+                narrowed={!!(search || refSearch || contentSearch || status || source || agents.length || hotelOnlyFilter || flightOnlyFilter || activityOnlyFilter || detailedPnlFilter || asUpdated || amended || (countryFilter && countryFilter !== 'ALL'))}
                 cohortActive={!!cohort}
                 onViewCohort={(from, to) => {
                   setCohort(prev => (prev && prev.from === from && prev.to === to ? null : { from, to }))
@@ -1926,6 +1953,17 @@ function BookingsPageInner({ seed }: { seed: URLSearchParams }) {
                                 {b.versionLink!.quotationNo && <span className="font-mono">{b.versionLink!.quotationNo}</span>}
                               </span>
                             )}
+                            {b.amended?.map(r => (
+                              <span
+                                key={r.kind}
+                                className="inline-flex max-w-[260px] items-center px-1.5 py-0.5 rounded text-[10px] font-semibold bg-amber-100 text-amber-900 border border-amber-300"
+                                title={`Amended (${AMENDED_KIND_LABELS[r.kind]})${r.what ? `: ${r.what}` : ''}`}
+                              >
+                                <span className="truncate">
+                                  Amended {r.at ? `${new Date(r.at.replace(' ', 'T')).toLocaleDateString('en-GB', { day: '2-digit', month: 'short' })} ` : ''}· {AMENDED_KIND_LABELS[r.kind]}{r.what ? `: ${r.what}` : ''}
+                                </span>
+                              </span>
+                            ))}
                             {isCancelled && (
                               <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded text-[10px] font-bold uppercase tracking-wide bg-red-600 text-white">
                                 Cancelled
@@ -1933,7 +1971,7 @@ function BookingsPageInner({ seed }: { seed: URLSearchParams }) {
                             )}
                             <AsUpdateBadge u={b.asUpdate} />
                             {/* Only B2C is badged — B2B is the unremarkable default. */}
-                            {isB2cBooking(b.agent) && (
+                            {(isB2cBooking(b.agent) || b.storeOrderRenamed) && (
                               <span
                                 className={`inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded text-[10px] font-semibold border ${(b.flightPortal ? SOURCE_BADGE.B2C_PORTAL : SOURCE_BADGE.B2C).color}`}
                                 title={b.flightPortal

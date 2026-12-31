@@ -31,6 +31,8 @@ import { logBookingEvent } from '@/lib/booking-logs'
 import { generateAgendaForBooking, type GeneratedAgendaItem } from '@/lib/agenda-ai-generate'
 import { chartFingerprint, readAgendaSeal } from '@/lib/agenda-confirm'
 import { applySlAllocationToNewChart } from '@/lib/sl-driver-allocation-sync'
+import { readHotelStays, syncHotelNamesToAgenda } from '@/lib/agenda-hotel-name-sync'
+import type { HotelStay } from '@/lib/agenda-hotel-name-plan'
 
 // ── Tunables (env overrides; defaults are what was asked for) ─────────────────
 const envNum = (name: string, fallback: number) => {
@@ -221,6 +223,23 @@ async function saveIntoEmptyChart(ref: string, items: GeneratedAgendaItem[], rep
   }, { maxWait: 10_000, timeout: 30_000 })
 }
 
+/** The booking's hotels as the AI is about to read them. */
+async function staysNow(ref: string): Promise<{ bookingId: string; stays: HotelStay[] } | null> {
+  try {
+    const b = await prisma.booking.findUnique({ where: { bookingRef: ref }, select: { id: true } })
+    return b ? { bookingId: b.id, stays: await readHotelStays(b.id) } : null
+  } catch { return null }
+}
+
+/**
+ * A hotel named while the AI was working (VN44381: names saved 3 seconds before
+ * the chart). That save found no chart to update, and the AI had read the hotels
+ * without the names, so the new chart is brought in line here.
+ */
+async function applyHotelsNamedMeanwhile(ref: string, before: Awaited<ReturnType<typeof staysNow>>) {
+  if (before) await syncHotelNamesToAgenda(before.bookingId, ref, before.stays, { id: null, name: 'AI Auto-Generate' })
+}
+
 async function chartSize(ref: string): Promise<number | null> {
   const b = await prisma.booking.findUnique({
     where: { bookingRef: ref },
@@ -249,6 +268,7 @@ export async function autoGenerateAgenda(ref: string, trigger: AutoGenTrigger, o
     if (before === null) return await finish(ref, { ...mine, state: 'failed', attempts: MAX_ATTEMPTS, error: 'Booking not found' })
     if (before > 0) return await finish(ref, { ...mine, state: 'exists', items: before })
 
+    const hotelsRead = await staysNow(ref)
     const result = await generateAgendaForBooking(ref)
     if (!result.ok) {
       if (result.noItinerary) {
@@ -263,6 +283,8 @@ export async function autoGenerateAgenda(ref: string, trigger: AutoGenTrigger, o
       console.log(`[AgendaAutoGen] ${ref}: a chart was saved while the AI was working — left it alone`)
       return await finish(ref, { ...mine, state: 'exists' })
     }
+
+    await applyHotelsNamedMeanwhile(ref, hotelsRead)
 
     // Allocated before the chart existed? Put that driver / vendor on it, or they
     // vanish from the chart and from their app. Non-fatal.
@@ -354,6 +376,7 @@ export async function rebuildUntouchedAgenda(ref: string, reason: string): Promi
     if (!mine) return { state: 'kept', why: 'it was being generated at the same moment' }
     const restore = (error: string | null) => finish(ref, { ...status!, error })
     try {
+      const hotelsRead = await staysNow(ref)
       const result = await generateAgendaForBooking(ref)
       if (!result.ok) throw new Error(result.error)
       const late = await whyKeepChart(ref, booking.id, booking.arrivalDate, ids, status?.fingerprint)
@@ -362,6 +385,7 @@ export async function rebuildUntouchedAgenda(ref: string, reason: string): Promi
         await restore(null)
         return { state: 'kept', why: late ?? 'somebody saved it at the same moment' }
       }
+      await applyHotelsNamedMeanwhile(ref, hotelsRead)
       await applySlAllocationToNewChart(booking.id).catch(err =>
         console.error(`[AgendaAutoGen] ${ref}: carrying the allocation failed:`, err instanceof Error ? err.message : err))
       await finish(ref, {

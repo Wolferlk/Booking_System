@@ -47,6 +47,25 @@ export function reconfirmState(r: Pick<OpsDayRow, 'hotelOnly' | 'clientConfirmed
 }
 
 /**
+ * Amber on the row only because the desk recorded why it is late: no client
+ * confirmation, no pre-tour call, not closed by the Reconfirmation desk.
+ */
+export function reconfirmReasonOnly(r: Parameters<typeof reconfirmState>[0]): boolean {
+  return reconfirmState(r) === 'PARTIAL' && !r.clientConfirmed && !r.preTourCall
+}
+
+/**
+ * The state a file COUNTS as on every reconfirmation total (board ring,
+ * drill-down, daily mail, workbook). Same as `reconfirmState`, except that a
+ * recorded delay reason alone counts as pending: the row keeps its amber chip,
+ * but a reason is not a reconfirmation. On 31 Dec 2026 the D-7 tile read
+ * 99/115 done when 30 were reconfirmed and 54 only had a reason typed in.
+ */
+export function reconfirmCountState(r: Parameters<typeof reconfirmState>[0]): ReadinessState {
+  return reconfirmReasonOnly(r) ? 'PENDING' : reconfirmState(r)
+}
+
+/**
  * QC1 and QC2 as two separate ticks, both read off the one stage — the same
  * rule as `qcTick` in the board's `ops-board-parts.tsx`.
  */

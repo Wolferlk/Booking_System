@@ -130,8 +130,8 @@ export interface SplitLine {
   issuesInWindow: number
   /**
    * For a booking opened in the window: did a re-issue up to the window's end
-   * actually change it (another currency, or an amount more than a rounding
-   * unit off the opening confirmation)? Most new VN files get an automatic
+   * actually change its value (more than a rounding unit off the opening
+   * confirmation; a currency switch at the same value does not count)? Most new VN files get an automatic
    * `_R2` seconds to minutes after the R0 at the very same amount (33 of 37 on
    * 18 Dec 2026, only ~5 real changes), and the ribbon's "N amended" counted
    * them all. Always equals `type === 'Updated'` for an older booking.
@@ -185,7 +185,10 @@ function sequenceOf(row: DocRow): number {
 /**
  * A booking opened in the window really amended by its re-issues: some later
  * non-cancellation document raised before `end` carries another currency, or
- * an amount more than 1 unit (or 0.1%) away from the opening document's. The
+ * an amount more than 1 unit (or 0.1%) away from the opening document's. A
+ * currency switch at the same value is not a change either: `total_amount` is
+ * the USD base on both documents, so it tells the two apart (IS49827: USD 450
+ * re-issued as INR 43,094.50, base 450 on both). The
  * automatic same-amount `_R2` is not a change, nor is a 53,393.86 → 53,392.93
  * INR rounding drift.
  */
@@ -194,11 +197,19 @@ function changedSinceOpening(chain: DocRow[], origin: DocRow, end: Date): boolea
   const baseAmt = money(origin)
   const tolerance = Math.max(1, Math.abs(baseAmt) * 0.001)
   const endMs = end.getTime()
+  const originBase = Number(origin.total_amount ?? 0) || 0
+  const differs = (r: DocRow): boolean => {
+    if (String(r.currency ?? '').trim().toUpperCase() === baseCur) return Math.abs(money(r) - baseAmt) > tolerance
+    const base = Number(r.total_amount ?? 0) || 0
+    // No base amount to compare: keep calling a currency change an amendment.
+    if (!originBase || !base) return true
+    return Math.abs(base - originBase) > Math.max(1, Math.abs(originBase) * 0.001)
+  }
   return chain.some(r =>
     Number(r.id) !== Number(origin.id)
     && !Number(r.is_cancellation ?? 0)
     && at(r.created_at).getTime() < endMs
-    && (String(r.currency ?? '').trim().toUpperCase() !== baseCur || Math.abs(money(r) - baseAmt) > tolerance))
+    && differs(r))
 }
 
 /** `InvoiceReportService::looksRevised()`. */

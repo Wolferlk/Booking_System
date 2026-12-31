@@ -11,6 +11,8 @@ import { isQuickFilter, quickFilterWhere } from '@/lib/booking-quick-filters'
 import { testBookingWhere } from '@/lib/test-bookings'
 import { refsByAgentRef } from '@/lib/booking-agent-ref-search'
 import { explicitDateRange, isBookingDateFilter, periodDateRange } from '@/lib/booking-date-window'
+import { amendedBookings } from '@/lib/amended-bookings'
+import { isAmendedFilter, type AmendedReason } from '@/lib/amended-bookings-shared'
 import * as XLSX from 'xlsx'
 import type { UserRole } from '@prisma/client'
 
@@ -182,6 +184,24 @@ export async function GET(req: NextRequest) {
   const activityOnlyParam = searchParams.get('activityOnly')
   if (activityOnlyParam === '1') andClauses.push({ activityOnly: true })
   else if (activityOnlyParam === '0') andClauses.push({ activityOnly: false })
+
+  /**
+   * Amended — Apple System, Aahaas order, waiting to apply, or changed after the
+   * agenda was confirmed (amended-bookings.ts). A failed read is an error, never
+   * an unfiltered list.
+   */
+  const amended = searchParams.get('amended')
+  let amendedByRef = new Map<string, AmendedReason[]>()
+  if (isAmendedFilter(amended)) {
+    if (role === 'CLIENT') return buildApiError('Forbidden', 403)
+    try {
+      amendedByRef = await amendedBookings(amended)
+    } catch (err) {
+      console.error('[bookings/export] amended lookup failed:', err)
+      return buildApiError('Could not read which bookings were amended', 503)
+    }
+    andClauses.push({ bookingRef: { in: Array.from(amendedByRef.keys()) } })
+  }
 
   // Test bookings (shared Test Bookings register) never reach the export.
   const tests = await testBookingWhere(req.nextUrl.searchParams.get('tests') === 'only' ? 'only' : 'exclude')

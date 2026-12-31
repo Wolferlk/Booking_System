@@ -17,6 +17,7 @@
  */
 import {
   formatReportDate, PERIOD_LABEL, shiftDate, type ReportWindow,
+  dateInTz,
 } from './report-window'
 import {
   bar, C, compact, HERO, csvBlock, emptyNote, esc, FONT, kpiRow, money, moreNote, num,
@@ -1307,8 +1308,8 @@ function reconfirmBoardBlock(d: ReportData): string {
   if (!v || !rc) return ''
   const scope = rc.done + rc.partial + rc.pending
   const f = rc.facets
-  // Done + partial, like the Ops Board ring and the D-7 ribbon tile.
-  const covered = rc.done + rc.partial
+  // Fully reconfirmed only, like the Ops Board ring and the D-7 ribbon tile.
+  const covered = rc.done
   const pct = scope ? Math.round((covered / scope) * 100) : null
 
   const chip = (label: string, n: number, bg: string, fg: string) =>
@@ -1318,7 +1319,7 @@ function reconfirmBoardBlock(d: ReportData): string {
   const c = (label: string, n: number, tone: string[]) => chip(label, n, tone[0], tone[1])
 
   const strip = `<div style="padding:2px 0 8px 0;">
-      ${c('Done', rc.done, GREEN)}${c('Partial', rc.partial, AMBER)}${c('Pending', rc.pending, RED)}${c('N/A', rc.na, GREY)}
+      ${c('Reconfirmed', rc.done, GREEN)}${c('Partly done', rc.partial, AMBER)}${c('Pending', rc.pending, RED)}${c('N/A', rc.na, GREY)}
     </div>`
 
   const groups: [string, string][] = [
@@ -1378,7 +1379,7 @@ function reconfirmBoardBlock(d: ReportData): string {
   return `<div style="padding:6px 0 18px 0;">
     <div class="h3">Next 7 days — ${esc(v.label)} · arrivals</div>
     <div style="font:400 12px/1.6 ${FONT};color:${C.body};padding-bottom:6px;">
-      <b style="color:${C.ink};">${num(covered)} of ${num(scope)}</b> done${pct === null ? '' : ` (${pct}%)`}: ${num(rc.done)} reconfirmed + ${num(rc.partial)} partly done ·
+      <b style="color:${C.ink};">${num(covered)} of ${num(scope)}</b> reconfirmed${pct === null ? '' : ` (${pct}%)`} · ${num(rc.partial)} partly done · ${num(rc.pending)} pending${rc.reasonOnly ? ` (${num(rc.reasonOnly)} with only a delay reason)` : ''} ·
       ${num(rc.arrivals)} arriving tours, ${num(rc.na)} n/a (Hotel / Flight Only, DRAFT${rc.draft ? ` ${num(rc.draft)}` : ''}, cancellation pending, test). Same rows and chips as the Ops Board Reconfirmation view.
     </div>
     ${strip}${facetTable}${detail}
@@ -2052,7 +2053,7 @@ function boardCheckTable(v: BoardView): string {
       ${td(frac(c.b2c), { align: 'right', nowrap: true })}
     </tr>`
   }).join('') + TABLE_CLOSE +
-  `<div class="more">Done counts fully done and part-done files, as the board's rings do. N/A files (Hotel Only, no tickets to buy, no transfers) are out of scope and left out of each total.</div>`
+  `<div class="more">Done counts fully done and part-done files, as the board's rings do. Reconfirmation is the exception: only fully reconfirmed files count as done, and a delay reason on its own is pending. N/A files (Hotel Only, no tickets to buy, no transfers) are out of scope and left out of each total.</div>`
 }
 
 /** "17 of 181 live files fully ready" — the board's readiness strip. */
@@ -2369,6 +2370,18 @@ function ribbonTile(t: RibbonTile, width: number): string {
   </td>`
 }
 
+/**
+ * "All countries · as of 31 Dec 2026 00:15" — which countries a count covers
+ * and when it was taken. The board is live and often open on one country, so
+ * without this the two could not be compared (31 Dec 2026).
+ */
+function countScope(d: ReportData): string {
+  const at = new Date(d.generatedAt)
+  const time = new Intl.DateTimeFormat('en-GB', { timeZone: d.window.timezone, hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(at)
+  const where = d.countries.length ? d.countries.map(c => esc(c.replace(/_/g, ' '))).join(', ') : 'All countries'
+  return `${where} · as of ${formatReportDate(dateInTz(at, d.window.timezone))} ${time}`
+}
+
 function summaryStrip(d: ReportData): string {
   const sp = d.split
   const ratio = (done: number, of: number) => `${num(done)}<span style="font:700 14px/1 ${FONT};color:${HERO.dim};"> / ${num(of)}</span>`
@@ -2384,7 +2397,7 @@ function summaryStrip(d: ReportData): string {
   // reads them apart (Nov 2026).
   const bc = d.b2cDay?.available ? d.b2cDay : null
   // "Amended" = re-issued the same day AND the confirmation actually changed
-  // (amount / currency). The automatic same-amount `_R2` most new VN files get
+  // (its value; a currency-only switch does not count). The automatic same-amount `_R2` most new VN files get
   // minutes after the R0 is a re-issue, not an amendment: on 18 Dec 2026 it
   // put 33 of 37 new bookings under "amended" when ~5 had changed. Stored data
   // from before the `changed` flag falls back to the old type rule.
@@ -2405,7 +2418,7 @@ function summaryStrip(d: ReportData): string {
         ? (sp.files.length ? `${num(b2bNew)} new · ${num(b2bSame)} amended` : 'this period’s own')
         : 'accounts unreachable',
       note: sp.available && sp.files.length
-        ? `Booked in the period. Amended = re-issued the same day with a changed amount${b2bReissued ? ` · ${num(b2bReissued)} re-issued at the same amount count as new` : ''}`
+        ? `Booked in the period. Amended = re-issued the same day with a changed amount${b2bReissued ? ` · ${num(b2bReissued)} re-issued at the same value (or only in another currency) count as new` : ''}`
         : undefined,
     },
     {
@@ -2511,7 +2524,7 @@ function summaryStrip(d: ReportData): string {
                 ac.noAgenda ? `${num(ac.noAgenda)} no agenda` : '',
               ].filter(Boolean).join(' · ')
             : 'all confirmed',
-          note: `Agendas TE confirmed & locked (Movement Chart seal) · arrivals ${formatReportDate(ac.fromDate)} → ${formatReportDate(ac.toDate)} · same count as the Ops Board & Agenda Confirmation desk · draft, cancelled, hotel / flight only & test left out`,
+          note: `Agendas TE confirmed & locked (Movement Chart seal) · arrivals ${formatReportDate(ac.fromDate)} → ${formatReportDate(ac.toDate)} · ${countScope(d)} · same count as the Ops Board & Agenda Confirmation desk · draft, cancelled, hotel / flight only & test left out`,
           tone: ratioTone(ac.confirmed, ac.total),
           ratio: { done: ac.confirmed, of: ac.total },
         }
@@ -2598,18 +2611,18 @@ function lookAheadRow(d: ReportData): string {
     </table>
   </td>`
 
-  // Headline = the Ops Board ring: fully reconfirmed + partly done (the
-  // board's amber PARTIAL). The legend and the bar keep the two apart.
+  // Headline = the Ops Board ring: fully reconfirmed only. Partly done has its
+  // own band and figure; a delay reason on its own is pending.
   const partial = r.partial ?? null
-  const covered = r.completed + (partial ?? 0)
+  const covered = r.completed
   const edge = HERO[ratioTone(covered, r.total)]
   const pct = r.total ? Math.round((covered / r.total) * 100) : 100
-  const donePct = r.total ? Math.min(pct, Math.round((r.completed / r.total) * 100)) : 100
-  const partPct = pct - donePct
-  const restPct = 100 - pct
+  const donePct = pct
+  const partPct = r.total ? Math.min(100 - donePct, Math.round(((partial ?? 0) / r.total) * 100)) : 0
+  const restPct = 100 - donePct - partPct
   const countryRows = (r.byCountry ?? []).map(c => `<tr>
           <td style="font:600 11px/1.6 ${FONT};color:${HERO.soft};">${esc(c.label)}</td>
-          <td align="right" style="font:400 11px/1.6 ${FONT};color:${HERO.dim};white-space:nowrap;"><strong style="color:#ffffff;">${num(c.completed + c.partial)} / ${num(c.total)}</strong> · ${num(c.notStarted)} pending</td>
+          <td align="right" style="font:400 11px/1.6 ${FONT};color:${HERO.dim};white-space:nowrap;"><strong style="color:#ffffff;">${num(c.completed)} / ${num(c.total)}</strong> · ${num(c.partial)} partly · ${num(c.notStarted)} pending</td>
         </tr>`).join('')
   const reconTile = `<td width="50%" valign="top" style="padding:5px;">
     <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="background:${HERO.tile};border-top:3px solid ${edge};border-radius:10px;border-collapse:separate;">
@@ -2621,7 +2634,7 @@ function lookAheadRow(d: ReportData): string {
           </td>
           <td valign="top" align="right">
             <div style="font:800 22px/1.15 ${FONT};color:${edge};">${pct}%</div>
-            <div style="font:400 10px/1.4 ${FONT};color:${HERO.dim};">done</div>
+            <div style="font:400 10px/1.4 ${FONT};color:${HERO.dim};">reconfirmed</div>
           </td>
         </tr></table>
         <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="margin-top:10px;border-collapse:separate;border-radius:999px;overflow:hidden;"><tr>${
@@ -2634,7 +2647,7 @@ function lookAheadRow(d: ReportData): string {
           <td align="right" style="font:400 11px/1.5 ${FONT};color:${HERO.soft};"><span style="color:${(r.notStarted ?? r.pending) ? HERO.bad : HERO.good};font-size:12px;">&#9679;</span> <strong style="color:#ffffff;">${num(r.notStarted ?? r.pending)}</strong> ${partial != null ? 'pending' : 'to reconfirm'}</td>
         </tr></table>
         ${countryRows ? `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="margin-top:6px;">${countryRows}</table>` : ''}
-        <div style="font:400 10px/1.4 ${FONT};color:${HERO.dim};padding-top:4px;">${partial != null ? 'Done = reconfirmed + partly done, the same count as the Ops Board ring for the same country. ' : ''}Reconfirmed = closed by the Reconfirmation desk, or client confirmed AND pre-tour call. ${partial != null ? 'Partly done = only one of the two, or late with a reason. ' : ''}Arrivals ${esc(formatReportDate(r.fromDate))} → ${esc(formatReportDate(r.toDate))} · cancelled, hotel / flight only, draft &amp; test left out</div>
+        <div style="font:400 10px/1.4 ${FONT};color:${HERO.dim};padding-top:4px;">${r.reasonOnly ? `${num(r.reasonOnly)} of the pending have only a delay reason recorded. ` : ''}Reconfirmed = closed by the Reconfirmation desk, or client confirmed AND pre-tour call. ${partial != null ? 'Partly done = only one of the two. ' : ''}Same count as the Ops Board ring for the same dates, country and time. Arrivals ${esc(formatReportDate(r.fromDate))} → ${esc(formatReportDate(r.toDate))} · ${countScope(d)} · cancelled, hotel / flight only, draft &amp; test left out</div>
       </td></tr>
     </table>
   </td>`

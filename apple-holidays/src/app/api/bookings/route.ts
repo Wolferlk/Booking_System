@@ -7,7 +7,7 @@ import { buildApiError, buildApiSuccess, getCancellationDeadline } from '@/lib/u
 import { hasPermission, canSeeAllCountries } from '@/lib/rbac'
 import { detectCountryFromBookingIdentifiers, countryScope, userCountryScope, isInCountryScope } from '@/lib/country-detection'
 import { isTripState, tripStateWhere } from '@/lib/trip-state'
-import { bookingListSourceWhere, flightPortalRefs, hiddenPortalRefs } from '@/lib/b2c-flight-portal'
+import { bookingListSourceWhere, flightPortalRefs, hiddenPortalRefs, renamedStoreRefs } from '@/lib/b2c-flight-portal'
 import { isQuickFilter, quickFilterWhere } from '@/lib/booking-quick-filters'
 import { explicitDateRange, isBookingDateFilter, periodDateRange } from '@/lib/booking-date-window'
 import { fetchDetailedPnlAvailability, normaliseRef } from '@/lib/detailed-pnl'
@@ -15,6 +15,8 @@ import { b2cInvoiceAliases, fetchInvoicePaymentSummaries, type InvoicePaymentSum
 import { cohortBookingRefs } from '@/lib/reports/created-reconcile'
 import { testBookingWhere } from '@/lib/test-bookings'
 import { allSealedRefs, readAgendaSeals, type AgendaSeal } from '@/lib/agenda-confirm'
+import { amendedBookings } from '@/lib/amended-bookings'
+import { isAmendedFilter, type AmendedReason } from '@/lib/amended-bookings-shared'
 import { EXTRA_WA_PREFIX } from '@/lib/guest-extra-numbers'
 import { getVersionLinks, versionListContext } from '@/lib/b2c-version-links'
 import {
@@ -539,6 +541,24 @@ export async function GET(req: NextRequest) {
     }
   }
 
+  /**
+   * Amended — Apple System, Aahaas order, waiting to apply, or changed after the
+   * agenda was confirmed (amended-bookings.ts). A failed read is an error, never
+   * an unfiltered list.
+   */
+  const amended = searchParams.get('amended')
+  let amendedByRef = new Map<string, AmendedReason[]>()
+  if (isAmendedFilter(amended)) {
+    if (role === 'CLIENT') return buildApiError('Forbidden', 403)
+    try {
+      amendedByRef = await amendedBookings(amended)
+    } catch (err) {
+      console.error('[bookings] amended lookup failed:', err)
+      return buildApiError('Could not read which bookings were amended', 503)
+    }
+    andClauses.push({ bookingRef: { in: Array.from(amendedByRef.keys()) } })
+  }
+
   // Flight-portal orders ("B2B Agent Portal") — left out when the page asks
   // (`hidePortal=1`). How many that hid is returned as `portalHidden`.
   const scopeBeforePortal = [...andClauses]
@@ -715,6 +735,8 @@ export async function GET(req: NextRequest) {
     : await readAgendaSeals(pageRefs)
   // Which rows are flight-portal orders, so they are not badged as customer B2C.
   const portalRefs = new Set(await flightPortalRefs())
+  // Store orders whose agent now holds the agency's name: still badged B2C.
+  const renamedRefs = new Set(await renamedStoreRefs())
   const today = dateInTz()
   const yesterday = shiftDay(today, -1)
 
@@ -743,6 +765,8 @@ export async function GET(req: NextRequest) {
     }),
     /** An agent's flight from the store's flight portal, not a customer order. */
     flightPortal: portalRefs.has(b.bookingRef),
+    /** An Aahaas order whose agent was changed to the agency's name. */
+    storeOrderRenamed: renamedRefs.has(b.bookingRef),
     /** Aahaas B2C store version: replaced → points at the active booking. */
     versionLink: l
       ? {
@@ -771,6 +795,8 @@ export async function GET(req: NextRequest) {
       const last = [...seal.history].reverse().find(h => h.action === 'released')
       return { sealed: false, by: last?.by?.name ?? null, at: last?.at ?? null }
     })(),
+    /** Why the row is on the Amended list (only while that filter is on). */
+    amended: amendedByRef.get(b.bookingRef.trim().toUpperCase()) ?? null,
     /** Latest refresh from AppleSystem in the last 7 days, and anything waiting for review. */
     asUpdate: (() => {
       const u = asUpdates.get(b.bookingRef)

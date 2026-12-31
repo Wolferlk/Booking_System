@@ -34,7 +34,7 @@ import { BookingOriginBadge, useBookingOrigins } from '@/components/bookings/boo
 import type { ReadinessState } from '@/lib/booking-readiness'
 import {
   CountUp, ProgressRing, SegmentBar, StatePill, STATE_STYLE, FOCUS_META,
-  ReconfirmFacetBar, stateForFocus, textForFocus, detailForFocus, inFocus,
+  ReconfirmFacetBar, stateForFocus, chipStateForFocus, textForFocus, detailForFocus, inFocus,
   callDetail, qcTick, pendingReason, PENDING_REASON_ORDER,
   type FocusKey,
 } from './ops-board-parts'
@@ -302,12 +302,13 @@ export default function OpsDrilldown({
     // opens from. The two rings show the same check over the same rows, so any
     // difference between them would read as one of the numbers being wrong. The
     // per-row chips below still distinguish Done from Partial — that detail is
-    // what the drill-down exists to show.
-    const covered = c.DONE + c.PARTIAL
+    // what the drill-down exists to show. Reconfirmation counts only fully
+    // reconfirmed files, here and on the card.
+    const covered = focus === 'reconfirm' ? c.DONE : c.DONE + c.PARTIAL
     const pct = scope > 0 ? (covered / scope) * 100 : 0
     const state: ReadinessState = scope === 0 ? 'NA'
       : covered === scope ? 'DONE'
-        : covered > 0 ? 'PARTIAL' : 'PENDING'
+        : c.DONE + c.PARTIAL > 0 ? 'PARTIAL' : 'PENDING'
     return { ...c, scope, covered, pct, state, total: preState.length, pax: preState.reduce((s, r) => s + r.pax, 0) }
   }, [preState, focus])
 
@@ -785,7 +786,7 @@ export default function OpsDrilldown({
                   ) : (
                     <div className="space-y-1.5">
                       {rows.map((r, i) => {
-                        const state = stateForFocus(focus, r)
+                        const state = chipStateForFocus(focus, r)
                         return (
                           <motion.div
                             key={r.bookingRef}

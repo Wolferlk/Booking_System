@@ -34,7 +34,7 @@ import type { OpsDayBoard, OpsDayRow } from '@/lib/reports/ops-day-data'
 import type { ReadinessState } from '@/lib/booking-readiness'
 import {
   CountUp, ProgressRing, SegmentBar, StateLegend, StatePill, STATE_STYLE,
-  FOCUS_META, ReconfirmFacetBar, reconfirmState, reconfirmText, reconfirmDetail,
+  FOCUS_META, ReconfirmFacetBar, reconfirmState, reconfirmCountState, reconfirmReasonOnly, reconfirmText, reconfirmDetail,
   callState, callText, callDetail, qcTick, stateForFocus,
   type FocusKey,
 } from './ops-board-parts'
@@ -732,6 +732,16 @@ export default function OperationsBoardPage() {
   /** Rows the Agenda Confirm gauge counts: tours arriving inside the window. */
   const agendaRows = useMemo(() => liveVisible.filter(r => r.isArrival), [liveVisible])
   const cancelledCount = visible.length - liveVisible.length
+  /** Of the pending reconfirmations: late, with nothing but a delay reason recorded. */
+  const reasonOnlyCount = useMemo(() => agendaRows.filter(reconfirmReasonOnly).length, [agendaRows])
+  /** Dates, country and time of the two arrival gauges, worded like the daily mail's tiles. */
+  const countScopeText = [
+    `Arrivals ${from === to ? formatDate(from) : `${formatDate(from)} → ${formatDate(to)}`}`,
+    countryFilter && countryFilter !== 'ALL'
+      ? BOARD_COUNTRIES.find(x => x.value === countryFilter)?.title ?? countryFilter.replace(/_/g, ' ')
+      : 'All countries',
+    updatedAt ? `as of ${new Date(updatedAt).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })}` : null,
+  ].filter(Boolean).join(' · ')
 
   /**
    * Files whose cancellation the accounts team has not answered yet.
@@ -778,7 +788,7 @@ export default function OperationsBoardPage() {
   // Computed over the *visible* rows so the rings describe exactly the list
   // underneath them; switching to Arrivals re-scopes the whole board.
   const gauges = useMemo(() => {
-    const tally = (pick: (r: OpsDayRow) => ReadinessState, over: OpsDayRow[] = liveVisible) => {
+    const tally = (pick: (r: OpsDayRow) => ReadinessState, over: OpsDayRow[] = liveVisible, strict = false) => {
       const counts: Record<ReadinessState, number> = { DONE: 0, PARTIAL: 0, PENDING: 0, NA: 0 }
       for (const r of over) counts[pick(r)] += 1
       // N/A rows are excluded from the denominator: a tour with no tickets to
@@ -799,18 +809,22 @@ export default function OperationsBoardPage() {
       // still visible as a distinct number, but on the finished side of the
       // line. Row chips and the drill-down still say "Partial", because there
       // the distinction between the two is the entire point of the view.
-      const covered = counts.DONE + counts.PARTIAL
+      //
+      // Reconfirmation is the exception (`strict`): one signal is not a
+      // reconfirmed guest, and a delay reason alone is not even that. The ring
+      // read 99/115 on 31 Dec 2026 with 30 guests reconfirmed.
+      const covered = strict ? counts.DONE : counts.DONE + counts.PARTIAL
       const pct = scope > 0 ? (covered / scope) * 100 : 0
       const state: ReadinessState = scope === 0 ? 'NA'
         : covered === scope ? 'DONE'
-          : covered > 0 ? 'PARTIAL' : 'PENDING'
+          : counts.DONE + counts.PARTIAL > 0 ? 'PARTIAL' : 'PENDING'
       return { counts, scope, covered, pct, state }
     }
 
     // Labels and icons come from FOCUS_META so the card and the drill-down it
     // opens are guaranteed to describe the same thing.
     return ([
-      ['reconfirm', reconfirmState],
+      ['reconfirm', reconfirmCountState],
       ['calls', callState],
       ['driver', (r: OpsDayRow) => r.driver.state],
       ['tickets', (r: OpsDayRow) => r.tickets.state],
@@ -825,7 +839,7 @@ export default function OperationsBoardPage() {
       // not every tour on the ground: that is how the Agenda Confirmation desk
       // and the daily report's "Agenda confirms" tile count it, so the D-7
       // preset here reads the same X / Y as both.
-      .map(([key, pick]) => ({ key, ...FOCUS_META[key], ...tally(pick, key === 'agenda' || key === 'reconfirm' ? agendaRows : liveVisible) }))
+      .map(([key, pick]) => ({ key, ...FOCUS_META[key], ...tally(pick, key === 'agenda' || key === 'reconfirm' ? agendaRows : liveVisible, key === 'reconfirm') }))
   }, [liveVisible, agendaRows])
 
   /**
@@ -1600,7 +1614,7 @@ export default function OperationsBoardPage() {
                     <CountUp value={g.covered} />
                     <span className="text-base font-semibold text-slate-400">/{g.scope}</span>
                   </div>
-                  <div className="mt-1 text-[10px] font-semibold uppercase tracking-wider text-slate-400">done</div>
+                  <div className="mt-1 text-[10px] font-semibold uppercase tracking-wider text-slate-400">{g.key === 'reconfirm' ? 'reconfirmed' : 'done'}</div>
                 </div>
               </div>
 
@@ -1621,6 +1635,15 @@ export default function OperationsBoardPage() {
                       ? <>⏳ {qcFlow.mid} cleared QC1 · waiting here</>
                       : <>{qcFlow.both} fully signed off</>}
                   </p>
+                )}
+                {g.key === 'reconfirm' && reasonOnlyCount > 0 && (
+                  <p className="text-[10px] font-medium text-amber-600">
+                    {reasonOnlyCount} pending with only a delay reason recorded
+                  </p>
+                )}
+                {/* What the count covers, so it can be compared with the daily mail. */}
+                {(g.key === 'reconfirm' || g.key === 'agenda') && (
+                  <p className="text-[10px] text-slate-400">{countScopeText}</p>
                 )}
                 {/* Agenda: tours arriving in the window, then why the pending ones wait. */}
                 {g.key === 'agenda' && agendaFlow.all > 0 && (
@@ -1651,16 +1674,17 @@ export default function OperationsBoardPage() {
                   total={visible.length}
                   segments={[
                     { state: 'DONE', value: g.counts.DONE },
-                    { state: 'PARTIAL', value: g.counts.PARTIAL, label: 'Done' },
+                    { state: 'PARTIAL', value: g.counts.PARTIAL, label: g.key === 'reconfirm' ? 'Partly done' : 'Done' },
                     { state: 'PENDING', value: g.counts.PENDING },
                     { state: 'NA', value: g.counts.NA },
                   ]}
                 />
                 <div className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-[10px] text-slate-500">
-                  {g.covered > 0 && <span className="inline-flex items-center gap-1 font-semibold text-slate-700"><span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />{g.covered} done</span>}
+                  {g.covered > 0 && <span className="inline-flex items-center gap-1 font-semibold text-slate-700"><span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />{g.covered} {g.key === 'reconfirm' ? 'reconfirmed' : 'done'}</span>}
+                  {g.key === 'reconfirm' && g.counts.PARTIAL > 0 && <span className="inline-flex items-center gap-1 font-semibold text-amber-600"><span className="h-1.5 w-1.5 rounded-full bg-amber-500" />{g.counts.PARTIAL} partly done</span>}
                   {g.counts.PENDING > 0 && <span className="inline-flex items-center gap-1 font-semibold text-rose-600"><span className="h-1.5 w-1.5 rounded-full bg-rose-500" />{g.counts.PENDING} pending</span>}
                   {g.counts.NA > 0 && <span className="inline-flex items-center gap-1"><span className="h-1.5 w-1.5 rounded-full bg-slate-300" />{g.counts.NA} n/a</span>}
-                  {g.counts.PENDING === 0 && g.scope > 0 && (
+                  {g.counts.PENDING === 0 && g.scope > 0 && (g.key !== 'reconfirm' || g.counts.PARTIAL === 0) && (
                     <span className="ml-auto rounded-full bg-emerald-50 px-1.5 py-px font-bold text-emerald-700">All clear</span>
                   )}
                 </div>
