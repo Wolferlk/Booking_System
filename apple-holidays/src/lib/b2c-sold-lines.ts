@@ -78,6 +78,8 @@ export interface SoldLine {
   remark: string | null
   /** What the store order was booked on, when it is not what the quotation picked. */
   bookedAs: string | null
+  /** `bookedAs` is only another size of vehicle: documents print the one the quotation picked. */
+  vehiclePicked?: boolean
   /** A chauffeur leg / stop of the quotation with no store product: remark only. */
   quoteOnly?: boolean
 }
@@ -202,6 +204,7 @@ export function buildSoldLines(store: StoreLine[], quote: QuoteLine[] = []): Sol
     let seats = own.seats
     let pkg = storePackage
     let bookedAs: string | null = null
+    let vehiclePicked = false
     if (differs && q) {
       if (own.label && q.vehicle) {
         const picked = vehicleLabel(q.vehicle.name ?? 'Private vehicle', q.vehicle.seats)
@@ -210,6 +213,7 @@ export function buildSoldLines(store: StoreLine[], quote: QuoteLine[] = []): Sol
           vehicleName = q.vehicle.name ?? 'Private vehicle'
           seats = q.vehicle.seats
           bookedAs = own.label
+          vehiclePicked = true
         }
       } else if (q.packageLabel && norm(q.packageLabel) !== norm(storePackage)) {
         bookedAs = storePackage ?? text(l.package_name)
@@ -227,13 +231,14 @@ export function buildSoldLines(store: StoreLine[], quote: QuoteLine[] = []): Sol
       productId: pos(l.lifestyle_id),
       category: q?.category ?? null,
       vehicle, vehicleName, vehicleCount: copies, seats,
-      vehicleNamed: own.named,
+      vehicleNamed: vehiclePicked ? looksLikeVehicle(vehicleName) : own.named,
       package: pkg,
       hours: (differs ? q?.window : null) ?? text(l.pickup_time) ?? q?.window ?? null,
       travelling: pos((Number(l.adults) || 0) + (Number(l.children) || 0)),
       byHand: !!q?.byHand,
       remark: q?.remark ?? null,
       bookedAs,
+      vehiclePicked,
     }
   })
 
@@ -334,14 +339,15 @@ function docHours(hours: string): string {
  * "Package: Limousine transfer  ·  Runs 7:30 AM – 6:20 PM  ·  2 travelling".
  * '' when there is nothing to say. Kept out on purpose:
  *   • the desk's remark, product number and "chosen by hand" (internal);
- *   • vehicle and package when quotation and order disagree (`bookedAs`): the
- *     desk has not settled which one the guest gets;
+ *   • the package when quotation and order disagree (`bookedAs`): the desk has
+ *     not settled which one the guest gets. A vehicle they disagree on prints
+ *     as the quotation picked it, the one the guest was offered (QA 17230);
  *   • the pickup window of a vehicle, which reads like a second meeting time.
  */
 export function soldDocText(line: SoldLine | null | undefined): string {
   if (!line || line.quoteOnly) return ''
   const settled = !line.bookedAs
-  const vehicle = !settled || !line.vehicle ? null
+  const vehicle = !(settled || line.vehiclePicked) || !line.vehicle ? null
     : line.vehicleNamed ? line.vehicle
     : line.seats ? `${line.vehicleCount ? `${line.vehicleCount} × ` : ''}${vehicleLabel('Private vehicle', line.seats)}` : null
   const parts = [

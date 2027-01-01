@@ -12,7 +12,10 @@
  *    ("Rivendell Kandy" for "Rivendell Hotel Kandy"), or, for a stay that had no
  *    name yet, when they hold the stand-in the chart was built with: "Hotel",
  *    "Hanoi Hotel", "Hotel in Hanoi", the bare town "Kandy", or (From only)
- *    "Guest's own arrangement" (VN44381).
+ *    "Guest's own arrangement" (VN44381). A hotel described only by its area is
+ *    a stand-in too: "Hotel in Old Quarter" (VN44400), "Hotel in Private area",
+ *    "Hotel on Tran Hung Dao Street". The area without the word "hotel"
+ *    ("Hanoi Old Quarter") can be a real coach pickup point and stays.
  *  - A stand-in that could mean either hotel on a changeover day is left alone:
  *    a vague line is better than the wrong hotel.
  *  - A hotel removed and another added for the same nights counts as a change.
@@ -86,9 +89,12 @@ const compact = (t: string) => hotelTokens(t).join('')
 const AREA_WORDS = new Set(['city', 'center', 'centre', 'town'])
 const cityWords = (s: Span) => hotelTokens(s.city).filter(t => !AREA_WORDS.has(t))
 
+/** Words that say where in town a hotel is, not which hotel it is. */
+const VAGUE_AREA_WORDS = new Set([...Array.from(AREA_WORDS), 'downtown', 'old', 'quarter', 'private', 'area', 'zone', 'near', 'around'])
+
 /** The text is only this stay's town: "Ho Chi Minh", "Danang", "Da Nang( City Center)". */
-function isTheCity(s: Span, text: string): boolean {
-  const have = hotelTokens(text).filter(t => !AREA_WORDS.has(t))
+function isTheCity(s: Span, text: string, ignore: Set<string> = AREA_WORDS): boolean {
+  const have = hotelTokens(text).filter(t => !ignore.has(t))
   const city = cityWords(s)
   if (!have.length || !city.length) return false
   return have.every(t => city.includes(t)) || have.join('') === city.join('')
@@ -100,7 +106,15 @@ function mentionsCity(s: Span, text: string): boolean {
   return city.length > 2 && compact(text).includes(city)
 }
 
-const PLAIN_HOTEL_RE = /^(the |your |guest['\u2019]?s? )?hotel$/i
+const PLAIN_HOTEL_RE = /^(the |your |guest['\u2019]?s? )?hotel( name)?$/i
+const BOOKED_BY_GUEST_RE = /\s*\bbooked by (the )?(guest|client|customer)s?\b/i
+const HOTEL_ON_STREET_RE = /^(the |your )?hotel (in|on|at|near|around) .*\b(street|road|districts?|ward)( \d+)?$/i
+
+/** A hotel described only by where it is, with no town: "Hotel in Old Quarter", "Hotel city center". */
+function hotelByAreaOnly(point: string): boolean {
+  if (HOTEL_ON_STREET_RE.test(point)) return true
+  return /^(the |your )?hotel\b/i.test(point) && hotelTokens(point).every(t => VAGUE_AREA_WORDS.has(t))
+}
 const OWN_POINT_RE = /^((the )?guest['\u2019]?s? )?own[ _-]arrangements?$/i
 
 /**
@@ -108,12 +122,12 @@ const OWN_POINT_RE = /^((the )?guest['\u2019]?s? )?own[ _-]arrangements?$/i
  * it is not clear which. `here` are all of the day's stays.
  */
 function standInStay(here: Span[], row: ChartRow, field: 'fromPoint' | 'toPoint', night: string): Span | null {
-  const point = clean(row[field])
+  const point = clean(clean(row[field]).replace(BOOKED_BY_GUEST_RE, ''))
   const unnamed = here.filter(s => ownStayNameMissing(s.hotel))
   if (!unnamed.length) return null
   const slept = here.find(s => sleeps(s, night))
 
-  if (PLAIN_HOTEL_RE.test(point) || (field === 'fromPoint' && OWN_POINT_RE.test(point))) {
+  if (PLAIN_HOTEL_RE.test(point) || hotelByAreaOnly(point) || (field === 'fromPoint' && OWN_POINT_RE.test(point))) {
     let stay = slept ?? here[0]
     if (field === 'fromPoint' && here.length > 1) {
       // Changeover day: does this line leave the old hotel, or is it a local
@@ -134,7 +148,7 @@ function standInStay(here: Span[], row: ChartRow, field: 'fromPoint' | 'toPoint'
   const from = clean(row.fromPoint)
   const bareTownIsHotel = (s: Span) => sleeps(s, night)
     && (field === 'fromPoint' || (s.from === ymd(row.date) && (/\bairport\b/i.test(from) || !mentionsCity(s, from))))
-  const hits = unnamed.filter(s => isTheCity(s, point) && (saysHotel || bareTownIsHotel(s)))
+  const hits = unnamed.filter(s => (saysHotel ? isTheCity(s, point, VAGUE_AREA_WORDS) : isTheCity(s, point) && bareTownIsHotel(s)))
   return hits.find(s => sleeps(s, night)) ?? hits[0] ?? null
 }
 

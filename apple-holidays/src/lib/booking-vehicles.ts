@@ -636,9 +636,9 @@ async function readTripDetails(bookingRef: string): Promise<GuestTripDetails> {
   if (!sold.quoted.length && sold.notes.length) throw new Error(sold.notes[0])
   const lines = sold.channel === 'applesystem' ? [] : await getBookingSoldLines(booking)
 
-  // A vehicle the quotation and the order disagree on is not promised to a guest.
+  // Where quotation and order disagree, same rule as `soldDocText`: the vehicle the quotation picked.
   const quoted: QuotedVehicle[] = sold.channel === 'b2c'
-    ? [...sold.quoted.filter(v => v.source === 'b2c-transport'), ...lifestyleVehicles(lines.filter(l => !l.bookedAs))]
+    ? [...sold.quoted.filter(v => v.source === 'b2c-transport'), ...lifestyleVehicles(lines.filter(l => !l.bookedAs || l.vehiclePicked))]
     : sold.quoted
   const names = new Map<string, string>()
   for (const v of quoted) {
